@@ -195,7 +195,8 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
             if w == "road_path":
                 return {"points": [data["from"], {"x": 800.0, "y": 270.0}, data["to"]]}
             return {}
-        p, what, note, way = await rides.find_start(call, None, [rides.Pos(1000.0, 0.0)])
+        p, what, note, way, road = await rides.find_start(call, None, [rides.Pos(1000.0, 0.0)])
+        self.assertTrue(road)
         self.assertEqual((p.x, p.y, what), (600.0, 270.0, "AIRFIELDS_BUILDING_13"))
         self.assertIn("on the road beside", note)
         self.assertEqual([(q.x, q.y) for q in way], [(600.0, 270.0), (800.0, 270.0), (1000.0, -30.0)])
@@ -223,11 +224,14 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.e.hooks("client_rpc"), [])   # no jets known yet
         await self.s.on_mission()
         soon = [d for d in self.e.hooks("client_rpc") if d["method"] == "campaignRideSoon"]
-        self.assertEqual([(d["player_id"], d["args"]) for d in soon], [(1, [rides.SOON_HOLD_S])])
-        self.w.state.clock = self.f.takeoff_time - FLY_OPEN_S - 600     # 10 min early: the map's theirs
+        self.assertEqual([(d["player_id"], d["args"]) for d in soon], [(1, [30 + rides.SOON_HOLD_S])])
+        # Run 43: 10 min before Fly, after the mission reload, the map opened all the same. Any ride
+        # to come keeps it shut, until Fly opens and SOON_HOLD_S more.
+        self.w.state.clock = self.f.takeoff_time - FLY_OPEN_S - 600
         self.s.on_player({"kind": "client_hello", "player_id": 1, "version": 25})
         await asyncio.gather(*self.e.tasks)
-        self.assertEqual(len([d for d in self.e.hooks("client_rpc") if d["method"] == "campaignRideSoon"]), 1)
+        soon = [d for d in self.e.hooks("client_rpc") if d["method"] == "campaignRideSoon"]
+        self.assertEqual(soon[-1]["args"], [600 + rides.SOON_HOLD_S])
 
     async def test_the_road_leads_to_where_it_meets_the_tarmac(self):
         # Run 37: the road point nearest the jets was a dead end short of the paving. Here roads

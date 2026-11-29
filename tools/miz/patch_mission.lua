@@ -265,6 +265,20 @@ for gi, cg in ipairs(params.client_groups or {}) do
     u.DTC = spec.dtc and { AutoLoad = true, Cartridges = { [1] = { name = spec.dtc, default = true } } } or nil
     g.units[i] = u
   end
+  -- Each unit's datalinks came from the template's unit, naming it (its unitId) as the only team
+  -- member. Make the network this group's own units, in order, as the Mission Editor's defaults
+  -- do. Otherwise going back to the menu crashes the editor's Link16 init (teamMembers[index] is
+  -- nil) and DCS sits on a black screen (after Run 41).
+  for _, u in ipairs(g.units) do
+    for _, dl in pairs(type(u.datalinks) == "table" and u.datalinks or {}) do
+      if type(dl) == "table" and type(dl.network) == "table" and dl.network.teamMembers ~= nil then
+        local members = {}
+        for k, v in ipairs(g.units) do members[k] = { missionUnitId = v.unitId } end
+        dl.network.teamMembers = members
+        dl.network.donors = {}
+      end
+    end
+  end
   g.groupId, g.name = gmax + 1, cg.name
   g.x, g.y = cg.x, cg.y
   g.task = cg.task or g.task

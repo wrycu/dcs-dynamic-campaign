@@ -26,30 +26,37 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=Path("build/rides/ride.png"))
     ap.add_argument("--radius", type=float, default=400.0, help="metres round the jets to draw")
     ap.add_argument("--file", type=Path, default=RIDE_DEBUG_PATH)
+    ap.add_argument("--at", choices=("jets", "start"), default="jets", help="what to centre the drawing on")
     args = ap.parse_args()
     saved = json.loads(args.file.read_text())
-    net = taxinet.load(DCS_DIR, args.theatre, saved["airbase"])
-    if net is None:
-        raise SystemExit(f"no taxiway file for {saved['airbase']}")
-    paving = saved.get("paving")
+    jets0 = [Pos(j[0], j[1]) for j in saved["jets"]]
+    found = taxinet.find(DCS_DIR, args.theatre, saved["airbase"],
+                         Pos(sum(j.x for j in jets0) / len(jets0), sum(j.y for j in jets0) / len(jets0)))
+    if found is None:
+        raise SystemExit(f"no taxiway network for {saved['airbase']}")
+    net = found[0]
+    grids = saved.get("paving") or []
+    grids = [grids] if isinstance(grids, dict) else grids   # one grid before Run 46
     obstacles: list[ride.Footprint] = []
-    if paving:
+    for paving in grids:
         found, share = ride.add_paving(net, paving["x0"], paving["y0"], paving["rows"])
         print(f"DCS's paving: {found} cells, {100 * share:.0f}% of the taxiways'")
         if paving.get("scenery"):
-            obstacles = ride.footprints(paving["scenery"], model_boxes.load(model_boxes.path_for(args.theatre)))
-            print(f"scenery on it: {ride.carve_paving(net, obstacles)} cells taken out under {len(obstacles)} objects")
-    else:
+            more = ride.footprints(paving["scenery"], model_boxes.load(model_boxes.path_for(args.theatre)))
+            print(f"scenery on it: {ride.carve_paving(net, more)} cells taken out under {len(more)} objects")
+            obstacles += more
+    if not grids:
         print("no DCS paving saved: the taxiways' bands only")
     start = Pos(*saved["start"])
     lead = [Pos(*p) for p in saved["lead"]] if saved.get("lead") else None
     jets = [Pos(j[0], j[1]) for j in saved["jets"]]
-    legs = ride.plan(net, start, jets, [j[2] for j in saved["jets"]], lead=lead, stop_m=saved.get("stop_m"))
+    legs = ride.plan(net, start, jets, [j[2] for j in saved["jets"]], lead=lead, stop_m=saved.get("stop_m"),
+                     lead_road=saved.get("lead_road", True))
     for leg in legs:
         print(f"leg to {'jet ' + str(leg.jet) if leg.jet is not None else 'off'}: {leg.length:.0f} m, "
               f"{len(leg.points)} points")
 
-    c = Pos(sum(j.x for j in jets) / len(jets), sum(j.y for j in jets) / len(jets))
+    c = Pos(sum(j.x for j in jets) / len(jets), sum(j.y for j in jets) / len(jets)) if args.at == "jets" else start
     size, r = 1000, args.radius
     sc = size / (2 * r)
 

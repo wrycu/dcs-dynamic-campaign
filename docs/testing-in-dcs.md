@@ -1511,3 +1511,70 @@ As Run 38. Check the `RIDE start` line's `(N m off it)`: a few metres means the 
 
 ### Run 41
 As Run 40. Watch the road stretch: is it on the road now, and does it still leave the road at the same place for the apron? If it turns off somewhere odd or takes another road, `build/rides/last_ride.json` has the waypoints with their actions, and the red track dots in `python3 -m tools.replay_ride` show where it went.
+
+### Results (Run 41)
+- **On the road now:** the "On Road" stretch keeps to the road, and the route from the turn-off on is as before. The ride to the jets is acceptable.
+
+### Black screen on leaving the server (found after Run 41)
+- **Seen:** leaving the server (hosted from DCS) left DCS on a black screen every time; it had to be killed. The log shows the mission stopping and DCS going back to its menu, with the Hooks still running for minutes. The menu never drew.
+- **Why:** going back to the menu, DCS loads the last mission (our session `.miz`) into the Mission Editor, and that failed: `onShowMainInterface: CoreMods/aircraft/FA-18C/Datalinks/Link16.lua:363: attempt to index field '?' (a nil value)`. `tools/miz/patch_mission.lua` builds each Client group by copying the template's player unit for every seat. The copy kept that unit's `datalinks`, naming its unitId (1) as the only Link 16 team member. Colt 4-2 (unitId 4, the second in its group) was neither in the list nor had an entry at index 2, so the editor's init indexed a nil and the menu never appeared. Any Hornet flight of two or more did it.
+- **Changed:** the patcher makes each copied datalink's team members the group's own units, in seat order, and clears its donors, as the Mission Editor's defaults do (`tests/test_patch_mission.py` runs the patcher for real). The session mission from Run 41 fails the same check; one rebuilt with the fix passes.
+- **To check:** fly a flight of two, leave the server: the menu should appear. The `Link16.lua:363` error should be gone from `dcs.log`.
+
+### Results (Run 42: an A-10C flight at King Hussein Air College)
+- **None of the ride's fixes:** the Humvee started clipped into a hardened shelter, drove a straight line to the jet and through it. The log: `RIDE no taxiway file for King Hussein Air College: the Humvee drives straight`. Without the taxiway network, the paving, roads, stops and routing are all skipped.
+- **Why:** the network file was looked up by the airbase's name, and DCS's file is `King_Hussein.rn5`. 147 of Syria's 225 airbase names match no file, among them Aleppo (`Nejrab`), Kuweires (`Rasin_El_Aboud`), Bassel Al-Assad (`Latakia`), Marka (`Amman`), Al-Dumayr, Deir ez-Zor and Beirut. Prince Hassan only worked because its names match.
+
+**Changed:** `taxinet.find` takes the file named after the base only if its network lies at the base. Otherwise it takes the file whose network does, from an index of every file's extent (parsed once, about 11 s, cached in `build/taxinet/syria.json`). Every Syrian airfield now finds its network, except Naqoura, Kharab Ishk and At Tanf, whose files have no taxiways. The log says `RIDE <base>: N taxiway segments, X km (DCS's <file>.rn5)`, or warns if there's none. The replay tools and `tools.airfield_buildings` use the same lookup.
+
+### Run 43
+The same at King Hussein Air College. Check the `RIDE King Hussein Air College: ... (DCS's King_Hussein.rn5)` line. (The index is already built; it's built again, about 11 s, only if a DCS update changes the files.) Then the rest as at Prince Hassan: start, roads, shelters, stops.
+
+### Results (Run 43: Enfield 6, A-10C, King Hussein Air College)
+- **The network was found** (`DCS's King_Hussein.rn5`), with DCS's paving (89% of the taxiways) and the scenery carved out.
+- **The map still opened** as the player joined after the mission reload, 10 minutes before Fly. `campaignRideSoon` (map shut) was only sent when Fly opened within 60 s.
+- **Started at a hardened shelter:** no admin building is known here, and the fallback "building nearest the jets" took `HANGARCOVERED3` ("hangar" in its name).
+- **Across the dirt and through a plane:** the track (`build/rides/run43_ride.json`, drawn in `run43.png`) shows the 112 m leg from 6-2 to 6-1 planned as a straight line across an unpaved island between the taxiway loops, a revetment that DCS's object search doesn't return. DCS's driver went round it: east through jet 6-2, along the dirt north of the paving and back. Then the drive-off went straight on, south across the dirt.
+
+**Changed:**
+- **The map:** a player with a seat in a flight whose ride is still to come gets `campaignRideSoon` however far off Fly is, holding the map shut until Fly opens plus 2 min. The hotkey still opens it. Server side only.
+- **The start:** never an aircraft shelter (`covered`, `shelter`, `ukrytie`, `bunker`, `revet`). Buildings first, then the tower, then hangars last: briefings aren't given in hangars (`ride.building_tier`). A base's real briefing building can still be mapped with F10 marks (`ride_starts`), or added to `ride.ADMIN_MODELS` once known.
+- **Straight lines** (between jets, the drive-off, straightening across the apron) must, where DCS's paving is known, stay on it and keep 11 m from every parked jet (`ride.drivable`). Otherwise the leg follows the taxiways. The drive-off takes the taxiways out, whichever way they lead, if straight on isn't paved. Run 43 replayed (`build/rides/run43_replay.png`): 6-2 to 6-1 goes round by the taxiway, and the drive-off goes back out along the taxiways.
+
+### Run 44
+The same flight at King Hussein. Check:
+- the map stays shut from joining to the ride (`RIDE player N: a ride is coming ... (N s at most)`);
+- which building it starts at (`RIDE start ...`), and whether it's a sensible one;
+- the leg between the jets and the drive-off stay on the paving and miss the jets.
+
+### Results (Run 44, King Hussein Air College)
+- **Started at the A-10:** `RIDE start on the taxiway (no tower or building found)`. With the shelters excluded, nothing was left: the search reached 1.5 km, and the base's buildings and tower are about 1.7 km from these shelters (the theater survey, `build/theater/syria-scenery.json`). The fallback, "the taxiway nearest a point 300 m north", was the end of Enfield 6-1's stand spoke, under the jet.
+
+**Changed:**
+- **The search reaches 3 km** (up to 2,000 matches). The log lists what matched: `RIDE buildings within 3000 m of the jets: <type> <count>, ...`. When none fits, what it saw goes to `build/rides/last_start.json` (`found`).
+- **Not a briefing room:** the town's houses (`city`, `village`, `syria_block`, `syria_house`; Mafraq is next to the base) are left out. Warehouses, stores and tanks go last, with hangars ("warehouse" had matched "house"). From the theater survey, King Hussein now gets its tower (1.76 km away), unless DCS shows an office-like building nearer a taxiway.
+- **The fallback start** is a taxiway point about 300 m from the jets and at least 60 m from each (`ride.fallback_start`).
+- To get King Hussein a proper briefing building: survey it (`python3 -m tools.airfield_buildings --airbase "King Hussein Air College"`, as for Prince Hassan) and add its admin models to `ride.ADMIN_MODELS`, or map a start with F10 marks.
+
+### Run 45
+The same flight. Check the `RIDE buildings within 3000 m` and `RIDE start` lines, and where it starts. Then the drive (now about 2 km, on roads if the building has one) and the stops.
+
+### King Hussein Air College surveyed (`tools.airfield_buildings`, 2026-11-29)
+The user's call: B30/B31 the ATC tower, B32 a warehouse, B50 and the buildings round it the HQ, and **B39, B40, B41 the briefing buildings**. Models don't carry over: AIRFIELDS_BUILDING_13 is a briefing building at Prince Hassan (B195) but by the HQ here (B47), and nearer these jets. So known briefing buildings go by DCS map object id (`ride.BRIEFING_IDS`, from `build/airfield_buildings/<base>.json`), ahead of the model rules. For Enfield 6's shelters it picks B41 (AIRFIELDS_BUILDING_20), 2.0 km from the jets.
+
+### Run 45 (instead of the one above)
+The same flight. Check that `RIDE start` names AIRFIELDS_BUILDING_20 (B41) or one of B39/B40. Is the spot beside it sensible? Is the 2 km drive on the roads, then onto the paving? And the stops and the drive-off.
+
+### Results (Run 45, King Hussein Air College)
+- **Much better:** it started beside B41 and drove mostly on roads (the long stretch is the parallel taxiway).
+- **Straight across the dirt at the start**, beside a street that led there. The log: `start beside AIRFIELDS_BUILDING_20 ... the way out 129 m in 3 points`. No DCS road was within 120 m of the building (`land.getClosestPointOnRoads`), so the street isn't in DCS's road network. The fallback way out (a grid round the footprints) knew nothing of streets, and `plan` then sent it "On Road" as if it were DCS's road route. Also, DCS's paving had only been fetched within 700 m of the jets, 2 km away.
+- **Asked for (later):** players waiting for their ride count as at their jets for the bubble (backlog item 48).
+
+**Changed:**
+- **DCS's surface round the start building:** when it's more than 350 m from the jets, DCS's surface types within 450 m of it are fetched too. Road surface (type 4) now counts as paving, alongside runway (5), everywhere: joining, straight lines, the way out.
+- **The way out keeps to paving and roads:** a metre over open ground costs five, as when leaving a road.
+- **Only DCS's road route is "On Road"** (`plan(lead_road=...)`). A way out is "Off Road", so DCS drives what was planned.
+- **The log says why there's no road start:** `RIDE no DCS road by the building: the nearest is N m off`. The ride saves every grid fetched (`paving` is now a list). `tools.replay_ride --at start` draws the start's end.
+
+### Run 46
+The same flight. Check the `RIDE DCS's paving and roads: ... of the start` line, and whether the Humvee follows the street from B41 rather than cutting across. Afterwards, `python3 -m tools.replay_ride --at start --radius 400`.

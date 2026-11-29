@@ -143,7 +143,8 @@ class Survey:
     async def survey(self, theatre: str, name: str, ab: dict[str, Any]) -> list[dict[str, Any]]:
         center = Pos(float(ab["pos"]["x"]), float(ab["pos"]["y"]))
         try:
-            net = taxinet.load(DCS_DIR, theatre, name)
+            found = taxinet.find(DCS_DIR, theatre, name, center)
+            net = found[0] if found else None
         except (OSError, ValueError) as e:
             print(f"SURVEY  {name}: can't read its taxiways ({e}): using the radius alone", flush=True)
             net = None

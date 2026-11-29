@@ -93,6 +93,27 @@ class TaxiNetTest(unittest.TestCase):
         self.assertLess(max(steps), 1000)   # no jump across the square
         self.assertLess(taxinet.route_length(r), 1500)
 
+    def test_find_by_position_when_the_name_differs(self) -> None:
+        # After Run 41: "King Hussein Air College" is King_Hussein.rn5; most names match no file.
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            folder = d / "Mods" / "terrains" / "Syria" / "AirfieldsTaxiways"
+            folder.mkdir(parents=True)
+            (folder / "King_Hussein.rn5").write_bytes(rn5(SQUARE))
+            far = [(e[0], e[1], e[2], e[3], [(x + 50_000, y) for x, y in e[4]]) for e in SQUARE]
+            (folder / "Elsewhere.rn5").write_bytes(rn5(far))
+            (folder / "Strip.rn5").write_bytes(b"\x00" * 64)   # no taxiways
+            cache = d / "cache"
+            net, file = taxinet.find(d, "Syria", "King Hussein Air College", P(500, 500), cache)
+            self.assertEqual(file, "King_Hussein")
+            self.assertEqual(len(net.edges), len(SQUARE))
+            self.assertEqual(taxinet.find(d, "Syria", "Elsewhere", P(500, 500), cache)[1], "King_Hussein")  # its name, not there
+            self.assertEqual(taxinet.find(d, "Syria", "Elsewhere", None, cache)[1], "Elsewhere")
+            self.assertIsNone(taxinet.find(d, "Syria", "Strip", P(20_000, 0), cache))
+            self.assertTrue((cache / "syria.json").is_file())
+
     def test_garbage_is_not_a_network(self) -> None:
         with self.assertRaises(ValueError):
             taxinet.parse(b"\x00" * 500)
@@ -325,6 +346,74 @@ class RideTest(unittest.TestCase):
         self.assertIsNotNone(legs[0].road_end)
         self.assertIsNone(legs[1].road_end)
 
+    def test_a_known_briefing_building_beats_the_models(self) -> None:
+        # King Hussein: B39-B41 are its briefing buildings; AIRFIELDS_BUILDING_13 there (B47) is by
+        # the HQ, though it's a briefing building at Prince Hassan, and it's nearer the jets.
+        objs = [{"type": "AIRFIELDS_BUILDING_13", "id": "94627977", "pos": {"x": X0 + 300, "y": Y0 - 60}},
+                {"type": "AIRFIELDS_BUILDING_20", "id": "94627899", "pos": {"x": X0 + 700, "y": Y0 - 60}},
+                {"type": "AIRFIELDS_BUILDING_2", "id": "155503039", "pos": {"x": X0 + 800, "y": Y0 - 60}}]
+        self.assertEqual(ride.pick_admin(objs, self.net, [P(500, -40)])["id"], "94627899")
+        self.assertEqual(ride.pick_admin(objs[:1], self.net, [P(500, -40)])["id"], "94627977")   # elsewhere: by model
+
+    def test_the_way_out_keeps_to_a_road_dcs_has_no_route_for(self) -> None:
+        # Run 45: no DCS road was within 120 m of the briefing building, and the way out went
+        # straight across the dirt beside the base's street. With DCS's surface types (4: road), it
+        # follows the street: north from the building along y -150 to x 700, then east to the taxiway.
+        c = ride.PAVED_CELL_M
+        x0, y0, nx, ny = 0.0, -400.0, 201, 101
+        rows = []
+        for i in range(nx):
+            x = x0 + i * c
+            row = ""
+            for j in range(ny):
+                y = y0 + j * c
+                if abs(y) <= 10 and 0 <= x <= 1000:
+                    row += "5"
+                elif (abs(y + 150) <= 5 and 480 <= x <= 705) or (abs(x - 700) <= 5 and -155 <= y <= 0):
+                    row += "4"
+                else:
+                    row += "1"
+            rows.append(row)
+        ride.add_paving(self.net, X0 + x0, Y0 + y0, rows)
+        way = ride.WayOut(P(500, -170), self.net, []).path(P(500, -150))
+        self.assertIsNotNone(way)
+        self.assertGreater(max(q.x for q in way), X0 + 680)            # up the street
+        self.assertTrue(all(ride.is_paved(self.net, q) for q in way[1:]))
+        # A way out isn't driven "On Road": only DCS's road route is.
+        legs = ride.plan(self.net, way[0], [P(300, -40)], [math.pi], lead=way, lead_road=False)
+        self.assertIsNone(legs[0].road_end)
+        self.assertEqual({w["action"] for w in ride.waypoints(legs[0].points, 10.0, legs[0].road_end)}, {"Off Road"})
+
+    def test_no_start_at_an_aircraft_shelter(self) -> None:
+        # Run 43: the nearest "building" was a hardened shelter (HANGARCOVERED3).
+        objs = [{"type": "HANGARCOVERED3", "pos": {"x": X0 + 500, "y": Y0 - 30}},
+                {"type": "KDP_tower", "pos": {"x": X0 + 300, "y": Y0 - 60}},
+                {"type": "AIRFIELDS_BUILDING_43", "pos": {"x": X0 + 100, "y": Y0 - 80}}]
+        self.assertEqual(ride.pick_building(objs, self.net, [P(500, -40)])["type"], "AIRFIELDS_BUILDING_43")
+        self.assertEqual(ride.pick_building(objs[:2], self.net, [P(500, -40)])["type"], "KDP_tower")
+        self.assertIsNone(ride.pick_building(objs[:1], self.net, [P(500, -40)]))
+        self.assertIsNone(ride.building_tier("ukrytie_1"))
+        self.assertEqual(ride.building_tier("hangar_1"), 2)   # hangars last: no briefings there
+        self.assertEqual(ride.building_tier("KDP_tower"), 1)
+        self.assertEqual(ride.building_tier("AIRBASE_WAREHOUSE_01"), 2)   # Run 44: not a "house"
+        self.assertIsNone(ride.building_tier("SYRIA_CITY_HOUSE_05"))        # the town's
+        self.assertEqual(ride.building_tier("AIRFIELDS_BUILDING_7"), 0)
+
+    def test_with_dcs_paving_straight_lines_stay_on_it_and_off_the_jets(self) -> None:
+        # Run 43: the straight leg between two jets crossed an unpaved revetment (DCS's driver went
+        # round it through a jet), and the drive-off went straight on across the dirt.
+        x0, y0, nx, ny = APRON_GRID
+        ride.add_paving(self.net, X0 + x0, Y0 + y0, apron_rows(*APRON_GRID))
+        self.assertTrue(ride.drivable(self.net, P(150, -150), P(250, -150)))
+        self.assertFalse(ride.drivable(self.net, P(150, -150), P(150, -260)))          # off the apron
+        self.assertFalse(ride.drivable(self.net, P(150, -150), P(250, -150), [P(200, -145)]))   # a jet
+        # Jets facing east on the apron's west edge: straight on (west) is dirt, so it leaves by the
+        # paving instead.
+        legs = ride.plan(self.net, P(700, 0), [P(150, -190), P(250, -190)], [math.pi / 2, math.pi / 2])
+        off = legs[-1].points
+        self.assertGreater(len(off), 2)
+        self.assertTrue(all(ride.is_paved(self.net, q) or ride.nearest_paving(self.net, q, 10) for q in off[:-1]))
+
     def test_dcs_paving_ignored_where_it_misses_the_taxiways(self) -> None:
         x0, y0, nx, ny = APRON_GRID
         rows = ["1" * ny for _ in range(nx)]
@@ -334,16 +423,19 @@ class RideTest(unittest.TestCase):
         self.assertFalse(ride.is_paved(self.net, P(200, -150)))
 
     def test_briefing_point_is_the_building_nearest_the_jets(self) -> None:
-        objs = [{"type": "hangar_1", "pos": {"x": X0 + 520, "y": Y0 - 100}},
+        objs = [{"type": "office_1", "pos": {"x": X0 + 520, "y": Y0 - 100}},
                 {"type": "KDP_tower", "pos": {"x": X0 + 200, "y": Y0 - 150}},
                 {"type": "tree", "pos": {"x": X0 + 500, "y": Y0 - 30}},
-                {"type": "far_building", "pos": {"x": X0 + 500, "y": Y0 - 5000}}]
+                {"type": "far_building", "pos": {"x": X0 + 500, "y": Y0 - 5000}},
+                {"type": "hangar_1", "pos": {"x": X0 + 500, "y": Y0 - 60}}]
         p, what = ride.briefing_point(objs, self.net, [P(500, -40)])
-        self.assertEqual(what, "hangar_1")   # not the tower (Run 31)
+        self.assertEqual(what, "office_1")   # not the tower (Run 31), nor the nearer hangar
         self.assertAlmostEqual(p.x, X0 + 520)
         self.assertAlmostEqual(p.y, Y0 - 100 + ride.BESIDE_M)
         p, what = ride.briefing_point(objs[1:], self.net, [P(500, -40)])
-        self.assertEqual(what, "KDP_tower")
+        self.assertEqual(what, "KDP_tower")   # before a hangar: briefings aren't given in hangars
+        p, what = ride.briefing_point(objs[4:], self.net, [P(500, -40)])
+        self.assertEqual(what, "hangar_1")    # a hangar only when there's nothing else
         self.assertIsNone(ride.briefing_point(objs[2:3], self.net, []))
 
 

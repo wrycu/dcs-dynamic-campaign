@@ -1,0 +1,74 @@
+"""tools/miz/patch_mission.lua run for real (needs luajit) on a minimal template."""
+import shutil
+import subprocess
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from tools.build_test_missions import build
+
+TEMPLATE_MISSION = """
+mission = {
+  ["coalition"] = {
+    ["blue"] = { ["country"] = { [1] = { ["id"] = 2, ["name"] = "USA", ["plane"] = { ["group"] = { [1] = {
+      ["groupId"] = 1, ["name"] = "Player", ["x"] = 0, ["y"] = 0, ["task"] = "CAP",
+      ["route"] = { ["points"] = { [1] = { ["x"] = 0, ["y"] = 0, ["alt"] = 0, ["type"] = "TakeOffParking",
+                                            ["action"] = "From Parking Area" } } },
+      ["units"] = { [1] = {
+        ["unitId"] = 1, ["name"] = "Player-1", ["type"] = "FA-18C_hornet", ["skill"] = "Client",
+        ["x"] = 0, ["y"] = 0, ["callsign"] = { [1] = 1, [2] = 1, [3] = 1, ["name"] = "Enfield11" },
+        ["datalinks"] = { ["Link16"] = {
+          ["network"] = { ["donors"] = { [1] = { ["missionUnitId"] = 1 } },
+                          ["teamMembers"] = { [1] = { ["missionUnitId"] = 1 } } },
+          ["settings"] = { ["AIC_Channel"] = 1 } } },
+      } },
+    } } } } } },
+    ["red"] = { ["country"] = {} },
+  },
+}
+"""
+
+
+@unittest.skipUnless(shutil.which("luajit"), "needs luajit")
+class PatchMissionTest(unittest.TestCase):
+    def test_client_group_datalinks_name_its_own_units(self):
+        # After Run 41: each seat's datalinks were the template unit's, naming unitId 1 as the only
+        # team member; going back to DCS's menu crashed its Link16 init on the second Hornet and
+        # left a black screen.
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            template = t / "template.miz"
+            with zipfile.ZipFile(template, "w") as z:
+                z.writestr("mission", TEMPLATE_MISSION)
+                z.writestr("warehouses", "warehouses = { airports = { [24] = {} }, warehouses = {} }\n")
+            cg = {"name": "Colt 4 SEAD", "x": 100.0, "y": 100.0, "airdrome_id": 24, "start": "hot", "units": [
+                {"name": f"Colt 4-{i}", "skill": "Client" if i == 1 else "High", "type": "FA-18C_hornet",
+                 "x": 100.0, "y": 100.0 + 20 * i, "heading": 0.0, "parking": i} for i in (1, 2, 3)]}
+            p = build(template, t / "out", "s.miz", "lua/mission/campaign_bridge.lua", "", "x", None, True, None,
+                      {"client_groups": [cg], "drop_players": True}, {}, None, False)
+            with zipfile.ZipFile(p) as z:
+                (t / "mission").write_bytes(z.read("mission"))
+            check = t / "check.lua"
+            check.write_text("""
+local f = assert(loadfile(arg[1])); f()
+for _, c in pairs(mission.coalition.blue.country) do for _, g in pairs((c.plane or {}).group or {}) do
+  for _, u in ipairs(g.units) do
+    local ids, net = {}, u.datalinks.Link16.network
+    for k, v in ipairs(net.teamMembers) do ids[k] = v.missionUnitId end
+    local all = {}
+    for k, v in ipairs(g.units) do all[k] = v.unitId end
+    print(u.name, table.concat(ids, ","), table.concat(all, ","), #net.donors)
+  end
+end end
+""")
+            out = subprocess.run(["luajit", str(check), str(t / "mission")], capture_output=True, text=True, check=True)
+            rows = [line.split("\t") for line in out.stdout.strip().splitlines()]
+            self.assertEqual(len(rows), 3)
+            for name, members, units, donors in rows:
+                self.assertEqual(members, units, name)   # the group's own units, in seat order
+                self.assertEqual(donors, "0", name)
+
+
+if __name__ == "__main__":
+    unittest.main()

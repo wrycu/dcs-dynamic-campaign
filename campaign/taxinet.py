@@ -18,6 +18,7 @@ scanning for that shape, which is robust to the parts not understood.
 from __future__ import annotations
 
 import heapq
+import json
 import math
 import struct
 from dataclasses import dataclass, field
@@ -192,11 +193,85 @@ def taxiways_file(dcs_dir: Path, theatre: str, airbase: str) -> Path:
 
 
 def load(dcs_dir: Path, theatre: str, airbase: str) -> TaxiNet | None:
-    """The airbase's network, or None if DCS has no file for it."""
+    """The airbase's network from the file named after it, or None if DCS has none by that name
+    (see find: most names don't match)."""
     path = taxiways_file(dcs_dir, theatre, airbase)
     if not path.is_file():
         return None
     return parse(path.read_bytes())
+
+
+MATCH_M = 1500.0           # an airbase this far outside a network's extent isn't that network's
+INDEX_DIR = Path("build/taxinet")
+
+
+def index(dcs_dir: Path, theatre: str, cache_dir: Path = INDEX_DIR) -> dict[str, list[float]]:
+    """Every network file of the theatre by where it lies: {file stem: [min x, min y, max x, max y]},
+    from parsing them all once (about 10 s for Syria's 225), cached in ``cache_dir`` while the
+    files' sizes and times are the same. Files with no taxiways (helipads) aren't in it."""
+    folder = dcs_dir / "Mods" / "terrains" / theatre / "AirfieldsTaxiways"
+    files = sorted(folder.glob("*.rn5")) if folder.is_dir() else []
+    if not files:
+        return {}
+    sig = [[p.name, p.stat().st_size, int(p.stat().st_mtime)] for p in files]
+    cache = cache_dir / f"{theatre.lower()}.json"
+    try:
+        saved = json.loads(cache.read_text())
+        if saved.get("files") == sig:
+            return saved["extents"]
+    except (OSError, ValueError, AttributeError):
+        pass
+    extents: dict[str, list[float]] = {}
+    for p in files:
+        try:
+            net = parse(p.read_bytes())
+        except ValueError:
+            continue
+        xs = [q.x for e in net.edges for q in e.points]
+        ys = [q.y for e in net.edges for q in e.points]
+        extents[p.stem] = [min(xs), min(ys), max(xs), max(ys)]
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps({"files": sig, "extents": extents}))
+    except OSError:
+        pass
+    return extents
+
+
+def _outside(ext: list[float], p: Pos) -> float:
+    """How far ``p`` is outside the extent [min x, min y, max x, max y] (0 inside)."""
+    dx = max(ext[0] - p.x, 0.0, p.x - ext[2])
+    dy = max(ext[1] - p.y, 0.0, p.y - ext[3])
+    return math.hypot(dx, dy)
+
+
+def find(dcs_dir: Path, theatre: str, airbase: str, near: Pos | None,
+         cache_dir: Path = INDEX_DIR) -> tuple[TaxiNet, str] | None:
+    """The airbase's network and its file's name: the file named after it if that lies at ``near``
+    (the airbase or its jets), else the file whose network does (After Run 41: DCS's file for "King
+    Hussein Air College" is King_Hussein.rn5, and 147 of Syria's 225 airbase names match no file).
+    Without ``near``, by name only. None if no network lies there."""
+    try:
+        named = load(dcs_dir, theatre, airbase)
+    except ValueError:   # a file with no taxiways (a strip, a helipad)
+        named = None
+    if named is not None:
+        if near is None:
+            return named, taxiways_file(dcs_dir, theatre, airbase).stem
+        xs = [q.x for e in named.edges for q in e.points]
+        ys = [q.y for e in named.edges for q in e.points]
+        if _outside([min(xs), min(ys), max(xs), max(ys)], near) <= MATCH_M:
+            return named, taxiways_file(dcs_dir, theatre, airbase).stem
+    if near is None:
+        return None
+    ext = index(dcs_dir, theatre, cache_dir)
+    best = min(ext.items(), key=lambda kv: (_outside(kv[1], near),
+                                            math.hypot((kv[1][0] + kv[1][2]) / 2 - near.x,
+                                                       (kv[1][1] + kv[1][3]) / 2 - near.y)), default=None)
+    if best is None or _outside(best[1], near) > MATCH_M:
+        return None
+    path = dcs_dir / "Mods" / "terrains" / theatre / "AirfieldsTaxiways" / f"{best[0]}.rn5"
+    return parse(path.read_bytes()), best[0]
 
 
 # ---------- helpers ----------

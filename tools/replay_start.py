@@ -26,7 +26,10 @@ def main() -> None:
     ap.add_argument("--radius", type=float, default=200.0, help="metres round the building to draw")
     args = ap.parse_args()
     saved = json.loads(DEBUG_PATH.read_text())
-    net = taxinet.load(DCS_DIR, args.theatre, args.airbase)
+    jets0 = [Pos(x, y) for x, y in saved["jets"]]
+    found = taxinet.find(DCS_DIR, args.theatre, args.airbase,
+                         Pos(sum(j.x for j in jets0) / len(jets0), sum(j.y for j in jets0) / len(jets0)) if jets0 else None)
+    net = found[0] if found else None
     boxes = model_boxes.load(model_boxes.path_for(args.theatre))
     obstacles = ride.footprints(saved["objects"], boxes)
     b = saved["building"]

@@ -296,7 +296,7 @@ class Probe:
         theatre = await self.theatre()
         mapped = RideStarts().at(theatre, AIRBASE_NAME)
         boxes = model_boxes.load(model_boxes.path_for(theatre))
-        self.start, _, note, self.lead = await find_start(call, self.net, [j.pos for j in self.jets], mapped, boxes)
+        self.start, _, note, self.lead, self.lead_road = await find_start(call, self.net, [j.pos for j in self.jets], mapped, boxes)
         print(f"START   {note}", flush=True)
 
     async def build_and_load(self) -> None:
@@ -538,7 +538,7 @@ class Probe:
     async def _ride(self, kmh: float) -> None:
         assert self.start is not None
         legs = ridemod.plan(self.net, self.start, [j.pos for j in self.jets], [j.heading for j in self.jets],
-                            lead=self.lead)
+                            lead=self.lead, lead_road=getattr(self, "lead_road", True))
         speed = kmh * KMH
         first = legs[0].points
         hdg = math.atan2(first[1].y - first[0].y, first[1].x - first[0].x) if len(first) > 1 else 0.0

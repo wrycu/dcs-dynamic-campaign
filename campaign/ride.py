@@ -160,6 +160,7 @@ OFF_PAVING_COST = 5.0    # a metre over open ground, from the road to the paving
 PAVED_M = 15.0           # within this of a taxiway's centreline counts as paving (the apron's open concrete)
 PAVED_CELL_M = 5.0
 SURFACE_RUNWAY = "5"     # DCS's land.SurfaceType.RUNWAY in a surface_grid row: its airfield concrete
+SURFACE_ROAD = "4"       # and ROAD: drivable too (Run 45: a base street not in DCS's road network)
 RUNWAY_CLEAR_M = 35.0    # DCS's paving this close to a runway's centreline isn't for driving across
 PAVING_SEARCH_M = 200.0  # the nearest paving to a point is looked for this far
 
@@ -221,13 +222,14 @@ def add_paving(net: TaxiNet, x0: float, y0: float, rows: list[str], min_share: f
     dcs: set[tuple[int, int]] = set()
     for i, row in enumerate(rows):
         for j, ch in enumerate(row):
-            if ch == SURFACE_RUNWAY:
+            if ch == SURFACE_RUNWAY or ch == SURFACE_ROAD:
                 dcs.add((i0 + i, j0 + j))
     dcs -= runway
     in_grid = [c for c in base if i0 <= c[0] < i0 + len(rows) and j0 <= c[1] < j0 + max((len(x) for x in rows), default=0)]
     share = sum(1 for c in in_grid if c in dcs) / len(in_grid) if in_grid else 0.0
     if share >= min_share:
         base |= dcs
+        net._dcs_paving = True   # type: ignore[attr-defined]
     return len(dcs), share
 
 
@@ -276,6 +278,23 @@ def _clear_line(net: TaxiNet, a: Pos, b: Pos) -> bool:
     n = max(1, int(_d(a, b) / (PAVED_CELL_M / 2)))
     return not any((int(round((a.x + (b.x - a.x) * k / n) / PAVED_CELL_M)),
                     int(round((a.y + (b.y - a.y) * k / n) / PAVED_CELL_M))) in blocked for k in range(n + 1))
+
+
+JET_CLEAR_M = 11.0       # a straight line this close to a parked jet's centre would hit it (an A-10's
+                         # half span is 9 m; Run 43: DCS's driver went round a revetment through one)
+
+
+def drivable(net: TaxiNet | None, a: Pos, b: Pos, jets: Iterable[Pos] = ()) -> bool:
+    """A straight drive from a to b: nothing carve_paving knows of on it, on the paving all the way
+    where DCS's own paving is known (Run 43: between two jets the line crossed an unpaved revetment,
+    which DCS's object search doesn't return), and clear of the ``jets``."""
+    if any(_d(j, _seg_point(j, a, b)) < JET_CLEAR_M for j in jets):
+        return False
+    if net is None:
+        return True
+    if not _clear_line(net, a, b):
+        return False
+    return not getattr(net, "_dcs_paving", False) or _paved_line(_paved_cells(net), a, b)
 
 
 def is_paved(net: TaxiNet | None, p: Pos) -> bool:
@@ -333,18 +352,20 @@ def _paved_line(cells: set[tuple[int, int]], a: Pos, b: Pos) -> bool:
                 int(round((a.y + (b.y - a.y) * k / n) / PAVED_CELL_M))) in cells for k in range(n + 1))
 
 
-def pull_string(net: TaxiNet | None, points: list[Pos]) -> list[Pos]:
+def pull_string(net: TaxiNet | None, points: list[Pos], avoid: Iterable[Pos] = ()) -> list[Pos]:
     """Straight across the paving where the taxiway centrelines wind: from each point, on to the
     farthest later one the straight line to which stays on paving (Run 35: the route hooked in and
     out of the stand spokes on an open apron). The ends stay."""
     if net is None or len(points) < 3:
         return list(points)
     cells = _paved_cells(net)
+    avoid = list(avoid)
     out = [points[0]]
     i = 0
     while i < len(points) - 1:
         j = len(points) - 1
-        while j > i + 1 and not _paved_line(cells, points[i], points[j]):
+        while j > i + 1 and not (_paved_line(cells, points[i], points[j])
+                                 and all(_d(q, _seg_point(q, points[i], points[j])) >= JET_CLEAR_M for q in avoid)):
             j -= 1
         out.append(points[j])
         i = j
@@ -410,7 +431,8 @@ def leave_road(net: TaxiNet | None, road: list[Pos], goal: Pos) -> tuple[list[Po
 
 
 def plan(net: TaxiNet | None, start: Pos, jets: list[Pos], headings: list[float | None] | None = None,
-         away_m: float = AWAY_M, lead: list[Pos] | None = None, stop_m: list[float] | None = None) -> list[Leg]:
+         away_m: float = AWAY_M, lead: list[Pos] | None = None, stop_m: list[float] | None = None,
+         lead_road: bool = True) -> list[Leg]:
     """The ride: from ``start`` past each jet in turn (the nearest next), stopping beside each nose,
     side on, then on and away. Along the taxiways to the row, joining it IN_M before the first stop;
     straight down the row between stops close together (by the taxiways if far apart); then straight
@@ -452,16 +474,18 @@ def plan(net: TaxiNet | None, start: Pos, jets: list[Pos], headings: list[float 
             into = _along(s, u0, -IN_M)
             if lead and len(lead) > 1:   # along the start's roads first, leaving them where it's best
                 road, rest = leave_road(net, lead, into)
-                pts = despike([*road, *pull_string(net, rest)[1:], s])
-                legs.append(Leg(s, pts, i, road[-1] if len(road) > 1 else None))
+                pts = despike([*road, *pull_string(net, rest, jets)[1:], s])
+                # "On Road" only along DCS's own road route, not a way out found round a building's
+                # footprints (Run 45: sent "On Road", DCS drove it its own way, across the dirt)
+                legs.append(Leg(s, pts, i, road[-1] if lead_road and len(road) > 1 else None))
                 here = s
                 continue
             else:
-                pts = despike([*pull_string(net, way(net, here, into)), s]) if _d(here, s) > IN_M else [here, s]
-        elif _d(here, s) <= DIRECT_M and (net is None or _clear_line(net, here, s)):
-            pts = [here, s]           # straight down the row (if nothing's in the way: Run 39)
+                pts = despike([*pull_string(net, way(net, here, into), jets), s]) if _d(here, s) > IN_M else [here, s]
+        elif _d(here, s) <= DIRECT_M and drivable(net, here, s, jets):
+            pts = [here, s]           # straight down the row (if nothing's in the way: Runs 39, 43)
         else:
-            pts = despike(pull_string(net, way(net, here, s)))
+            pts = despike(pull_string(net, way(net, here, s), jets))
         legs.append(Leg(s, pts, i))
         here = s
     # On and away, the way it was going: straight on along the row, then to the taxiway junction
@@ -470,6 +494,11 @@ def plan(net: TaxiNet | None, start: Pos, jets: list[Pos], headings: list[float 
     u = dirs[-1] if dirs else (1.0, 0.0)
     out = _along(here, u, APPROACH_M)
     pts = [here, _along(here, u, away_m)]
+    # Straight on only over paving, clear of the jets, where DCS's paving is known (Run 43: it
+    # drove off straight across the dirt); else along the taxiways, wherever they lead.
+    straight_ok = net is None or drivable(net, here, _along(here, u, min(away_m, 2 * APPROACH_M)), jets)
+    if net is not None and not drivable(net, here, out, jets):
+        out = here
     if net is not None:
         def ahead_of(p: Pos) -> float:
             v = _unit(out, p)
@@ -483,10 +512,16 @@ def plan(net: TaxiNet | None, start: Pos, jets: list[Pos], headings: list[float 
             if not options:
                 continue
             target = max(options, key=ahead_of)
-            on = way(net, out, target)
+            on = pull_string(net, way(net, out, target), jets)
             if route_length(on) <= DETOUR * _d(out, target):
-                pts = [here, *on]
+                pts = [here, *on] if out is not here else on
                 break
+        else:
+            if not straight_ok:   # no taxiway ahead and the straight way isn't driveable: any way off
+                anywhere = [p for p in net.nodes.values() if AWAY_RANGE_M[0] <= _d(here, p) <= AWAY_FAR_M]
+                if anywhere:
+                    on = pull_string(net, way(net, here, max(anywhere, key=ahead_of)), jets)
+                    pts = on
     pts = cut(pts, away_m)   # gone after away_m: out of sight, not a tour of the base
     legs.append(Leg(pts[-1], pts, None))
     return legs
@@ -619,6 +654,9 @@ class WayOut:
     the taxiways over a grid, flooded out from them past every footprint."""
 
     def __init__(self, center: Pos, net: TaxiNet | None, obstacles: list[Footprint], toward: Pos | None = None):
+        # Over paving or road (DCS's, add_paving) a metre counts as one, over open ground as
+        # OFF_PAVING_COST (Run 45: the way out went straight across the dirt beside a street).
+        paved = _paved_cells(net) if net is not None else set()
         target = taxi_entry(net, center) or toward
         r = min(GRID_MAX_M, max(150.0, _d(center, target) + GRID_PAD_M)) if target is not None else 150.0
         self.n = int(2 * r / GRID_M) + 1
@@ -670,7 +708,8 @@ class WayOut:
                 a, b = i + di, j + dj
                 if 0 <= a < n and 0 <= b < n:
                     m = a * n + b
-                    nc = c + w * GRID_M
+                    q = self._p(a, b)
+                    nc = c + w * GRID_M * (1.0 if not paved or _cell(q) in paved else OFF_PAVING_COST)
                     if not blocked[m] and nc < dist[m]:
                         dist[m] = nc
                         heapq.heappush(heap, (nc, m))
@@ -764,12 +803,27 @@ ADMIN_MODELS = {
     "airfields_building_7": 450.0,     # office (Pri B23, by the pool; Kha B4)
 }
 ADMIN_GROUNDS_M = 600.0  # an admin building this close to the taxiways is on the airfield's grounds
+# Buildings the user picked out as briefing buildings, by DCS map object id (the ``scenery`` query's
+# ``id``; build/airfield_buildings/<base>.json). Exact, so ahead of the models above: the same model
+# is a briefing building at one base and part of the HQ at another (AIRFIELDS_BUILDING_13: Pri B195,
+# briefing; Kin B47, by the HQ).
+BRIEFING_IDS = {
+    "155503039": "King Hussein Air College B39 (AIRFIELDS_BUILDING_2)",
+    "94627896": "King Hussein Air College B40 (AIRFIELDS_BUILDING_6)",
+    "94627899": "King Hussein Air College B41 (AIRFIELDS_BUILDING_20)",
+    # Not starts there: B30/B31 the tower, B32 a warehouse, B47/B50 and round them the HQ.
+}
 
 
 def pick_admin(objects: Iterable[dict[str, Any]], net: TaxiNet | None, jets: list[Pos]) -> dict[str, Any] | None:
-    """The administrative building (ADMIN_MODELS) for a ride to these jets: the nearest to them,
-    the better models counting as nearer by their allowance."""
+    """The administrative building for a ride to these jets: a known briefing building
+    (BRIEFING_IDS), the nearest to them; else by model (ADMIN_MODELS), the nearest to them, the
+    better models counting as nearer by their allowance."""
     c = Pos(sum(j.x for j in jets) / len(jets), sum(j.y for j in jets) / len(jets)) if jets else None
+    objects = list(objects)
+    known = [o for o in objects if str(o.get("id")) in BRIEFING_IDS and isinstance(o.get("pos"), dict)]
+    if known:
+        return min(known, key=lambda o: _d(Pos(float(o["pos"]["x"]), float(o["pos"]["y"])), c) if c else 0.0)
     best: tuple[float, dict[str, Any]] | None = None
     for o in objects:
         t = str(o.get("type") or "").lower()
@@ -803,8 +857,61 @@ def pick_building(objects: Iterable[dict[str, Any]], net: TaxiNet | None, jets: 
         if entry is not None and _d(entry, p) > max_from_taxiway_m:
             continue
         usable.append(o)
-    buildings = [o for o in usable if any(w in str(o.get("type", "")).lower() for w in TOWER_WORDS + BUILDING_WORDS)]
-    return min(buildings, key=near_jets) if buildings else None
+    # Run 43: a hardened aircraft shelter (HANGARCOVERED3, "hangar" in its name) isn't where pilots
+    # come out of a briefing. Buildings first, then the tower, then hangars last (the user: briefings
+    # aren't given in hangars); never an aircraft shelter.
+    for tier in (0, 1, 2):
+        found = [o for o in usable if building_tier(str(o.get("type", ""))) == tier]
+        if found:
+            return min(found, key=near_jets)
+    return None
+
+
+FALLBACK_M = 300.0       # no building: start on a taxiway about this far from the jets
+FALLBACK_JET_M = 60.0    # and at least this far from each (Run 44: it started at an A-10)
+
+
+def fallback_start(net: TaxiNet, jets: list[Pos]) -> Pos:
+    """Where a ride starts with no building to start by: a taxiway point (off the runway) about
+    FALLBACK_M from the jets, none of them within FALLBACK_JET_M (Run 44: "300 m north" was the
+    end of a stand's spoke, under the jet)."""
+    c = Pos(sum(j.x for j in jets) / len(jets), sum(j.y for j in jets) / len(jets))
+    best: tuple[float, Pos] | None = None
+    for e in net.edges:
+        if e.type == RUNWAY_TYPE:
+            continue
+        for a, b in zip(e.points, e.points[1:]):
+            n = max(1, int(_d(a, b) // 20))
+            for k in range(n + 1):
+                q = Pos(a.x + (b.x - a.x) * k / n, a.y + (b.y - a.y) * k / n)
+                if min((_d(q, j) for j in jets), default=math.inf) < FALLBACK_JET_M:
+                    continue
+                score = abs(_d(q, c) - FALLBACK_M)
+                if best is None or score < best[0]:
+                    best = (score, q)
+    return best[1] if best else net.nearest(Pos(c.x + FALLBACK_M, c.y))[2]
+
+
+SHELTER_WORDS = ("covered", "shelter", "ukrytie", "bunker", "revet")   # hardened aircraft shelters
+TOWN_WORDS = ("city", "village", "syria_block", "syria_house", "residential")   # the town's, not the base's
+HANGAR_WORDS = ("hangar", "angar", "warehouse", "storage", "depot", "tank")   # last (Run 44: "warehouse"
+                                                                              # matched "house")
+
+
+def building_tier(type_name: str) -> int | None:
+    """How good a start a building of this type is: 0 a building (office, barracks, house...), 1 the
+    tower, 2 a hangar or a store (warehouse, tank); None not a start at all (an aircraft shelter,
+    the town's houses, or not a building)."""
+    t = type_name.lower()
+    if any(w in t for w in SHELTER_WORDS + TOWN_WORDS):   # Run 44: a town's houses are near the base
+        return None
+    if any(w in t for w in TOWER_WORDS):
+        return 1
+    if any(w in t for w in HANGAR_WORDS):
+        return 2
+    if any(w in t for w in BUILDING_WORDS):
+        return 0
+    return None
 
 
 def briefing_point(objects: Iterable[dict[str, Any]], net: TaxiNet | None, jets: list[Pos],

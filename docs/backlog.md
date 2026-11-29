@@ -1,7 +1,7 @@
 # Backlog
 
 The big items. Items 1–5 were asked for; 6–13 are needed for a working campaign; 14–19 are
-worth having; 20–38 are further features, many from BMS; 39 (kneeboards) is needed; 40 deepens the P7 combat model; 41 is the briefing-room idea; 42 speeds up the war while pilots pick a flight; 43 makes players' airfields look alive; 47 is a taxi briefing during the ride to the jet. The order
+worth having; 20–38 are further features, many from BMS; 39 (kneeboards) is needed; 40 deepens the P7 combat model; 41 is the briefing-room idea; 42 speeds up the war while pilots pick a flight; 43 makes players' airfields look alive; 47 is a taxi briefing during the ride to the jet; 48 puts waiting players at their jets for the bubble. The order
 they're done in, and which need proving first, is in the [roadmap](roadmap.md). Smaller known
 gaps live in each area's "Not done yet" section ([air](air.md#not-done-yet),
 [bubble](bubble.md#not-done-yet)).
@@ -766,6 +766,23 @@ and again in the cockpit:
 - **And in the cockpit:** the same page as a kneeboard page for the flight (item 39).
 - To decide: which runway is in use (wind from the mission's weather), and whether the AI
   wingmen's take-off order follows the briefing.
+
+## 48. Waiting players count as at their jets (asked for after Run 45; after the ride works)
+
+While a player waits for their ride (a blue spectator with a seat in a committed flight, Fly not
+yet open) or rides in the Humvee, they aren't in a unit, so the bubble doesn't see them: its
+observers come only from the telemetry of players' units (`observer_from_telemetry`,
+campaign/spawner.py). The ground war round their airfield (friendly air defence and garrison, any
+enemy near the base) only spawns when they're in the jet, in front of them.
+
+- Count each such player as an observer at their own jet's spot (the flight's Client group
+  position, `Rides.jets`), stationary, from the moment the session mission with their flight
+  loads until they're in the jet (then their unit's telemetry takes over) or the flight goes to
+  the AI.
+- So the base's surroundings are already in DCS during the briefing and the ride, and nothing
+  pops in as the player gets in.
+- To decide: whether players merely browsing flights (no seat) count too (probably not), and
+  whether a waiting player's observer should use a smaller radius than a flying one.
 
 ## Minor improvements
 
