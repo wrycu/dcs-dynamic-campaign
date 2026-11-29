@@ -1503,3 +1503,11 @@ As Run 37. In the log, check the `RIDE DCS's paving` line: what share of the tax
 
 ### Run 40
 As Run 38. Check the `RIDE start` line's `(N m off it)`: a few metres means the road reaches the apron. Watch whether the Humvee stays on the road to the apron, misses the sheds, and drives on to 4-2 before the second drop. Afterwards, `python3 -m tools.replay_ride` and keep `build/rides/ride.png`. If something's wrong, the red dots show where it really went.
+
+### Results (Run 40)
+- **Acceptable** apart from one thing: **on the road stretch it drove beside the road**, past the guardrail by the fence. All the waypoints were "Off Road", so DCS's driver followed straight lines between DCS's road points, wherever those lie relative to the tarmac.
+
+**Changed:** the road stretch of the first leg is sent "On Road" (`ride.waypoints(..., road_end)`), so DCS's own driver keeps to the road, as the ground war's convoys do. Only the waypoints before the one where it leaves the road change. That one and everything after are "Off Road" as before, and the route's points are unchanged (Run 39's route planned again: the same points).
+
+### Run 41
+As Run 40. Watch the road stretch: is it on the road now, and does it still leave the road at the same place for the apron? If it turns off somewhere odd or takes another road, `build/rides/last_ride.json` has the waypoints with their actions, and the red track dots in `python3 -m tools.replay_ride` show where it went.

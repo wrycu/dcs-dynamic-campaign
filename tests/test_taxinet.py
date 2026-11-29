@@ -313,6 +313,18 @@ class RideTest(unittest.TestCase):
         self.assertFalse(ride._clear_line(self.net, a, b))
         self.assertTrue(ride._clear_line(self.net, P(150, -190), P(150, -10)))
 
+    def test_the_road_part_is_driven_on_road(self) -> None:
+        # Run 40: straight lines between the road's points ran beside the road. The waypoints
+        # before the one where it leaves the road are "On Road"; that one and the rest "Off Road".
+        road = [P(0, -300), P(300, -300), P(300, -205)]
+        pts = [*road, P(200, -150), P(150, -150)]
+        wp = ride.waypoints(pts, 10.0, road_end=road[-1])
+        self.assertEqual([w["action"] for w in wp], ["On Road", "On Road", "Off Road", "Off Road", "Off Road"])
+        self.assertEqual({w["action"] for w in ride.waypoints(pts, 10.0)}, {"Off Road"})
+        legs = ride.plan(self.net, road[0], [P(150, -160)], [math.pi], lead=road)
+        self.assertIsNotNone(legs[0].road_end)
+        self.assertIsNone(legs[1].road_end)
+
     def test_dcs_paving_ignored_where_it_misses_the_taxiways(self) -> None:
         x0, y0, nx, ny = APRON_GRID
         rows = ["1" * ny for _ in range(nx)]

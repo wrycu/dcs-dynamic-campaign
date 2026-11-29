@@ -37,6 +37,7 @@ class Leg:
     to: Pos                  # where this leg ends
     points: list[Pos]        # the way there, starting where the last leg ended
     jet: int | None          # the jet it stops at (its index), or None (driving off)
+    road_end: Pos | None = None   # its points up to this one are DCS's road: driven "On Road" (Run 40)
 
     @property
     def length(self) -> float:
@@ -452,6 +453,9 @@ def plan(net: TaxiNet | None, start: Pos, jets: list[Pos], headings: list[float 
             if lead and len(lead) > 1:   # along the start's roads first, leaving them where it's best
                 road, rest = leave_road(net, lead, into)
                 pts = despike([*road, *pull_string(net, rest)[1:], s])
+                legs.append(Leg(s, pts, i, road[-1] if len(road) > 1 else None))
+                here = s
+                continue
             else:
                 pts = despike([*pull_string(net, way(net, here, into)), s]) if _d(here, s) > IN_M else [here, s]
         elif _d(here, s) <= DIRECT_M and (net is None or _clear_line(net, here, s)):
@@ -506,11 +510,18 @@ SMOOTH_M = 3.0           # the route is smoothed this much
 MIN_GAP_M = 12.0         # waypoints closer than this to the last one are dropped (keeping the end)
 
 
-def waypoints(points: list[Pos], speed_ms: float) -> list[dict[str, Any]]:
+def waypoints(points: list[Pos], speed_ms: float, road_end: Pos | None = None) -> list[dict[str, Any]]:
     """DCS ground route points ("Off Road": straight between them; the taxiways aren't DCS roads),
     all at ``speed_ms``: the AI slows for its turns and stops by itself (the user, after Run 35;
     braking points made it needlessly slow). The route is smoothed, its U-turns dropped, and
-    crowded points too."""
+    crowded points too. Up to ``road_end`` (one of ``points``) the route is DCS's road: each point
+    before it is "On Road", so DCS's driver keeps to the road from there (Run 40: straight lines
+    between the road's points ran beside it, past the guardrail); from ``road_end`` on, "Off Road"
+    as before. (A point's action is how the group drives from it to the next.)"""
+    first: dict[Pos, int] = {}
+    for k, p in enumerate(points):
+        first.setdefault(p, k)
+    road_k = first.get(road_end, -1) if road_end is not None else -1
     points = simplify(despike(points), SMOOTH_M) if len(points) > 2 else list(points)
     pts = [points[0]] if points else []
     for p in points[1:-1]:
@@ -521,7 +532,8 @@ def waypoints(points: list[Pos], speed_ms: float) -> list[dict[str, Any]]:
             pts[-1] = points[-1]
         else:
             pts.append(points[-1])
-    return [{"x": round(p.x, 1), "y": round(p.y, 1), "action": "Off Road", "type": "Turning Point",
+    return [{"x": round(p.x, 1), "y": round(p.y, 1),
+             "action": "On Road" if first.get(p, len(first)) < road_k else "Off Road", "type": "Turning Point",
              "speed": speed_ms, "speed_locked": True, "ETA": 0, "ETA_locked": False, "formation_template": ""}
             for p in pts]
 

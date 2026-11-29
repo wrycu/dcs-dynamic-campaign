@@ -780,7 +780,7 @@ class Rides:
                 "lead": [[p.x, p.y] for p in way] if way else None,
                 "jets": [[j.pos.x, j.pos.y, j.heading] for j in jets], "stop_m": stop_m, "paving": base.paving,
                 "legs": [{"jet": leg.jet, "points": [[p.x, p.y] for p in leg.points],
-                          "waypoints": plan_ride.waypoints(leg.points, speed)} for leg in legs], "track": []}
+                          "waypoints": plan_ride.waypoints(leg.points, speed, leg.road_end)} for leg in legs], "track": []}
         save_debug(r)
         total = sum(leg.length for leg in legs)
         log.info("RIDE %s at %s: %d legs, %.0f m: %s", r.group, beside, len(legs), total,
@@ -811,7 +811,7 @@ class Rides:
                 stop_no += 1
             else:
                 await self.announce(f"{f.callsign}'s ride: all pilots dropped off; the Humvee heads off.")
-            await self.retry("set_route", {"group": r.group, "points": plan_ride.waypoints(leg.points, speed)})
+            await self.retry("set_route", {"group": r.group, "points": plan_ride.waypoints(leg.points, speed, leg.road_end)})
             if not await self.drive_leg(r, leg, what, speed):
                 break
             if leg.jet is not None:
