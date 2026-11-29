@@ -24,6 +24,8 @@ RPC methods (server -> this client):
                         or { url = }.
   campaignRide(spec), campaignRidePos(p), campaignRideEye(eye), campaignRideStop(why)
                         P22: the camera rides in a vehicle the server drives to the jet (see ride_frame).
+  campaignRideSoon(s)   version 25: a ride is coming for this player in the next s seconds (0: not):
+                        the map doesn't open by itself meanwhile (Run 34: it opened before the ride).
   campaignMap(spec)     show the war map (proof P21): a native window with the Mission Editor's map widget,
                         the server's symbols on it and a side panel. Ctrl+Shift+F8 shows or hides it. See
                         open_map for the spec.
@@ -40,7 +42,7 @@ network (DCS can't send RPC to itself).
 Lua 5.1 (DCS).
 ]]
 
-local VERSION = 24
+local VERSION = 25
 
 local function log_info(msg) log.write("CAMPAIGN-CLIENT", log.INFO, msg) end
 local function log_error(msg) log.write("CAMPAIGN-CLIENT", log.ERROR, msg) end
@@ -1533,6 +1535,17 @@ function RPC.method.campaignRideEye(sender_id, eye)
   ride_event(string.format("eye now %.2f forward, %.2f right, %.2f up", ride.eye[1], ride.eye[2], ride.eye[3]))
 end
 
+-- A ride to the jet is coming (the server says so when this player connects with a seat in a flight
+-- whose Fly is open): the map doesn't open by itself until it starts or `s` seconds pass.
+local ride_soon_until = nil
+
+function RPC.method.campaignRideSoon(sender_id, s)
+  if not from_server(sender_id) then return end
+  s = tonumber(s) or 0
+  ride_soon_until = s > 0 and (os.clock() + s) or nil
+  log_info("ride: " .. (s > 0 and string.format("one is coming (%.0f s): the map stays shut", s) or "none coming"))
+end
+
 function RPC.method.campaignRideStop(sender_id, why)
   if not from_server(sender_id) then return end
   stop_ride(tostring(why or "server"))
@@ -1584,6 +1597,7 @@ local function auto_open_map()
   if not auto_open or os.clock() < auto_open then return end
   auto_open = nil
   if ride then return end   -- riding to the jet (P22): the camera is the show
+  if ride_soon_until and os.clock() < ride_soon_until then return end   -- and it's on its way
   if map_window and map_window:getVisible() then return end
   if map_spec then
     toggle_map()

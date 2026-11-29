@@ -155,12 +155,13 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
     Fly doesn't put the player straight in. A static of the flight's type stands on each of its
     spots from the mission's load (Client jets aren't in the world until their player takes the
     slot). The ride starts at the base's **mapped start** nearest the jets (below). A base with
-    none (the usual case) starts beside an **administrative building**: DCS's airfield models
-    identified by eye in Run 32 (headquarters first, then briefing buildings, offices, the admin
-    block, the operations building, and the tower's annex as a last resort), the best near the
-    jets (`ADMIN_MODELS` in campaign/ride.py: each model's allowance in metres). The spot is the
-    nearest one 4 m clear of every building, static and unit there, with a clear line onto the
-    taxiways. Sizes come from the models' own boxes in the terrain's files,
+    none (the usual case) starts at an **administrative building**: the airfield models the user
+    called out in Run 32 (the briefing buildings and the admin block), the best near the jets
+    (`ADMIN_MODELS` in campaign/ride.py: each model's allowance in metres). It starts **on the road
+    beside it** and drives DCS's own road route towards the jets, then onto the taxiways. Walls and
+    fences aren't in DCS's object search, so a compound's way out is its road, through the gate.
+    With no road within 120 m, the spot is the nearest one 4 m clear of every building, static and
+    unit there, with a way onto the taxiways round them. Sizes come from the models' own boxes in the terrain's files,
     `data/theaters/<map>/model_boxes.json` (`python3 -m tools.extract_model_boxes`), because DCS
     gives scenery none. A base without any of those models uses the building nearest the jets.
   - **Mapping where rides start:** on the F10 map, put a mark with the text `ride start` where the
@@ -171,7 +172,8 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
     500 ft), and changing a saved mark's text to anything else removes that one. You can delete
     your own marks afterwards: the saved starts stay. They're kept in `data/ride_starts.json`
     (theatre, then airbase), which is meant to be committed with the rest of the data.
-    Nobody has to press anything: after the reload, a committed player who picks blue
+    The map doesn't open by itself for a player whose ride is coming (client script 25: the server
+    says so as they connect). Nobody has to press anything: after the reload, a committed player who picks blue
     spectators waits on the map (the "briefing room"; chat says when the ride comes) and is
     boarded by themselves when Fly opens, 20 min before take-off; Fly does the same by hand. The
     first of a flight starts its ride: a Humvee beside the base's tower or the
@@ -210,7 +212,7 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
 | `missions_dir` | `""` | Where the session mission is written; must be under Saved Games' Missions, where the Hooks load it from. `""`: `Missions/campaign-dev`. |
 
 | `ride_to_jet` | `true` | Fly as a ride in a Humvee to the jets, for players with client script 24 or later. |
-| `ride_kmh` | `20` | The Humvee's speed (5 to 80). |
+| `ride_kmh` | `50` | The Humvee's speed (5 to 80). |
 
 `[bubble]` is in [bubble](bubble.md). Unknown keys and sections are an error.
 

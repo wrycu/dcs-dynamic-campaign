@@ -88,7 +88,7 @@ ARRIVE_M = 4.0                   # this close to the end of a leg: there
 POS_S = 0.25                     # positions to the client scripts this often
 DRIVE_LOG_S = 2.0
 STUCK_S = 20.0                   # not moving this long on a leg: stuck
-LEG_GIVE_UP_S = 240.0
+STUCK_GIVE_UP_S = 60.0           # not moving this long: on to the next stop (not a fixed time, Run 33)
 BACK_SEAT_M = 1.1                # the back seats this far behind the front passenger's
 FT, KMH = 0.3048, 1 / 3.6
 # The client script's ride progress (client_web, stage "ride") worth telling the player.
@@ -140,6 +140,7 @@ class Probe:
         self.jets: list[Jet] = []
         self.net: taxinet.TaxiNet | None = None
         self.start: Pos | None = None
+        self.lead: list[Pos] | None = None              # the way out from the start (campaign/ride.py WayOut)
         self.eye = [0.2, 0.45, 1.55]
         self.car_type = HUMVEE
         self.riders: dict[int, Rider] = {}           # on the ride now (boarding or driving)
@@ -295,7 +296,7 @@ class Probe:
         theatre = await self.theatre()
         mapped = RideStarts().at(theatre, AIRBASE_NAME)
         boxes = model_boxes.load(model_boxes.path_for(theatre))
-        self.start, _, note = await find_start(call, self.net, [j.pos for j in self.jets], mapped, boxes)
+        self.start, _, note, self.lead = await find_start(call, self.net, [j.pos for j in self.jets], mapped, boxes)
         print(f"START   {note}", flush=True)
 
     async def build_and_load(self) -> None:
@@ -536,7 +537,8 @@ class Probe:
 
     async def _ride(self, kmh: float) -> None:
         assert self.start is not None
-        legs = ridemod.plan(self.net, self.start, [j.pos for j in self.jets], [j.heading for j in self.jets])
+        legs = ridemod.plan(self.net, self.start, [j.pos for j in self.jets], [j.heading for j in self.jets],
+                            lead=self.lead)
         speed = kmh * KMH
         first = legs[0].points
         hdg = math.atan2(first[1].y - first[0].y, first[1].x - first[0].x) if len(first) > 1 else 0.0
@@ -601,7 +603,7 @@ class Probe:
     async def drive_leg(self, leg: ridemod.Leg, what: str) -> bool:
         """Until the Humvee is at the end of the leg. False if it's gone."""
         loop = asyncio.get_running_loop()
-        began = last_log = last_move = loop.time()
+        began = last_log = last_move = warned = loop.time()
         last: Pos | None = None
         while True:
             u = await self.send_pos()
@@ -625,14 +627,14 @@ class Probe:
             if to_go <= ARRIVE_M:
                 print(f"STOP    at {what} after {now - began:.0f} s", flush=True)
                 return True
-            if now - last_move >= STUCK_S:
-                print(f"STUCK   on the way to {what}: no movement for {STUCK_S:.0f} s, {to_go:.0f} m short at "
+            if now - last_move >= STUCK_S and now - warned >= STUCK_S:
+                warned = now
+                print(f"STUCK   on the way to {what}: no movement for {now - last_move:.0f} s, {to_go:.0f} m short at "
                       f"x {here.x:.0f} y {here.y:.0f}", flush=True)
                 await self.tell_riders(f"The Humvee is stuck {to_go * 3.281:.0f} ft short of {what}. -in to get in "
                                        "anyway, -stop to end.")
-                last_move = now
-            if now - began >= LEG_GIVE_UP_S:
-                print(f"STUCK   gave up on {what} after {LEG_GIVE_UP_S:.0f} s", flush=True)
+            if now - last_move >= STUCK_GIVE_UP_S:
+                print(f"STUCK   gave up on {what} after {now - began:.0f} s", flush=True)
                 return True
             await asyncio.sleep(POS_S)
 
@@ -675,7 +677,7 @@ async def main() -> None:
     ap.add_argument("--missions-dir", type=Path, default=SAVED_GAMES / "Missions" / "campaign-dev")
     ap.add_argument("--port", type=int, default=7341)
     ap.add_argument("--cold", action="store_true", help="park the jets cold (default: hot, engines running)")
-    ap.add_argument("--kmh", type=float, default=20.0, help="the Humvee's speed (default 20 km/h)")
+    ap.add_argument("--kmh", type=float, default=50.0, help="the Humvee's speed (default 50 km/h)")
     ap.add_argument("--rebuild", action="store_true", help="build the mission again even if it's loaded")
     args = ap.parse_args()
     logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s")

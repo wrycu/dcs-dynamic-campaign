@@ -1400,3 +1400,106 @@ As Run 31 (campaign server, commit a flight at Prince Hassan or Khalkhalah, pick
 - Is the Humvee beside that building, outside it, and not clipping anything?
 - Is it a sensible building to walk out of?
 - Is the drive to the jets reasonable?
+
+### Results (Run 33, first try)
+- **"The Humvee started at the same place."** The log: `RIDE start on the taxiway in front of AIRFIELDS_BUILDING_7 ... (no clear spot beside it among 20 objects)`. It chose the right building, the office (Pri B23), but fell back to the taxiway. The office sits in a walled compound 290 m from the taxiway. The search wanted a straight clear line from the spot to the taxiway, and every straight line hits the wall. Offline, without the small objects, a spot is found 18 m from the office.
+
+**Changed:**
+- **A way out, not a straight line** (`ride.WayOut`). A 2 m grid round the building is flooded out from the taxiways past every footprint, keeping 1.5 m clear, so it goes through a gate if there is one. Each candidate spot follows it downhill to the taxiway, and the ride's first leg drives that way out. It takes 0.2 s at Prince Hassan.
+- **The footprints query covers the whole grid** (up to about 600 m), not just 250 m.
+- **Replay:** each search saves what it saw to `build/rides/last_start.json`. `python3 -m tools.replay_start --airbase "Prince Hassan"` redraws it to `build/rides/start.png` (footprints, taxiways, the spot and the way out), so a bad start can be diagnosed without another run.
+
+### Run 33, second try
+As before. The log says `RIDE start beside AIRFIELDS_BUILDING_7: ..., the way out N m in M points`. Watch whether the Humvee starts beside the office and drives out of its compound through the gate, or gets stuck. Either way, the replay shows what it thought.
+
+### Results (Run 33, second try; video 2026-11-28 15-40)
+- **The wrong building:** `AIRFIELDS_BUILDING_7`, the "office", is part of a swimming complex at Prince Hassan. The Humvee started beside it inside the pool's walled compound.
+- **Through a wall and across a field:** the way out went straight through the compound's wall and over open ground, ignoring the roads. The replay (`tools.replay_start`) shows why: DCS's object search returned 65 objects around the building (buildings, tanks, taxiway lights) and **no walls or fences**. They aren't searchable objects, so no footprint can avoid them.
+
+**Changed:**
+- **Your called-out models first** (the office model, `_7`, is an office; the user: "it just so happens to be part of a pool on this airfield". It counts again, but only where no briefing or admin building is within about 450 m more, so Prince Hassan keeps B161 and Khalkhalah gets its office, B4): the briefing buildings (`_13`, `_2`; Pri B194 and B195) and the admin block (`_19_2`). The models inferred from screenshots are dropped. For Colt 4's jets it now picks Pri B161 in the block of six, 990 m away. Khalkhalah has none of them, so it falls back to the building nearest the jets.
+- **Roads first:** the start is on the road nearest the building (within 120 m), and the ride follows DCS's own road route (`land.findPathOnRoads`) to the road point nearest the jets, then the taxiways. A compound's road goes through its gate. The grid search is only the fallback when there's no road.
+
+### Run 33, third try
+As before. The log says `RIDE start on the road beside AIRFIELDS_BUILDING_19_2: ...; along the roads N m to ...`. Check:
+- Does it start on the road by the admin block?
+- Does it stay on the roads to the apron?
+- How does it get from the road onto the taxiway: across open ground, or a short hop?
+
+### Results (Run 33, third try; video 2026-11-28 15-55)
+- **Better:** it started on the road by the admin block (Pri B161) and followed the roads all the way to the apron by the shelters.
+- **Too slow:** 20 km/h. Now 50 km/h (`ride_kmh`, and the probe's `--kmh`).
+- **Dropped far from the jets:** the first leg was 1,595 m, about 290 s at 20 km/h, and a fixed 240 s limit per leg cut it short (`gave up on Colt 4-1 after 240 s`). The player was put in the jet from wherever the Humvee was. No jet was skipped: Colt 4-1 was the first stop. Now a leg is given up only if the Humvee hasn't moved for 60 s, or after three times its drive time plus 60 s.
+- **Asked for:** a taxi briefing to look at during the ride (backlog item 47).
+
+### Results (Run 34; video 2026-11-28 16-07)
+- **50 km/h is much better.**
+- **The jets are in hardened shelters.** The stop, 15 m ahead of the jet's centre, was inside the shelter. The Humvee drove in at your jet and halted 7 m short of the point. The "arrived" check wanted 4 m, so it idled until the 60 s stuck timeout put you in. At Colt 4-2 it stopped 22 m short, beside the next shelter.
+- **A circle:** most likely a sharp turn taken at 50 km/h, overshot and looped back.
+
+**Changed:**
+- **Stops outside shelters:** a jet standing inside a scenery footprint (its model's size, campaign/model_boxes.py) is met out along its nose, past the footprint's edge plus 10 m (`out_of_shelter`). The log says `RIDE <jet> is in a shelter (<model>): stopping N m ahead of it`.
+- **Arrival:** within 12 m, or halted for 5 s within 30 m.
+- **Braking:** a waypoint 30 m before every sharp turn (over 50°) and 40 m before each stop; 15 km/h from there through the turn and into the stop. Waypoints closer than 8 m together are dropped.
+- **Progress in a shared chat for everyone, naming the pilots** (asked):
+  - `Colt 4's ride: waiting for pilots to embark (15 s).`
+  - `ferrying 2 pilots, stopping at Colt 4-1 (Wrycu), then Colt 4-2 (AI). ...`
+  - `en route to Colt 4-1 (Wrycu). Next: Colt 4-2 (AI).`
+  - `at Colt 4-1, waiting for Wrycu to disembark.`
+  - `en route to Colt 4-2 (AI). The last stop.`
+  - `at Colt 4-2, dropping off the AI pilot.`
+  - `all pilots dropped off; the Humvee heads off.`
+- **Colt 4 "had already taken off":** the previous test used it. Getting into its jet put the flight in DCS, and the next mission didn't have its jets, so it went to the AI. Committing another flight is the way on. But Enfield 7 was an hour off, and the ride only comes when Fly opens, 20 min before take-off.
+- **The map still opened by itself before the ride:** the client opens it a second after the player becomes a blue spectator, and the server boards them a few seconds later. **Client script version 25:** the server sends `campaignRideSoon` as the player connects with a seat in a flight whose Fly is open (or opens within a minute), and the map stays shut until the ride starts (2 min at most). If the hello arrives before the mission's jets are known, which is usual, it's sent once they are. Install:
+  ```bash
+  cp lua/client/campaign_client.lua ~/Games/dcs-world/drive_c/users/tim/"Saved Games"/DCS/Scripts/Hooks/
+  ```
+
+### Results (Run 35; video 2026-11-28 16-32, saved as "Arma Reforger")
+- **The shelters worked:** both jets were found in `HANGARCOVERED3` shelters and the stops moved out 25 m. The ride ran end to end, and the chat messages tracked it.
+- **Circles on the apron, nearly into some sheds:** DCS's road route ends at the road point nearest the jets, a dead end past the turn-off. The Humvee drove there and then U-turned back to the taxiway, looping round the Quonset huts and containers. Where the route met the shelters' stand spokes, it also hooked in and out of them.
+- **Needlessly slow:** my braking points (15 km/h before every turn over 50°) slowed it at every hook. The user: the AI brakes on its own.
+
+**Changed:**
+- **Leaving the road** (`ride.leave_road`) at the point that makes road plus taxiways shortest, checked every 20 m, not at the road's end.
+- **No U-turns** (`ride.despike`): a point where the route doubles back by more than 135° is dropped.
+- **Straight across the paving** (`ride.pull_string`): from each point to the farthest later one the straight line to which stays within 15 m of a taxiway centreline, so no hooks in and out of stand spokes on an open apron.
+- **No braking:** one speed. The route is smoothed (3 m) and waypoints closer than 12 m together are dropped. Redrawn at Colt 4's shelters (`build/rides/plan35b.png`), leg 1 is 6 waypoints with no loops.
+
+### Results (Run 36; video 2026-11-28 17-58)
+- **Generally better:** no circles. But it left the road early and drove across the dirt to the tarmac. Choosing where to leave the road by length alone made a straight hop over open ground look shortest.
+
+**Changed:** in `ride.leave_road`, a metre of that hop beyond the paving (15 m round the taxiways) counts five times. It now stays on the road to where the road meets the tarmac, unless that's a very long way round. Each ride's route as planned (DCS's road route, the stops, every leg and its waypoints) is saved to `build/rides/last_ride.json`, so the next problem can be replayed from what was really driven, not a reconstruction.
+
+### Results (Run 37)
+- **Still crossed the dirt.** The saved route (`build/rides/last_ride.json`, drawn in `build/rides/run37.png`) shows why. The road route went to "the road point nearest the jets", the end of a dead-end service road that never reaches the paving. Every way off it crosses dirt, and it took the shortest crossing, about 100 m.
+
+**Changed:** the road route goes to where a road meets the tarmac (`rides.road_start`). Taxiway points within 1.5 km of the jets, every 40 m, nearest first (up to 60), are checked for a DCS road within 25 m. Of those meeting points, the best six are routed along the roads, and the one with the shortest roads plus taxiways on to the jets wins. If no road meets the tarmac, it falls back to the road point nearest the jets. The log says `..., where the road meets the tarmac, N m from the jets`.
+
+### Results (Run 38; F10 screenshots 2026-11-29)
+- **Off the road across the dirt again, and a loop at the first jet.** DCS's road route was right: down the diagonal road towards the apron's north-west corner. The ride left it early, crossed about 100 m of dirt to the stand spoke at 66, and drove down the taxiway. Then it overshot south of Colt 4-1's stop and looped back. Wanted: stay on the road round its bend to where it meets the apron, then along the apron to 4-1 and 4-2.
+- **Why:** the planner's idea of paving was "within 15 m of a taxiway centreline". The open apron at that corner is about 57 m from any centreline. So the road's real meeting point with the tarmac counted as dirt, and the search for where a road meets the tarmac (Run 37) found none (no ", where the road meets the tarmac" in the log). The loop came from the same thing: the straight line across the apron to the row looked unpaved, so it followed the centrelines past the stop and back.
+- **The tests overwrote `build/rides/last_ride.json`** with a test ride. Run 38's route is rebuilt from a printout as `build/rides/run38_ride.json`. The tests now write to a temporary folder.
+
+**Changed:**
+- **DCS's own paving** (`rides.fetch_paving`): before planning, the server asks DCS for its surface type every 5 m within 700 m of the jets (`surface_grid`, 6 queries). DCS's runway type should cover the taxiways and aprons too. Those cells count as paving, except within 35 m of a runway. If they cover under 30% of the taxiways' own cells, DCS doesn't mark taxiways that way, and only the centrelines count. The log says `RIDE DCS's paving: N cells ...; it covers P% of the taxiways there`.
+- **Where a road meets the tarmac** is now looked for along the paving's edge, not only by the centrelines.
+- **Leaving the road** counts the metres off the real paving, hops onto the nearest paving, and is scored by the straightened route across it.
+- **Replay:** the ride saves the paving grid with its route. `python3 -m tools.replay_ride` plans it again with the current code and draws it to `build/rides/ride.png` (`--file` for another saved ride). `build/rides/run38_fake_paving.png` is Run 38 replayed with paving traced from the F10 screenshot and the road carried to the apron. It goes the way wanted.
+
+### Run 38, second try
+As Run 37. In the log, check the `RIDE DCS's paving` line: what share of the taxiways does DCS's runway surface cover? If it's near 0%, this DCS doesn't mark aprons that way, and that needs another idea. Check also that the `RIDE start` line ends `, where the road meets the tarmac`. Watch whether the Humvee stays on the road round the bend to the apron, and drives along the row to 4-1 without the loop. Then run `python3 -m tools.replay_ride` and keep `build/rides/ride.png`.
+
+### Results (Run 39; F10 screenshot 2026-11-29)
+- **DCS's paving works:** its runway surface type covers 95% of the taxiways' own cells, and the aprons with them (6,487 cells within 700 m of the jets). The start line now ends `, where the road meets the tarmac`.
+- **Still across the dirt, and through a shed.** The "meeting point" was a small paved strip by some sheds, 23 m from the diagonal road. A road point within 25 m of the paving's edge counted as meeting it, so the road route stopped there. The Humvee hopped the dirt onto the strip and drove straight across it, through a shed: the paving doesn't say what stands on it.
+- **Both pilots dropped at the first jet.** At 4-2 after 21 s, with no "stuck" warning: it most likely halted short. "Halted for 5 s within 30 m" counted as there, and the leg between the two jets is only 56 m. Nothing recorded where it really was.
+
+**Changed:**
+- **Where a road meets the tarmac:** each place is scored by how far the road point itself is off the paving. If any road comes within 10 m of it, only those count. The log says `... where the road meets the tarmac (N m off it)`.
+- **Buildings off the paving** (`ride.carve_paving`): the scenery's footprints within 700 m of the jets (known sizes only, so lights don't riddle the apron) are taken out of the paving, 2.5 m round. Straight lines across the apron go round them. The leg between two jets is straight only if nothing stands in the way. The log's paving line says how many cells were taken out under how many objects.
+- **Arrival:** halted short counts as arrived only within a third of the leg (at most 30 m): 19 m for those 56 m. Each arrival is logged: `RIDE <group> at <jet>: N m from the stop (halted S s) after T s`.
+- **The Humvee's track:** its position every second goes into `build/rides/last_ride.json`, with the scenery. `python3 -m tools.replay_ride` draws it as red dots. Run 39's file is kept as `build/rides/run39_ride.json`.
+
+### Run 40
+As Run 38. Check the `RIDE start` line's `(N m off it)`: a few metres means the road reaches the apron. Watch whether the Humvee stays on the road to the apron, misses the sheds, and drives on to 4-2 before the second drop. Afterwards, `python3 -m tools.replay_ride` and keep `build/rides/ride.png`. If something's wrong, the red dots show where it really went.

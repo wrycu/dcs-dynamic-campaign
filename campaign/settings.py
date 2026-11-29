@@ -90,7 +90,7 @@ class ServerConfig:
     # Fly as a ride in a Humvee to the jets (campaign/rides.py), for players whose client script has
     # it (version 24); at this speed.
     ride_to_jet: bool = True
-    ride_kmh: float = 20.0
+    ride_kmh: float = 50.0
 
     def __post_init__(self) -> None:
         if not 0 < self.port < 65536:

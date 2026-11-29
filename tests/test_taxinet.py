@@ -45,6 +45,22 @@ def P(x: float, y: float) -> Pos:
     return Pos(X0 + x, Y0 + y)
 
 
+def apron_rows(x0: float, y0: float, nx: int, ny: int) -> list[str]:
+    """A surface_grid answer (cells of ride.PAVED_CELL_M from X0 + x0, Y0 + y0) for the SQUARE with
+    DCS's paving on its bottom taxiway (y 0) and an open apron west of it, x 100 to 300, y -200 to 0:
+    "5" (runway surface) there, "1" (land) elsewhere."""
+    c = ride.PAVED_CELL_M
+    rows = []
+    for i in range(nx):
+        x = x0 + i * c
+        rows.append("".join("5" if (abs(y) <= 10 and 0 <= x <= 1000) or (100 <= x <= 300 and -200 <= y <= 0)
+                            else "1" for y in (y0 + j * c for j in range(ny))))
+    return rows
+
+
+APRON_GRID = (0.0, -400.0, 201, 101)   # x0, y0, rows, cells: x 0..1000, y -400..100
+
+
 class TaxiNetTest(unittest.TestCase):
     def setUp(self) -> None:
         self.net = taxinet.parse(rn5(SQUARE))
@@ -162,7 +178,9 @@ class RideTest(unittest.TestCase):
         # A 60 x 40 m terminal 100 m off the bottom taxiway (y 0): the start is clear of it, on the
         # taxiway side, not 20 m from its centre (Run 31: inside the terminal).
         obs = ride.footprints([self.box(500, -100, 30, 20, "AIRPORT_BUILDING1_TOWER")])
-        p, d = ride.clear_spot(P(500, -100), self.net, obs)
+        p, d, way = ride.clear_spot(P(500, -100), self.net, obs)
+        self.assertEqual(way[0], p)
+        self.assertLess(abs(way[-1].y - Y0), 3)   # ends on the bottom taxiway
         self.assertGreaterEqual(ride.clearance(p, obs), ride.CLEAR_M)
         self.assertLess(ride.clearance(p, obs), ride.CLEAR_M + ride.SEARCH_STEP_M)   # but right beside it
         self.assertGreater(p.y, Y0 - 100 + 20)                                        # the taxiway side
@@ -171,9 +189,26 @@ class RideTest(unittest.TestCase):
     def test_a_clear_start_round_a_blocked_side(self):
         # A wall of hangars between the terminal and the taxiway: start on a side with a clear way out.
         obs = ride.footprints([self.box(500, -100, 30, 20), self.box(500, -60, 200, 10)])
-        p, _ = ride.clear_spot(P(500, -100), self.net, obs)
+        p, _, way = ride.clear_spot(P(500, -100), self.net, obs)
         self.assertGreaterEqual(ride.clearance(p, obs), ride.CLEAR_M)
-        self.assertTrue(ride._line_clear(p, ride.taxi_entry(self.net, p), obs, ride.PATH_CLEAR_M))
+        for a, b in zip(way, way[1:]):   # round the hangars, not through them
+            self.assertTrue(ride._line_clear(a, b, obs, ride.WAY_CLEAR_M - 0.6), (a, b))
+
+    def test_out_of_a_walled_compound_through_its_gate(self) -> None:
+        # Run 33: an office in a walled compound 200 m from the taxiway, its gate on the far side.
+        # The way out goes through the gate and round; a straight line would hit the wall.
+        walls = [self.box(500, -185, 45, 0.3, "wall"), self.box(500, -275, 45, 0.3, "wall"),   # north, south
+                 self.box(455, -230, 0.3, 45, "wall"),                                          # west
+                 self.box(545, -253, 0.3, 22, "wall"), self.box(545, -200, 0.3, 15, "wall")]    # east, gate y -231..-215
+        obs = ride.footprints([self.box(500, -230, 10, 8, "AIRFIELDS_BUILDING_7"), *walls])
+        p, _, way = ride.clear_spot(P(500, -230), self.net, obs)
+        self.assertGreaterEqual(ride.clearance(p, obs), ride.CLEAR_M)
+        for a, b in zip(way, way[1:]):
+            self.assertTrue(ride._line_clear(a, b, obs, ride.WAY_CLEAR_M - 0.6), (a, b))
+        self.assertTrue(any(q.x > X0 + 545 for q in way))      # out through the east side, the gate
+        self.assertLess(abs(way[-1].y - Y0), 3)                # onto the bottom taxiway
+        legs = ride.plan(self.net, p, [P(500, -40)], lead=way)
+        self.assertEqual(legs[0].points[:len(way) - 1], way[:-1])   # the ride starts by that way out
 
     def test_objects_without_boxes_get_a_radius(self):
         fp = ride.footprints([{"type": "SYRIA_BLOCK_BUILDING_04", "pos": {"x": 0, "y": 0}},
@@ -193,14 +228,98 @@ class RideTest(unittest.TestCase):
 
     def test_admin_building_by_model_and_distance(self) -> None:
         jets = [P(500, -40)]
-        objs = [{"type": "AIRFIELDS_BUILDING_24", "pos": {"x": X0 + 500, "y": Y0 - 80}},   # a shed, nearest
-                {"type": "AIRFIELDS_BUILDING_7", "pos": {"x": X0 + 600, "y": Y0 - 100}},   # office, ~117 m
-                {"type": "AIRFIELDS_BUILDING_21", "pos": {"x": X0 + 800, "y": Y0 - 100}},  # HQ, ~306 m
-                {"type": "AIRFIELDS_BUILDING_21", "pos": {"x": X0 + 500, "y": Y0 - 3000}}]  # HQ, off the grounds
-        self.assertEqual(ride.pick_admin(objs, self.net, jets)["pos"]["x"], X0 + 600)   # 117 + 150 < 306 + 0
-        objs[1]["pos"]["x"] = X0 + 900   # the office farther (~402 + 150): the HQ now
-        self.assertEqual(ride.pick_admin(objs, self.net, jets)["type"], "AIRFIELDS_BUILDING_21")
-        self.assertIsNone(ride.pick_admin(objs[:1], self.net, jets))
+        objs = [{"type": "AIRFIELDS_BUILDING_7", "pos": {"x": X0 + 500, "y": Y0 - 80}},     # office, 40 m: 40 + 450
+                {"type": "AIRFIELDS_BUILDING_19_2", "pos": {"x": X0 + 600, "y": Y0 - 100}}, # admin block, ~117 m
+                {"type": "AIRFIELDS_BUILDING_13", "pos": {"x": X0 + 700, "y": Y0 - 100}},   # briefing, ~209 m
+                {"type": "AIRFIELDS_BUILDING_2", "pos": {"x": X0 + 500, "y": Y0 - 3000}}]   # off the grounds
+        self.assertEqual(ride.pick_admin(objs, self.net, jets)["type"], "AIRFIELDS_BUILDING_19_2")   # 117 + 50 < 209
+        objs[2]["pos"]["x"] = X0 + 620   # the briefing building nearer (~134): it now
+        self.assertEqual(ride.pick_admin(objs, self.net, jets)["type"], "AIRFIELDS_BUILDING_13")
+        self.assertEqual(ride.pick_admin(objs[:1], self.net, jets)["type"], "AIRFIELDS_BUILDING_7")   # if nothing else
+        self.assertIsNone(ride.pick_admin([{"type": "AIRFIELDS_BUILDING_24", "pos": {"x": X0 + 500, "y": Y0 - 80}}],
+                                          self.net, jets))
+
+    def test_a_jet_in_a_shelter_is_met_outside_its_mouth(self) -> None:
+        # Run 34: a hardened shelter 30 m deep, the jet 10 m in from the back, nose out (east).
+        jet = P(500, -60)
+        shelter = ride.footprints([self.box(500, -55, 12, 15, "SHELTER")])   # y -70..-40: mouth at y -40
+        m = ride.out_of_shelter(jet, math.pi / 2, shelter)
+        self.assertAlmostEqual(m, 20 + ride.SHELTER_OUT_M, delta=1.01)        # 20 m to the mouth, then out
+        self.assertEqual(ride.out_of_shelter(jet, math.pi / 2, []), ride.STOP_M)
+        legs = ride.plan(self.net, P(200, -300), [jet], [math.pi / 2], stop_m=[m])
+        self.assertGreater(legs[0].to.y, Y0 - 40)                               # stops outside it
+
+    def test_waypoints_smoothed_one_speed(self) -> None:
+        pts = [P(0, 0), P(0, 300), P(3, 302), P(200, 300), P(400, 300), P(400, 330)]
+        wp = ride.waypoints(pts, 50 / 3.6)
+        # (3, 302) and the straight-on (200, 300) are smoothed away; the AI slows for turns itself
+        self.assertEqual([(round(w["x"] - X0), round(w["y"] - Y0)) for w in wp],
+                         [(0, 0), (0, 300), (400, 300), (400, 330)])
+        self.assertEqual({round(w["speed"] * 3.6) for w in wp}, {50})
+
+    def test_no_u_turns_and_the_road_is_left_where_best(self) -> None:
+        self.assertEqual(ride.despike([P(0, 0), P(0, 100), P(0, 60), P(50, 60)]), [P(0, 0), P(0, 60), P(50, 60)])
+        # A road along y = -40 past the bottom taxiway's x = 300 to a dead end at x = 700: leave it
+        # by x = 300 for a goal there, not drive on to the end and back.
+        road = [P(0, -40), P(700, -40)]
+        kept, on = ride.leave_road(self.net, road, P(300, 0))
+        self.assertLess(kept[-1].x, X0 + 320)
+        self.assertLess(taxinet.route_length(kept) + taxinet.route_length(on), 360)
+        # A road running 120 m off the taxiway, then bending onto it at x = 600: stay on the road
+        # to where it meets the paving, not hop 120 m across the dirt.
+        road = [P(0, -120), P(500, -120), P(600, -5), P(700, -5)]
+        kept, on = ride.leave_road(self.net, road, P(520, 0))   # the dirt is shorter in metres
+        self.assertGreater(kept[-1].x, X0 + 590)
+
+    def test_dcs_paving_the_road_to_the_apron_and_across_it(self) -> None:
+        # Run 38: the road met an open apron far from any taxiway centreline, and it left the road
+        # early across the dirt to a taxiway instead. With DCS's paving (an apron x 100..300,
+        # y -200..0), it keeps the road (south along y -300, then east to the apron at x 200) and
+        # drives straight across the apron to the jet.
+        x0, y0, nx, ny = APRON_GRID
+        found, share = ride.add_paving(self.net, X0 + x0, Y0 + y0, apron_rows(*APRON_GRID))
+        self.assertGreater(found, 1000)
+        self.assertGreater(share, 0.7)   # less the cells by the runway
+        self.assertTrue(ride.is_paved(self.net, P(200, -150)))
+        self.assertFalse(ride.is_paved(self.net, P(200, -250)))
+        self.assertFalse(ride.is_paved(self.net, P(500, 500)))   # the runway: not for driving across
+        road = [P(700, -300), P(200, -300), P(200, -205)]
+        goal = P(150, -150)
+        kept, on = ride.leave_road(self.net, road, goal)
+        self.assertLess(ride._d(kept[-1], P(200, -205)), 1)
+        self.assertLess(taxinet.route_length(on), 80)   # 5 m onto it, then straight: 76 m
+        # The edge of the paving is where roads can meet it, nearest the centre first.
+        edge = ride.paving_edge(self.net, P(200, -150), 300, 40)
+        self.assertTrue(any(abs(q.y - (Y0 - 200)) < 5 and X0 + 100 <= q.x <= X0 + 300 for q in edge))
+        self.assertLess(ride._d(edge[0], P(200, -150)), 80)
+
+    def test_scenery_on_the_paving_is_driven_round(self) -> None:
+        # Run 39: the straight line across a paved strip went through a shed. A shed on the apron
+        # (x 180..220, y -120..-80) is taken out of the paving; lines across the apron go round it,
+        # and so does the leg between two stops with it between them.
+        x0, y0, nx, ny = APRON_GRID
+        ride.add_paving(self.net, X0 + x0, Y0 + y0, apron_rows(*APRON_GRID))
+        shed = ride.Footprint(P(200, -100), [P(180, -120), P(220, -120), P(220, -80), P(180, -80)], type="shed")
+        self.assertGreater(ride.carve_paving(self.net, [shed]), 50)
+        self.assertFalse(ride.is_paved(self.net, P(200, -100)))
+        a, b = P(200, -190), P(200, -10)
+        self.assertFalse(ride._paved_line(ride._paved_cells(self.net), a, b))
+        pts = ride.pull_string(self.net, [a, P(150, -150), P(150, -50), b])
+        self.assertGreater(len(pts), 2)   # not straight through it
+        self.assertTrue(all(ride._clear_line(self.net, q, r) for q, r in zip(pts, pts[1:])))
+        # Small things without a known size (lights) don't riddle the apron.
+        ride.carve_paving(self.net, [ride.Footprint(P(150, -150), radius=ride.NO_BOX_DEFAULT_M, type="light")])
+        self.assertTrue(ride.is_paved(self.net, P(150, -150)))
+        self.assertFalse(ride._clear_line(self.net, a, b))
+        self.assertTrue(ride._clear_line(self.net, P(150, -190), P(150, -10)))
+
+    def test_dcs_paving_ignored_where_it_misses_the_taxiways(self) -> None:
+        x0, y0, nx, ny = APRON_GRID
+        rows = ["1" * ny for _ in range(nx)]
+        rows[40] = "5" * ny   # a stray line, none of it on the taxiway band
+        found, share = ride.add_paving(self.net, X0 + x0, Y0 + y0, rows)
+        self.assertLess(share, 0.3)
+        self.assertFalse(ride.is_paved(self.net, P(200, -150)))
 
     def test_briefing_point_is_the_building_nearest_the_jets(self) -> None:
         objs = [{"type": "hangar_1", "pos": {"x": X0 + 520, "y": Y0 - 100}},

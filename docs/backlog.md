@@ -1,7 +1,7 @@
 # Backlog
 
 The big items. Items 1–5 were asked for; 6–13 are needed for a working campaign; 14–19 are
-worth having; 20–38 are further features, many from BMS; 39 (kneeboards) is needed; 40 deepens the P7 combat model; 41 is the briefing-room idea; 42 speeds up the war while pilots pick a flight; 43 makes players' airfields look alive. The order
+worth having; 20–38 are further features, many from BMS; 39 (kneeboards) is needed; 40 deepens the P7 combat model; 41 is the briefing-room idea; 42 speeds up the war while pilots pick a flight; 43 makes players' airfields look alive; 47 is a taxi briefing during the ride to the jet. The order
 they're done in, and which need proving first, is in the [roadmap](roadmap.md). Smaller known
 gaps live in each area's "Not done yet" section ([air](air.md#not-done-yet),
 [bubble](bubble.md#not-done-yet)).
@@ -744,6 +744,28 @@ the TOT (SEAD 2 minutes early). Needed:
   escort is really with it (same place and time), so the air war uses the routes.
 - Goes with routes that avoid the air defence (item 45): the rendezvous is where the planned
   route through the threats starts.
+
+## 47. Taxi briefing during the ride to the jet (asked for after Run 33)
+
+While the Humvee drives a flight to its jets (item 2, "Getting to the jet"), the pilots have a
+minute or two with nothing to do. Use it for a **taxi briefing** they can look at during the ride
+and again in the cockpit:
+
+- **Contents:** the flight's parking spots, the taxi route from them to the runway in use (DCS's
+  taxiway network, campaign/taxinet.py, the same routing the ride uses), the runway and its
+  heading, the hold short point, and the take-off order and time for each element. Then the
+  departure: first waypoint, climb, and frequencies (tower, the package's), in nm, ft and
+  magnetic headings.
+- **A picture:** the airfield diagram with the taxi route drawn on it, the flight's spots marked,
+  and the runway end. Built from the taxiway file and the scenery footprints (campaign/ride.py,
+  campaign/model_boxes.py).
+- **Where players see it during the ride:** a page in the client script's native map window
+  (item 4, P21), opened by itself when the ride starts (the map is kept closed for the ride today),
+  or a smaller panel over the view so the ride stays visible. Closable and reopenable with the map
+  hotkey.
+- **And in the cockpit:** the same page as a kneeboard page for the flight (item 39).
+- To decide: which runway is in use (wind from the mission's weather), and whether the AI
+  wingmen's take-off order follows the briefing.
 
 ## Minor improvements
 

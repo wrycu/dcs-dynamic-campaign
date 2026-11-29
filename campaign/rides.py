@@ -26,6 +26,7 @@ Without the client script, or with an older one, Fly works as before.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import math
 from dataclasses import dataclass, field
@@ -38,8 +39,9 @@ from .bridge import BridgeError
 from .catalog import COUNTRY_FOR_SIDE
 from .model import Flight, FlightState, Pos, Side, SpawnState
 from .protocol import as_list
+from .roads import simplify
 from .ride_starts import BASE_M, DELETE_M, PATH as STARTS_PATH, RideStarts, mark_intent, nearest_airbase
-from .seats import seat_name
+from .seats import FLY_OPEN_S, seat_name
 
 if TYPE_CHECKING:
     from .server import Engine
@@ -47,16 +49,26 @@ if TYPE_CHECKING:
 log = logging.getLogger("campaign")
 
 RIDE_VERSION = 24          # the client script's first version with the ride's camera
+SOON_VERSION = 25          # and with campaignRideSoon (the map kept shut for a ride on its way)
+SOON_LEAD_S = 60.0         # a ride whose Fly opens within this: it's coming
+SOON_HOLD_S = 120.0        # the map kept shut this long at most, waiting for it
 VEHICLE = "Hummer"
 GATHER_S = 15.0            # the Humvee waits this long after the first rider boards
 DROP_S = 6.0               # stopped at each jet this long
-ARRIVE_M = 4.0             # this close to the end of a leg: there
+ARRIVE_M = 12.0            # this close to the end of a leg: there (Run 34: DCS halted 7 m short, and it
+                           # idled there till the stuck timeout)
+HALTED_M = 30.0            # or halted this close
+HALTED_S = 5.0             # for this long (and within a third of the leg)
+TRACK_S = 1.0              # the Humvee's position saved this often (RIDE_DEBUG_PATH's track)
+SHELTER_LOOK_M = 80.0      # scenery this close to a jet: is it in a shelter?
 SPAWN_WAIT_S = 1.0         # the Humvee has to exist before the cameras go to it
 PARK_S = 1.5               # parked this long at a jet before its rider goes in
 ENTER_S = 0.5              # in the slot this long before the client script enters the cockpit
 POS_S = 0.25               # the Humvee's position to the riders' client scripts this often
 STUCK_S = 20.0             # not moving this long: tell the riders
-LEG_GIVE_UP_S = 240.0      # a leg taking longer: on to the next stop anyway
+STUCK_GIVE_UP_S = 60.0     # not moving this long: on to the next stop anyway
+LEG_SLACK = 3.0            # or a leg taking this many times its drive time (plus LEG_SLACK_S); not a fixed
+LEG_SLACK_S = 60.0         # limit (Run 33: 240 s cut a 1.6 km leg short and dropped the player far from the jets)
 SCENERY_M = 1500.0         # the tower and buildings this far around the jets
 EYE = (0.2, 0.45, 1.55)    # the front passenger's seat camera (forward, right, up; Run 29)
 BACK_SEAT_M = 1.1          # the back seats this far behind it
@@ -114,6 +126,7 @@ class Ride:
     boarding: bool = True
     spawned: bool = False
     task: asyncio.Task | None = None
+    debug: dict[str, Any] | None = None    # the route as planned and the Humvee's track: RIDE_DEBUG_PATH
 
     @property
     def unit(self) -> str:
@@ -123,6 +136,7 @@ class Ride:
 @dataclass
 class BaseInfo:
     net: taxinet.TaxiNet | None
+    paving: dict[str, Any] | None = None   # DCS's paving round the last ride's jets (fetch_paving), to replay
 
 
 def _dist(a: Pos, b: Pos) -> float:
@@ -131,23 +145,146 @@ def _dist(a: Pos, b: Pos) -> float:
 
 RIDE_DRAW_ID = 3700         # the saved starts' marks on the F10 map (ghosts use 3900 up)
 RIDE_DRAW_MAX = 150
+DEBUG_PATH = Path("build/rides/last_start.json")
+RIDE_DEBUG_PATH = Path("build/rides/last_ride.json")   # the last ride's route as planned, to replay   # what the last start search saw, to replay offline
 FOOTPRINT_M = 250.0        # objects' footprints this far around the chosen building
+
+
+ROAD_NEAR_M = 120.0        # a road this close to the building: start on it (Run 33: walls aren't in
+                           # DCS's object search, so the way out of a compound is its road, through the gate)
+ROAD_DETOUR = 3.0          # a road route longer than this times the straight line (plus ROAD_SLACK_M)
+ROAD_SLACK_M = 600.0       # isn't the way to the jets
+
+
+ROAD_JOIN_M = 25.0         # a road point this close to the paving can meet the tarmac (the nearer the better)
+JOIN_TOUCH_M = 10.0        # and this close it reaches it (the road's width, the cells): if any do, only those
+JOIN_SAMPLE_M = 40.0       # points on the edge tried for that, this far apart
+JOIN_RADIUS_M = 1500.0     # within this of the jets
+JOIN_TRIES = 60            # the nearest this many asked about
+JOIN_ROUTES = 6            # and the best this many routed along the roads
+PAVING_RADIUS_M = 700.0    # DCS's surface types (its paving) asked for this far round the jets
+PAVING_ROWS = 50           # in queries of this many rows (of plan_ride.PAVED_CELL_M; 281 cells each)
+
+
+async def fetch_paving(call: Callable[[str, dict[str, Any]], Awaitable[Any]], net: taxinet.TaxiNet,
+                       center: Pos, radius: float = PAVING_RADIUS_M,
+                       boxes: dict[str, list[float]] | None = None) -> dict[str, Any] | None:
+    """DCS's own paving round ``center`` (``surface_grid``: its runway surface type, which covers
+    the aprons the taxiway centrelines miss), merged into ``net``'s paved cells (ride.add_paving),
+    less the scenery standing on it (ride.carve_paving; ``boxes`` as for find_start). Returns the
+    grid and the scenery (to save for a replay), or None if DCS didn't answer."""
+    cell = plan_ride.PAVED_CELL_M
+    x0 = math.floor((center.x - radius) / cell) * cell
+    y0 = math.floor((center.y - radius) / cell) * cell
+    n = int(2 * radius // cell) + 1
+    rows: list[str] = []
+    try:
+        for i in range(0, n, PAVING_ROWS):
+            res = await call("query", {"what": "surface_grid", "x0": x0 + i * cell, "y0": y0, "cell": cell,
+                                       "nx": min(PAVING_ROWS, n - i), "ny": n})
+            got = [r for r in as_list((res or {}).get("rows")) if isinstance(r, str)]
+            if not got:
+                raise ValueError("no rows")
+            rows += got
+    except (BridgeError, asyncio.TimeoutError, ValueError) as e:
+        log.warning("RIDE DCS's paving round the jets: no answer (%s); the taxiways' centrelines only", e)
+        return None
+    found, share = plan_ride.add_paving(net, x0, y0, rows)
+    raw: list[dict[str, Any]] = []
+    try:
+        res = await call("query", {"what": "footprints", "center": {"x": center.x, "y": center.y}, "radius": radius,
+                                   "limit": 5000, "scenery_only": True})
+        raw = [o for o in as_list((res or {}).get("found")) if isinstance(o, dict)]
+    except (BridgeError, asyncio.TimeoutError) as e:
+        log.warning("RIDE scenery on the paving: no answer (%s)", e)
+    gone = plan_ride.carve_paving(net, plan_ride.footprints(raw, boxes))
+    log.info("RIDE DCS's paving: %d cells of %.0f m within %.0f m of the jets; it covers %.0f%% of the "
+             "taxiways there%s; %d cells under %d scenery objects taken out", found, cell, radius, 100 * share,
+             "" if share >= 0.3 else " (so it isn't the taxiways' surface here: the centrelines only)", gone, len(raw))
+    return {"x0": x0, "y0": y0, "cell": cell, "rows": rows, "scenery": raw}
+
+
+async def road_start(call: Callable[[str, dict[str, Any]], Awaitable[Any]], building: Pos,
+                     jets: Pos, net: taxinet.TaxiNet | None = None) -> tuple[Pos, list[Pos], str] | None:
+    """A start on the road beside ``building`` and the way along the roads from it towards the
+    jets (DCS's own road route, ``land.findPathOnRoads``), or None if there's no road near it. The
+    ride drives that way first, then onto the taxiways (Run 33: across the open ground it went
+    through a wall and ignored the roads). With the taxiways, the roads lead to where a road meets
+    the tarmac (Run 37: the road point nearest the jets was a dead end short of the paving, and it
+    crossed the dirt from there): of the taxiway points near the jets with a road within
+    ROAD_JOIN_M, the one with the shortest roads there plus taxiways on to the jets."""
+    try:
+        res = await call("query", {"what": "road_point", "pos": {"x": building.x, "y": building.y}})
+        if not res or not res.get("found"):
+            return None
+        rp = Pos(float(res["pos"]["x"]), float(res["pos"]["y"]))
+        if _dist(rp, building) > ROAD_NEAR_M:
+            return None
+        ends: list[tuple[float, Pos, Pos, float]] = []   # (score: the way on from there, road point, edge point, off the paving)
+        if net is not None:
+            # The paving's edge (DCS's own paving where fetch_paving has it, else the taxiways'
+            # bands; Run 38: a road met the open apron, far from any centreline, and wasn't found).
+            samples = plan_ride.paving_edge(net, jets, JOIN_RADIUS_M, JOIN_SAMPLE_M)
+            for q in samples[:JOIN_TRIES * 3:3] if len(samples) > JOIN_TRIES * 3 else samples[:JOIN_TRIES]:
+                res = await call("query", {"what": "road_point", "pos": {"x": q.x, "y": q.y}})
+                if res and res.get("found"):
+                    r = Pos(float(res["pos"]["x"]), float(res["pos"]["y"]))
+                    # How far the road point itself is off the paving, weighted as leave_road
+                    # weights it (Run 39: a road passing 23 m from a paved strip by some sheds
+                    # counted as meeting it, and the Humvee crossed the dirt and a shed).
+                    on_pav = plan_ride.nearest_paving(net, r, ROAD_JOIN_M)
+                    if on_pav is not None:
+                        off = _dist(r, on_pav)
+                        on = plan_ride.pull_string(net, plan_ride.way(net, on_pav, jets))
+                        ends.append((plan_ride.OFF_PAVING_COST * off + plan_ride.route_length(on), r, q, off))
+            if any(t[3] <= JOIN_TOUCH_M for t in ends):   # roads that reach the paving, if any do
+                ends = [t for t in ends if t[3] <= JOIN_TOUCH_M]
+            ends.sort(key=lambda t: t[0])
+        if not ends:   # no road meets the tarmac near the jets: the road point nearest them
+            res = await call("query", {"what": "road_point", "pos": {"x": jets.x, "y": jets.y}})
+            if not res or not res.get("found"):
+                return None
+            end = Pos(float(res["pos"]["x"]), float(res["pos"]["y"]))
+            ends = [(0.0, end, end, 0.0)]
+        best: tuple[float, list[Pos], Pos, float, float] | None = None
+        for on, end, _q, off in ends[:JOIN_ROUTES]:
+            res = await call("query", {"what": "road_path", "from": {"x": rp.x, "y": rp.y}, "to": {"x": end.x, "y": end.y}})
+            pts = [Pos(float(q["x"]), float(q["y"])) for q in as_list((res or {}).get("points")) if isinstance(q, dict)]
+            if len(pts) < 2:
+                continue
+            way = simplify([rp, *pts], 2.0)
+            length = plan_ride.route_length(way)
+            if length > ROAD_DETOUR * _dist(rp, end) + ROAD_SLACK_M:
+                continue
+            if best is None or length + on < best[0]:
+                best = (length + on, way, end, length, off)
+    except (BridgeError, asyncio.TimeoutError, KeyError, TypeError, ValueError) as e:
+        log.warning("RIDE road queries failed: %s", e)
+        return None
+    if best is None:
+        return rp, [rp], f"{_dist(rp, building):.0f} m from it; no sensible road route towards the jets"
+    _, way, end, length, off = best
+    joined = len(ends) > 0 and ends[0][1] is not ends[0][2]
+    return rp, way, (f"{_dist(rp, building):.0f} m from it; along the roads {length:.0f} m to x {end.x:.0f} "
+                     f"y {end.y:.0f}" + (f", where the road meets the tarmac ({off:.0f} m off it)" if joined else "")
+                     + f", {_dist(end, jets):.0f} m from the jets")
 
 
 async def find_start(call: Callable[[str, dict[str, Any]], Awaitable[Any]], net: taxinet.TaxiNet | None,
                      jets: list[Pos], mapped: list[Pos] | None = None,
-                     boxes: dict[str, list[float]] | None = None) -> tuple[Pos, str, str]:
+                     boxes: dict[str, list[float]] | None = None) -> tuple[Pos, str, str, list[Pos] | None]:
     """Where a ride starts: the base's mapped start nearest the jets (campaign/ride_starts.py), if
     it has any. Else beside an administrative building (ride.ADMIN_MODELS: the best near the jets),
     or failing one the building nearest the jets, at the nearest spot clear of everything around it
-    (footprints: DCS's boxes, else the models' from the terrain's files, ``boxes``) with a clear
-    line onto the taxiways; else on the taxiways in front of it. ``call`` is the mission bridge's. Returns
-    (spot, what it's beside, a line for the log)."""
+    (footprints: DCS's boxes, else the models' from the terrain's files, ``boxes``) with a way
+    onto the taxiways round everything in the way (ride.WayOut); else on the taxiways in front of
+    it. ``call`` is the mission bridge's. Returns (spot, what it's beside, a line for the log, the
+    way out from the spot onto the taxiways, or None). What it saw goes to DEBUG_PATH, to replay."""
     c = Pos(sum(j.x for j in jets) / len(jets), sum(j.y for j in jets) / len(jets))
     if mapped:
         p = min(mapped, key=lambda m: _dist(m, c))
-        return p, "the mapped start", (f"at the mapped start x {p.x:.0f} y {p.y:.0f}, {_dist(p, c):.0f} m from the jets "
-                                       f"(1 of {len(mapped)} for this base)")
+        return p, "the mapped start", (f"at the mapped start x {p.x:.0f} y {p.y:.0f}, {_dist(p, c):.0f} m from "
+                                       f"the jets (1 of {len(mapped)} for this base)"), None
     found: list[dict[str, Any]] = []
     try:
         res = await call("query", {"what": "scenery", "center": {"x": c.x, "y": c.y}, "radius": SCENERY_M,
@@ -159,24 +296,56 @@ async def find_start(call: Callable[[str, dict[str, Any]], Awaitable[Any]], net:
     if pick is None:
         far = Pos(c.x + 300, c.y)
         p = net.nearest(far)[2] if net else far
-        return p, "the taxiway", f"on the taxiway (no tower or building found): x {p.x:.0f} y {p.y:.0f}"
+        return p, "the taxiway", f"on the taxiway (no tower or building found): x {p.x:.0f} y {p.y:.0f}", None
     what = str(pick.get("type"))
     bp = Pos(float(pick["pos"]["x"]), float(pick["pos"]["y"]))
-    obstacles: list[plan_ride.Footprint] = []
+    road = await road_start(call, bp, c, net)
+    if road is not None:
+        p, way, note = road
+        return p, what, f"on the road beside {what}: x {p.x:.0f} y {p.y:.0f}; {note}", way
+    entry = plan_ride.taxi_entry(net, bp)
+    radius = min(plan_ride.GRID_MAX_M * 1.5, max(FOOTPRINT_M, (_dist(bp, entry) if entry else 0) + plan_ride.GRID_PAD_M))
+    raw: list[dict[str, Any]] = []
     try:
-        res = await call("query", {"what": "footprints", "center": {"x": bp.x, "y": bp.y}, "radius": FOOTPRINT_M})
-        obstacles = plan_ride.footprints((o for o in as_list((res or {}).get("found")) if isinstance(o, dict)), boxes)
+        res = await call("query", {"what": "footprints", "center": {"x": bp.x, "y": bp.y}, "radius": radius,
+                                   "limit": 5000})
+        raw = [o for o in as_list((res or {}).get("found")) if isinstance(o, dict)]
     except (BridgeError, asyncio.TimeoutError) as e:
         log.warning("RIDE footprints query failed (%s): starting on the taxiway in front of %s", e, what)
+    obstacles = plan_ride.footprints(raw, boxes)
+    try:
+        DEBUG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        DEBUG_PATH.write_text(json.dumps({"building": pick, "jets": [[j.x, j.y] for j in jets], "objects": raw}))
+    except OSError:
+        pass
     sized = sum(1 for o in obstacles if o.corners)
-    spot = plan_ride.clear_spot(bp, net, obstacles, toward=jets[0]) if obstacles else None
+    spot = await asyncio.to_thread(plan_ride.clear_spot, bp, net, obstacles, jets[0]) if obstacles else None
     if spot is not None:
-        p, d = spot
+        p, d, way = spot
         return p, what, (f"beside {what}: x {p.x:.0f} y {p.y:.0f}, {d:.0f} m from its centre, clear of "
-                         f"{len(obstacles)} objects ({sized} with their size)")
-    p = plan_ride.taxi_entry(net, bp) or plan_ride.stop_beside(None, bp, None, jets[0])
+                         f"{len(obstacles)} objects ({sized} with their size); the way out "
+                         f"{plan_ride.route_length(way):.0f} m in {len(way)} points"), way
+    p = entry or plan_ride.stop_beside(None, bp, None, jets[0])
     return p, what, (f"on the taxiway in front of {what}: x {p.x:.0f} y {p.y:.0f} (no clear spot beside it "
-                     f"among {len(obstacles)} objects)")
+                     f"with a way out, among {len(obstacles)} objects; see {DEBUG_PATH})"), None
+
+
+def halted_near(leg_m: float) -> float:
+    """Halted short of a stop counts as there only this near: a third of the leg, at most HALTED_M
+    (Run 39: halted 30 m short of the second jet on a 56 m leg counted, and both drops were at the
+    first)."""
+    return min(HALTED_M, max(ARRIVE_M, leg_m / 3))
+
+
+def save_debug(r: Ride) -> None:
+    """The ride's route and track so far to RIDE_DEBUG_PATH (tools/replay_ride.py draws it)."""
+    if r.debug is None:
+        return
+    try:
+        RIDE_DEBUG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        RIDE_DEBUG_PATH.write_text(json.dumps(r.debug))
+    except OSError:
+        pass
 
 
 class Rides:
@@ -195,6 +364,7 @@ class Rides:
         self._starts: RideStarts | None = None
         self.marked: dict[Any, tuple[str, Pos]] = {}  # F10 mark id -> the start it saved (airbase, spot)
         self.drawn: list[int] = []                   # the saved starts drawn on the F10 map
+        self.hellos: dict[int, int] = {}             # player id -> client script version, this mission
         self.boarded: set[tuple[str, str]] = set()   # (flight id, ucid): boarded by themselves this mission
         self.told: set[tuple[str, str]] = set()      # (flight id, ucid): told when their ride comes
         self.waiting: dict[str, str] = {}            # ucid -> why they aren't boarded yet (logged on change)
@@ -256,6 +426,8 @@ class Rides:
                     if j.slot is None or j.slot not in self.slot_of.values():
                         await self.stand_in(j)
             log.info("RIDE %s: %d jets at %s, stand-ins up", f.callsign, len(jets), self.airbase(f) or "?")
+        for pid in list(self.hellos):   # their hello came before the mission's jets were known
+            await self.ride_soon(pid, flights)
 
     def airbase(self, f: Flight) -> str:
         sq = self.st.squadrons.get(f.squadron_id)
@@ -285,15 +457,19 @@ class Rides:
         self.bases[name] = BaseInfo(net)
         return self.bases[name]
 
-    async def start_for(self, f: Flight, base: BaseInfo, jets: list[RideJet]) -> tuple[Pos, str]:
+    async def start_for(self, f: Flight, base: BaseInfo, jets: list[RideJet]) -> tuple[Pos, str, list[Pos] | None]:
         """Where the flight's ride starts, and what it's beside: see find_start."""
-        mapped = self.starts.at(self.theatre, self.airbase(f))
         if self.boxes is None:
             self.boxes = model_boxes.load(model_boxes.path_for(self.theatre)) if self.theatre else {}
             log.info("RIDE %d scenery model sizes for %s", len(self.boxes), self.theatre or "?")
-        p, what, note = await find_start(self.e.mission_call, base.net, [j.pos for j in jets], mapped, self.boxes)
+        if base.net is not None:   # DCS's paving first: where the roads meet it, and driving across it
+            c = Pos(sum(j.pos.x for j in jets) / len(jets), sum(j.pos.y for j in jets) / len(jets))
+            base.paving = await fetch_paving(self.e.mission_call, base.net, c, boxes=self.boxes)
+        mapped = self.starts.at(self.theatre, self.airbase(f))
+        p, what, note, way = await find_start(self.e.mission_call, base.net, [j.pos for j in jets], mapped,
+                                              self.boxes)
         log.info("RIDE start %s", note)
-        return p, what
+        return p, what, way
 
     # ----- mapping where rides start: F10 marks (campaign/ride_starts.py) -----
 
@@ -404,7 +580,13 @@ class Rides:
         pid = data.get("player_id")
         if not isinstance(pid, int):
             return
-        if kind == "client_web" and data.get("stage") == "ride":
+        if kind == "client_hello":
+            try:
+                self.hellos[pid] = int(data.get("version") or 0)
+            except (TypeError, ValueError):
+                self.hellos[pid] = 0
+            self.e.background(self.ride_soon(pid, flights))
+        elif kind == "client_web" and data.get("stage") == "ride":
             detail = str(data.get("detail") or "")
             log.info("RIDE player %s: %s", pid, detail)
             text = next((t for prefix, t in RIDE_CHAT if detail.startswith(prefix)), None)
@@ -441,6 +623,23 @@ class Rides:
             log.warning("RIDE %s to player %s failed: %s", method, pid, e)
 
     # ----- boarding -----
+
+    async def ride_soon(self, pid: int, flights: list[Flight]) -> None:
+        """Tell a player's client script their ride is coming, so the map doesn't open by itself first
+        (Run 34): they have a seat in a flight here whose Fly is open, or opens within SOON_LEAD_S."""
+        if self.hellos.get(pid, 0) < SOON_VERSION or not getattr(self.e.settings.server, "ride_to_jet", False):
+            return
+        wm = self.e.warmap
+        ucid = wm.ucids.get(pid) if wm is not None else None
+        if not ucid:
+            return
+        for f in flights:
+            if (f.id in self.jets and f.state is FlightState.PLANNED and f.spawn is not SpawnState.SPAWNED
+                    and ucid in f.player_seats.values() and (f.id, ucid) not in self.boarded
+                    and self.st.clock >= f.takeoff_time - FLY_OPEN_S - SOON_LEAD_S):
+                log.info("RIDE player %s: a ride is coming (%s): the map stays shut", pid, f.callsign)
+                await self.rpc(pid, "campaignRideSoon", SOON_HOLD_S)
+                return
 
     async def auto_board(self, flights: list[Flight], opens_at: Callable[[Flight], float],
                          tod: Callable[[float], str]) -> None:
@@ -559,9 +758,11 @@ class Rides:
     async def _run(self, r: Ride, f: Flight) -> None:
         jets = self.jets[f.id]
         base = await self.base(f)
-        start, beside = await self.start_for(f, base, jets)
-        legs = plan_ride.plan(base.net, start, [j.pos for j in jets], [j.heading for j in jets])
-        speed = float(getattr(self.e.settings.server, "ride_kmh", 20.0)) * KMH
+        start, beside, way = await self.start_for(f, base, jets)
+        stop_m = [await self.stop_distance(j) for j in jets]
+        legs = plan_ride.plan(base.net, start, [j.pos for j in jets], [j.heading for j in jets], lead=way,
+                              stop_m=stop_m)
+        speed = float(getattr(self.e.settings.server, "ride_kmh", 50.0)) * KMH
         first = legs[0].points
         hdg = math.atan2(first[1].y - first[0].y, first[1].x - first[0].x) if len(first) > 1 else 0.0
         sq = self.st.squadrons.get(f.squadron_id)
@@ -573,10 +774,19 @@ class Rides:
                        "skill": "Average", "playerCanDrive": False}],
             "route": {"points": plan_ride.waypoints([start], speed)}}})
         r.spawned = True
+        # the route as planned and (as it goes) where the Humvee really went, to replay (tools/replay_ride.py)
+        r.debug = {
+                "airbase": self.airbase(f), "start": [start.x, start.y],
+                "lead": [[p.x, p.y] for p in way] if way else None,
+                "jets": [[j.pos.x, j.pos.y, j.heading] for j in jets], "stop_m": stop_m, "paving": base.paving,
+                "legs": [{"jet": leg.jet, "points": [[p.x, p.y] for p in leg.points],
+                          "waypoints": plan_ride.waypoints(leg.points, speed)} for leg in legs], "track": []}
+        save_debug(r)
         total = sum(leg.length for leg in legs)
         log.info("RIDE %s at %s: %d legs, %.0f m: %s", r.group, beside, len(legs), total,
                  ", ".join(f"{jets[leg.jet].unit if leg.jet is not None else 'off'} {leg.length:.0f} m" for leg in legs))
         loop = asyncio.get_running_loop()
+        await self.announce(f"{f.callsign}'s ride: waiting for pilots to embark ({GATHER_S:.0f} s).")
         await asyncio.sleep(SPAWN_WAIT_S)
         until = loop.time() + GATHER_S
         while loop.time() < until:
@@ -586,17 +796,68 @@ class Rides:
             await self.send_pos(r)
             await asyncio.sleep(POS_S)
         r.boarding = False
-        await self.tell(r, f"Off we go: {total * FT:.0f} ft, about {max(1, round(total / speed / 60))} min, "
-                           f"stopping at {len(jets)} jet{'s' if len(jets) != 1 else ''}.")
+        order = [jets[leg.jet] for leg in legs if leg.jet is not None]
+        names = [self.stop_name(r, f, j) for j in order]
+        await self.announce(f"{f.callsign}'s ride: ferrying {len(order)} pilot{'s' if len(order) != 1 else ''}, "
+                            f"stopping at " + ", then ".join(names) + f". {total * FT:.0f} ft, about "
+                            f"{max(1, round(total / speed / 60))} min.")
+        stop_no = 0
         for leg in legs:
             what = jets[leg.jet].unit if leg.jet is not None else "away"
+            if leg.jet is not None:
+                after = names[stop_no + 1] if stop_no + 1 < len(names) else None
+                await self.announce(f"{f.callsign}'s ride: en route to {names[stop_no]}. "
+                                    + (f"Next: {after}." if after else "The last stop."))
+                stop_no += 1
+            else:
+                await self.announce(f"{f.callsign}'s ride: all pilots dropped off; the Humvee heads off.")
             await self.retry("set_route", {"group": r.group, "points": plan_ride.waypoints(leg.points, speed)})
-            if not await self.drive_leg(r, leg, what):
+            if not await self.drive_leg(r, leg, what, speed):
                 break
             if leg.jet is not None:
                 await self.at_jet(r, f, jets[leg.jet])
         await self.e.mission_call("despawn_group", {"group": r.group})
         log.info("RIDE %s done", r.group)
+
+    def name_of(self, ucid: str | None) -> str:
+        wm = self.e.warmap
+        return (wm.pilots.get(ucid) if wm is not None and ucid else None) or "a player"
+
+    def stop_name(self, r: Ride, f: Flight, j: RideJet) -> str:
+        """``Colt 4-1 (Wrycu)``: who's for that jet: its rider, the player whose seat it is, or AI."""
+        rider = next((x for x in r.riders.values() if x.seat == j.seat), None)
+        if rider is not None:
+            who = self.name_of(rider.ucid)
+        elif f.player_seats.get(j.seat):
+            who = self.name_of(f.player_seats[j.seat]) + ", not aboard"
+        else:
+            who = "AI"
+        return f"{j.unit} ({who})"
+
+    async def announce(self, text: str) -> None:
+        """The ride's progress, in chat for everyone (asked after Run 34: a shared chat naming each
+        pilot)."""
+        log.info("RIDE %s", text)
+        try:
+            await self.e.hooks_call("chat_to", {"text": "> " + text})
+        except (BridgeError, asyncio.TimeoutError) as e:
+            log.warning("RIDE announcement failed: %s", e)
+
+    async def stop_distance(self, j: RideJet) -> float:
+        """How far ahead of the jet to stop: out past its shelter's mouth if it's in one."""
+        try:
+            res = await self.e.mission_call("query", {"what": "footprints", "center": {"x": j.pos.x, "y": j.pos.y},
+                                                      "radius": SHELTER_LOOK_M, "scenery_only": True})
+            obs = plan_ride.footprints((o for o in as_list((res or {}).get("found")) if isinstance(o, dict)),
+                                       self.boxes)
+        except (BridgeError, asyncio.TimeoutError) as e:
+            log.warning("RIDE footprints round %s failed: %s", j.unit, e)
+            return plan_ride.STOP_M
+        m = plan_ride.out_of_shelter(j.pos, j.heading, obs)
+        if m > plan_ride.STOP_M:
+            shelter = next((o.type for o in obs if o.distance(j.pos) == 0.0), "?")
+            log.info("RIDE %s is in a shelter (%s): stopping %.0f m ahead of it", j.unit, shelter, m)
+        return m
 
     async def tell(self, r: Ride, text: str) -> None:
         for rider in list(r.riders.values()):
@@ -629,10 +890,14 @@ class Rides:
                                                               "spd": u.get("spd")})
         return u
 
-    async def drive_leg(self, r: Ride, leg: plan_ride.Leg, what: str) -> bool:
-        """Until the Humvee is at the end of the leg. False if it's gone."""
+    async def drive_leg(self, r: Ride, leg: plan_ride.Leg, what: str, speed: float) -> bool:
+        """Until the Humvee is at the end of the leg (or stuck for good, or far too long). False if
+        it's gone."""
         loop = asyncio.get_running_loop()
-        began = last_move = loop.time()
+        began = last_move = warned = loop.time()
+        tracked = began - TRACK_S
+        limit = LEG_SLACK * leg.length / max(speed, 0.5) + LEG_SLACK_S
+        halted_m = halted_near(leg.length)
         last: Pos | None = None
         while True:
             u = await self.send_pos(r)
@@ -645,14 +910,22 @@ class Rides:
             now = loop.time()
             if last is None or _dist(here, last) > 0.5:
                 last, last_move = here, now
+            if r.debug is not None and now - tracked >= TRACK_S:
+                tracked = now
+                r.debug["track"].append([what, round(now - began, 1), round(here.x, 1), round(here.y, 1)])
             to_go = _dist(here, leg.to)
-            if to_go <= ARRIVE_M:
+            if to_go <= ARRIVE_M or (to_go <= halted_m and now - last_move >= HALTED_S):
+                log.info("RIDE %s at %s: %.0f m from the stop%s after %.0f s", r.group, what, to_go,
+                         "" if to_go <= ARRIVE_M else f" (halted {now - last_move:.0f} s)", now - began)
+                save_debug(r)
                 return True
-            if now - last_move >= STUCK_S:
+            if now - last_move >= STUCK_S and now - warned >= STUCK_S:
+                warned = now
                 log.warning("RIDE %s stuck %.0f m short of %s at x %.0f y %.0f", r.group, to_go, what, here.x, here.y)
-                last_move = now
-            if now - began >= LEG_GIVE_UP_S:
-                log.warning("RIDE %s gave up on %s after %.0f s", r.group, what, LEG_GIVE_UP_S)
+            if now - last_move >= STUCK_GIVE_UP_S or now - began >= limit:
+                log.warning("RIDE %s gave up on %s %.0f m short after %.0f s (%s)", r.group, what, to_go, now - began,
+                            "stuck" if now - last_move >= STUCK_GIVE_UP_S else f"limit {limit:.0f} s")
+                save_debug(r)
                 return True
             await asyncio.sleep(POS_S)
 
@@ -662,8 +935,13 @@ class Rides:
         mine = [x for x in r.riders.values() if x.seat == jet.seat and not x.dropped]
         loop = asyncio.get_running_loop()
         until = loop.time() + DROP_S
-        if not mine:
-            await self.tell(r, f"Stopping at {jet.unit}.")
+        if mine:
+            await self.announce(f"{f.callsign}'s ride: at {jet.unit}, waiting for "
+                                + " and ".join(self.name_of(x.ucid) for x in mine) + " to disembark.")
+        else:
+            who = self.stop_name(r, f, jet).split(" (", 1)[1].rstrip(")")
+            await self.announce(f"{f.callsign}'s ride: at {jet.unit}, dropping off "
+                                + ("the AI pilot." if who == "AI" else f"its pilot ({who})."))
         await asyncio.sleep(PARK_S)
         for rider in mine:
             rider.dropped = True
