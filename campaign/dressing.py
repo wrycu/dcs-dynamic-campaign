@@ -18,21 +18,36 @@ It follows the squadron through the mission:
 The statics stay for the whole mission (cheap), so the line is still there when the flight comes
 home. Statics are named ``st:<squadron id>#<n>``. Needs the ride's jets (``Rides.jets``): only with
 ``ride_to_jet``.
+
+**Ground crew** (campaign/ground_crew.py; the sets were tried in Runs 51 and 52 with
+tools/crew_mockup.py): round each of the committed flights' jets a set for a jet getting ready
+("before start", "arming" or "fuelling"), and round about CREW_PARKED of the squadron's parked
+jets a "parked" set. A jet inside a building (a hardened shelter) gets the "shelter" set, kept off
+its walls; every item keeps off other buildings, the jets and each other, and out of a lane ahead
+of every jet's nose (the ride's Humvee stops there and drives along the row, and the jets taxi out
+that way). A seat's crew goes once its jet has moved MOVED_M, all of a flight's once it has taken
+off or gone to the AI; a parked jet's goes with its static. Crew statics are named
+``st:crew_<flight>_<seat>#<n>`` and ``st:crew_<squadron>_<spot>#<n>``.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
 import math
+import random
+import zlib
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from . import ground_crew as gc
+from . import model_boxes
 from . import ride as plan_ride
 from .bridge import BridgeError
 from .catalog import COUNTRY_FOR_SIDE
 from .model import FlightState, Pos, SpawnState
 from .parking import MATCH_M, SHELTER, usable_spots
 from .protocol import PREFIX_STATIC, as_list, parse_dcs_name, unit_name
+from .seats import seat_name
 
 if TYPE_CHECKING:
     from .rides import Rides
@@ -41,6 +56,20 @@ if TYPE_CHECKING:
 log = logging.getLogger("campaign")
 
 SHELTER_NEAR_M = 1000.0   # shelters this close to the jets come before the ramp
+CREW_PARKED = 0.6         # this share of the squadron's parked jets have crew round them
+MOVED_M = 3.0             # a jet this far from its spot is taxiing: its crew goes
+LOOK_M = 60.0             # buildings this close to a jet are kept clear of (or it's in one: a shelter)
+LANE = ((11.0, 3.5), (15.0, 3.5), (19.0, 3.5), (23.0, 3.5))   # (ahead of the jet's centre, radius): kept clear
+NIGHT = (6.5, 18.5)       # hours of day: the night variants outside these
+
+
+@dataclass
+class Crew:
+    """The ground crew round one jet."""
+    names: list[str]
+    pos: Pos                      # the jet's spot
+    flight_id: str | None = None  # a committed flight's jet (its seat), or a parked one (None)
+    seat: int = 0
 
 
 @dataclass
@@ -51,6 +80,7 @@ class Spot:
     dist_rw: float = 0.0
     static: str | None = None     # its static's name while one stands there
     wreck: bool = False           # its static was destroyed: the spot stays taken
+    crew: str | None = None       # its ground crew's key (Dressing.crews) while it has one
 
     def as_dict(self) -> dict[str, Any]:
         return {"term": self.term, "type": self.type, "pos": {"x": self.pos.x, "y": self.pos.y},
@@ -85,6 +115,10 @@ class Dressing:
         self.e = engine
         self.rides = rides
         self.lines: dict[str, Line] = {}   # squadron id -> its line in this mission
+        self.crews: dict[str, Crew] = {}   # its model id (crew_<flight>_<seat>, crew_<squadron>_<spot>) -> crew
+        self.outlines: dict[str, list[gc.Placed]] = {}   # jets, lanes and crew already there, by the same keys
+        self.night = False
+        self.boxes: dict[str, list[float]] | None = None
 
     @property
     def st(self):
@@ -111,9 +145,25 @@ class Dressing:
     async def on_mission(self) -> None:
         """The session mission is loaded and the rides know its jets: each committed flight's
         squadron's line."""
-        self.lines = {}
-        if self.cap <= 0 or not self.rides.jets:
+        self.lines, self.crews, self.outlines = {}, {}, {}
+        if not self.rides.jets:
             return
+        await self.time_of_day()
+        for fid, jets in self.rides.jets.items():   # the flights' jets first: they're there anyway
+            for j in jets:
+                self.outlines[self.jet_key(fid, j.seat)] = self.jet_outline(j.type, j.pos, j.heading)
+        if self.cap > 0:
+            await self.park_lines()
+        for fid, jets in self.rides.jets.items():
+            f = self.st.flights.get(fid)
+            if f is None or f.spawn is SpawnState.SPAWNED:
+                continue
+            for j in jets:
+                await self.dress(self.jet_key(fid, j.seat), j.type, j.pos, j.heading, "ready",
+                                 COUNTRY_FOR_SIDE[self.st.squadrons[f.squadron_id].side], fid, j.seat)
+        log.info("DRESS ground crew: %d jets, %d statics", len(self.crews), sum(len(c.names) for c in self.crews.values()))
+
+    async def park_lines(self) -> None:
         jets_by_sq: dict[str, list[Any]] = {}
         for fid, jets in self.rides.jets.items():
             f = self.st.flights.get(fid)
@@ -212,9 +262,19 @@ class Dressing:
             log.warning("DRESS parking a %s at %s spot %d: %s", line.type, line.airbase, spot.term, e)
             return False
         spot.static = name
+        key = f"crew_{line.squadron_id}_{spot.term}"
+        heading = line.heading if h is None else h
+        self.outlines[key] = self.jet_outline(line.type, spot.pos, heading)
+        if random.Random(zlib.crc32(key.encode())).random() < CREW_PARKED:
+            await self.dress(key, line.type, spot.pos, heading, "parked", COUNTRY_FOR_SIDE[sq.side])
+        spot.crew = key
         return True
 
     async def unpark(self, spot: Spot) -> None:
+        if spot.crew is not None:
+            await self.undress(spot.crew)
+            self.outlines.pop(spot.crew, None)
+            spot.crew = None
         name, spot.static = spot.static, None
         if name is None:
             return
@@ -226,6 +286,107 @@ class Dressing:
     async def tick(self) -> None:
         for sq_id in list(self.lines):
             await self.sync(sq_id)
+        await self.crew_off()
+
+    # ----- ground crew -----
+
+    @staticmethod
+    def jet_key(flight_id: str, seat: int) -> str:
+        return f"crew_{flight_id}_{seat}"
+
+    @staticmethod
+    def jet_outline(kind: str, pos: Pos, heading: float) -> list[gc.Placed]:
+        """A jet and the lane ahead of it, for spacing the crew."""
+        fx, fy = math.cos(heading), math.sin(heading)
+        lane = tuple((Pos(pos.x + fx * f, pos.y + fy * f), r) for f, r in LANE)
+        return [gc.jet_footprint(kind, pos, heading), gc.Placed("lane", "", pos, heading, lane)]
+
+    async def time_of_day(self) -> None:
+        try:
+            info = await self.e.mission_call("query", {"what": "mission"})
+            hour = float((info or {}).get("abs") or 43200) % 86400 / 3600
+            self.night = not NIGHT[0] <= hour < NIGHT[1]
+        except (BridgeError, asyncio.TimeoutError, TypeError, ValueError):
+            self.night = False
+
+    async def buildings(self, pos: Pos) -> list[Any]:
+        if self.boxes is None:
+            theatre = self.rides.theatre
+            self.boxes = model_boxes.load(model_boxes.path_for(theatre)) if theatre else {}
+        try:
+            res = await self.e.mission_call("query", {"what": "footprints", "center": {"x": pos.x, "y": pos.y},
+                                                      "radius": LOOK_M, "scenery_only": True})
+        except (BridgeError, asyncio.TimeoutError) as e:
+            log.warning("DRESS buildings round %s unknown: %s", pos, e)
+            return []
+        return plan_ride.footprints((o for o in as_list((res or {}).get("found")) if isinstance(o, dict)), self.boxes)
+
+    async def dress(self, key: str, kind: str, pos: Pos, heading: float, why: str, country: Any,
+                    flight_id: str | None = None, seat: int = 0) -> None:
+        """A crew set round the jet at ``pos``: picked and laid out the same way each time for ``key``."""
+        await self.undress(key)
+        if not getattr(self.e.settings.server, "ground_crew", False):
+            return
+        buildings = await self.buildings(pos)
+        shelter = gc.shelter_of(pos, buildings)
+        rng = random.Random(zlib.crc32(key.encode()))
+        crew = gc.pick(rng, why, shelter=shelter is not None)
+        taken = [p for k, ps in self.outlines.items() if k != key for p in ps] + self.outlines.get(key, [])[:2]
+        items = gc.layout(crew, pos, heading, rng, night=self.night, taken=taken, buildings=buildings, shelter=shelter)
+        names = []
+        for k, it in enumerate(items, 1):
+            name = unit_name(PREFIX_STATIC, key, k)
+            try:
+                await self.e.mission_call("spawn_static", {"country": country, "static": {
+                    "name": name, "type": it.type, "category": it.category, "x": it.pos.x, "y": it.pos.y,
+                    "heading": it.heading}})
+                names.append(name)
+            except (BridgeError, asyncio.TimeoutError) as e:
+                log.warning("DRESS crew %s (%s): %s", name, it.type, e)
+        self.crews[key] = Crew(names, pos, flight_id, seat)
+        self.outlines.setdefault(key, []).extend(items)
+        log.info("DRESS %s: %s%s, %d items", key, crew.name, f" in {shelter.type}" if shelter else "", len(names))
+
+    async def undress(self, key: str) -> None:
+        c = self.crews.pop(key, None)
+        if c is None:
+            return
+        for name in c.names:
+            try:
+                await self.e.mission_call("remove_static", {"name": name})
+            except (BridgeError, asyncio.TimeoutError) as e:
+                log.warning("DRESS removing %s: %s", name, e)
+        jet = self.outlines.get(key)
+        if jet:
+            self.outlines[key] = jet[:2]   # the jet and its lane stay while it's there
+
+    async def crew_off(self) -> None:
+        """A committed flight's crew goes jet by jet as they start to taxi, and all of it once the
+        flight is gone from the ramp (taken off, or gone to the AI)."""
+        by_flight: dict[str, list[str]] = {}
+        for key, c in self.crews.items():
+            if c.flight_id is not None:
+                by_flight.setdefault(c.flight_id, []).append(key)
+        for fid, keys in by_flight.items():
+            f = self.st.flights.get(fid)
+            if f is None or fid not in self.rides.jets or f.state not in (FlightState.PLANNED, FlightState.TAXI):
+                for key in keys:
+                    await self.undress(key)
+                    self.outlines.pop(key, None)
+                continue
+            if f.spawn is not SpawnState.SPAWNED or not f.dcs_group:
+                continue
+            try:
+                res = await self.e.mission_call("query", {"what": "group", "group": f.dcs_group})
+            except (BridgeError, asyncio.TimeoutError):
+                continue
+            where = {str(u.get("name")): u.get("pos") for u in as_list((res or {}).get("units")) if isinstance(u, dict)}
+            for key in keys:
+                c = self.crews[key]
+                p = where.get(seat_name(f, c.seat))
+                if isinstance(p, dict) and math.hypot(float(p["x"]) - c.pos.x, float(p["y"]) - c.pos.y) > MOVED_M:
+                    log.info("DRESS %s is taxiing: its crew goes", seat_name(f, c.seat))
+                    await self.undress(key)
 
     def on_event(self, data: dict[str, Any]) -> None:
         """A parked aircraft destroyed: the squadron has lost it."""

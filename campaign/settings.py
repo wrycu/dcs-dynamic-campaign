@@ -94,6 +94,8 @@ class ServerConfig:
     # The rest of a committed flight's squadron parked round its jets as statics, at most this many
     # (campaign/dressing.py; with the ride). 0: none.
     squadron_statics: int = 12
+    # Ground crew round the committed flights' jets and the squadron's parked ones (campaign/ground_crew.py).
+    ground_crew: bool = True
 
     def __post_init__(self) -> None:
         if not 0 < self.port < 65536:
@@ -115,7 +117,7 @@ class ServerConfig:
 SERVER_TYPES: dict[str, type | tuple[type, ...]] = {
     "host": str, "port": int, "save": str, "autosave_s": (int, float), "status_s": (int, float), "slot_sides": list,
     "player_start": str, "map_refresh_s": (int, float), "mission_template": str, "missions_dir": str,
-    "ride_to_jet": bool, "ride_kmh": (int, float), "squadron_statics": int,
+    "ride_to_jet": bool, "ride_kmh": (int, float), "squadron_statics": int, "ground_crew": bool,
 }
 
 

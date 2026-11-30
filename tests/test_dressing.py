@@ -38,6 +38,9 @@ class DressEngine(RideEngine):
         if op == "query" and data.get("what") == "object_info":
             self.calls.append(("mission", op, data))
             return {"objects": [{"name": n, "exists": True} for n in data["names"]]}
+        if op == "query" and data.get("what") == "group" and data.get("group") in getattr(self, "groups", {}):
+            self.calls.append(("mission", op, data))
+            return {"exists": True, "units": [{"name": n, "pos": {"x": x, "y": y}} for n, x, y in self.groups[data["group"]]]}
         if op == "spawn_group":   # not the Humvee: the probe's stand-in
             self.calls.append(("mission", op, data))
             return {"group": data["group"]["name"], "units": [data["group"]["name"]]}
@@ -82,7 +85,7 @@ class DressingTests(unittest.IsolatedAsyncioTestCase):
         await self.s.on_mission()
         # 10 ready + 2 damaged - the flight's 2 = 10, capped at 6; nearest the jets first, never their spot.
         self.assertEqual(self.parked(), [10, 11, 12, 13, 14, 15])
-        statics = [d["static"] for d in self.mission("spawn_static") if d["static"]["name"].startswith("st:")]
+        statics = [d["static"] for d in self.mission("spawn_static") if d["static"]["name"].startswith("st:blue_sq#")]
         self.assertEqual(len(statics), 6)
         self.assertEqual({s["type"] for s in statics}, {"FA-18C_hornet"})
 
@@ -146,6 +149,69 @@ class DressingTests(unittest.IsolatedAsyncioTestCase):
         self.e.settings.server.squadron_statics = 0
         await self.s.on_mission()
         self.assertEqual(self.s.dressing.lines, {})
+
+
+class CrewTests(DressingTests):
+    """Ground crew round the flight's jets and the parked line (the tests above, with crew on)."""
+
+    def crew(self, key):
+        return [d["static"] for d in self.mission("spawn_static") if d["static"]["name"].startswith(f"st:{key}#")]
+
+    async def test_crew_round_the_flights_jets_and_some_parked_ones(self):
+        await self.s.on_mission()
+        self.assertTrue(self.crew("crew_bai2_1"))
+        self.assertTrue(self.crew("crew_bai2_2"))
+        parked = [k for k in self.s.dressing.crews if k.startswith("crew_blue_sq_")]
+        self.assertTrue(0 < len(parked) <= 6)
+
+    async def test_nothing_in_the_lane_ahead_of_a_jet(self):
+        await self.s.on_mission()
+        from campaign import ground_crew as gc
+        for key, outline in self.s.dressing.outlines.items():
+            lane = outline[1]
+            for other in self.s.dressing.outlines.values():
+                for it in other[2:]:
+                    self.assertFalse(gc.touches(it, lane, gap=0.0), f"{it.type} in {key}'s lane")
+
+    async def test_same_crew_each_time(self):
+        await self.s.on_mission()
+        first = [(d["type"], round(d["x"], 3)) for d in self.crew("crew_bai2_1")]
+        self.e.calls.clear()
+        await self.s.on_mission()
+        self.assertEqual([(d["type"], round(d["x"], 3)) for d in self.crew("crew_bai2_1")], first)
+
+    async def test_a_seats_crew_goes_when_its_jet_moves(self):
+        await self.s.on_mission()
+        names = list(self.s.dressing.crews["crew_bai2_1"].names)
+        self.f.spawn, self.f.state, self.f.dcs_group = SpawnState.SPAWNED, FlightState.TAXI, "Uzi 4 BAI"
+        self.e.groups = {"Uzi 4 BAI": [("Uzi 4-1", 1000.0, 1.0), ("Uzi 4-2", 1000.0, 40.0)]}
+        await self.s.dressing.tick()
+        self.assertIn("crew_bai2_1", self.s.dressing.crews)   # 1 m: still on its spot
+        self.e.groups = {"Uzi 4 BAI": [("Uzi 4-1", 1010.0, 0.0), ("Uzi 4-2", 1000.0, 40.0)]}
+        await self.s.dressing.tick()
+        self.assertNotIn("crew_bai2_1", self.s.dressing.crews)
+        self.assertIn("crew_bai2_2", self.s.dressing.crews)
+        removed = [d["name"] for d in self.mission("remove_static")]
+        self.assertTrue(set(names) <= set(removed))
+
+    async def test_all_of_it_goes_once_the_flight_has_taken_off(self):
+        await self.s.on_mission()
+        self.f.state = FlightState.ENROUTE
+        self.s.rides.jets.pop("bai2")
+        await self.s.dressing.tick()
+        self.assertFalse([k for k in self.s.dressing.crews if k.startswith("crew_bai2_")])
+
+    async def test_a_parked_jets_crew_goes_with_it(self):
+        await self.s.on_mission()
+        key = next(k for k in self.s.dressing.crews if k.startswith("crew_blue_sq_"))
+        term = int(key.rsplit("_", 1)[1])
+        await self.s.dressing.take("Base", [term])
+        self.assertNotIn(key, self.s.dressing.crews)
+
+    async def test_off_with_the_setting(self):
+        self.e.settings.server.ground_crew = False
+        await self.s.on_mission()
+        self.assertEqual(self.s.dressing.crews, {})
 
 
 if __name__ == "__main__":

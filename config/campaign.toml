@@ -21,6 +21,8 @@ ride_kmh = 50
 # The rest of the flight's squadron parked round its jets as statics (with the ride), at most
 # this many. 0: none.
 squadron_statics = 12
+# Ground crew and equipment round the flight's jets and the squadron's parked ones (with the ride).
+ground_crew = true
 
 [bubble]
 # Ordinary ground formations exist in DCS while a player is within these distances.

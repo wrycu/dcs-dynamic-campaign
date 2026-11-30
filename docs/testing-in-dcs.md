@@ -1710,3 +1710,29 @@ Its items stay inside the outline: 8 m from the walls along the jet (the earth b
 38 m`) and that their power cart, fire bottle and toolbox stand inside, on the floor, off the walls.
 Try **New mix** a few times.
 
+### Results (Run 52)
+- **Shelters fixed:** the shelter jets get the shelter set, inside, off the walls. New mixes look good.
+
+**Changed:** the crew is in the campaign (campaign/dressing.py, `[server] ground_crew`, on). In the
+session mission, round each committed flight's jets a "ready" set (before start, arming or
+fuelling; the shelter set in a shelter), and round about 60% of the squadron's parked jets a
+"parked" set. Nothing goes in a lane 9-27 m ahead of any jet's nose: the ride's Humvee stops 15 m
+ahead of each jet and drives along the row there, and the jets taxi out that way (so the parked
+set's tug at the nose is left out there). A seat's crew goes once its jet has moved 3 m, the
+flight's once it has taken off or gone to the AI, a parked jet's with its static.
+
+### Run 53: the crew in the campaign
+`python3 -m campaign.server --scenario southern_syria`, commit a flight, wait as a blue spectator.
+Check:
+- the server log's `DRESS crew_<flight>_<seat>: <set>, N items` for each of your flight's jets and
+  some `crew_<squadron>_<spot>` ones, and `DRESS ground crew: N jets, M statics`;
+- on the ride: the crew round your jets and the parked ones, nothing in the Humvee's way, it stops
+  beside each nose as before;
+- in the jet: the crew stays while you start up; as you (and your wingman) start to taxi, `DRESS
+  <unit> is taxiing: its crew goes` and it's gone before you reach it;
+- an AI flight starting from the squadron's spots: its parked jets' crew goes with the statics.
+
+### Results (Run 53)
+- **Confirmed in game:** crew round the flight's jets and the parked line, nothing in the
+  Humvee's way, and each seat's crew goes as its jet starts to taxi.
+

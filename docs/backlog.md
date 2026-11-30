@@ -837,7 +837,11 @@ stays free.
   AIM-120C). **Sets chosen (campaign/ground_crew.py):** "before start", "arming", "fuelling",
   "parked" and a small "shelter" set, mixed per jet (weighted pick, mirrored, optional items,
   jitter), spaced by DCS's boxes so they clear the jet and its neighbours. Seen in a mockup
-  first: `python3 -m tools.crew_mockup` (Run 51). Placed round each jet's footprint, clear of its taxi-out path
+  first: `python3 -m tools.crew_mockup` (Runs 51, 52: shelters kept to the shelter set, off its
+  walls). **Built in the campaign (2026-11-29; confirmed in Run 53):** campaign/dressing.py
+  with `[server] ground_crew`: the flight's jets get a "ready" set, ~60% of the parked line a
+  "parked" set, nothing in a lane ahead of any nose (the ride's stops and the taxi-out); a seat's
+  crew goes as its jet moves, the flight's once it's gone. Placed round each jet's footprint, clear of its taxi-out path
   (campaign/ride.py's footprints and taxiways), and removed as it starts to taxi.
 - **Order and cost:** statics are cheap; the live AI flights count against the air bubble's
   flight cap. All of it after the waiting players' bubble (item 48), so it's there before the
