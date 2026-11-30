@@ -1773,3 +1773,22 @@ Check:
 leave up to 5 minutes early, which is harmless), and `air_early_s` 360 -> 660, so a flight is still
 held a minute before it starts.
 
+### Run 55: armed stand-ins (backlog item 49)
+New: `[server] armed_stand_ins = true`. The jets the ride drives to are uncontrolled AI jets with
+the flight's loadout, on the seats' own spots, removed as you get in. The mission bridge's
+`client_groups` query now gives each seat's parking spot (it loads from the repo: nothing to copy).
+`python3 -m campaign.server --scenario southern_syria`, commit a flight, wait as a blue spectator.
+Check:
+- before Fly, on the F10 map and F11: your jet and your wingman's show the flight's weapons;
+  no `RIDE armed stand-in for ...: ...; a static instead` in the server log;
+- on the ride: F7 still finds the Humvee first (the stand-ins are units now, spawned before it);
+- **getting in (the one untested thing):** the Humvee drops you, you're put in your jet on its
+  spot, normally, no explosion or damage, the loadout right; your AI wingman spawns on its spot;
+- the crew round the jets as before, and it goes as you taxi.
+If getting in goes wrong, `armed_stand_ins = false` puts the statics back.
+
+### Results (Run 55: Colt 4 at Prince Hassan)
+- **Confirmed:** both stand-ins armed (born as units `Stand-in Colt 4-1`, `-2`), the camera found
+  the Humvee at the first F7 (`watching the Humvee after 1 F7`), and getting in where the armed
+  stand-in was worked: in the jet on its spot, loadout right, the wingman on its spot. No warnings.
+

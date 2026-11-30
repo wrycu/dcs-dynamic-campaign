@@ -3,8 +3,10 @@
 With the client script (version RIDE_VERSION or later) and ``[server] ride_to_jet`` on, Fly doesn't
 put the player straight into the cockpit:
 
-1. **Stand-ins.** When the session mission loads, a static of the flight's type stands on each of
-   its spots (a Client jet isn't in the world until its player takes the slot, and the AI seats
+1. **Stand-ins.** When the session mission loads, a jet of the flight's type stands on each of
+   its spots: with ``[server] armed_stand_ins``, an uncontrolled AI jet (engines off) with the
+   flight's loadout on, so the players see the weapons they'll find (a static shows none: Run 50),
+   else, or if DCS won't make it, a static (a Client jet isn't in the world until its player takes the slot, and the AI seats
    only come with the first player). A seat's stand-in goes just before its player is put in;
    the AI seats' go as the first player of the flight gets in (they spawn with them). All go when
    the flight takes off or goes to the AI.
@@ -38,6 +40,7 @@ from . import model_boxes, taxinet
 from .bridge import BridgeError
 from .catalog import COUNTRY_FOR_SIDE
 from .model import Flight, FlightState, Pos, Side, SpawnState
+from .payloads import UnknownPayload, dcs_payload
 from .protocol import as_list
 from .roads import simplify
 from .ride_starts import BASE_M, DELETE_M, PATH as STARTS_PATH, RideStarts, mark_intent, nearest_airbase
@@ -104,6 +107,9 @@ class RideJet:
     heading: float             # radians from north
     static: str = ""
     up: bool = False           # its stand-in is there
+    term: int | None = None    # its parking spot (Term_Index), from the .miz
+    payload: dict[str, Any] | None = None   # the flight's loadout, for an armed stand-in
+    group: str | None = None   # its stand-in is this AI group (armed), not the static
 
     def __post_init__(self) -> None:
         self.static = self.static or f"Stand-in {self.unit}"
@@ -473,8 +479,11 @@ class Rides:
                 u = units.get(seat_name(f, s))
                 if u is None or not isinstance(u.get("x"), (int, float)) or not isinstance(u.get("y"), (int, float)):
                     continue
+                term = u.get("parking")
                 jets.append(RideJet(s, seat_name(f, s), f.slots.get(s), str(u.get("type") or ""),
-                                    Pos(float(u["x"]), float(u["y"])), float(u.get("heading") or 0.0)))
+                                    Pos(float(u["x"]), float(u["y"])), float(u.get("heading") or 0.0),
+                                    term=int(term) if isinstance(term, (int, float)) else None,
+                                    payload=self.payload_of(f, str(u.get("type") or ""))))
             if not jets:
                 continue
             base = await self.base(f, jets)
@@ -599,7 +608,45 @@ class Rides:
         except (BridgeError, asyncio.TimeoutError) as e:
             log.warning("RIDE drawing the starts failed: %s", e)
 
+    def payload_of(self, f: Flight, kind: str) -> dict[str, Any] | None:
+        try:
+            return dcs_payload(kind, f.loadout, 1.0)
+        except UnknownPayload as e:
+            log.warning("RIDE %s's loadout unknown (%s): static stand-ins", f.callsign, e)
+            return None
+
+    def armed_group(self, j: RideJet) -> dict[str, Any] | None:
+        """The spawn_group data for ``j``'s armed stand-in: one uncontrolled aircraft of its type on
+        its spot, engines off, with its loadout. None if it can't be (no spot, loadout or airbase)."""
+        if j.term is None or j.payload is None:
+            return None
+        f = next((self.st.flights.get(fid) for fid, js in self.jets.items() if j in js), None)
+        ab = (getattr(self.e, "airbases", None) or {}).get(self.airbase(f)) if f is not None else None
+        if ab is None or "id" not in ab:
+            return None
+        alt = float(ab.get("alt") or 0.0)
+        name = j.static
+        return {"category": "airplane", "country": COUNTRY_FOR_SIDE[Side.BLUE], "group": {
+            "name": name, "task": "Nothing", "uncontrolled": True, "communication": True, "start_time": 0,
+            "route": {"points": [{"x": ab["pos"]["x"], "y": ab["pos"]["y"], "alt": alt, "alt_type": "BARO",
+                                  "speed": 0, "type": "TakeOffParking", "action": "From Parking Area",
+                                  "airdromeId": int(ab["id"])}]},
+            "units": [{"name": name, "type": j.type, "skill": "High", "x": j.pos.x, "y": j.pos.y, "alt": alt,
+                       "alt_type": "BARO", "speed": 0, "heading": j.heading, "parking": j.term,
+                       "payload": dict(j.payload)}]}}
+
     async def stand_in(self, j: RideJet) -> None:
+        if getattr(self.e.settings.server, "armed_stand_ins", False):
+            spec = self.armed_group(j)
+            if spec is not None:
+                try:
+                    await self.e.mission_call("remove_static", {"name": j.static})
+                    await self.e.mission_call("despawn_group", {"group": j.static})
+                    await self.e.mission_call("spawn_group", spec)
+                    j.group, j.up = j.static, True
+                    return
+                except (BridgeError, asyncio.TimeoutError) as e:
+                    log.warning("RIDE armed stand-in for %s: %s; a static instead", j.unit, e)
         try:
             await self.e.mission_call("remove_static", {"name": j.static})
             await self.e.mission_call("spawn_static", {"country": COUNTRY_FOR_SIDE[Side.BLUE], "static": {
@@ -615,7 +662,11 @@ class Rides:
                 continue
             j.up = False
             try:
-                await self.e.mission_call("remove_static", {"name": j.static})
+                if j.group:
+                    group, j.group = j.group, None
+                    await self.e.mission_call("despawn_group", {"group": group})
+                else:
+                    await self.e.mission_call("remove_static", {"name": j.static})
             except (BridgeError, asyncio.TimeoutError) as e:
                 log.warning("RIDE removing %s's stand-in: %s", j.unit, e)
 

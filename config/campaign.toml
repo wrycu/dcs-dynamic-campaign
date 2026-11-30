@@ -23,6 +23,9 @@ ride_kmh = 50
 squadron_statics = 12
 # Ground crew and equipment round the flight's jets and the squadron's parked ones (with the ride).
 ground_crew = true
+# The jets the ride drives to are uncontrolled AI jets with the flight's loadout (you see your
+# weapons), removed as you get in. false: statics, which show no weapons.
+armed_stand_ins = true
 
 [bubble]
 # Ordinary ground formations exist in DCS while a player is within these distances.

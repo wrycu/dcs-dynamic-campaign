@@ -830,7 +830,7 @@ function commands.query(d)
             local units, clients = {}, false
             for _, u in pairs(g.units or {}) do
               units[#units + 1] = { name = u.name, id = tostring(u.unitId), skill = u.skill, type = u.type,
-                                    x = u.x, y = u.y, heading = u.heading }
+                                    x = u.x, y = u.y, heading = u.heading, parking = tonumber(u.parking) }
               if u.skill == "Client" then clients = true end
             end
             if clients then out[#out + 1] = { name = g.name, units = units } end

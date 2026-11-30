@@ -56,6 +56,7 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
         self.e = RideEngine(self.w)
         self.e.settings.server.squadron_statics = 0   # the squadron's statics and crew: tests/test_dressing.py
         self.e.settings.server.ground_crew = False
+        self.e.settings.server.armed_stand_ins = False   # tests/test_dressing.py's ArmedStandInTests
         self.s = Session(self.e)
         self.s.rides.dcs_dir = Path("/nonexistent")   # no taxiways: straight lines
         self.tmp = tempfile.TemporaryDirectory()

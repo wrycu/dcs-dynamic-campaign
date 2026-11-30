@@ -1,7 +1,7 @@
 # Backlog
 
 The big items. Items 1–5 were asked for; 6–13 are needed for a working campaign; 14–19 are
-worth having; 20–38 are further features, many from BMS; 39 (kneeboards) is needed; 40 deepens the P7 combat model; 41 is the briefing-room idea; 42 speeds up the war while pilots pick a flight; 43 makes players' airfields look alive; 47 is a taxi briefing during the ride to the jet; 48 puts waiting players at their jets for the bubble; 49 makes the player's own airfield look busy around the ride. The order
+worth having; 20–38 are further features, many from BMS; 39 (kneeboards) is needed; 40 deepens the P7 combat model; 41 is the briefing-room idea; 42 speeds up the war while pilots pick a flight; 43 makes players' airfields look alive; 47 is a taxi briefing during the ride to the jet; 48 puts waiting players at their jets for the bubble; 49 (done) makes the player's own airfield look busy around the ride. The order
 they're done in, and which need proving first, is in the [roadmap](roadmap.md). Smaller known
 gaps live in each area's "Not done yet" section ([air](air.md#not-done-yet),
 [bubble](bubble.md#not-done-yet)).
@@ -793,6 +793,10 @@ enemy near the base) only spawns when they're in the jet, in front of them.
 
 ## 49. The player's airfield, busy around the ride (asked for after Run 49)
 
+**Done (2026-11-30, Runs 50-55):** the squadron's parked line, ground crew round the jets
+(campaign/ground_crew.py, campaign/dressing.py), AI flights held on the ramp before take-off
+(campaign/air_bubble.py), and armed stand-ins (campaign/rides.py). Details under each part below.
+
 Item 44's airbase part, done first and in more detail where players are: the airfield a human
 flight rides out to and starts from (item 2, "Getting to the jet"). In DCS from the session
 mission's load (with the stand-ins) until the flight has taken off; the parking that flights need
@@ -829,7 +833,10 @@ stays free.
   far as known. If not, the stand-in is an uncontrolled AI aircraft of the type with the seat's
   payload and livery (`uncontrolled = true`, engines off), removed as the player gets in, as the
   static is today (`Rides.stand_in`, `getting_in`). Check that its spot is then free for the
-  Client slot, and what it costs. **Probe built (2026-11-29, Run 50):** a standalone Hooks script,
+  Client slot, and what it costs. **Built (2026-11-30, first DCS run is Run 55):** `[server] armed_stand_ins`
+  (on): each seat's stand-in is an uncontrolled AI jet of the type with the flight's loadout on
+  the seat's own spot (the .miz parking, from the `client_groups` query), despawned as the player
+  gets in (the AI seats' with the first player), a static if DCS won't make it. **Probe built (2026-11-29, Run 50):** a standalone Hooks script,
   lua/devtools/item49_probe.lua (`probe49` in chat): a static with the jet's payload, and its
   stand-in as an uncontrolled AI jet on its spot, removed as the engine takes the stand-in down.
 - **Ground crew round the jets starting up:** statics by the stand-ins and the flights getting

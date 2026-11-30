@@ -233,5 +233,60 @@ class CrewTests(DressingTests):
         self.assertEqual(self.s.dressing.crews, {})
 
 
+class ArmedStandInTests(unittest.IsolatedAsyncioTestCase):
+    """The jets the ride drives to: uncontrolled AI jets with the flight's loadout."""
+    tearDown = DressingTests.tearDown
+    mission = DressingTests.mission
+
+    def setUp(self):
+        DressingTests.setUp(self)
+        self.e.settings.server.squadron_statics = 0
+        self.e.settings.server.ground_crew = False
+        for u, term in zip(self.e.client_groups[0]["units"], (31, 32)):
+            u["parking"] = term
+        self.f.loadout = "AIM-9M*2, AIM-7M*2, FUEL*2"
+
+    def groups(self):
+        return [d["group"] for d in self.mission("spawn_group")]
+
+    async def test_each_jet_is_an_uncontrolled_ai_jet_with_the_loadout_on_its_spot(self):
+        await self.s.on_mission()
+        gs = {g["name"]: g for g in self.groups()}
+        self.assertEqual(set(gs), {"Stand-in Uzi 4-1", "Stand-in Uzi 4-2"})
+        g = gs["Stand-in Uzi 4-1"]
+        self.assertTrue(g["uncontrolled"])
+        self.assertEqual(g["route"]["points"][0]["type"], "TakeOffParking")
+        self.assertEqual(g["route"]["points"][0]["airdromeId"], 7)
+        u = g["units"][0]
+        self.assertEqual((u["parking"], u["x"], u["y"], u["type"]), (31, 1000.0, 0.0, "FA-18C_hornet"))
+        self.assertTrue(u["payload"]["pylons"])
+        self.assertFalse([d for d in self.mission("spawn_static") if d["static"]["name"].startswith("Stand-in")])
+
+    async def test_it_goes_as_the_player_gets_in(self):
+        await self.s.on_mission()
+        before = len(self.mission("despawn_group"))
+        await self.s.rides.getting_in(self.f, 1)   # the first player: the AI seat's goes too
+        self.assertEqual(sorted(d["group"] for d in self.mission("despawn_group")[before:]),
+                         ["Stand-in Uzi 4-1", "Stand-in Uzi 4-2"])
+        self.assertFalse(any(j.up or j.group for j in self.s.rides.jets["bai2"]))
+
+    async def test_a_static_if_dcs_wont_make_it(self):
+        async def refuse(op, data, orig=self.e.mission_call):
+            if op == "spawn_group":
+                raise rides.BridgeError("DCS created no units")
+            return await orig(op, data)
+        self.e.mission_call = refuse
+        await self.s.on_mission()
+        names = [d["static"]["name"] for d in self.mission("spawn_static")]
+        self.assertIn("Stand-in Uzi 4-1", names)
+        self.assertIsNone(self.s.rides.jets["bai2"][0].group)
+
+    async def test_statics_with_the_setting_off(self):
+        self.e.settings.server.armed_stand_ins = False
+        await self.s.on_mission()
+        self.assertEqual(self.groups(), [])
+        self.assertIn("Stand-in Uzi 4-1", [d["static"]["name"] for d in self.mission("spawn_static")])
+
+
 if __name__ == "__main__":
     unittest.main()
