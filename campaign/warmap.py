@@ -1053,6 +1053,7 @@ class WarMap:
             return False
         if kind == "player_disconnect":
             self.viewers.pop(pid, None)
+            self.ucids.pop(pid, None)   # only connected players (Rides.waiting_players counts on it)
             return False
         if kind == "client_click" and str(data.get("key", "")).startswith(("join:", "leave:", "commit:", "fly:")):
             if data.get("ucid"):

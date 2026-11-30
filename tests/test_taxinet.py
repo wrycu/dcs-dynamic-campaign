@@ -378,7 +378,9 @@ class RideTest(unittest.TestCase):
         way = ride.WayOut(P(500, -170), self.net, []).path(P(500, -150))
         self.assertIsNotNone(way)
         self.assertGreater(max(q.x for q in way), X0 + 680)            # up the street
-        self.assertTrue(all(ride.is_paved(self.net, q) for q in way[1:]))
+        drivable = ride._paved_cells(self.net) | ride._road_cells(self.net)
+        self.assertTrue(all(ride._cell(q) in drivable for q in way[1:]))
+        self.assertFalse(ride.is_paved(self.net, P(600, -150)))   # a road isn't paving (Run 47)
         # A way out isn't driven "On Road": only DCS's road route is.
         legs = ride.plan(self.net, way[0], [P(300, -40)], [math.pi], lead=way, lead_road=False)
         self.assertIsNone(legs[0].road_end)

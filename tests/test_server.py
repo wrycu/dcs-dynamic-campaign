@@ -256,6 +256,33 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(e.players), 1)              # Status still sees only the real player
         self.assertIn(("draw", "GHOST 1 (000/13)"), [(op, d.get("text")) for op, d in self.dcs.calls])
 
+    async def test_players_waiting_for_their_ride_count_for_the_bubbles(self):
+        # Backlog item 48: a player waiting for their ride counts as at their jet (here, on armor1).
+        from campaign.rides import Rides
+        e = self.make()
+        await self.connect(e)
+        a = e.state.ground_units["armor1"].pos
+        rides = Rides(e)   # the real inject; only who's waiting is made up
+        rides.waiting_players = lambda: [{"name": "WAITING Uzi 4-1", "waiting": True, "pos": {"x": a.x, "y": a.y}}]
+
+        class Session:   # this test scenario has no map layer, so no session of its own
+            _rules_sent = None
+
+            def __init__(self):
+                self.rides = rides
+
+            def on_event(self, data): pass
+            def on_player(self, data): pass
+            async def tick(self): pass
+            async def push_rules(self): pass
+            async def on_mission(self): pass
+
+        e.session = Session()
+        await self.report(e, 0, players=self.SOUTH)
+        self.assertIs(e.state.ground_units["armor1"].spawn, SpawnState.SPAWNED)
+        self.assertIs(e.state.ground_units["sa6"].spawn, SpawnState.AGGREGATED)
+        self.assertEqual(len(e.players), 1)              # status sees only the real player
+
     async def test_hooks_get_slot_rules(self):
         e = self.make()
 

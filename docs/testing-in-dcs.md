@@ -1578,3 +1578,46 @@ The same flight. Check that `RIDE start` names AIRFIELDS_BUILDING_20 (B41) or on
 
 ### Run 46
 The same flight. Check the `RIDE DCS's paving and roads: ... of the start` line, and whether the Humvee follows the street from B41 rather than cutting across. Afterwards, `python3 -m tools.replay_ride --at start --radius 400`.
+
+### Results (Run 46)
+- **The start's way out is fixed:** it follows the street from B41.
+
+### Run 47: waiting players as observers (backlog item 48)
+Commit a flight (King Hussein or Prince Hassan) whose Fly is some minutes off, so you wait as a blue spectator after the mission reload. Check:
+- the server log says `RIDE waiting at their jets, for the bubbles: <your jet>` once the session mission's jets are known;
+- the base's ground units (its air defence and garrison, `GROUND ... spawned`) come into DCS while you wait, not when you get into the jet: look on the F10 map before Fly;
+- getting into the jet changes the line to `nobody now` (your jet's telemetry takes over), with no flicker of the units round the base;
+- leaving the server while waiting does the same.
+
+### Results (Run 47: Colt 4 at Prince Hassan, waiting players on)
+- **The waiting player counted:** `RIDE waiting at their jets, for the bubbles: Colt 4-1`, and the base's units came into DCS while waiting.
+- **The camera didn't find the Humvee:** with all those units, 8 presses of F7 never reached it (`F7 didn't reach the Humvee in 8 presses`), so it fell back to placing the camera.
+- **Off the road** (video `~/Videos/Replay_2026-11-29_20-07-09.mkv`): a regression from Run 45's change. Counting DCS's road surface as paving made every road point "meet the tarmac" (`where the road meets the tarmac (0 m off it)`, really 150 m short of it). The route also left the road 360 m in, with straight "Off Road" lines across the ground between road and taxiway cells.
+
+**Changed:**
+- **Road surface is no longer paving.** It's kept apart (`ride._road_cells`) and used only for the way out from a building with no DCS road (Run 45's street). Joining the tarmac, leaving the road and straight lines use DCS's runway surface (the tarmac) again. Run 39's route planned again: the same points as then.
+- **Client script version 26:** to find the Humvee, F7 cycles friendly units only, newest first ("View friends mode" and "Objects switching direction reverse", LCtrl+PageUp), so the Humvee, spawned last, should come up at the first press. Both are put back once it's found, or if the ride stops. The press limit is 40 as a backstop. Install:
+  ```bash
+  cp lua/client/campaign_client.lua ~/Games/dcs-world/drive_c/users/tim/"Saved Games"/DCS/Scripts/Hooks/
+  ```
+
+### Run 48
+As Run 47, with client version 26. Check:
+- the client log's `focus: watching the Humvee after N F7`, where N should be 1 or close;
+- that F7 and the other F-keys cycle normally afterwards, in the jet;
+- `RIDE start ...` ends `where the road meets the tarmac (N m off it)` with N a few metres, and the Humvee stays on the road to there.
+
+### Results (Run 48)
+- **Client script not updated** (the log says version 25), so F7 cycled the old way and gave up after 8 presses. Version 26's newest-first cycling is still untried.
+- **The map opened in the committed flight again:** a race. The player became a blue spectator at 04:47:30.7, the map opened by itself at 04:47:31.7, and the server's `campaignRideSoon` came at 04:47:32.1. The server can only send it once the session mission's jets are known.
+
+**Changed (client script version 26, as well as the F7 change):** a `campaignRideSoon` within 10 s of the map opening by itself shuts it again (`map: shut again, a ride is coming`). A map the player opened stays.
+
+If version 26 still needs more than a press or two of F7, the next step is the user's idea: spawn the Humvee at the start before the bubble's units round the base.
+
+### Run 49
+Install the client script first (version 26):
+```bash
+cp lua/client/campaign_client.lua ~/Games/dcs-world/drive_c/users/tim/"Saved Games"/DCS/Scripts/Hooks/
+```
+Then as Run 48. Check: `campaign client script loaded (version 26)`; the map shuts again, or never shows, in the committed flight; `focus: watching the Humvee after N F7` with N small; F-keys normal afterwards.

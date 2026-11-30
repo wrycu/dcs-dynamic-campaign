@@ -42,7 +42,7 @@ network (DCS can't send RPC to itself).
 Lua 5.1 (DCS).
 ]]
 
-local VERSION = 25
+local VERSION = 26
 
 local function log_info(msg) log.write("CAMPAIGN-CLIENT", log.INFO, msg) end
 local function log_error(msg) log.write("CAMPAIGN-CLIENT", log.ERROR, msg) end
@@ -69,6 +69,7 @@ end
 -- slot, DCS logs spawnLocalPlayer but the player is not put in the jet.
 local close_war_map   -- the war map's own close (below): Fly closes it
 local stop_ride      -- P22's ride to the jet (below): getting in ends it
+local restore_cycle  -- F7's cycling back to normal (below), if a ride stops while it's reversed
 local function enter()
   if stop_ride then pcall(stop_ride, "entered") end
   net.spawn_player()
@@ -1134,6 +1135,7 @@ stop_ride = function(why)
   if not ride then return end
   local r = ride
   ride = nil
+  if r.focus and r.focus.stage == "f7" and restore_cycle then pcall(restore_cycle) end
   ride_event(string.format("stopped (%s) after %.0f s, %s: %d frames, %d tries, camera held %d, moved by DCS %d, set failed %d",
     why, now_s() - r.started, r.state, r.frames, r.tries, r.held, r.moved, r.failed))
   log_info("ride stopped: " .. why)
@@ -1235,18 +1237,32 @@ local function press_f4() return press("iCommandViewRear", "F4") end
 -- the seat once and watch: if DCS keeps it there as the Humvee drives, DCS follows it and the
 -- player looks around as usual ("mounted at the seat"); if not, the script places it every frame,
 -- keeping DCS's view direction, which now belongs to the Humvee ("placing, mounted").
-local FOCUS_PRESSES = 8    -- F7 this many times at most
+local FOCUS_PRESSES = 40   -- F7 this many times at most (Run 47: with the base's units spawned while the
+                           -- player waited, 8 presses never reached the Humvee)
 local FOCUS_M = 80         -- the camera this close to the Humvee after F7: it's watching it
 local WATCH_S = 2.0        -- after putting the camera at the seat once, watch this long
 
+-- Version 26: F7 cycles friendly units only, newest first (DCS's "View friends mode" and "Objects
+-- switching direction reverse", LCtrl+PageUp), so the Humvee, spawned last, comes up at once
+-- however many units the base has; both are put back once it's found (or not).
+local function cycle_newest_friends()
+  return press("iCommandViewFriends", "friends only") .. "; " .. press("iCommandViewSwitchReverse", "cycle reversed")
+end
+
+local function cycle_normal()
+  return press("iCommandViewSwitchForward", "cycle forward") .. "; " .. press("iCommandViewAll", "all units")
+end
+
+restore_cycle = cycle_normal
+
 local function focus_start(why)
   ride.focus = { stage = "f7", at = now_s(), presses = 1 }
-  ride_event("focus: " .. why .. "; " .. press("iCommandViewGround", "F7"))
+  ride_event("focus: " .. why .. "; " .. cycle_newest_friends() .. "; " .. press("iCommandViewGround", "F7"))
 end
 
 local function focus_fail(why)
   ride.focus = nil
-  ride_event("focus: " .. why .. "; placing the camera instead; " .. press_f4())
+  ride_event("focus: " .. why .. "; " .. cycle_normal() .. "; placing the camera instead; " .. press_f4())
 end
 
 -- The seat camera with the vehicle's whole attitude, not just its heading (Run 29, fifth try: placed
@@ -1274,7 +1290,8 @@ local function focus_frame()
     local _, _, _, d = cam_from_vehicle()
     if d and d <= FOCUS_M then
       f.stage, f.at = "f4", t
-      ride_event(string.format("focus: watching the Humvee after %d F7 (%.0f m); %s", f.presses, d, press_f4()))
+      ride_event(string.format("focus: watching the Humvee after %d F7 (%.0f m); %s; %s", f.presses, d,
+                               cycle_normal(), press_f4()))
     elseif f.presses >= FOCUS_PRESSES then
       focus_fail(string.format("F7 didn't reach the Humvee in %d presses (%s)", f.presses, rel_text()))
     else
@@ -1538,12 +1555,21 @@ end
 -- A ride to the jet is coming (the server says so when this player connects with a seat in a flight
 -- whose Fly is open): the map doesn't open by itself until it starts or `s` seconds pass.
 local ride_soon_until = nil
+local auto_opened_at = nil   -- os.clock() when the map last opened by itself (auto_open_map)
+local AUTO_CLOSE_S = 10      -- campaignRideSoon this soon after: shut it again (Run 48: it came 0.4 s late)
 
 function RPC.method.campaignRideSoon(sender_id, s)
   if not from_server(sender_id) then return end
   s = tonumber(s) or 0
   ride_soon_until = s > 0 and (os.clock() + s) or nil
   log_info("ride: " .. (s > 0 and string.format("one is coming (%.0f s): the map stays shut", s) or "none coming"))
+  -- It can come just after the map opened by itself (the server knows the jets only once the
+  -- mission is loaded): shut it again. A map the player opened stays.
+  if s > 0 and auto_opened_at and os.clock() - auto_opened_at < AUTO_CLOSE_S and map_window
+     and map_window:getVisible() then
+    map_window:setVisible(false)
+    log_info("map: shut again, a ride is coming")
+  end
 end
 
 function RPC.method.campaignRideStop(sender_id, why)
@@ -1599,6 +1625,7 @@ local function auto_open_map()
   if ride then return end   -- riding to the jet (P22): the camera is the show
   if ride_soon_until and os.clock() < ride_soon_until then return end   -- and it's on its way
   if map_window and map_window:getVisible() then return end
+  auto_opened_at = os.clock()
   if map_spec then
     toggle_map()
   else

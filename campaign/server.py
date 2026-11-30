@@ -373,6 +373,8 @@ class Engine:
         if t is not None:
             self.model_t = float(t)
         data = self.ghosts.inject(data)   # the bubbles see ghosts as players; status doesn't
+        if self.session is not None:      # and players waiting for their ride, at their jets (item 48)
+            data = self.session.rides.inject(data)
         self.ground.on_telemetry(data)
         for f in self.air.on_telemetry(data):
             self.exits[f.id] = f

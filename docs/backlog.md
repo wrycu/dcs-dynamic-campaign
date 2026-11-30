@@ -769,6 +769,13 @@ and again in the cockpit:
 
 ## 48. Waiting players count as at their jets (asked for after Run 45; after the ride works)
 
+**Built (2026-11-29, first DCS run is Run 47):** `Rides.waiting_players` adds each such player to
+the telemetry's players at their jet's spot, as the ghosts are (`Rides.inject`, from
+`Engine.on_telemetry`), so the ground and air bubbles both see them; the status doesn't. Only with
+the ride on (`ride_to_jet`: the jets' spots come from the session mission). Browsing players
+(no seat) don't count. The log says `RIDE waiting at their jets, for the bubbles: <jets>` when it
+changes.
+
 While a player waits for their ride (a blue spectator with a seat in a committed flight, Fly not
 yet open) or rides in the Humvee, they aren't in a unit, so the bubble doesn't see them: its
 observers come only from the telemetry of players' units (`observer_from_telemetry`,

@@ -412,6 +412,44 @@ class Rides:
     def in_a_jet(self, pid: int) -> bool:
         return self.slot_of.get(pid, "") not in ("", "0")
 
+    # ----- waiting players as observers (backlog item 48) -----
+
+    def waiting_players(self) -> list[dict[str, Any]]:
+        """Players waiting for their ride or riding it, as telemetry ``players`` entries at their own
+        jet's spot (stationary), so the bubbles bring the war round their base into DCS before they
+        get in (asked for after Run 45). A player counts while they're connected with a seat in a
+        flight whose jets are in this mission, the flight isn't in DCS yet (taken by a player, or
+        gone to the AI) and they aren't in a jet themselves (then their unit's telemetry counts)."""
+        wm = self.e.warmap
+        if wm is None or not self.jets:
+            return []
+        online = {ucid: pid for pid, ucid in wm.ucids.items() if ucid}
+        out = []
+        for fid, jets in self.jets.items():
+            f = self.st.flights.get(fid)
+            if f is None or f.state is not FlightState.PLANNED or f.spawn is SpawnState.SPAWNED:
+                continue
+            by_seat = {j.seat: j for j in jets}
+            for seat, ucid in sorted(f.player_seats.items()):
+                pid = online.get(ucid) if ucid else None
+                j = by_seat.get(seat)
+                if pid is None or j is None or self.in_a_jet(pid):
+                    continue
+                out.append({"name": f"WAITING {j.unit}", "waiting": True, "pos": {"x": j.pos.x, "y": j.pos.y}})
+        return out
+
+    def inject(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Telemetry with the waiting players (waiting_players) appended to ``players``."""
+        extra = self.waiting_players()
+        names = [p["name"].removeprefix("WAITING ") for p in extra]
+        if names != getattr(self, "_observing", []):
+            log.info("RIDE waiting at their jets, for the bubbles: %s", ", ".join(names) or "nobody now")
+            self._observing = names
+        if not extra:
+            return data
+        players = data.get("players")
+        return {**data, "players": (list(players) if isinstance(players, list) else []) + extra}
+
     # ----- the mission: jets and stand-ins -----
 
     async def on_mission(self, groups: dict[str, list[dict[str, Any]]], flights: list[Flight]) -> None:

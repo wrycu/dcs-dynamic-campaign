@@ -160,7 +160,9 @@ OFF_PAVING_COST = 5.0    # a metre over open ground, from the road to the paving
 PAVED_M = 15.0           # within this of a taxiway's centreline counts as paving (the apron's open concrete)
 PAVED_CELL_M = 5.0
 SURFACE_RUNWAY = "5"     # DCS's land.SurfaceType.RUNWAY in a surface_grid row: its airfield concrete
-SURFACE_ROAD = "4"       # and ROAD: drivable too (Run 45: a base street not in DCS's road network)
+SURFACE_ROAD = "4"       # and ROAD: only for the way out from a building (Run 45: a base street not in DCS's
+                         # road network). Not paving: as paving, every road point "met the tarmac", and the
+                         # route left the road anywhere in straight lines (Run 47).
 RUNWAY_CLEAR_M = 35.0    # DCS's paving this close to a runway's centreline isn't for driving across
 PAVING_SEARCH_M = 200.0  # the nearest paving to a point is looked for this far
 
@@ -220,10 +222,13 @@ def add_paving(net: TaxiNet, x0: float, y0: float, rows: list[str], min_share: f
                             runway.add((i + di, j + dj))
     i0, j0 = _cell(Pos(x0, y0))
     dcs: set[tuple[int, int]] = set()
+    roads = _road_cells(net)
     for i, row in enumerate(rows):
         for j, ch in enumerate(row):
-            if ch == SURFACE_RUNWAY or ch == SURFACE_ROAD:
+            if ch == SURFACE_RUNWAY:
                 dcs.add((i0 + i, j0 + j))
+            elif ch == SURFACE_ROAD:
+                roads.add((i0 + i, j0 + j))
     dcs -= runway
     in_grid = [c for c in base if i0 <= c[0] < i0 + len(rows) and j0 <= c[1] < j0 + max((len(x) for x in rows), default=0)]
     share = sum(1 for c in in_grid if c in dcs) / len(in_grid) if in_grid else 0.0
@@ -295,6 +300,15 @@ def drivable(net: TaxiNet | None, a: Pos, b: Pos, jets: Iterable[Pos] = ()) -> b
     if not _clear_line(net, a, b):
         return False
     return not getattr(net, "_dcs_paving", False) or _paved_line(_paved_cells(net), a, b)
+
+
+def _road_cells(net: TaxiNet) -> set[tuple[int, int]]:
+    """The cells DCS calls road surface (add_paving): for the way out from a building only."""
+    cached = getattr(net, "_roads", None)
+    if cached is None:
+        cached = set()
+        net._roads = cached   # type: ignore[attr-defined]
+    return cached
 
 
 def is_paved(net: TaxiNet | None, p: Pos) -> bool:
@@ -656,7 +670,7 @@ class WayOut:
     def __init__(self, center: Pos, net: TaxiNet | None, obstacles: list[Footprint], toward: Pos | None = None):
         # Over paving or road (DCS's, add_paving) a metre counts as one, over open ground as
         # OFF_PAVING_COST (Run 45: the way out went straight across the dirt beside a street).
-        paved = _paved_cells(net) if net is not None else set()
+        paved = (_paved_cells(net) | _road_cells(net)) if net is not None else set()
         target = taxi_entry(net, center) or toward
         r = min(GRID_MAX_M, max(150.0, _d(center, target) + GRID_PAD_M)) if target is not None else 150.0
         self.n = int(2 * r / GRID_M) + 1

@@ -324,6 +324,25 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rides.halted_near(1500), rides.HALTED_M)
         self.assertEqual(rides.halted_near(10), rides.ARRIVE_M)
 
+    async def test_waiting_players_count_as_at_their_jets(self):
+        # Backlog item 48: a player waiting for their ride (or riding it) is an observer at their jet
+        # for the bubbles, until they're in a jet, leave, or the flight goes into DCS.
+        await self.s.on_mission()
+        self.assertEqual(self.s.rides.waiting_players(), [])          # not connected
+        self.e.warmap.ucids[1] = "abc"
+        self.assertEqual(self.s.rides.waiting_players(),
+                         [{"name": "WAITING Uzi 4-1", "waiting": True, "pos": {"x": 1000.0, "y": 0.0}}])
+        data = self.s.rides.inject({"players": [{"name": "someone", "pos": {"x": 5.0, "y": 5.0}}], "groups": []})
+        self.assertEqual([p["name"] for p in data["players"]], ["someone", "WAITING Uzi 4-1"])
+        self.s.rides.slot_of[1] = "41"                                  # in a jet: its telemetry counts
+        self.assertEqual(self.s.rides.waiting_players(), [])
+        self.s.rides.slot_of[1] = ""
+        self.f.spawn = SpawnState.SPAWNED                               # the flight is in DCS
+        self.assertEqual(self.s.rides.waiting_players(), [])
+        self.f.spawn = SpawnState.AGGREGATED
+        self.e.warmap.on_player({"kind": "player_disconnect", "player_id": 1}, lambda c: None)
+        self.assertEqual(self.s.rides.waiting_players(), [])          # gone
+
     async def test_an_old_client_script_goes_straight_in(self):
         await self.s.on_mission()
         self.e.warmap.viewers[1] = Viewer(1, version=23)
