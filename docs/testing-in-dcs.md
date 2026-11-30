@@ -1736,3 +1736,40 @@ Check:
 - **Confirmed in game:** crew round the flight's jets and the parked line, nothing in the
   Humvee's way, and each seat's crew goes as its jet starts to taxi.
 
+### Run 54: AI flights held on the ramp before take-off (backlog item 49)
+New `[bubble]` settings in `config/campaign.toml`: `air_early_s = 360`, `air_early_nm = 5`,
+`air_start_lead_s = 300`. At the start each base has about one flight (the one you'd commit), so
+add some with `tools.add_flight` (a test aid that edits the save; the server must be stopped):
+1. `python3 -m tools.add_flight` lists the squadrons. Then, for the base you'll fly from, e.g.
+   `python3 -m tools.add_flight blue_hornets --in 12 --count 2` (Prince Hassan; two 2-ships due off
+   in 12 and 13 minutes of campaign time, copying the squadron's route and loadout).
+2. `python3 -m campaign.server --scenario southern_syria`, commit your own flight from that base,
+   and wait as a blue spectator. The added flights come into DCS once they're 6 minutes from
+   take-off (about 6 minutes after the clock starts moving), held about a minute, and start 5
+   minutes before it.
+
+Check:
+- the war map's news and the server log: `<flight>: held on the ramp` for each such flight soon
+  after the session mission loads, and `DRESS crew_<flight>_<n>: ...` for its jets;
+- on the ride: real jets of your base parked with their weapons on, engines off, crew round them,
+  on their squadron's spots (`DRESS <base> spot T to a flight: st:... goes` just before);
+- at take-off minus 5 minutes: `<flight>: starting up`; they start, their crew goes as each jet
+  moves (`DRESS fl:...#1 is taxiing: its crew goes`), and they taxi out;
+- **time the start-up:** from `starting up` to the flight's `takeoff` event in the log (and when
+  they start to taxi). If they leave late or very early, `air_start_lead_s` needs changing;
+- nothing aborted as stuck (`never took off; aborting`), and no taxi jam with your flight.
+
+### Results (Run 54: Enfield 3 and Chevy 9 added at Prince Hassan with `tools.add_flight`)
+- **Held, then started, as planned:** each came in 6 minutes before take-off (on the squadron's
+  static spots 8, 19 and the next two, in hardened shelters), armed, engines off, a shelter crew
+  round each jet. "Starting up" a minute later. A planned flight, Colt 4, was held the same way
+  without help.
+- **Crew off as they rolled out:** each jet moved about 1.5 minutes after its start; its crew
+  went then. Both taxied with nothing hit.
+- **Late:** they taxied to the far end of the runway (the worst case at Prince Hassan): Enfield 3
+  rolled for take-off about 9 minutes after its start, 4 minutes after its take-off time.
+
+**Changed:** `air_start_lead_s` 300 -> 600 (10 minutes: covers that taxi; on a short one they
+leave up to 5 minutes early, which is harmless), and `air_early_s` 360 -> 660, so a flight is still
+held a minute before it starts.
+

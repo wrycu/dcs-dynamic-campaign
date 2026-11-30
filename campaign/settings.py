@@ -29,6 +29,9 @@ BUBBLE_KEYS: dict[str, tuple[str, float]] = {
     "air_despawn_nm": ("air_despawn", NM),
     "air_min_dwell_s": ("air_min_dwell", 1.0),
     "max_flights": ("max_flights", 1),
+    "air_early_s": ("air_early_s", 1.0),
+    "air_early_nm": ("air_early", NM),
+    "air_start_lead_s": ("air_start_lead", 1.0),
 }
 
 

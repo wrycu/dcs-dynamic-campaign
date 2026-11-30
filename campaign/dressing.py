@@ -22,7 +22,8 @@ home. Statics are named ``st:<squadron id>#<n>``. Needs the ride's jets (``Rides
 **Ground crew** (campaign/ground_crew.py; the sets were tried in Runs 51 and 52 with
 tools/crew_mockup.py): round each of the committed flights' jets a set for a jet getting ready
 ("before start", "arming" or "fuelling"), and round about CREW_PARKED of the squadron's parked
-jets a "parked" set. A jet inside a building (a hardened shelter) gets the "shelter" set, kept off
+jets a "parked" set, and round each jet of an AI flight held on the ramp before its take-off
+(campaign/air_bubble.py, ``dress_flight``) a "ready" set. A jet inside a building (a hardened shelter) gets the "shelter" set, kept off
 its walls; every item keeps off other buildings, the jets and each other, and out of a lane ahead
 of every jet's nose (the ride's Humvee stops there and drives along the row, and the jets taxi out
 that way). A seat's crew goes once its jet has moved MOVED_M, all of a flight's once it has taken
@@ -68,8 +69,9 @@ class Crew:
     """The ground crew round one jet."""
     names: list[str]
     pos: Pos                      # the jet's spot
-    flight_id: str | None = None  # a committed flight's jet (its seat), or a parked one (None)
-    seat: int = 0
+    flight_id: str | None = None  # a flight's jet, or a parked one (None)
+    unit: str | None = None       # the jet's DCS unit, watched for taxiing
+    ride: bool = False            # a committed flight's jet (the ride's): its crew goes when the ride's done with it
 
 
 @dataclass
@@ -160,7 +162,8 @@ class Dressing:
                 continue
             for j in jets:
                 await self.dress(self.jet_key(fid, j.seat), j.type, j.pos, j.heading, "ready",
-                                 COUNTRY_FOR_SIDE[self.st.squadrons[f.squadron_id].side], fid, j.seat)
+                                 COUNTRY_FOR_SIDE[self.st.squadrons[f.squadron_id].side], fid,
+                                 seat_name(f, j.seat), ride=True)
         log.info("DRESS ground crew: %d jets, %d statics", len(self.crews), sum(len(c.names) for c in self.crews.values()))
 
     async def park_lines(self) -> None:
@@ -322,7 +325,7 @@ class Dressing:
         return plan_ride.footprints((o for o in as_list((res or {}).get("found")) if isinstance(o, dict)), self.boxes)
 
     async def dress(self, key: str, kind: str, pos: Pos, heading: float, why: str, country: Any,
-                    flight_id: str | None = None, seat: int = 0) -> None:
+                    flight_id: str | None = None, unit: str | None = None, ride: bool = False) -> None:
         """A crew set round the jet at ``pos``: picked and laid out the same way each time for ``key``."""
         await self.undress(key)
         if not getattr(self.e.settings.server, "ground_crew", False):
@@ -343,7 +346,7 @@ class Dressing:
                 names.append(name)
             except (BridgeError, asyncio.TimeoutError) as e:
                 log.warning("DRESS crew %s (%s): %s", name, it.type, e)
-        self.crews[key] = Crew(names, pos, flight_id, seat)
+        self.crews[key] = Crew(names, pos, flight_id, unit, ride)
         self.outlines.setdefault(key, []).extend(items)
         log.info("DRESS %s: %s%s, %d items", key, crew.name, f" in {shelter.type}" if shelter else "", len(names))
 
@@ -360,16 +363,37 @@ class Dressing:
         if jet:
             self.outlines[key] = jet[:2]   # the jet and its lane stay while it's there
 
+    async def dress_flight(self, f: Any) -> None:
+        """An AI flight held on the ramp before its take-off (campaign/air_bubble.py): a "ready" set
+        round each of its jets, where DCS parked them."""
+        try:
+            res = await self.e.mission_call("query", {"what": "group", "group": f.dcs_group})
+        except (BridgeError, asyncio.TimeoutError) as e:
+            log.warning("DRESS %s's jets unknown: %s", f.id, e)
+            return
+        sq = self.st.squadrons[f.squadron_id]
+        units = [u for u in as_list((res or {}).get("units")) if isinstance(u, dict) and isinstance(u.get("pos"), dict)]
+        jets = [(i, str(u.get("name")), Pos(float(u["pos"]["x"]), float(u["pos"]["y"])),
+                 math.radians(float(u.get("hdg") or 0.0))) for i, u in enumerate(units, 1)]
+        for i, _, p, h in jets:
+            self.outlines[self.jet_key(f.id, i)] = self.jet_outline(sq.aircraft_type, p, h)
+        for i, name, p, h in jets:
+            await self.dress(self.jet_key(f.id, i), sq.aircraft_type, p, h, "ready", COUNTRY_FOR_SIDE[sq.side],
+                             f.id, name)
+
     async def crew_off(self) -> None:
-        """A committed flight's crew goes jet by jet as they start to taxi, and all of it once the
-        flight is gone from the ramp (taken off, or gone to the AI)."""
+        """A flight's crew goes jet by jet as they start to taxi, and all of it once the flight is
+        gone from the ramp (taken off, gone to the AI, or out of DCS)."""
         by_flight: dict[str, list[str]] = {}
         for key, c in self.crews.items():
             if c.flight_id is not None:
                 by_flight.setdefault(c.flight_id, []).append(key)
         for fid, keys in by_flight.items():
             f = self.st.flights.get(fid)
-            if f is None or fid not in self.rides.jets or f.state not in (FlightState.PLANNED, FlightState.TAXI):
+            ride = any(self.crews[k].ride for k in keys)
+            gone = (f is None or f.state not in (FlightState.PLANNED, FlightState.TAXI)
+                    or (fid not in self.rides.jets if ride else f.spawn is not SpawnState.SPAWNED))
+            if gone:
                 for key in keys:
                     await self.undress(key)
                     self.outlines.pop(key, None)
@@ -383,9 +407,9 @@ class Dressing:
             where = {str(u.get("name")): u.get("pos") for u in as_list((res or {}).get("units")) if isinstance(u, dict)}
             for key in keys:
                 c = self.crews[key]
-                p = where.get(seat_name(f, c.seat))
+                p = where.get(c.unit or "")
                 if isinstance(p, dict) and math.hypot(float(p["x"]) - c.pos.x, float(p["y"]) - c.pos.y) > MOVED_M:
-                    log.info("DRESS %s is taxiing: its crew goes", seat_name(f, c.seat))
+                    log.info("DRESS %s is taxiing: its crew goes", c.unit)
                     await self.undress(key)
 
     def on_event(self, data: dict[str, Any]) -> None:

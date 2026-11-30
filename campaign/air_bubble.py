@@ -10,7 +10,13 @@ Rules:
 - Flights that aren't in DCS fly their route at their cruise speed (``catalog.flight_cruise_ms``), orbit for the ORBIT waypoint's
   duration, and are home when they reach LAND or EXIT.
 - Flights on the ground in DCS (taxiing, landed) are left to ``AirSpawner``: it recovers them.
-- At most ``max_flights`` campaign flights are in DCS; the closest to a player spawn first.
+- A flight due off within ``air_early_s`` from a base with a player within ``air_early`` (a waiting
+  player counts, at their jet: campaign/rides.py) is put in DCS early, parked and held: an
+  uncontrolled cold start, engines off, with its weapons on, on its squadron's spots. It's told to
+  start ``air_start_lead`` before its take-off time, so the ramp round the players is busy with real
+  jets getting ready (backlog item 49). The taxi watchdog counts from the start.
+- At most ``max_flights`` campaign flights are in DCS; flights due off or airborne first, the
+  closest to a player first, then the held ones.
 - A committed flight (players have its Client group in the session mission: campaign/session.py)
   waits for them: it isn't launched while it's committed, and once players are in it, it's never
   taken out of DCS.
@@ -87,6 +93,8 @@ class AirPlan:
     launch_virtual: list[str] = field(default_factory=list)  # due flights to take off without DCS
     spawn: list[str] = field(default_factory=list)           # airborne flights to put into DCS
     aggregate: list[str] = field(default_factory=list)       # airborne flights to take out of DCS
+    hold: list[str] = field(default_factory=list)            # flights due off soon to put in DCS, held
+    start: list[str] = field(default_factory=list)           # held flights to start now
 
 
 class AirBubble:
@@ -112,6 +120,8 @@ class AirBubble:
         # Called before a flight is spawned in DCS, to fill in what only DCS knows (e.g. the
         # airdrome id of its LAND waypoint). May raise ValueError: the spawn is tried again later.
         self.prepare: Callable[[Flight], None] | None = None
+        # Called once a flight is in DCS held on the ramp (the ground crew round it: campaign/dressing.py).
+        self.on_held: Callable[[Flight], Awaitable[None]] | None = None
 
     # ---------- save / load (all times are on the campaign clock, which is saved) ----------
 
@@ -186,7 +196,7 @@ class AirBubble:
         cfg = self.cfg
         plan = AirPlan()
         in_dcs = sum(1 for f in self.state.flights.values() if f.spawn is SpawnState.SPAWNED)
-        wanted: list[tuple[float, str]] = []
+        wanted: list[tuple[int, float, str]] = []   # (0 due or airborne, 1 held early; distance; flight)
         for f in self.state.flights.values():
             if f.id in self.busy or self.backoff_until.get(f.id, -math.inf) > now or f.aircraft <= 0:
                 continue
@@ -194,16 +204,26 @@ class AirBubble:
                 continue   # waiting for its players (the session releases it to the AI if they don't come)
             if f.id in self.air.client:
                 continue   # players are flying it: it stays in DCS
+            live = self.air.live.get(f.id)
+            if (f.spawn is SpawnState.SPAWNED and f.state is FlightState.TAXI and live is not None
+                    and live.started_at is None and now >= f.takeoff_time - cfg.air_start_lead):
+                plan.start.append(f.id)
+                continue
             if f.spawn is SpawnState.AGGREGATED and f.state is FlightState.PLANNED and f.takeoff_time <= now:
                 base = self.base_pos(self.state.squadrons[f.squadron_id])
                 if f.start is not StartMode.AIR and base is not None and nearest(base, self.observers) <= cfg.air_spawn:
-                    wanted.append((nearest(base, self.observers), f.id))
+                    wanted.append((0, nearest(base, self.observers), f.id))
                 else:
                     plan.launch_virtual.append(f.id)
+            elif (f.spawn is SpawnState.AGGREGATED and f.state is FlightState.PLANNED and f.start is not StartMode.AIR
+                  and f.takeoff_time - now <= cfg.air_early_s):
+                base = self.base_pos(self.state.squadrons[f.squadron_id])
+                if base is not None and nearest(base, self.observers) <= cfg.air_early:
+                    wanted.append((1, nearest(base, self.observers), f.id))
             elif f.spawn is SpawnState.AGGREGATED and f.state in AIRBORNE and f.pos is not None:
                 d = nearest(f.pos, self.observers)
                 if d <= cfg.air_spawn:
-                    wanted.append((d, f.id))
+                    wanted.append((0, d, f.id))
             elif f.spawn is SpawnState.SPAWNED and f.state in AIRBORNE and f.pos is not None:
                 live = self.air.live.get(f.id)
                 if live is None or not live.took_off:
@@ -213,12 +233,12 @@ class AirBubble:
                         and self.pinned_until.get(f.id, -math.inf) <= now):
                     plan.aggregate.append(f.id)
         room = max(0, cfg.max_flights - in_dcs + len(plan.aggregate))
-        for _, fid in sorted(wanted)[:room]:
+        for early, _, fid in sorted(wanted)[:room]:
             f = self.state.flights[fid]
-            (plan.launch_dcs if f.state is FlightState.PLANNED else plan.spawn).append(fid)
-        # Due flights that can't get into DCS (cap reached) still take off, without DCS.
-        for _, fid in sorted(wanted)[room:]:
-            if self.state.flights[fid].state is FlightState.PLANNED:
+            (plan.hold if early else plan.launch_dcs if f.state is FlightState.PLANNED else plan.spawn).append(fid)
+        # Due flights that can't get into DCS (cap reached) still take off, without DCS; early ones wait.
+        for early, _, fid in sorted(wanted)[room:]:
+            if not early and self.state.flights[fid].state is FlightState.PLANNED:
                 plan.launch_virtual.append(fid)
         return plan
 
@@ -235,6 +255,10 @@ class AirBubble:
             await self._run(fid, self._aggregate)
         for fid in plan.launch_dcs + plan.spawn:
             await self._run(fid, self._spawn)
+        for fid in plan.hold:
+            await self._run(fid, self._hold)
+        for fid in plan.start:
+            await self._run(fid, self.air.start)
         return plan
 
     async def _run(self, fid: str, op: Callable[[Flight], Awaitable[None]]) -> None:
@@ -256,6 +280,19 @@ class AirBubble:
             takeoff = await self.takeoff_for(f)
         await self.air.spawn(f, takeoff=takeoff)
         self.spawned_at[f.id] = self.state.clock
+
+    async def _hold(self, f: Flight) -> None:
+        """Into DCS early, parked cold and held until it's told to start."""
+        if self.prepare is not None:
+            self.prepare(f)
+        f.start = StartMode.RAMP_COLD
+        await self.air.spawn(f, takeoff=await self.takeoff_for(f), uncontrolled=True)
+        self.spawned_at[f.id] = self.state.clock
+        if self.on_held is not None:
+            try:
+                await self.on_held(f)
+            except Exception as e:  # noqa: BLE001 - the crew is an extra
+                log.warning("%s: crew round the held flight failed: %s", f.id, e)
 
     async def _aggregate(self, f: Flight) -> None:
         await self.air.aggregate(f)

@@ -52,3 +52,9 @@ air_spawn_nm = 60
 air_despawn_nm = 80
 air_min_dwell_s = 120     # a flight spawned in DCS stays at least this long
 max_flights = 12          # campaign AI flights in DCS at once
+# AI flights due off within air_early_s from a base with a player within air_early_nm (waiting
+# players count, at their jets) are in DCS early: parked, held with engines off and their weapons
+# on, and told to start air_start_lead_s before take-off. 0 turns it off.
+air_early_s = 660
+air_early_nm = 5
+air_start_lead_s = 600

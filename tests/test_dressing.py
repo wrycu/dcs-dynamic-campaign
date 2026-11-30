@@ -208,6 +208,25 @@ class CrewTests(DressingTests):
         await self.s.dressing.take("Base", [term])
         self.assertNotIn(key, self.s.dressing.crews)
 
+    async def test_crew_round_a_held_ai_flight_goes_as_it_taxis(self):
+        await self.s.on_mission()
+        ai = self.w.flight("cap9", "blue_sq", FlightState.TAXI, takeoff=self.w.state.clock + 600)
+        ai.spawn, ai.dcs_group = SpawnState.SPAWNED, "fl:cap9"
+        self.e.groups = {"fl:cap9": [("fl:cap9#1", 2000.0, 300.0), ("fl:cap9#2", 2030.0, 300.0)]}
+        await self.s.dressing.dress_flight(ai)
+        self.assertTrue(self.crew("crew_cap9_1"))
+        self.assertTrue(self.crew("crew_cap9_2"))
+        await self.s.dressing.tick()   # held: still parked
+        self.assertIn("crew_cap9_1", self.s.dressing.crews)
+        self.e.groups = {"fl:cap9": [("fl:cap9#1", 2000.0, 310.0), ("fl:cap9#2", 2030.0, 300.0)]}
+        await self.s.dressing.tick()   # started: #1 moves off
+        self.assertNotIn("crew_cap9_1", self.s.dressing.crews)
+        self.assertIn("crew_cap9_2", self.s.dressing.crews)
+        ai.state = FlightState.ENROUTE
+        await self.s.dressing.tick()
+        self.assertFalse([k for k in self.s.dressing.crews if k.startswith("crew_cap9_")])
+        self.assertIn("crew_bai2_1", self.s.dressing.crews)   # the players' jets keep theirs
+
     async def test_off_with_the_setting(self):
         self.e.settings.server.ground_crew = False
         await self.s.on_mission()

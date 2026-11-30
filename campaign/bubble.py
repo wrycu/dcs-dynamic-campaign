@@ -51,6 +51,11 @@ class BubbleConfig:
     air_despawn: float = 80 * NM
     air_min_dwell: float = 120.0      # seconds a flight spawned in DCS stays there at least
     max_flights: int = 12             # campaign AI flights in DCS at once
+    # Flights due off soon from a base with a player near: in DCS early, parked and held (uncontrolled,
+    # engines off, with their weapons), and started air_start_lead s before take-off (backlog item 49).
+    air_early_s: float = 660.0
+    air_early: float = 5 * NM
+    air_start_lead: float = 600.0     # Run 54: start-up 1.5 min, taxi to the far end of Prince Hassan's runway 7.5
 
     def __post_init__(self) -> None:
         if self.ground_spawn <= 0 or self.threat_spawn_margin < 0:
@@ -63,6 +68,8 @@ class BubbleConfig:
             raise ValueError("air-defence despawn margin must be at least the spawn margin")
         if self.air_spawn <= 0:
             raise ValueError("air spawn distance must be positive")
+        if self.air_early_s < 0 or self.air_early < 0 or self.air_start_lead < 0:
+            raise ValueError("air_early_s, air_early_nm and air_start_lead_s can't be negative")
         if self.air_despawn < self.air_spawn:
             raise ValueError("air despawn distance must be at least the air spawn distance")
 

@@ -85,6 +85,60 @@ class AirBubbleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((plan.launch_dcs, self.takeoffs), (["f1"], ["f1"]))
         self.assertEqual((f.spawn, f.state), (SpawnState.SPAWNED, FlightState.TAXI))
 
+    async def test_flight_due_soon_is_held_on_the_ramp_and_started_before_take_off(self):
+        # Item 49: due off in under 11 min, a player at its base: in DCS now, uncontrolled (engines off,
+        # weapons on), and told to start air_start_lead (600 s) before its take-off.
+        f = self.add(route_flight(start=StartMode.RAMP_HOT, takeoff_time=650))
+        held = []
+
+        async def on_held(fl):
+            held.append(fl.id)
+        self.bubble.on_held = on_held
+        self.players((1000, 0), t=0)
+        plan = await self.bubble.tick()
+        self.assertEqual((plan.hold, plan.launch_dcs, held), (["f1"], [], ["f1"]))
+        group = self.dcs.calls[-1][1]["group"]
+        self.assertTrue(group["uncontrolled"])
+        self.assertEqual(group["route"]["points"][0]["type"], "TakeOffParking")
+        self.assertTrue(group["units"][0]["payload"]["pylons"])
+        self.assertEqual((f.spawn, f.state, f.start), (SpawnState.SPAWNED, FlightState.TAXI, StartMode.RAMP_COLD))
+        self.assertIsNone(self.air.live["f1"].started_at)
+        for t in (20, 40):
+            self.players((1000, 0), t=t)
+            self.assertEqual((await self.bubble.tick()).start, [])
+        self.players((1000, 0), t=50)
+        plan = await self.bubble.tick()
+        self.assertEqual(plan.start, ["f1"])
+        self.assertEqual(self.dcs.calls[-1][1]["command"]["id"], "Start")
+        self.assertEqual(self.air.live["f1"].started_at, 50)
+        self.players((1000, 0), t=60)
+        self.assertEqual((await self.bubble.tick()).start, [])   # once
+
+    async def test_not_held_when_nobody_is_at_its_base(self):
+        f = self.add(route_flight(start=StartMode.RAMP_HOT, takeoff_time=300))
+        self.players((0, 20 * NM), t=0)   # within air_spawn, not at the base
+        plan = await self.bubble.tick()
+        self.assertEqual(plan.hold, [])
+        self.assertIs(f.spawn, SpawnState.AGGREGATED)
+
+    async def test_not_held_too_early_or_for_an_air_start(self):
+        self.add(route_flight("late", start=StartMode.RAMP_HOT, takeoff_time=700))
+        self.add(route_flight("air", start=StartMode.AIR, takeoff_time=300))
+        self.players((1000, 0), t=0)
+        self.assertEqual((await self.bubble.tick()).hold, [])
+
+    async def test_held_flights_come_after_due_and_airborne_ones_for_the_cap(self):
+        # max_flights 2: a due flight and an airborne one near a player take the room; the early one waits.
+        self.add(route_flight("due", start=StartMode.RAMP_HOT, takeoff_time=0))
+        early = self.add(route_flight("early", start=StartMode.RAMP_HOT, takeoff_time=300))
+        air = self.add(route_flight("air"))
+        air.state, air.pos = FlightState.ENROUTE, Pos(0, 10 * NM)
+        self.players((1000, 0), t=0)
+        plan = await self.bubble.tick()
+        self.assertEqual((plan.launch_dcs, plan.spawn, plan.hold), (["due"], ["air"], []))
+        self.assertIs(early.spawn, SpawnState.AGGREGATED)
+        self.assertNotIn("early", plan.launch_virtual)   # not due: it waits
+
     async def test_spawns_when_a_player_comes_close_and_leaves_when_they_go(self):
         f = self.add(route_flight())
         self.players((0, 200 * NM), t=0)

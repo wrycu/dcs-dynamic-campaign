@@ -817,6 +817,13 @@ stays free.
   ("From Parking Area Hot"), holding until their takeoff time, so the ramp is alive as the Humvee
   drives by. Needs the air bubble to spawn them before their takeoff and hold them (a start
   delay, or uncontrolled until their time); their parking stays theirs.
+  **Built (2026-11-30, first DCS run is Run 54), uncontrolled rather than hot** (the user's call:
+  DCS can't hold a hot AI group on its spot, it taxis at once, Run 25; an uncontrolled one is a
+  real jet with its weapons on, Run 50): a flight due off within `[bubble] air_early_s` (11 min)
+  from a base with a player within `air_early_nm` (5; waiting players count) goes into DCS early,
+  parked cold and uncontrolled on its squadron's spots, with a "ready" crew round each jet, and
+  is told to start `air_start_lead_s` (600; Run 54) before its take-off. Held flights come after due and
+  airborne ones for `max_flights`. The taxi watchdog counts from the start.
 - **The stand-in with the player's loadout:** the jet the Humvee drives up to shows the weapons
   the player will find in it. To prove (a small probe): DCS's static aircraft take no payload, as
   far as known. If not, the stand-in is an uncontrolled AI aircraft of the type with the seat's

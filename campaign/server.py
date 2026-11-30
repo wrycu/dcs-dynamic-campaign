@@ -159,6 +159,7 @@ class Engine:
         self.air = AirSpawner(self.state, self.mission_call, clock=self.now, notify=self._flight_note)
         self.air_bubble = AirBubble(self.state, self.air, cfg, base_pos=self.base_pos, takeoff_for=self.takeoff_for)
         self.air_bubble.prepare = self.prepare_flight
+        self.air_bubble.on_held = self.held_flight
         self.systems: list[System] = scenario.systems(self)
         self.clock = WarClock()
         extra = snap.extra if snap else {}
@@ -247,6 +248,11 @@ class Engine:
 
     def base_pos(self, sq: Squadron) -> Pos | None:
         return self.airbase_pos(self.dcs_airbase(sq.base_id))
+
+    async def held_flight(self, f: Flight) -> None:
+        """An AI flight is held on the ramp before its take-off: ground crew round it (item 49)."""
+        if self.session is not None:
+            await self.session.dressing.dress_flight(f)
 
     def prepare_flight(self, f: Flight) -> None:
         """Before a flight goes into DCS: its LAND waypoint needs DCS's id for its base (planned
