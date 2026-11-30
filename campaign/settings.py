@@ -91,6 +91,9 @@ class ServerConfig:
     # it (version 24); at this speed.
     ride_to_jet: bool = True
     ride_kmh: float = 50.0
+    # The rest of a committed flight's squadron parked round its jets as statics, at most this many
+    # (campaign/dressing.py; with the ride). 0: none.
+    squadron_statics: int = 12
 
     def __post_init__(self) -> None:
         if not 0 < self.port < 65536:
@@ -103,6 +106,8 @@ class ServerConfig:
             raise ValueError("slot_sides must list sides 0 (spectators), 1 (red) or 2 (blue)")
         if not 5 <= self.ride_kmh <= 80:
             raise ValueError("ride_kmh must be 5-80")
+        if not 0 <= self.squadron_statics <= 40:
+            raise ValueError("squadron_statics must be 0-40")
         if self.player_start not in PLAYER_STARTS:
             raise ValueError(f"player_start must be one of {', '.join(PLAYER_STARTS)}")
 
@@ -110,7 +115,7 @@ class ServerConfig:
 SERVER_TYPES: dict[str, type | tuple[type, ...]] = {
     "host": str, "port": int, "save": str, "autosave_s": (int, float), "status_s": (int, float), "slot_sides": list,
     "player_start": str, "map_refresh_s": (int, float), "mission_template": str, "missions_dir": str,
-    "ride_to_jet": bool, "ride_kmh": (int, float),
+    "ride_to_jet": bool, "ride_kmh": (int, float), "squadron_statics": int,
 }
 
 

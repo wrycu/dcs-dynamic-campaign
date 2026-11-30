@@ -283,9 +283,10 @@ class Engine:
                 return None
         return self._sizes[aircraft_type]
 
-    async def takeoff_for(self, f: Flight, skip: Iterable[int] = ()) -> Takeoff:
+    async def takeoff_for(self, f: Flight, skip: Iterable[int] = (), take_dressing: bool = True) -> Takeoff:
         """Where ``f`` starts: its airbase and a free parking spot per aircraft that it fits (``skip``:
-        spots already given to another flight)."""
+        spots already given to another flight). A flight starting now (``take_dressing``) takes its
+        squadron's parked statics' spots first, and their statics go (campaign/dressing.py)."""
         sq = self.state.squadrons[f.squadron_id]
         name = self.dcs_airbase(sq.base_id)
         ab = self.airbases.get(name)
@@ -296,8 +297,13 @@ class Engine:
         spots = usable_spots([s for s in as_list(res.get("spots")) if s.get("term") not in skip],
                              await self.stands_at(int(ab["id"])), await self.type_size(sq.aircraft_type))
         spots.sort(key=lambda s: (FIGHTER_SPOTS.index(s["type"]), s.get("dist_rw") or 0))
+        dressing = self.session.dressing if self.session is not None and take_dressing else None
+        if dressing is not None:   # the squadron's parked aircraft's spots first (item 49)
+            spots = [s for s in dressing.offer(name, sq.id, spots) if s.get("term") not in skip]
         if len(spots) < f.aircraft:
             raise ValueError(f"only {len(spots)} free parking spots at {name} that {sq.aircraft_type} fits")
+        if dressing is not None:
+            await dressing.take(name, [int(s["term"]) for s in spots[:f.aircraft]])
         return Takeoff(airdrome_id=int(ab["id"]), pos=Pos(ab["pos"]["x"], ab["pos"]["y"]),
                        elev_m=float(ab.get("alt") or 0.0),
                        parking=[(int(s["term"]), Pos(s["pos"]["x"], s["pos"]["y"])) for s in spots[:f.aircraft]])

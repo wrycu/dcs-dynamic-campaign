@@ -36,6 +36,7 @@ from .dtc import DtcWaypoint, hornet_dtc
 from .flight_spawn import Takeoff, build_flight_spawn
 from .model import Flight, FlightState, Side, SpawnState, StartMode
 from .protocol import as_list
+from .dressing import Dressing
 from .rides import Rides
 from .seats import FLY_OPEN_S, LATE_S, group_label, seat_name, seat_of
 
@@ -116,6 +117,7 @@ class Session:
         self.closed: dict[str, str] = {}     # slot id -> why it's closed (its flight went to the AI)
         self._rules_sent: Any = None
         self.rides = Rides(engine)
+        self.dressing = Dressing(engine, self.rides)   # the squadron parked round the jets (item 49)
 
     @property
     def st(self):
@@ -207,7 +209,7 @@ class Session:
                 continue
             sq = self.st.squadrons[f.squadron_id]
             self.e.prepare_flight(f)
-            takeoff = await self.e.takeoff_for(f, skip=used.setdefault(sq.base_id, set()))
+            takeoff = await self.e.takeoff_for(f, skip=used.setdefault(sq.base_id, set()), take_dressing=False)
             used[sq.base_id].update(term for term, _ in takeoff.parking or [])
             fuel = None
             try:
@@ -287,6 +289,10 @@ class Session:
             await self.rides.on_mission(groups, [f for f in self.committed() if f.slots])
         except Exception as e:  # noqa: BLE001 - stand-ins and rides are extras: Fly still works without them
             log.warning("RIDE setup failed: %s", e)
+        try:
+            await self.dressing.on_mission()
+        except Exception as e:  # noqa: BLE001 - dressing is an extra too
+            log.warning("DRESS setup failed: %s", e)
         await self.push_rules()
 
     def release(self, f: Flight, why: str) -> None:
@@ -329,6 +335,7 @@ class Session:
     def on_event(self, data: dict[str, Any]) -> None:
         """A Client unit of a committed flight is born: the flight is in DCS."""
         self.rides.on_event(data)   # F10 marks mapping where rides start
+        self.dressing.on_event(data)   # a parked aircraft destroyed
         if data.get("kind") != "birth":
             return
         unit = data.get("unit") or {}
@@ -375,6 +382,7 @@ class Session:
                 self.rides.done_with(f)
                 f.committed, f.slots, f.client_group = False, {}, None
         self.rides.tick()
+        await self.dressing.tick()
         await self.rides.auto_board(self.committed(), lambda f: f.takeoff_time - FLY_OPEN_S, self.tod)
         await self.push_rules()
 

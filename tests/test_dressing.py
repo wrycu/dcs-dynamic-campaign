@@ -1,0 +1,152 @@
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from campaign import rides
+from campaign.model import FlightState, Pos, SpawnState
+from campaign.parking import Size, Stand
+from campaign.session import Session
+from tests.test_rides import FAST, RideEngine
+from tests.test_warmap import World
+
+
+def spot(term, x, y, kind=104):
+    return {"term": term, "type": kind, "pos": {"x": x, "y": y}, "dist_rw": 100.0}
+
+
+class DressEngine(RideEngine):
+    """Parking at "Base": ramp spots in a row beside the jets, and Uzi 4-1's own spot."""
+
+    def __init__(self, w):
+        super().__init__(w)
+        self.spots = [spot(t, 1000.0 + 30 * (t - 10), 100.0) for t in range(10, 20)]
+        self.spots.append(spot(31, 1000.0, 0.0))   # Uzi 4-1's own spot: never dressed
+
+    async def stands_at(self, airdrome_id):
+        return [Stand(Pos(s["pos"]["x"], s["pos"]["y"]), s["type"] == 68, True, 30.0, 30.0) for s in self.spots]
+
+    async def type_size(self, aircraft_type):
+        return Size(11.8, 17.1, 5.5)
+
+    async def mission_call(self, op, data):
+        if op == "query" and data.get("what") == "parking":
+            self.calls.append(("mission", op, data))
+            return {"spots": self.spots}
+        if op == "query" and data.get("what") == "clear_spots":
+            self.calls.append(("mission", op, data))
+            return {"spots": [{"x": 1500.0, "y": 500.0}]}
+        if op == "query" and data.get("what") == "object_info":
+            self.calls.append(("mission", op, data))
+            return {"objects": [{"name": n, "exists": True} for n in data["names"]]}
+        if op == "spawn_group":   # not the Humvee: the probe's stand-in
+            self.calls.append(("mission", op, data))
+            return {"group": data["group"]["name"], "units": [data["group"]["name"]]}
+        return await super().mission_call(op, data)
+
+
+class DressingTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.patch = mock.patch.multiple(rides, **FAST)
+        self.patch.start()
+        self.w = World()
+        self.e = DressEngine(self.w)
+        self.e.settings.server.squadron_statics = 6
+        self.s = Session(self.e)
+        self.s.rides.dcs_dir = Path("/nonexistent")
+        self.e.airbases = {"Base": {"name": "Base", "id": 7, "pos": {"x": 1000.0, "y": 0.0}, "category": 0}}
+        self.e.dcs_airbase = lambda base_id: "Base"
+        self.e.warmap.session = self.s
+        self.f = self.w.flight("bai2", "blue_sq", FlightState.PLANNED, mission="BAI",
+                               takeoff=self.w.state.clock + 1800, player=True)
+        self.f.callsign, self.f.aircraft, self.f.committed = "Uzi 4", 2, True
+        self.f.player_seats = {1: "abc"}
+        self.f.client_group = "Uzi 4 BAI"
+        self.e.client_groups = [{"name": "Uzi 4 BAI", "units": [
+            {"name": "Uzi 4-1", "id": "41", "skill": "Client", "type": "FA-18C_hornet", "x": 1000.0, "y": 0.0,
+             "heading": 0.0},
+            {"name": "Uzi 4-2", "id": "42", "skill": "High", "type": "FA-18C_hornet", "x": 1000.0, "y": 40.0,
+             "heading": 0.0}]}]
+        self.sq = self.w.state.squadrons["blue_sq"]   # 10 ready, 2 damaged
+
+    def tearDown(self):
+        self.patch.stop()
+
+    def mission(self, op):
+        return [d for src, o, d in self.e.calls if src == "mission" and o == op]
+
+    def parked(self):
+        line = self.s.dressing.lines["blue_sq"]
+        return sorted(s.term for s in line.spots if s.static and not s.wreck)
+
+    async def test_the_squadron_is_parked_near_the_jets_up_to_the_cap(self):
+        await self.s.on_mission()
+        # 10 ready + 2 damaged - the flight's 2 = 10, capped at 6; nearest the jets first, never their spot.
+        self.assertEqual(self.parked(), [10, 11, 12, 13, 14, 15])
+        statics = [d["static"] for d in self.mission("spawn_static") if d["static"]["name"].startswith("st:")]
+        self.assertEqual(len(statics), 6)
+        self.assertEqual({s["type"] for s in statics}, {"FA-18C_hornet"})
+
+    async def test_shelters_first(self):
+        # Shelters 600 m off come before the ramp beside the jets; one 3 km off doesn't.
+        self.e.spots += [spot(50, 1600.0, 0.0, 68), spot(51, 1600.0, 40.0, 68), spot(52, 4000.0, 0.0, 68)]
+        self.e.settings.server.squadron_statics = 3
+        await self.s.on_mission()
+        self.assertEqual(self.parked(), [10, 50, 51])
+
+    async def test_fewer_aircraft_fewer_statics(self):
+        self.sq.aircraft_ready, self.sq.aircraft_damaged = 4, 0
+        await self.s.on_mission()
+        self.assertEqual(self.parked(), [10, 11])   # 4 less the flight's 2
+
+    async def test_its_ai_flight_starts_from_the_squadrons_spots(self):
+        await self.s.on_mission()
+        ai = self.w.flight("cap1", "blue_sq", FlightState.PLANNED, takeoff=self.w.state.clock)
+        free = [s for s in self.e.spots if s["term"] not in (31,)]
+        offer = self.s.dressing.offer("Base", "blue_sq", free)
+        self.assertEqual([s["term"] for s in offer[:6]], [10, 11, 12, 13, 14, 15])
+        await self.s.dressing.take("Base", [10, 11])
+        removed = [d["name"] for d in self.mission("remove_static")]
+        self.assertIn("st:blue_sq#1", removed)
+        self.sq.aircraft_ready -= ai.aircraft   # it spawned
+        await self.s.dressing.tick()
+        # 8 at home, capped at 6: two more parked further along, not back on the flight's spots.
+        self.assertEqual(self.parked(), [12, 13, 14, 15, 16, 17])
+
+    async def test_other_flights_get_free_spots_before_the_dressings(self):
+        await self.s.on_mission()
+        free = [s for s in self.e.spots if s["term"] != 31]
+        offer = self.s.dressing.offer("Base", "red_sq", free)
+        self.assertEqual([s["term"] for s in offer[:4]], [16, 17, 18, 19])
+
+    async def test_a_destroyed_static_costs_the_squadron_and_stays_a_wreck(self):
+        await self.s.on_mission()
+        self.s.on_event({"kind": "unit_killed", "unit": {"name": "st:blue_sq#1", "category": "static"}})
+        self.assertEqual(self.sq.aircraft_ready, 9)
+        line = self.s.dressing.lines["blue_sq"]
+        self.assertTrue(next(s for s in line.spots if s.term == 10).wreck)
+        await self.s.dressing.tick()   # 9 + 2 - 2 = 9 still over the cap: a new one, not on the wreck
+        self.assertEqual(self.parked(), [11, 12, 13, 14, 15, 16])
+        self.assertNotIn(10, [s["term"] for s in self.s.dressing.offer("Base", "blue_sq", self.e.spots)])
+
+    async def test_aircraft_home_are_parked_again(self):
+        self.sq.aircraft_ready, self.sq.aircraft_damaged = 4, 0
+        await self.s.on_mission()
+        self.sq.aircraft_ready += 2   # a flight recovered
+        await self.s.dressing.tick()
+        self.assertEqual(self.parked(), [10, 11, 12, 13])
+
+    async def test_once_the_flight_is_in_dcs_its_jets_are_not_counted_twice(self):
+        self.e.settings.server.squadron_statics = 40
+        self.assertEqual(self.s.dressing.wanted("blue_sq"), 10)   # 10 + 2, less the waiting flight's 2
+        self.sq.aircraft_ready -= 2
+        self.f.spawn = SpawnState.SPAWNED      # adopted: ready already less its 2
+        self.assertEqual(self.s.dressing.wanted("blue_sq"), 10)
+
+    async def test_off_without_the_cap(self):
+        self.e.settings.server.squadron_statics = 0
+        await self.s.on_mission()
+        self.assertEqual(self.s.dressing.lines, {})
+
+
+if __name__ == "__main__":
+    unittest.main()

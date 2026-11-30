@@ -1,7 +1,7 @@
 # Backlog
 
 The big items. Items 1–5 were asked for; 6–13 are needed for a working campaign; 14–19 are
-worth having; 20–38 are further features, many from BMS; 39 (kneeboards) is needed; 40 deepens the P7 combat model; 41 is the briefing-room idea; 42 speeds up the war while pilots pick a flight; 43 makes players' airfields look alive; 47 is a taxi briefing during the ride to the jet; 48 puts waiting players at their jets for the bubble. The order
+worth having; 20–38 are further features, many from BMS; 39 (kneeboards) is needed; 40 deepens the P7 combat model; 41 is the briefing-room idea; 42 speeds up the war while pilots pick a flight; 43 makes players' airfields look alive; 47 is a taxi briefing during the ride to the jet; 48 puts waiting players at their jets for the bubble; 49 makes the player's own airfield look busy around the ride. The order
 they're done in, and which need proving first, is in the [roadmap](roadmap.md). Smaller known
 gaps live in each area's "Not done yet" section ([air](air.md#not-done-yet),
 [bubble](bubble.md#not-done-yet)).
@@ -654,7 +654,7 @@ commits to a flight, it drops to real time. Asked for 2026-11-20.
 
 ## 43. Living airfields
 
-Now part of item 44 (a living battlefield, every airbase near players).
+Now part of item 44 (a living battlefield, every airbase near players); the player's own airfield first, in item 49.
 
 An airfield that a human flight departs from or recovers to (including diverts, item 24) should
 look in use while players are there: parked aircraft, ground crew and vehicles, fuel trucks, and
@@ -790,6 +790,58 @@ enemy near the base) only spawns when they're in the jet, in front of them.
   pops in as the player gets in.
 - To decide: whether players merely browsing flights (no seat) count too (probably not), and
   whether a waiting player's observer should use a smaller radius than a flying one.
+
+## 49. The player's airfield, busy around the ride (asked for after Run 49)
+
+Item 44's airbase part, done first and in more detail where players are: the airfield a human
+flight rides out to and starts from (item 2, "Getting to the jet"). In DCS from the session
+mission's load (with the stand-ins) until the flight has taken off; the parking that flights need
+stays free.
+
+- **The rest of the squadron:** its aircraft that aren't flying, as statics on the base's
+  parking near the flight (shelters first, then the ramp), so the player rides past their own
+  squadron. From the campaign state, so losses show as empty spots (item 44: a static destroyed
+  costs the squadron that aircraft).
+  **Built (2026-11-29, first DCS run is Run 50):** campaign/dressing.py. When the session mission
+  loads, each committed flight's squadron parks `aircraft_ready + aircraft_damaged`, less the
+  committed flights' own jets, as statics `st:<squadron>#<n>`, at most `[server]
+  squadron_statics` (12): shelters within 1 km of the jets first, then the nearest spots, never
+  the jets' own. Kept in step every tick: an AI flight of the squadron starting on the ramp takes
+  its parked aircraft's spots (their statics go just before it spawns, `Engine.takeoff_for`), other
+  flights get the free spots first and a dressing spot only when short; aircraft home are parked
+  again. A static destroyed costs the squadron the aircraft (ready first) and its wreck keeps the
+  spot. They stay for the whole mission, not only until take-off (cheap, and the line is still
+  there on recovery). Only with the ride on (it needs `Rides.jets`).
+- **Other flights getting ready:** AI flights from the same base whose takeoff is near (say within
+  the ride plus the player's start-up, ~20 min) in DCS early, on their spots with engines running
+  ("From Parking Area Hot"), holding until their takeoff time, so the ramp is alive as the Humvee
+  drives by. Needs the air bubble to spawn them before their takeoff and hold them (a start
+  delay, or uncontrolled until their time); their parking stays theirs.
+- **The stand-in with the player's loadout:** the jet the Humvee drives up to shows the weapons
+  the player will find in it. To prove (a small probe): DCS's static aircraft take no payload, as
+  far as known. If not, the stand-in is an uncontrolled AI aircraft of the type with the seat's
+  payload and livery (`uncontrolled = true`, engines off), removed as the player gets in, as the
+  static is today (`Rides.stand_in`, `getting_in`). Check that its spot is then free for the
+  Client slot, and what it costs. **Probe built (2026-11-29, Run 50):** a standalone Hooks script,
+  lua/devtools/item49_probe.lua (`probe49` in chat): a static with the jet's payload, and its
+  stand-in as an uncontrolled AI jet on its spot, removed as the engine takes the stand-in down.
+- **Ground crew round the jets starting up:** statics by the stand-ins and the flights getting
+  ready: crew figures, a fuel truck, a power cart or tug, weapon trolleys and racks, chocks or
+  ladders if DCS has them. To find out: which static types DCS offers for this (a probe that
+  lists the static and cargo types, as `tools/extract_payloads.py` lists payloads) and which
+  look right at a jet. **Probe built (Run 50):** a gallery of 47 candidate types from the install
+  (Massun92 asset pack ground power, tugs, bomb lifts, ladders; carrier tugs and deck crew; fuel and
+  fire trucks; soldiers), numbered on the F10 map. **Run 50's results:** 43 of 47 made; not the
+  SD-10 trolley and not the carrier deck crew (so soldiers stand in for crew); a static aircraft
+  shows no weapons, but an uncontrolled AI jet does (its payload loaded: gun, AIM-9X, AGM-88C,
+  AIM-120C). **Sets chosen (campaign/ground_crew.py):** "before start", "arming", "fuelling",
+  "parked" and a small "shelter" set, mixed per jet (weighted pick, mirrored, optional items,
+  jitter), spaced by DCS's boxes so they clear the jet and its neighbours. Seen in a mockup
+  first: `python3 -m tools.crew_mockup` (Run 51). Placed round each jet's footprint, clear of its taxi-out path
+  (campaign/ride.py's footprints and taxiways), and removed as it starts to taxi.
+- **Order and cost:** statics are cheap; the live AI flights count against the air bubble's
+  flight cap. All of it after the waiting players' bubble (item 48), so it's there before the
+  ride starts.
 
 ## Minor improvements
 

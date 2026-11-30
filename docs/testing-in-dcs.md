@@ -1621,3 +1621,92 @@ Install the client script first (version 26):
 cp lua/client/campaign_client.lua ~/Games/dcs-world/drive_c/users/tim/"Saved Games"/DCS/Scripts/Hooks/
 ```
 Then as Run 48. Check: `campaign client script loaded (version 26)`; the map shuts again, or never shows, in the committed flight; `focus: watching the Humvee after N F7` with N small; F-keys normal afterwards.
+
+### Run 50: the squadron parked round the jets, and item 49's probe
+The probe is a standalone Hooks script (`lua/devtools/item49_probe.lua`); nothing in the engine
+knows of it. Copy it in, then **restart DCS** (Hooks scripts load when DCS starts):
+```bash
+cp lua/devtools/item49_probe.lua ~/Games/dcs-world/drive_c/users/tim/"Saved Games"/DCS/Scripts/Hooks/
+```
+dcs.log should say `probe49: loaded`. Delete the copy when item 49 is done.
+
+1. `python3 -m campaign.server --scenario southern_syria` (the campaign carries on). Host the
+   campaign mission as in Run 49.
+2. Join and commit a flight whose Fly is a few minutes off, from a base where its squadron has
+   more aircraft than the flight (King Hussein or Prince Hassan). Wait as a blue spectator after
+   the reload.
+3. **Squadron line** (server log): `DRESS <squadron> at <base>: N of M aircraft parked (S spots, K
+   shelters)`. On the F10 map and on the ride, the squadron's jets are parked near yours, in
+   shelters where some are close, nose to the taxiway, not overlapping buildings or each other.
+4. **Run the probe:** type `probe49` in chat (the other players don't see it). The reply says
+   what it did. On the F10 map: "Probe49: static with payload", "Probe49: Uzi 4-1's stand-in is an
+   uncontrolled AI jet" on your own spot, and a block of numbered marks (`01 AM32a-60_01` ... `47
+   Soldier M249`) on open ground near the jets.
+5. **Look at them** (F10 map, then the F11 free camera, or on the ride):
+   - the static with payload: are weapons on its pylons, or is it clean like the other statics?
+   - your stand-in (the AI jet): weapons on it, your livery? Engines are meant to be off.
+   - the gallery: for each number, what it is, whether it looks right beside a jet (ground power,
+     tug, fuel truck, weapons loader, crew), and its rough size. Screenshots or a video are best:
+     note the numbers you'd use, and any that are missing or odd.
+6. **Fly** (the ride): as the Humvee drops you at your jet, the AI stand-in goes and you're put in.
+   Check you spawn in your jet normally, on the spot, with no explosion or damage, and the right
+   loadout.
+7. **Optional:** an AI flight of your squadron starting while you're there: `DRESS <base> spot T
+   to a flight: st:... goes` just before it spawns, and it starts on that spot. Strafe a parked jet
+   of the line: `DRESS ...'s parked ... destroyed`, the news on the war map, and the wreck stays
+   with no new jet on it.
+8. Afterwards: type `probe49 save` (or just end the mission), and keep `Saved Games/DCS/Logs/
+   probe49.log` (every `[probe49]` line; they're in dcs.log too) and the server log as `run50.log`.
+   `probe49 clear` takes everything the probe put in DCS away again.
+
+What the probe logs: `jet` (your jet, its spot and payload), `static_with_payload` (what DCS says
+of the static and of the plain stand-in: ammo, size), `ai_stand_in` (made or not, the warehouse
+count, whether the spot is free before and with it there), `ai_stand_in_gone` and
+`..._2s_later` (its ammo just before it went: did the payload load; the spot free again?),
+`player_jet S_EVENT_BIRTH` (how far from the spot you were born) and any hit, crash or dead
+event of your jet in the minute after, and one `gallery NN <type>` line per candidate.
+
+Watch for: a flight spawning on top of a parked static (DCS then doesn't count a static's spot as
+taken), and `ai_stand_in` with `made=false` (DCS made no aircraft: perhaps the base's warehouse has
+none of the type; the static stand-in is put back, so Fly still works).
+
+### Results (Run 50)
+- **Probe:** loaded once it told the environments apart by `StaticObject` (the Hooks have a
+  `coalition`). `probe49` in the committed mission ran everything.
+- **A static with a payload shows no weapons.** The AI stand-in (uncontrolled, on Colt 4-1's
+  spot 17 at Prince Hassan) has its payload: 578 x 20mm, 2 AIM-9X, 4 AGM-88C, 2 AIM-120C.
+  Prince Hassan's warehouse is unlimited (1000000). The spot counted as taken before the AI jet came.
+- **Gallery:** 43 of 47 made. Not made: `SD10 Loadout Static`, `us carrier tech`, `Carrier Seaman`,
+  `us carrier shooter`.
+- Not checked yet: getting in where the AI stand-in was.
+
+### Run 51: the ground crew mockup (`tools.crew_mockup`)
+Stop the campaign server first (the mockup listens on its port).
+1. `python3 -m tools.crew_mockup` (it builds `campaign-dev/campaign-crew.miz`). Host that mission
+   (MULTIPLAYER > New server) and stay a spectator or take the slot.
+2. Eight static Hornets park near the middle of Khalkhalah, each with a set round it: "before
+   start", "arming", "fuelling", "parked", then four at random ("shelter" in a hardened shelter).
+   F10 marks name each jet's set; a crash truck and a refueller stand on clear ground nearby.
+3. Look from the F11 free camera: does each scene look right, is anything inside a wing, a
+   building or a neighbour, are the turns right (the tug facing the nose, the bomb lift facing the
+   jet)? Note jet numbers and items.
+4. F10 > Other > Campaign: **New mix** (the next seed), **Day/night** (the light cart on), **Clear**.
+   The terminal prints each jet's spot, set and items, and anything DCS refused.
+
+### Results (Run 51)
+- **The open-ramp sets look right.**
+- **Hardened shelters:** a jet in one got an open-ramp set: a crewman on the shelter's roof, crates
+  on its wall. Its spot wasn't typed a shelter (68), and nothing checked the items against
+  buildings.
+
+**Changed:** the mockup fetches the scenery within 60 m of each jet (the ride's `footprints`
+query). A jet standing inside a building's outline is in a shelter and gets the "shelter" set.
+Its items stay inside the outline: 8 m from the walls along the jet (the earth berm; Syria's
+`hangarcovered*` are 30 m deep, 38 m wide) and 1.5 m from the mouth and back. Every item keeps
+1.5 m off every other building. The terminal says which jets are in a shelter, its model and size.
+
+### Run 52
+`python3 -m tools.crew_mockup` again. Check the shelter jets' lines (`in HANGARCOVERED..., 30 x
+38 m`) and that their power cart, fire bottle and toolbox stand inside, on the floor, off the walls.
+Try **New mix** a few times.
+
