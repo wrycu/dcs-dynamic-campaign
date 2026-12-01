@@ -1623,7 +1623,7 @@ cp lua/client/campaign_client.lua ~/Games/dcs-world/drive_c/users/tim/"Saved Gam
 Then as Run 48. Check: `campaign client script loaded (version 26)`; the map shuts again, or never shows, in the committed flight; `focus: watching the Humvee after N F7` with N small; F-keys normal afterwards.
 
 ### Run 50: the squadron parked round the jets, and item 49's probe
-The probe is a standalone Hooks script (`lua/devtools/item49_probe.lua`); nothing in the engine
+The probe was a standalone Hooks script (`lua/devtools/item49_probe.lua`, deleted after Run 55: see git history); nothing in the engine
 knows of it. Copy it in, then **restart DCS** (Hooks scripts load when DCS starts):
 ```bash
 cp lua/devtools/item49_probe.lua ~/Games/dcs-world/drive_c/users/tim/"Saved Games"/DCS/Scripts/Hooks/
@@ -1791,4 +1791,21 @@ If getting in goes wrong, `armed_stand_ins = false` puts the statics back.
 - **Confirmed:** both stand-ins armed (born as units `Stand-in Colt 4-1`, `-2`), the camera found
   the Humvee at the first F7 (`watching the Humvee after 1 F7`), and getting in where the armed
   stand-in was worked: in the jet on its spot, loadout right, the wingman on its spot. No warnings.
+
+### Run 56: kneeboard pages (backlog item 39)
+`python3 -m campaign.server --scenario southern_syria`, commit a flight, and get in. The server log
+says `SESSION <callsign>: 5 kneeboard pages` (4 for a flight alone in its package). In the cockpit,
+open the kneeboard (K; `[` and `]` turn pages). Check:
+- the pages for your flight (`ROUTE`, `MAP`, `TARGET & THREATS`, `PACKAGE`, `AIRFIELDS`), readable
+  (in VR too), after any pages the mission already has;
+- the route: bearings and distances match the HSI or the F10 map's ruler between steerpoints,
+  altitudes and times sensible, coordinates match the F10 map's; the target's altitude is the
+  ground's there (the F10 map's elevation under the cursor);
+- the route's remarks (towns, water, borders, the front) match what you see from the cockpit;
+- the map: your route and your package's as the war map draws them, shared legs dashed in both
+  flights' colours;
+- threats: the sites the war map shows on your flight's route; enemy air: any enemy CAP you meet
+  near the route was listed as expected;
+- package: the other flights' IP, target and egress times match where you see them (F10 map);
+- airfields: tower and TACAN/ILS match the F10 map's airfield info (the radio menu's tower frequency).
 

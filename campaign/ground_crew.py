@@ -6,7 +6,7 @@ the nose, cones). Each jet gets one, mixed up: sets are picked at random (weight
 is doing), mirrored left/right at random, optional items come and go, and every item moves and turns
 a little. Seeded, so the same jet gets the same scene.
 
-The types are the ones Run 50's gallery made in DCS (lua/devtools/item49_probe.lua): the Massun92
+The types are the ones Run 50's gallery made in DCS (the item 49 probe, in git history): the Massun92
 asset pack's ground equipment, the carrier tugs, ground vehicles, and soldiers for crew (the
 carrier deck crew isn't made by addStaticObject). Sizes are DCS's boxes from that run, for spacing.
 

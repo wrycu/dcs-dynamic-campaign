@@ -1,7 +1,7 @@
 # Backlog
 
 The big items. Items 1–5 were asked for; 6–13 are needed for a working campaign; 14–19 are
-worth having; 20–38 are further features, many from BMS; 39 (kneeboards) is needed; 40 deepens the P7 combat model; 41 is the briefing-room idea; 42 speeds up the war while pilots pick a flight; 43 makes players' airfields look alive; 47 is a taxi briefing during the ride to the jet; 48 puts waiting players at their jets for the bubble; 49 (done) makes the player's own airfield look busy around the ride. The order
+worth having; 20–38 are further features, many from BMS; 39 (kneeboards) is needed; 40 deepens the P7 combat model; 41 is the briefing-room idea; 42 speeds up the war while pilots pick a flight; 43 makes players' airfields look alive; 47 is a taxi briefing during the ride to the jet; 48 puts waiting players at their jets for the bubble; 49 (done) makes the player's own airfield look busy around the ride; 50 puts target pictures on the kneeboard. The order
 they're done in, and which need proving first, is in the [roadmap](roadmap.md). Smaller known
 gaps live in each area's "Not done yet" section ([air](air.md#not-done-yet),
 [bubble](bubble.md#not-done-yet)).
@@ -467,6 +467,30 @@ are (pilot deaths, replacements), and each side's relative strength.
 
 ## 39. Kneeboard pages per flight (needed)
 
+**Built (2026-11-30, first DCS run is Run 56):** campaign/kneeboard.py. Each committed flight's
+session mission carries its pages, in `KNEEBOARD/<type>/IMAGES` (every jet of the type has them;
+file names start with the flight's callsign, the pages only carry their title): **route**
+(take-off, each steerpoint: what it is, magnetic bearing/nm from the last, altitude (an attack's
+is the ground's elevation, asked of DCS when the mission is built), time, lat/long, and remarks:
+where it is from the nearest town or airbase, lakes, rivers, the sea, borders crossed, the front,
+landmarks), **map** (campaign/kneeboard_map.py: the route and the package's other flights' on a
+plain map of the area: sea, lakes, rivers, borders, roads, enemy ground and the front, towns,
+airbases, air defence rings near the routes; legs flights share are dashed in each one's colour),
+**target and threats** (target, coordinates, elevation, time on target, the enemy air defence
+along the route as the war map knows it: long range first, grouped by place; and enemy air: the
+enemy's fighters planned or flying near the route while the flight is on it, and the fighter
+squadrons based within 150 nm that could come up), **package** (only with other flights: each
+flight's aircraft, take-off and base, IP, target or station, and egress times, and its target, so
+pilots see where and when they meet), and **airfields** (departure, landing, nearest friendly
+divert: elevation, runways, tower UHF/VHF, TACAN/VOR, ILS, read from the terrain's `radio.lua`
+and `beacons.lua` by campaign/navaids.py). `python3 -m tools.kneeboard_preview` draws them from
+the save without DCS (build/kneeboards/). Not yet: target pictures (item 50), comms (no
+frequencies are planned yet: support and package frequencies come with item 14), live updates
+during the mission (would need the opt-in client script writing Saved Games/DCS/Kneeboard, Run
+12), and pages for flights that aren't committed (only committed flights are in the session
+mission). Two committed flights of one type share the folder: their pages are told apart by file
+name and take-off time only.
+
 Players need their flight's details in the cockpit, and not every module can load a `.dtc`
 cartridge (only the Hornet is known to work so far). The engine generates kneeboard images per
 flight:
@@ -837,7 +861,7 @@ stays free.
   (on): each seat's stand-in is an uncontrolled AI jet of the type with the flight's loadout on
   the seat's own spot (the .miz parking, from the `client_groups` query), despawned as the player
   gets in (the AI seats' with the first player), a static if DCS won't make it. **Probe built (2026-11-29, Run 50):** a standalone Hooks script,
-  lua/devtools/item49_probe.lua (`probe49` in chat): a static with the jet's payload, and its
+  lua/devtools/item49_probe.lua (`probe49` in chat; deleted once item 49 was done): a static with the jet's payload, and its
   stand-in as an uncontrolled AI jet on its spot, removed as the engine takes the stand-in down.
 - **Ground crew round the jets starting up:** statics by the stand-ins and the flights getting
   ready: crew figures, a fuel truck, a power cart or tug, weapon trolleys and racks, chocks or
@@ -860,6 +884,22 @@ stays free.
 - **Order and cost:** statics are cheap; the live AI flights count against the air bubble's
   flight cap. All of it after the waiting players' bubble (item 48), so it's there before the
   ride starts.
+
+## 50. Target pictures on the kneeboard (asked for after the kneeboard previews)
+
+The kneeboard's target page (item 39) has the target's name, coordinates and elevation, but no
+picture of it. A pilot finding a target by eye wants to see it: the buildings or vehicles from
+above and from the attack heading, with the aim points marked. Goes with target imagery (item 29).
+To find out:
+
+- **Where the pictures come from:** DCS can't render offline. Options: a camera in a running
+  mission (a server-side pass that points the camera at each planned target and saves a
+  screenshot, e.g. at the war map's mission or a dedicated recon mission), the F10 map's satellite
+  view, or a top-down drawing from the terrain's scene objects (building footprints, as
+  campaign/ground_crew.py reads shelters) and the campaign's ground units.
+- **When:** pictures taken ahead of the flight (the target is planned well before take-off), and
+  for moving targets (a ground formation) only where it was last seen.
+- **What's marked:** the aim points, north, the attack heading and a scale.
 
 ## Minor improvements
 

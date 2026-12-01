@@ -58,3 +58,25 @@ def ll_to_xy(terrain: str, lat: float, lon: float) -> Pos:
         a * a / 2 + (5 - t + 9 * c + 4 * c * c) * a ** 4 / 24
         + (61 - 58 * t + t * t + 600 * c - 330 * EP2) * a ** 6 / 720))
     return Pos(northing + p.false_northing, easting + p.false_easting)
+
+
+def xy_to_ll(terrain: str, pos: Pos) -> tuple[float, float]:
+    """Latitude and longitude (degrees) of a map position: the inverse of ``ll_to_xy``."""
+    p = TERRAINS[terrain]
+    m = (pos.x - p.false_northing) / p.k0
+    mu = m / (A * (1 - E2 / 4 - 3 * E2 ** 2 / 64 - 5 * E2 ** 3 / 256))
+    e1 = (1 - math.sqrt(1 - E2)) / (1 + math.sqrt(1 - E2))
+    phi1 = (mu + (3 * e1 / 2 - 27 * e1 ** 3 / 32) * math.sin(2 * mu)
+            + (21 * e1 ** 2 / 16 - 55 * e1 ** 4 / 32) * math.sin(4 * mu)
+            + (151 * e1 ** 3 / 96) * math.sin(6 * mu) + (1097 * e1 ** 4 / 512) * math.sin(8 * mu))
+    n1 = A / math.sqrt(1 - E2 * math.sin(phi1) ** 2)
+    t1 = math.tan(phi1) ** 2
+    c1 = EP2 * math.cos(phi1) ** 2
+    r1 = A * (1 - E2) / (1 - E2 * math.sin(phi1) ** 2) ** 1.5
+    d = (pos.y - p.false_easting) / (n1 * p.k0)
+    lat = phi1 - (n1 * math.tan(phi1) / r1) * (
+        d * d / 2 - (5 + 3 * t1 + 10 * c1 - 4 * c1 * c1 - 9 * EP2) * d ** 4 / 24
+        + (61 + 90 * t1 + 298 * c1 + 45 * t1 * t1 - 252 * EP2 - 3 * c1 * c1) * d ** 6 / 720)
+    lon = (d - (1 + 2 * t1 + c1) * d ** 3 / 6
+           + (5 - 2 * c1 + 28 * t1 - 3 * c1 * c1 + 8 * EP2 + 24 * t1 * t1) * d ** 5 / 120) / math.cos(phi1)
+    return math.degrees(lat), p.lon0 + math.degrees(lon)

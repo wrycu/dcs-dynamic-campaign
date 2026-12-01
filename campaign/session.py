@@ -6,8 +6,8 @@
    flight still on the ground. Seats with a player are Client slots, the rest AI in the same group
    (the native wingman, Run 25). Each group has the flight's type, loadout, route, callsigns
    (``Uzi 4-1``), parking (checked as for AI ramp starts) and, for a Hornet, each Client seat's
-   cartridge, set to load itself. The mission's date and time are the campaign's now. The
-   template's own player slots are dropped. The Hooks then load it, so everyone goes back to the
+   cartridge, set to load itself. Each flight's kneeboard pages go in too (campaign/kneeboard.py).
+   The mission's date and time are the campaign's now. The template's own player slots are dropped. The Hooks then load it, so everyone goes back to the
    slot screen. Refused while a player is in a jet: the reload would take it away.
 3. **Fly:** from ``FLY_OPEN_S`` before take-off, a seat's Fly button moves its player into their
    slot (``force_player_slot``; they must be blue) and the client script puts them in the
@@ -36,6 +36,9 @@ from .dtc import DtcWaypoint, hornet_dtc
 from .flight_spawn import Takeoff, build_flight_spawn
 from .model import Flight, FlightState, Side, SpawnState, StartMode
 from .protocol import as_list
+from . import kneeboard, navaids
+from .geography import Geography, load_geography
+from .theater import theater_dir
 from .dressing import Dressing
 from .rides import Rides
 from .seats import FLY_OPEN_S, LATE_S, group_label, seat_name, seat_of
@@ -220,6 +223,7 @@ class Session:
                                        cruise_ms=flight_cruise_ms(self.st, f), theatre=str(info.get("theatre") or ""))
             groups.append(group)
             files.update(more)
+            files.update(await self.kneeboard_pages(f, sq.aircraft_type, str(info.get("theatre") or "")))
             f.client_group = group["name"]
         extra = {"client_groups": groups, "drop_players": True, **mission_now(info)}
         path = await asyncio.to_thread(build, template, out, name, "lua/mission/campaign_bridge.lua", "",
@@ -228,6 +232,46 @@ class Session:
         self.st.session_builds += 1
         log.info("SESSION built %s: %s", path, ", ".join(g["name"] for g in groups))
         return rel
+
+    def geography(self) -> Geography | None:
+        """The map's borders, rivers, lakes and sea, for the kneeboard (loaded once)."""
+        if not hasattr(self, "_geography"):
+            try:
+                self._geography = load_geography(theater_dir(self.st.theater_map)) if self.st.theater_map else None
+            except (OSError, ValueError) as e:
+                log.warning("SESSION no geography for the kneeboard: %s", e)
+                self._geography = None
+        return self._geography
+
+    async def kneeboard_pages(self, f: Flight, aircraft_type: str, theatre: str) -> dict[str, bytes]:
+        """The flight's kneeboard pages for the .miz (campaign/kneeboard.py); none if they fail."""
+        th = getattr(self.e.scenario, "theater", None) if hasattr(self.e, "scenario") else None
+        if th is None:
+            return {}
+        try:
+            from tools.extract_theater import DCS_DIR
+            ctx = kneeboard.Context(
+                self.st, th, theatre or "Syria", magvar=float(getattr(self.e.scenario, "magvar", 0.0) or 0.0),
+                tod_offset=self.e.warmap.tod_offset if self.e.warmap is not None else 0.0,
+                airbases=getattr(self.e, "airbases", {}) or {},
+                navaids=await asyncio.to_thread(navaids.load, self.rides.dcs_dir or DCS_DIR, theatre or "Syria"),
+                geography=await asyncio.to_thread(self.geography))
+            kb = await asyncio.to_thread(kneeboard.Kneeboard, ctx)
+            pts = kb.ground_points(f)
+            if pts:   # attack steerpoints are at ground level: the terrain's elevation there
+                try:
+                    res = await self.e.mission_call("query", {"what": "heights",
+                                                              "points": [{"x": p.x, "y": p.y} for p in pts]})
+                    for p, h in zip(pts, res.get("heights") or []):
+                        ctx.ground_m[kneeboard.ground_key(p)] = float(h)
+                except (BridgeError, asyncio.TimeoutError, AttributeError, TypeError, ValueError) as e:
+                    log.warning("SESSION %s's target elevations unknown (%s)", f.callsign, e)
+            pages = await asyncio.to_thread(kb.pages, f, aircraft_type)
+            log.info("SESSION %s: %d kneeboard pages", f.callsign, len(pages))
+            return pages
+        except Exception as e:  # noqa: BLE001 - the pages are extras: the flight goes ahead without them
+            log.warning("SESSION %s's kneeboard failed: %s", f.callsign, e)
+            return {}
 
     # ----- fly -----
 

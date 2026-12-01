@@ -1,0 +1,608 @@
+"""Kneeboard pages for a flight (backlog item 39): what a pilot needs in the cockpit, as images.
+
+The pages of each committed flight, built into the session mission when it's built
+(campaign/session.py): ``KNEEBOARD/<aircraft type>/IMAGES``, so every jet of the type has them
+(DCS has no per-unit kneeboard in a .miz; Run 12). File names start with the flight's callsign,
+so two flights of one type keep theirs together; the pages themselves only carry their title.
+
+1. **Route:** take-off, each steerpoint (what it is, magnetic bearing and distance from the last,
+   altitude, time; an attack's at ground level), its coordinates, and remarks on where it is.
+2. **Map:** the route and the package's (campaign/kneeboard_map.py).
+3. **Target and threats:** the target, its coordinates, elevation and time on target, the enemy
+   air defence along the route (what blue knows, as the war map shows a selected flight's:
+   campaign/warmap.py), with where it is from the target and its range, and the enemy's fighters:
+   those expected near the route while the flight flies it, and the squadrons that could come up.
+4. **Package:** every flight of it, with take-off, time on target and target (only with others).
+5. **Airfields:** departure, landing and a divert: elevation, runways, tower, TACAN/VOR and ILS
+   (campaign/navaids.py, from the terrain's files).
+
+Units are a pilot's: nm, ft, magnetic bearings, times of day in the mission's clock.
+"""
+from __future__ import annotations
+
+import io
+import math
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from PIL import Image, ImageDraw, ImageFont
+
+from . import geo, navaids
+from .geography import Geography, Ring
+from .model import CampaignState, Flight, FlightState, ObjectiveType, Pos, Side, Theater, Waypoint
+from .navaids import Airfield
+from .warmap import FIGHTER_MISSIONS, Picture, Territory, _dist_to_route, about, hhmm, territory
+
+W, H = 768, 1024
+BAND_H = 62                  # the title band
+NM, FT = 1852.0, 0.3048
+MARGIN = 28
+PAPER, INK, FAINT, BAND = (246, 243, 233), (25, 25, 30), (110, 110, 120), (32, 52, 88)
+RED = (150, 30, 30)
+ROUTE_MARGIN_M = 10 * NM     # air defence this close to the route (beyond its range) is listed
+MAX_THREATS = 12
+EXPECTED_AIR_M = 40 * NM     # enemy fighters planned or flying this close to the route, while we're on it
+LIKELY_AIR_M = 150 * NM      # enemy fighter squadrons based this close to the route could come up
+MAX_AIR = 4                  # rows of each
+PLACE_M = 25_000.0           # threats are placed by the nearest town or airbase this close
+LONG_SAM_NM = 10             # air defence with this range or more is listed first, in red
+FONT_DIRS = (Path("/usr/share/fonts"), Path("/usr/local/share/fonts"), Path.home() / ".local/share/fonts",
+             Path("C:/Windows/Fonts"))
+MONO = ("DejaVuSansMono.ttf", "LiberationMono-Regular.ttf", "NotoSansMono-Regular.ttf", "consola.ttf", "cour.ttf")
+MONO_BOLD = ("DejaVuSansMono-Bold.ttf", "LiberationMono-Bold.ttf", "NotoSansMono-Bold.ttf", "consolab.ttf", "courbd.ttf")
+# Remarks on a steerpoint (what a pilot sees there).
+OVER_M = 1.5 * NM            # "over" a town or airbase this close
+NEAR_PLACE_M = 15 * NM       # "N nm NE of" one this close
+LAKE_M = 5 * NM              # "by" a lake this close
+RIVER_M = 2 * NM             # "by" a river this close
+LANDMARK_M = 2 * NM          # dams, bridges, power plants
+FRONT_M = 15 * NM            # "short of the front" this close to it on our side
+LANDMARKS = ("DAM", "BRIDGE", "POWER_PLANT", "REFINERY")
+COMPASS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+ACTION_NAME = {"ORBIT": "CAP", "CAS": "TGT", "BOMB": "TGT", "SEAD": "TGT", "LAND": "LAND", "EXIT": "EXIT"}
+ATTACKS = ("CAS", "BOMB", "SEAD")
+
+
+@dataclass
+class Context:
+    """What the pages need beyond the flight."""
+    state: CampaignState
+    theater: Theater
+    theatre: str = "Syria"                 # the DCS terrain, for coordinates
+    magvar: float = 0.0
+    tod_offset: float = 0.0                # campaign clock + this = mission time of day
+    airbases: dict[str, dict[str, Any]] = field(default_factory=dict)   # DCS name -> the bridge's airbases entry
+    navaids: dict[int, Airfield] = field(default_factory=dict)          # airdrome id -> tower and navaids
+    side: Side = Side.BLUE
+    geography: Geography | None = None     # borders, rivers, lakes, the sea (remarks and the map page)
+    ground_m: dict[tuple[int, int], float] = field(default_factory=dict)   # ground_key(p) -> terrain elevation
+
+
+def ground_key(p: Pos) -> tuple[int, int]:
+    return round(p.x), round(p.y)
+
+
+# ----- drawing -----
+
+def _font(names: tuple[str, ...], size: int) -> ImageFont.ImageFont:
+    for d in FONT_DIRS:
+        if not d.is_dir():
+            continue
+        for n in names:
+            hit = next(d.rglob(n), None)
+            if hit is not None:
+                return ImageFont.truetype(str(hit), size)
+    return ImageFont.load_default(size=size)
+
+
+_FONTS: dict[tuple[bool, int], Any] = {}
+
+
+def font(size: int, bold: bool = False) -> Any:
+    key = (bold, size)
+    if key not in _FONTS:
+        _FONTS[key] = _font(MONO_BOLD if bold else MONO, size)
+    return _FONTS[key]
+
+
+class Page:
+    def __init__(self, title: str) -> None:
+        self.img = Image.new("RGB", (W, H), PAPER)
+        self.d = ImageDraw.Draw(self.img)
+        self.d.rectangle([0, 0, W, BAND_H], fill=BAND)
+        self.d.text((MARGIN, 12), title, fill=(255, 255, 255), font=font(34, True))
+        self.y = BAND_H + 14
+
+    def section(self, text: str) -> None:
+        self.y += 8
+        self.d.text((MARGIN, self.y), text.upper(), fill=BAND, font=font(26, True))
+        self.y += 34
+        self.d.line([MARGIN, self.y - 4, W - MARGIN, self.y - 4], fill=BAND, width=2)
+
+    def line(self, text: str, size: int = 24, color: tuple[int, int, int] = INK, bold: bool = False,
+             gap: int = 6) -> None:
+        if self.y > H - 40:
+            return
+        self.d.text((MARGIN, self.y), text, fill=color, font=font(size, bold))
+        self.y += size + gap
+
+    def png(self) -> bytes:
+        out = io.BytesIO()
+        self.img.save(out, "PNG", optimize=True)
+        return out.getvalue()
+
+
+# ----- formatting -----
+
+def ddm(lat: float, lon: float) -> str:
+    """N32 10.158 E037 08.293 (degrees, decimal minutes)."""
+    def one(v: float, pos: str, neg: str, width: int) -> str:
+        h = pos if v >= 0 else neg
+        v = abs(v)
+        d = int(v)
+        m = (v - d) * 60
+        if round(m, 3) >= 60:
+            d, m = d + 1, 0.0
+        return f"{h}{d:0{width}d} {m:06.3f}"
+    return f"{one(lat, 'N', 'S', 2)} {one(lon, 'E', 'W', 3)}"
+
+
+def bearing_nm(a: Pos, b: Pos, magvar: float) -> str:
+    """Magnetic bearing and distance from ``a`` to ``b``: "045/12"."""
+    dx, dy = b.x - a.x, b.y - a.y
+    brg = (math.degrees(math.atan2(dy, dx)) - magvar) % 360
+    return f"{brg:03.0f}/{math.hypot(dx, dy) / NM:.0f}"
+
+
+def feet(m: float) -> str:
+    return f"{m / FT:,.0f}"
+
+
+def wrap(text: str, width: int) -> list[str]:
+    lines, cur = [], ""
+    for word in text.split():
+        if cur and len(cur) + 1 + len(word) > width:
+            lines.append(cur)
+            cur = word
+        else:
+            cur = f"{cur} {word}".strip()
+    return lines + ([cur] if cur else [])
+
+
+def compass(frm: Pos, to: Pos) -> str:
+    """Which way ``to`` is from ``frm``: one of 8 points (true)."""
+    a = math.degrees(math.atan2(to.y - frm.y, to.x - frm.x)) % 360
+    return COMPASS[int((a + 22.5) // 45) % 8]
+
+
+def _seg_dist(p: Pos, a: tuple[float, float], b: tuple[float, float]) -> float:
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    t = max(0.0, min(1.0, ((p.x - a[0]) * dx + (p.y - a[1]) * dy) / (dx * dx + dy * dy or 1.0)))
+    return math.hypot(p.x - a[0] - t * dx, p.y - a[1] - t * dy)
+
+
+def line_dist(p: Pos, line: Ring) -> float:
+    return min((_seg_dist(p, a, b) for a, b in zip(line, line[1:])), default=math.inf)
+
+
+def file_stem(f: Flight) -> str:
+    return "campaign_" + "".join(c if c.isalnum() else "_" for c in f.callsign.lower())
+
+
+def short_type(aircraft_type: str) -> str:
+    """"FA-18C_hornet" -> "FA-18C"."""
+    return aircraft_type.split("_")[0]
+
+
+def labels(wps: list[Waypoint]) -> list[str]:
+    """What each waypoint is: CLIMB, IP, TGT, EGRESS, CAP, LAND, or NAV."""
+    attack = [i for i, w in enumerate(wps) if w.action in ATTACKS]
+    out = []
+    for i, w in enumerate(wps):
+        if w.action in ACTION_NAME:
+            out.append(ACTION_NAME[w.action])
+        elif attack and i == attack[0] - 1 and i > 0:
+            out.append("IP")
+        elif attack and i == attack[-1] + 1:
+            out.append("EGRESS")
+        elif i == 0:
+            out.append("CLIMB")
+        else:
+            out.append("NAV")
+    return out
+
+
+# ----- the pages -----
+
+class Kneeboard:
+    def __init__(self, ctx: Context) -> None:
+        self.c = ctx
+        self.pic = Picture(ctx.state, ctx.theater, ctx.side, magvar=ctx.magvar, tod_offset=ctx.tod_offset)
+        self.pic.build()   # the air defence, as the war map knows it
+        st, th = ctx.state, ctx.theater
+        self.own = [th.objectives[o].pos for o, s in st.objectives.items() if s.owner is ctx.side and o in th.objectives]
+        self.foe = [th.objectives[o].pos for o, s in st.objectives.items()
+                    if s.owner not in (ctx.side, None) and o in th.objectives]
+        self._terrain: Territory | None = None
+
+    @property
+    def terrain(self) -> Territory:
+        if self._terrain is None:
+            self._terrain = territory(self.own, self.foe)
+        return self._terrain
+
+    def front_offset(self, p: Pos) -> float:
+        """Roughly how far ``p`` is from the front: positive on our side, negative past it (half
+        the difference of the distances to the nearest objective each side holds, as the war map's
+        territory is drawn)."""
+        if not self.own or not self.foe:
+            return math.inf
+        d_own = min(math.hypot(q.x - p.x, q.y - p.y) for q in self.own)
+        d_foe = min(math.hypot(q.x - p.x, q.y - p.y) for q in self.foe)
+        return (d_foe - d_own) / 2
+
+    def remarks(self, p: Pos, prev_country: str | None = None) -> tuple[list[str], str | None]:
+        """What a pilot sees at ``p``: where it is from the nearest town or airbase, water, a border
+        crossed (from ``prev_country``), the front, a landmark. Returns (remarks, the country at p)."""
+        out: list[str] = []
+        th = self.c.theater
+        places = [o for o in th.objectives.values() if o.type in (ObjectiveType.CITY, ObjectiveType.AIRBASE)]
+        o = min(places, key=lambda o: math.hypot(o.pos.x - p.x, o.pos.y - p.y), default=None)
+        if o is not None:
+            d = math.hypot(o.pos.x - p.x, o.pos.y - p.y)
+            kind = " airbase" if o.type is ObjectiveType.AIRBASE and "air" not in o.name.lower() else ""
+            if d <= OVER_M:
+                out.append(f"over {o.name}{kind}")
+            elif d <= NEAR_PLACE_M:
+                out.append(f"{d / NM:.0f} nm {compass(o.pos, p)} of {o.name}{kind}")
+        g = self.c.geography
+        country = None
+        if g is not None:
+            lake = next((lk for lk in g.lakes if lk.contains(p)), None)
+            if lake is not None:
+                out.append(f"over the {lake.name}" if lake.name.lower().startswith(("sea", "dead")) else f"over lake {lake.name}")
+            else:
+                near = min(((min(line_dist(p, ring) for poly in lk.polygons for ring in poly[:1]), lk) for lk in g.lakes),
+                           key=lambda t: t[0], default=None)
+                if near is not None and near[0] <= LAKE_M:
+                    out.append(f"by the {near[1].name}" if near[1].name.lower().startswith(("sea", "dead"))
+                               else f"by lake {near[1].name}")
+                elif g.is_water(p):
+                    out.append("over the sea")
+            river = min(((min(line_dist(p, ln) for ln in lines), name) for name, lines in g.rivers.items()),
+                        default=None)
+            if river is not None and river[0] <= RIVER_M:
+                out.append(f"by the {river[1]} river")
+            country = g.country_at(p)
+            if country and prev_country and country != prev_country:
+                out.append(f"enters {country}")
+        f = self.front_offset(p)
+        if f < -NM:
+            out.append(f"{-f / NM:.0f} nm past the front")
+        elif f < FRONT_M:
+            out.append("at the front" if f < NM else f"{f / NM:.0f} nm short of the front")
+        mark = min((o for o in th.objectives.values() if o.type.name in LANDMARKS),
+                   key=lambda o: math.hypot(o.pos.x - p.x, o.pos.y - p.y), default=None)
+        if mark is not None and math.hypot(mark.pos.x - p.x, mark.pos.y - p.y) <= LANDMARK_M \
+                and sum(ch.isdigit() for ch in mark.name) < 4:   # not an unnamed one ("Bridge 95887337")
+            out.append(f"by {mark.name}")
+        return out, country
+
+    def tod(self, t: float) -> str:
+        return hhmm(t + self.c.tod_offset)
+
+    def place(self, p: Pos) -> str:
+        """The nearest town or airbase within PLACE_M (what a pilot finds on a map), else the war map's."""
+        best = min((o for o in self.c.theater.objectives.values() if o.type in (ObjectiveType.CITY, ObjectiveType.AIRBASE)),
+                   key=lambda o: math.hypot(o.pos.x - p.x, o.pos.y - p.y), default=None)
+        if best is not None and math.hypot(best.pos.x - p.x, best.pos.y - p.y) <= PLACE_M:
+            return best.name
+        return self.pic.near(p)
+
+    def ll(self, p: Pos) -> str:
+        try:
+            return ddm(*geo.xy_to_ll(self.c.theatre, p))
+        except KeyError:
+            return ""
+
+    def pages(self, f: Flight, aircraft_type: str) -> dict[str, bytes]:
+        """``KNEEBOARD/<type>/IMAGES/<name>.png`` -> the page, for the flight's pages, in order."""
+        from .kneeboard_map import map_page
+        base = f"KNEEBOARD/{aircraft_type}/IMAGES/{file_stem(f)}"
+        made = [("route", self.route(f)), ("map", map_page(self, f)), ("target", self.target(f))]
+        if self.others(f):
+            made.append(("package", self.package(f)))
+        made.append(("airfields", self.airfields(f)))
+        return {f"{base}_{i}_{name}.png": data for i, (name, data) in enumerate(made, 1)}
+
+    def others(self, f: Flight) -> list[Flight]:
+        """The package's other flights."""
+        st = self.c.state
+        pkg = st.packages.get(f.package_id)
+        return [st.flights[fid] for fid in (pkg.flight_ids if pkg else []) if fid != f.id and fid in st.flights]
+
+    def ground(self, p: Pos) -> float | None:
+        """Terrain elevation at ``p``, if the mission gave it (Context.ground_m)."""
+        return self.c.ground_m.get(ground_key(p))
+
+    def ground_points(self, f: Flight) -> list[Pos]:
+        """Where the pages want the terrain's elevation: the flight's attack steerpoints and target."""
+        pts = [w.pos for w in f.waypoints if w.action in ATTACKS]
+        tgt = self.pic.own_target(f, self.c.state.packages.get(f.package_id))
+        return pts + ([tgt[0]] if tgt else [])
+
+    def route(self, f: Flight) -> bytes:
+        plan = self.pic._plan(f)
+        pg = Page("ROUTE")
+        pg.line(f"Take-off {self.tod(f.takeoff_time)} from {self.base_name(f)}", 26, bold=True)
+        pg.section("Steerpoints")
+        pg.line(f"{'#':>2} {'WHAT':<7}{'BRG/NM':>8}{'ALT FT':>8}{'TIME':>7}", 24, FAINT)
+        tags = labels([w for _, _, w in plan[1:] if w is not None])
+        total = 0.0
+        country = self.c.geography.country_at(plan[0][0]) if self.c.geography is not None and plan else None
+        for i, ((p, t, w), tag) in enumerate(zip(plan[1:], tags), 1):
+            prev = plan[i - 1][0]
+            total += math.hypot(p.x - prev.x, p.y - prev.y)
+            if w is not None and w.action in ATTACKS:   # a target on the ground: its elevation
+                gnd = self.ground(p)
+                alt = "GND" if gnd is None else feet(gnd)
+            else:
+                alt = "-" if w is None or w.action == "LAND" or not w.alt_m else feet(w.alt_m)
+            extra = ""
+            if w is not None and w.action == "ORBIT":
+                extra = f"  {float(w.params.get('duration_s', 0)) / 60:.0f} min"
+            pg.line(f"{i:>2} {tag:<7}{bearing_nm(prev, p, self.c.magvar):>8}{alt:>8}{self.tod(t):>7}", 24,
+                    bold=tag in ("TGT", "CAP"))
+            pg.line(f"   {self.ll(p)}{extra}", 21, FAINT, gap=2)
+            notes, country = self.remarks(p, country)
+            if tag == "LAND":
+                notes = [n for n in notes if not n.startswith("over ")]   # it's the base
+            for chunk in wrap("; ".join(notes[:3]), 50):
+                pg.line(f"   {chunk}", 21, BAND, gap=2)
+            pg.y += 6
+        if plan:
+            pg.section("Totals")
+            pg.line(f"{total / NM:.0f} nm, about {(plan[-1][1] - plan[0][1]) / 60:.0f} min "
+                    f"(home {self.tod(plan[-1][1])})", 24)
+        return pg.png()
+
+    def times(self, f: Flight) -> dict[str, float]:
+        """The flight's IP, target (or station) and egress times, as the route page labels them."""
+        plan = self.pic._plan(f)[1:]
+        out: dict[str, float] = {}
+        for _, t, w in plan:
+            if w is not None and w.action == "ORBIT":
+                return {"CAP": t, "OFF": t + float(w.params.get("duration_s", 0) or 0)}
+        # An attack, or an escort's steerpoint at its target; the ones either side are IP and egress.
+        i = next((i for i, (_, _, w) in enumerate(plan) if w is not None
+                  and (w.action in ATTACKS or w.params.get("target"))), None)
+        if i is None:
+            return out
+        if i > 0:
+            out["IP"] = plan[i - 1][1]
+        out["TGT"] = plan[i][1]
+        if i + 1 < len(plan) and (plan[i + 1][2] is None or plan[i + 1][2].action != "LAND"):
+            out["EGRESS"] = plan[i + 1][1]
+        return out
+
+    def target(self, f: Flight) -> bytes:
+        st = self.c.state
+        pkg = st.packages.get(f.package_id)
+        pg = Page("TARGET & THREATS")
+        plan = self.pic._plan(f)
+        tgt = self.pic.own_target(f, pkg)
+        tot = next((t for _, t, w in plan if w is not None and w.action in ATTACKS + ("ORBIT",)), None)
+        pg.section("Target")
+        if tgt is None:
+            station = next((w for w in f.waypoints if w.action == "ORBIT"), None)
+            where = station.pos if station else None
+            pg.line(f"{f.mission}" + (f" station near {self.pic.near(where)}" if where and self.pic.near(where) else ""),
+                    22, bold=True)
+            if where:
+                pg.line(self.ll(where), 24)
+        else:
+            pos, what = tgt
+            pg.line(what or f.mission, 26, bold=True)
+            pg.line(self.ll(pos), 24)
+            near = self.place(pos)
+            gnd = self.ground(pos)
+            more = ", ".join(x for x in (f"near {near}" if near and near not in what else "",
+                                         f"elevation {feet(gnd)} ft" if gnd is not None else "") if x)
+            if more:
+                pg.line(more, 24, FAINT)
+        if tot is not None:
+            pg.line(f"{'On station' if tgt is None else 'Time on target'} {self.tod(tot)}", 26, bold=True)
+        pg.section("Air defence on the route")
+        route = [p for p, _, _ in plan]
+        here = tgt[0] if tgt else (route[len(route) // 2] if route else None)
+        # Grouped by system and place ("SA-13 x3"), the long range ones first, then by distance.
+        groups: dict[tuple[str, str], list[Any]] = {}
+        for u, name, rng, _icon in self.pic.enemy_ad:
+            if route and _dist_to_route(u.pos, route) <= rng + ROUTE_MARGIN_M:
+                groups.setdefault((name, self.place(u.pos)), []).append((u, rng))
+        rows = []
+        for (name, near), units in groups.items():
+            rng = max(r for _, r in units)
+            u = min(units, key=lambda ur: math.hypot(ur[0].pos.x - here.x, ur[0].pos.y - here.y))[0] if here else units[0][0]
+            far = math.hypot(u.pos.x - here.x, u.pos.y - here.y) if here else 0.0
+            rows.append((rng < LONG_SAM_NM * NM, far, name + (f" x{len(units)}" if len(units) > 1 else ""), rng, u, near))
+        rows.sort(key=lambda r: r[:2])
+        if not rows:
+            pg.line("None known", 24, FAINT)
+        else:
+            pg.line(f"{'SYSTEM':<10}{'RANGE':>6}  {'FROM ' + ('TGT' if tgt else 'MID'):<9}NEAR", 21, FAINT)
+            for _, _, name, rng, u, near in rows[:MAX_THREATS]:
+                where = bearing_nm(here, u.pos, self.c.magvar) if here else ""
+                pg.line(f"{name[:9]:<10}{rng / NM:>4.0f}nm  {where:<9}{near[:14]}", 24,
+                        RED if rng >= LONG_SAM_NM * NM else INK)
+            if len(rows) > MAX_THREATS:
+                pg.line(f"... and {len(rows) - MAX_THREATS} more groups, shorter range", 21, FAINT)
+        self.enemy_air(pg, f, plan, here, tgt is not None)
+        return pg.png()
+
+    def enemy_air(self, pg: Page, f: Flight, plan: list[tuple[Pos, float, Waypoint | None]], here: Pos | None,
+                  at_target: bool) -> None:
+        pg.section("Enemy air")
+        expected, likely = self.air_threats(plan, here)
+        if not expected and not likely:
+            pg.line("None known", 24, FAINT)
+            return
+        if expected:
+            pg.line("Expected near the route", 21, FAINT)
+            for text in expected[:MAX_AIR]:
+                for k, chunk in enumerate(wrap(text, 49)):
+                    pg.line(("" if k == 0 else "  ") + chunk, 24, RED if k == 0 else INK, gap=2 if k == 0 else 6)
+        if likely:
+            pg.line(f"{'Could come up':<25}{'FROM ' + ('TGT' if at_target else 'MID'):>8}  READY", 21, FAINT)
+            for text in likely[:MAX_AIR]:
+                pg.line(text, 24)
+
+    def air_threats(self, plan: list[tuple[Pos, float, Waypoint | None]], here: Pos | None) -> tuple[list[str], list[str]]:
+        """The enemy's fighters: those planned or flying near the route while the flight is on it
+        (expected), and the squadrons based within reach of it (they could come up, or not); the
+        nearest first."""
+        st, side = self.c.state, self.c.side
+        route = [p for p, _, _ in plan]
+        if not route:
+            return [], []
+        t0, t1 = plan[0][1], plan[-1][1]
+        expected: list[tuple[float, str]] = []
+        for g in st.flights.values():
+            sq = st.squadrons.get(g.squadron_id)
+            if sq is None or sq.side is side or g.mission not in FIGHTER_MISSIONS or g.aircraft <= 0 \
+                    or g.state in (FlightState.LANDED, FlightState.LOST):
+                continue
+            gp = self.pic._plan(g)
+            if not gp:
+                continue
+            station = next(((p, t, w) for p, t, w in gp if w is not None and w.action == "ORBIT"), None)
+            if station is not None:
+                where, s0 = station[0], station[1]
+                s1 = s0 + float(station[2].params.get("duration_s", 0) or 0)
+            else:
+                pts = [p for p, _, _ in gp[1:]] or [gp[0][0]]
+                where, s0, s1 = min(pts, key=lambda p: _dist_to_route(p, route)), gp[0][1], gp[-1][1]
+            if g.state is not FlightState.PLANNED and g.pos is not None:
+                where, s0 = g.pos, min(s0, st.clock)
+            d = _dist_to_route(where, route)
+            if s1 < t0 or s0 > t1 or d > EXPECTED_AIR_M:
+                continue
+            kind = "CAP" if station is not None else g.mission
+            near = self.place(where)
+            expected.append((d, f"{kind} {g.aircraft}x {short_type(sq.aircraft_type)}"
+                                f"{' near ' + near if near else ''} {self.tod(max(s0, t0))}-{self.tod(s1)}"))
+        likely: list[tuple[float, str]] = []
+        for sq in st.squadrons.values():
+            o = self.c.theater.objectives.get(sq.base_id)
+            os_ = st.objectives.get(sq.base_id)
+            if sq.side is side or "CAP" not in sq.roles or sq.aircraft_ready <= 0 or o is None \
+                    or os_ is None or os_.owner is side:
+                continue
+            d = _dist_to_route(o.pos, route)
+            if d > LIKELY_AIR_M:
+                continue
+            where = bearing_nm(here, o.pos, self.c.magvar) if here else ""
+            likely.append((d, f"{short_type(sq.aircraft_type)[:10]:<11}{o.name[:13]:<14}{where:>8}  {about(sq.aircraft_ready)}"))
+        return [t for _, t in sorted(expected)], [t for _, t in sorted(likely)]
+
+    def package(self, f: Flight) -> bytes:
+        """Every flight of the package, this one first: when it takes off, and when it's at its IP,
+        target (or station) and egress, so the pilots see where and when they meet."""
+        st = self.c.state
+        pg = Page("PACKAGE")
+        pkg = st.packages.get(f.package_id)
+        if pkg is not None:
+            main = self.pic.target_name(pkg.target_id)
+            if main:
+                pg.line(f"Target: {main}", 26, bold=True)
+        for g in [f] + sorted(self.others(f), key=lambda g: self.times(g).get("TGT", self.times(g).get("CAP", g.takeoff_time))):
+            gsq = st.squadrons[g.squadron_id]
+            mine = g is f
+            pg.section(f"{g.callsign} {g.mission}" + (" (you)" if mine else ""))
+            base = self.c.theater.objectives.get(gsq.base_id)
+            pg.line(f"{g.aircraft}x {short_type(gsq.aircraft_type)}, take-off {self.tod(g.takeoff_time)} "
+                    f"from {base.name if base else gsq.base_id}", 22)
+            ts = self.times(g)
+            when = [f"{k} {self.tod(ts[k])}" for k in ("IP", "TGT", "CAP", "OFF", "EGRESS") if k in ts]
+            if when:
+                pg.line("  ".join(when), 24, RED if mine else INK, bold=True)
+            own = self.pic.own_target(g, pkg)
+            if own is not None and own[1]:
+                pg.line(own[1], 21, FAINT)
+            elif "CAP" in ts:
+                station = next((w for w in g.waypoints if w.action == "ORBIT"), None)
+                near = self.place(station.pos) if station else ""
+                if near:
+                    pg.line(f"station near {near}", 21, FAINT)
+        return pg.png()
+
+    def base_name(self, f: Flight) -> str:
+        sq = self.c.state.squadrons[f.squadron_id]
+        o = self.c.theater.objectives.get(sq.base_id)
+        return o.name if o else sq.base_id
+
+    def airfields(self, f: Flight) -> bytes:
+        st, th = self.c.state, self.c.theater
+        sq = st.squadrons[f.squadron_id]
+        land = next((w.params.get("base") for w in f.waypoints if w.action == "LAND"), None) or sq.base_id
+        pg = Page("AIRFIELDS")
+        shown = [("Departure", sq.base_id)]
+        if land != sq.base_id:
+            shown.append(("Landing", land))
+        div = self.divert(land, {sq.base_id, land})
+        if div:
+            shown.append(("Divert", div))
+        for role, oid in shown:
+            o = th.objectives.get(oid)
+            pg.section(f"{role}: {o.name if o else oid}")
+            self.airfield_lines(pg, o.dcs_airbase if o and o.dcs_airbase else oid, o.pos if o else None,
+                                th.objectives[land].pos if role == "Divert" and land in th.objectives else None)
+        return pg.png()
+
+    def divert(self, land: str, skip: set[str]) -> str | None:
+        """The nearest other airbase our side holds that DCS has with a runway."""
+        th, st = self.c.theater, self.c.state
+        if land not in th.objectives:
+            return None
+        here = th.objectives[land].pos
+        best = None
+        for oid, o in th.objectives.items():
+            if oid in skip or o.type is not ObjectiveType.AIRBASE or not o.dcs_airbase:
+                continue
+            os_ = st.objectives.get(oid)
+            ab = self.c.airbases.get(o.dcs_airbase)
+            if os_ is None or os_.owner is not self.c.side or (ab is not None and not ab.get("runways")):
+                continue
+            d = math.hypot(o.pos.x - here.x, o.pos.y - here.y)
+            if best is None or d < best[0]:
+                best = (d, oid)
+        return best[1] if best else None
+
+    def airfield_lines(self, pg: Page, dcs_name: str, pos: Pos | None, from_pos: Pos | None) -> None:
+        ab = self.c.airbases.get(dcs_name) or {}
+        if from_pos is not None and pos is not None:
+            pg.line(f"{bearing_nm(from_pos, pos, self.c.magvar).replace('/', 'M ')} nm from landing", 24, FAINT)
+        if "alt" in ab:
+            pg.line(f"Elevation {feet(float(ab['alt']))} ft", 24)
+        rws = [r for r in ab.get("runways") or [] if isinstance(r, dict)]
+        if rws:
+            pg.line("Runways " + ", ".join(f"{r.get('name') or '?'} ({feet(float(r.get('length') or 0))} ft)"
+                                           for r in rws), 24)
+        info = self.c.navaids.get(int(ab["id"])) if "id" in ab else navaids.by_name(self.c.navaids, dcs_name)
+        if info is not None:
+            radios = [f"{v:.3f}" for v in (info.uhf_mhz, info.vhf_mhz) if v]
+            if radios:
+                pg.line("Tower " + " / ".join(radios), 24, bold=True)
+            for n in info.navaids:
+                if n.kind in ("TACAN", "VORTAC") and n.channel:
+                    pg.line(" ".join(x for x in (f"{n.kind} {n.channel}X", n.ident, f" VOR {n.freq_mhz:.2f}" if n.kind == "VORTAC" else "") if x), 24)
+                elif n.kind in ("VOR", "VOR/DME") and n.freq_mhz:
+                    pg.line(" ".join(x for x in (f"{n.kind} {n.freq_mhz:.2f}", n.ident) if x), 24)
+                elif n.kind == "ILS" and n.freq_mhz:
+                    crs = f"  course {(n.course - self.c.magvar) % 360:03.0f}" if n.course is not None else ""
+                    pg.line(" ".join(x for x in (f"ILS {n.freq_mhz:.2f}", n.ident) if x) + crs, 24)
+                elif n.kind == "NDB" and n.freq_mhz:
+                    pg.line(" ".join(x for x in (f"NDB {n.freq_mhz * 1000:.0f} kHz", n.ident) if x), 24)
+        if not ab and info is None:
+            pg.line("No details (not in DCS)", 24, FAINT)

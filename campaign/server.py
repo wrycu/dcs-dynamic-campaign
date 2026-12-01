@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import importlib
+import json
 import logging
 import math
 import os
@@ -54,6 +55,7 @@ log = logging.getLogger("campaign")
 
 DEFAULT_CONFIG = Path("config/campaign.toml")
 DEFAULT_LOG = Path("build/logs/server.log")
+AIRBASES_CACHE = Path("build/cache/airbases")   # DCS's airbases, per map, for previews (tools/kneeboard_preview.py)
 
 
 class System:
@@ -354,6 +356,7 @@ class Engine:
                         self.warmap.set_mission(info, self.state.clock)
                 except (BridgeError, asyncio.TimeoutError) as e:
                     log.warning("MAP no mission time and weather: %s", e)
+            self.cache_airbases()
             if self.session is not None:
                 await self.session.on_mission()
             if self.ghosts:
@@ -365,6 +368,17 @@ class Engine:
         except (BridgeError, asyncio.TimeoutError) as e:
             log.error("mission setup failed: %s", e)
         self.save_if_due(force=True)
+
+    def cache_airbases(self) -> None:
+        """DCS's airbases (ids, runways, elevation) and the mission clock's offset, for previews made
+        without DCS (tools/kneeboard_preview.py). Never raises."""
+        path = AIRBASES_CACHE / f"{(self.state.theater_map or 'map').lower()}.json"
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"airbases": self.airbases, "tod_offset": self.warmap.tod_offset
+                                        if self.warmap is not None else 0.0}))
+        except (OSError, TypeError, ValueError) as e:
+            log.warning("airbases not cached (%s): %s", path, e)
 
     def on_disconnect(self, conn: Connection) -> None:
         log.info("DISCONNECT %s", conn.src)
