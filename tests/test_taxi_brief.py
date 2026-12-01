@@ -75,6 +75,7 @@ class SessionTaxiTests(unittest.IsolatedAsyncioTestCase):
             with mock.patch.object(self.s, "kneeboard_pages", mock.AsyncMock(return_value={})) as pages:
                 reply, build = await self.commit()
         self.assertEqual(build.call_args.args[2], "campaign-session-a.miz")   # the mission keeps its name
+        self.assertTrue(self.e.takeoff_anywhere)   # a player flight: not the same jets every time
         net_, pl, seats = pages.call_args.args[3]
         self.assertIs(net_, net)
         self.assertEqual(len(pl.spots), self.f.aircraft)

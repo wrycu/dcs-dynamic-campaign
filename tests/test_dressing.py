@@ -115,6 +115,27 @@ class DressingTests(unittest.IsolatedAsyncioTestCase):
         # 8 at home, capped at 6: two more parked further along, not back on the flight's spots.
         self.assertEqual(self.parked(), [12, 13, 14, 15, 16, 17])
 
+    async def test_a_player_flight_takes_its_squadrons_parked_jets_at_random(self):
+        from campaign.server import Engine
+        await self.s.on_mission()
+        self.e.session = self.s
+        parked = set(self.parked())   # 10..15
+        self.assertEqual({s["term"] for s in self.s.dressing.parked("Base", "blue_sq")}, parked)
+        self.assertEqual(self.s.dressing.parked("Base", "red_sq"), [])
+        leads = set()
+        for _ in range(30):
+            t = await Engine.takeoff_for(self.e, self.f, take_dressing=False, anywhere=True)
+            terms = [term for term, _ in t.parking]
+            self.assertTrue(set(terms) <= parked, terms)            # from the squadron's parked jets
+            self.assertEqual(abs(terms[0] - terms[1]), 1, terms)    # side by side
+            leads.add(terms[0])
+        self.assertGreater(len(leads), 2)   # not the same jets every time
+        # Not enough parked (the first commit): free spots of the best kind.
+        self.e.settings.server.squadron_statics = 1
+        self.s.dressing.lines.clear()
+        t = await Engine.takeoff_for(self.e, self.f, take_dressing=False, anywhere=True)
+        self.assertEqual(len(t.parking), 2)
+
     async def test_other_flights_get_free_spots_before_the_dressings(self):
         await self.s.on_mission()
         free = [s for s in self.e.spots if s["term"] != 31]

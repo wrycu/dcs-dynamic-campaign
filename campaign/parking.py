@@ -12,6 +12,7 @@ Spots and stands are matched by position. Without stand sizes, shelters are left
 from __future__ import annotations
 
 import math
+import random
 from dataclasses import dataclass
 from typing import Any
 
@@ -86,3 +87,17 @@ def usable_spots(spots: list[dict[str, Any]], stands: list[Stand] | None, size: 
         if stand is not None and fits(stand, size):
             out.append(s)
     return out
+
+
+def pick_together(spots: list[dict[str, Any]], n: int, rng: random.Random | None = None) -> list[dict[str, Any]]:
+    """``n`` of ``spots`` for a flight: the lead's at random among them all, so players don't get
+    the same jets every time, and the wingmen's the nearest to it, so the flight parks together.
+    Fewer than ``n`` spots: all of them."""
+    if len(spots) <= n:
+        return list(spots)
+    rng = rng or random.Random()
+    lead = rng.choice(spots)
+
+    def d(s: dict[str, Any]) -> float:
+        return math.hypot(s["pos"]["x"] - lead["pos"]["x"], s["pos"]["y"] - lead["pos"]["y"])
+    return [lead] + sorted((s for s in spots if s is not lead), key=d)[:n - 1]

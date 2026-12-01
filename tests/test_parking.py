@@ -1,7 +1,9 @@
 import unittest
 
 from campaign.model import Pos
-from campaign.parking import SHELTER, Size, Stand, fits, size_from, stands_from, usable_spots
+import random
+
+from campaign.parking import SHELTER, Size, Stand, fits, pick_together, size_from, stands_from, usable_spots
 
 HORNET = Size(span=12.3, length=17.1, height=4.7)
 SMALL_SHELTER = Stand(Pos(0, 0), shelter=True, airplanes=True, width=10.5, length=20.0, height=6.0)
@@ -18,6 +20,17 @@ SPOTS = [spot(1, SHELTER, 2), spot(2, SHELTER, 101), spot(3, 104, 198), spot(4, 
 
 
 class ParkingTests(unittest.TestCase):
+    def test_a_flight_anywhere_but_together(self):
+        spots = [{"term": i, "pos": {"x": 0.0, "y": 30.0 * i}} for i in range(10)]
+        leads = set()
+        for seed in range(40):
+            got = pick_together(spots, 2, random.Random(seed))
+            self.assertEqual(len(got), 2)
+            self.assertEqual(abs(got[0]["term"] - got[1]["term"]), 1)   # the wingman beside the lead
+            leads.add(got[0]["term"])
+        self.assertGreater(len(leads), 5)   # not the same jets every time
+        self.assertEqual(pick_together(spots[:2], 4), spots[:2])
+
     def test_fits_like_the_mission_editor(self):
         self.assertFalse(fits(SMALL_SHELTER, HORNET))   # Run 25: wing through the wall
         self.assertTrue(fits(BIG_SHELTER, HORNET))

@@ -213,7 +213,8 @@ class Session:
                 continue
             sq = self.st.squadrons[f.squadron_id]
             self.e.prepare_flight(f)
-            takeoff = await self.e.takeoff_for(f, skip=used.setdefault(sq.base_id, set()), take_dressing=False)
+            takeoff = await self.e.takeoff_for(f, skip=used.setdefault(sq.base_id, set()), take_dressing=False,
+                                               anywhere=True)   # not the same jets every time
             used[sq.base_id].update(term for term, _ in takeoff.parking or [])
             fuel = None
             try:

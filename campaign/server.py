@@ -42,7 +42,7 @@ from .bridge import Bridge, BridgeError, Connection
 from .bubble import NM, attack_targets, strength
 from .flight_spawn import Takeoff
 from .ghosts import Ghosts
-from .parking import FIGHTER_SPOTS, Size, Stand, size_from, stands_from, usable_spots
+from .parking import FIGHTER_SPOTS, Size, Stand, pick_together, size_from, stands_from, usable_spots
 from .model import CampaignState, Flight, FlightState, GroundRole, GroundUnit, Pos, SpawnState, Squadron, Theater
 from .persist import Autosave, SaveError, Snapshot, load
 from .protocol import Envelope, Hello, Src, as_list
@@ -292,10 +292,15 @@ class Engine:
                 return None
         return self._sizes[aircraft_type]
 
-    async def takeoff_for(self, f: Flight, skip: Iterable[int] = (), take_dressing: bool = True) -> Takeoff:
+    async def takeoff_for(self, f: Flight, skip: Iterable[int] = (), take_dressing: bool = True,
+                          anywhere: bool = False) -> Takeoff:
         """Where ``f`` starts: its airbase and a free parking spot per aircraft that it fits (``skip``:
         spots already given to another flight). A flight starting now (``take_dressing``) takes its
-        squadron's parked statics' spots first, and their statics go (campaign/dressing.py)."""
+        squadron's parked statics' spots first, and their statics go (campaign/dressing.py).
+        ``anywhere`` (a player flight): not the same jets every time. The lead's spot at random
+        among the squadron's parked aircraft (the dressing's, in the mission now), the wingmen's
+        beside it (parking.pick_together); with too few parked, among the free spots of the best
+        kind (the shelters, where the squadron is parked once the session mission loads)."""
         sq = self.state.squadrons[f.squadron_id]
         name = self.dcs_airbase(sq.base_id)
         ab = self.airbases.get(name)
@@ -309,8 +314,15 @@ class Engine:
         dressing = self.session.dressing if self.session is not None and take_dressing else None
         if dressing is not None:   # the squadron's parked aircraft's spots first (item 49)
             spots = [s for s in dressing.offer(name, sq.id, spots) if s.get("term") not in skip]
-        if len(spots) < f.aircraft:
+        parked = [s for s in self.session.dressing.parked(name, sq.id) if s.get("term") not in skip] \
+            if anywhere and self.session is not None else []
+        if len(parked) >= f.aircraft:   # a player flight: from its squadron's parked aircraft
+            spots = pick_together(parked, f.aircraft)
+        elif len(spots) < f.aircraft:
             raise ValueError(f"only {len(spots)} free parking spots at {name} that {sq.aircraft_type} fits")
+        elif anywhere:   # none parked yet: the best kind of spot, where the squadron will be
+            best = [s for s in spots if s["type"] == spots[0]["type"]]
+            spots = pick_together(best if len(best) >= f.aircraft else spots, f.aircraft)
         if dressing is not None:
             await dressing.take(name, [int(s["term"]) for s in spots[:f.aircraft]])
         return Takeoff(airdrome_id=int(ab["id"]), pos=Pos(ab["pos"]["x"], ab["pos"]["y"]),

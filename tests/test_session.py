@@ -50,7 +50,8 @@ class FakeEngine:
             return {"ok": self.force_ok}
         return {}
 
-    async def takeoff_for(self, f, skip=(), take_dressing=True):
+    async def takeoff_for(self, f, skip=(), take_dressing=True, anywhere=False):
+        self.takeoff_anywhere = anywhere
         return TAKEOFF
 
     def prepare_flight(self, f):

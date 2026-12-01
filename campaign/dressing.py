@@ -10,6 +10,9 @@ It follows the squadron through the mission:
 - an AI flight of the squadron starting on the ramp takes its squadron's spots first: the statics
   there go just before it spawns (``Engine.takeoff_for`` asks ``take``), so it starts up where
   its aircraft were parked;
+- a player flight committed takes its jets from its squadron's parked aircraft, the lead's at
+  random and the wingmen's beside it (``Engine.takeoff_for``'s ``anywhere``), so players don't
+  get the same jets every time; the next session mission parks the squadron round them again;
 - any other flight short of parking can have a dressing spot too (that static goes);
 - aircraft coming home (recovered) are parked again; aircraft lost elsewhere go;
 - a static destroyed costs the squadron that aircraft (from ready first, then damaged). Its wreck
@@ -440,6 +443,12 @@ class Dressing:
         """The dressing's spots at the airbase with a static or a wreck: term -> (squadron id, spot)."""
         return {s.term: (sq_id, s) for sq_id, line in self.lines.items() if line.airbase == airbase
                 for s in line.spots if s.static or s.wreck}
+
+    def parked(self, airbase: str, squadron_id: str) -> list[dict[str, Any]]:
+        """The spots of the squadron's aircraft parked at the airbase now (statics, not wrecks), as
+        the parking query gives spots: a player flight's jets are picked from these."""
+        return [s.as_dict() for sq_id, s in self.reserved(airbase).values()
+                if sq_id == squadron_id and s.static and not s.wreck]
 
     def offer(self, airbase: str, squadron_id: str, free: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """The spots a flight of ``squadron_id`` may start from, best first: its own squadron's
