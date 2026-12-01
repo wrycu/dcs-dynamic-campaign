@@ -10,9 +10,9 @@ It follows the squadron through the mission:
 - an AI flight of the squadron starting on the ramp takes its squadron's spots first: the statics
   there go just before it spawns (``Engine.takeoff_for`` asks ``take``), so it starts up where
   its aircraft were parked;
-- a player flight committed takes its jets from its squadron's parked aircraft, the lead's at
-  random and the wingmen's beside it (``Engine.takeoff_for``'s ``anywhere``), so players don't
-  get the same jets every time; the next session mission parks the squadron round them again;
+- which of the parked aircraft a flight takes, AI or players' (committed; ``Engine.takeoff_for``'s
+  ``anywhere``), is random: the lead's, and the wingmen's beside it, so it isn't the same jets
+  every time; the next session mission parks the squadron round a player flight's again;
 - any other flight short of parking can have a dressing spot too (that static goes);
 - aircraft coming home (recovered) are parked again; aircraft lost elsewhere go;
 - a static destroyed costs the squadron that aircraft (from ready first, then damaged). Its wreck

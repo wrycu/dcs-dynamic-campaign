@@ -296,11 +296,12 @@ class Engine:
                           anywhere: bool = False) -> Takeoff:
         """Where ``f`` starts: its airbase and a free parking spot per aircraft that it fits (``skip``:
         spots already given to another flight). A flight starting now (``take_dressing``) takes its
-        squadron's parked statics' spots first, and their statics go (campaign/dressing.py).
-        ``anywhere`` (a player flight): not the same jets every time. The lead's spot at random
-        among the squadron's parked aircraft (the dressing's, in the mission now), the wingmen's
-        beside it (parking.pick_together); with too few parked, among the free spots of the best
-        kind (the shelters, where the squadron is parked once the session mission loads)."""
+        squadron's parked statics' spots, and their statics go (campaign/dressing.py). Either way,
+        and for a player flight (``anywhere``), not the same jets every time: the lead's spot at
+        random among the squadron's parked aircraft (the dressing's, in the mission now), the
+        wingmen's beside it (parking.pick_together). With too few parked: an AI flight takes those
+        first, then the best free spots; a player flight takes the free spots of the best kind at
+        random (the shelters, where the squadron is parked once the session mission loads)."""
         sq = self.state.squadrons[f.squadron_id]
         name = self.dcs_airbase(sq.base_id)
         ab = self.airbases.get(name)
@@ -315,8 +316,8 @@ class Engine:
         if dressing is not None:   # the squadron's parked aircraft's spots first (item 49)
             spots = [s for s in dressing.offer(name, sq.id, spots) if s.get("term") not in skip]
         parked = [s for s in self.session.dressing.parked(name, sq.id) if s.get("term") not in skip] \
-            if anywhere and self.session is not None else []
-        if len(parked) >= f.aircraft:   # a player flight: from its squadron's parked aircraft
+            if (anywhere or dressing is not None) and self.session is not None else []
+        if len(parked) >= f.aircraft:   # from its squadron's parked aircraft, not the same ones every time
             spots = pick_together(parked, f.aircraft)
         elif len(spots) < f.aircraft:
             raise ValueError(f"only {len(spots)} free parking spots at {name} that {sq.aircraft_type} fits")

@@ -9,12 +9,13 @@ why a route went wrong, and whether a change fixes it, without another DCS run.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from campaign import model_boxes, ride, taxinet
+from campaign import model_boxes, ride, rides, roadnet, taxinet
 from campaign.model import Pos
 from campaign.rides import RIDE_DEBUG_PATH
 from tools.extract_theater import DCS_DIR
@@ -52,6 +53,15 @@ def main() -> None:
     jets = [Pos(j[0], j[1]) for j in saved["jets"]]
     legs = ride.plan(net, start, jets, [j[2] for j in saved["jets"]], lead=lead, stop_m=saved.get("stop_m"),
                      lead_road=saved.get("lead_road", True))
+    # The way off along a road, as the ride plans it with DCS answering its road queries: here
+    # DCS's road network from its own file (campaign/roadnet.py; tools/extract_roads.py first).
+    cached = roadnet.load(args.theatre)
+    roads = roadnet.network(cached, jets[0]) if cached else None
+    if roads is not None and legs and legs[-1].jet is None:
+        legs[-1] = asyncio.run(rides.road_away(roadnet.caller(roads), net, legs[-1], jets))
+        print("the way off" + (" along the road (DCS's road network)" if legs[-1].road_from else ": no road near"))
+    elif cached is None:
+        print("no DCS roads cached: python3 -m tools.extract_roads for the way off along the roads")
     for leg in legs:
         print(f"leg to {'jet ' + str(leg.jet) if leg.jet is not None else 'off'}: {leg.length:.0f} m, "
               f"{len(leg.points)} points")

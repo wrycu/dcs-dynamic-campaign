@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from campaign import ride as plan_ride
 from campaign import rides
 from campaign.model import FlightState, SpawnState
 from campaign.seats import FLY_OPEN_S
@@ -204,6 +205,75 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("on the road beside", note)
         self.assertEqual([(q.x, q.y) for q in way], [(600.0, 270.0), (800.0, 270.0), (1000.0, -30.0)])
         self.assertNotIn("footprints", calls)   # no grid search needed
+
+    async def test_no_start_on_a_road_nearer_a_hangar_than_the_office(self):
+        # Run 57: the road nearest an office was 100 m off it and 60 m from a hangar; the ride
+        # started at the hangar. The next admin building with its road beside it is the start.
+        async def call(op, data):
+            w = data.get("what")
+            if w == "scenery":
+                return {"found": [{"type": "AIRFIELDS_BUILDING_7", "pos": {"x": 900.0, "y": 300.0}},     # office, near
+                                  {"type": "HANGAR_TYPE_1", "pos": {"x": 900.0, "y": 380.0}},
+                                  {"type": "AIRFIELDS_BUILDING_13", "pos": {"x": 100.0, "y": 300.0}}]}   # briefing, far
+            if w == "road_point":
+                p = data["pos"]
+                if (p["x"], p["y"]) == (900.0, 300.0):   # the office's road: by the hangar
+                    return {"found": True, "pos": {"x": 900.0, "y": 400.0}}
+                return {"found": True, "pos": {"x": p["x"], "y": p["y"] - 20.0}}
+            if w == "road_path":
+                return {"points": [data["from"], data["to"]]}
+            return {}
+        p, what, note, way, road = await rides.find_start(call, None, [rides.Pos(1000.0, 0.0)])
+        ranked = rides.plan_ride.rank_admin((await call("query", {"what": "scenery"}))["found"], None,
+                                            [rides.Pos(1000.0, 0.0)])
+        self.assertEqual(ranked[0]["type"], "AIRFIELDS_BUILDING_7")   # the office is the better one by distance
+        self.assertEqual((what, road), ("AIRFIELDS_BUILDING_13", True))
+        self.assertEqual((p.x, p.y), (100.0, 280.0))
+
+    async def test_the_way_off_is_along_the_road_beside(self):
+        # Run 57: the way off went across the dirt and through things with a road beside it. With a
+        # road 60 m off the last stop, it drives there and on along it "On Road" (DCS's driver).
+        last = plan_ride.Leg(rides.Pos(200.0, 0.0), [rides.Pos(0.0, 0.0), rides.Pos(200.0, 0.0)], None)
+
+        async def call(op, data):
+            if data["what"] == "road_point":
+                p = data["pos"]
+                return {"found": True, "pos": {"x": p["x"], "y": 60.0}}   # the road: y = 60
+            if data["what"] == "road_path":
+                return {"points": [data["from"], data["to"]]}
+            return {}
+        leg = await rides.road_away(call, None, last, [rides.Pos(0.0, -30.0)])
+        self.assertEqual(leg.road_from, rides.Pos(0.0, 60.0))
+        self.assertEqual(leg.points[0], rides.Pos(0.0, 0.0))
+        self.assertTrue(all(abs(p.y - 60.0) < 0.01 for p in leg.points[1:]))   # then along the road
+        actions = [w["action"] for w in plan_ride.waypoints(leg.points, 14.0, None, leg.road_from)]
+        self.assertEqual(actions[0], "Off Road")
+        self.assertEqual(set(actions[1:]), {"On Road"})
+        # No road near: the way off as planned.
+
+        async def far(op, data):
+            return {"found": True, "pos": {"x": 0.0, "y": 900.0}} if data["what"] == "road_point" else {}
+        self.assertIs(await rides.road_away(far, None, last, [rides.Pos(0.0, -30.0)]), last)
+
+    async def test_road_queries_answered_from_dcs_road_file(self):
+        # With the roads round the base cached (campaign/roadnet.py), road queries don't go to DCS;
+        # everything else still does. Without them, all go to DCS.
+        from campaign import roadnet
+        road = roadnet.Road(1, "primary", 0, 1, [rides.Pos(0.0, 0.0), rides.Pos(0.0, 1000.0)], {}, [(10, [(11, 900)]), (11, [(10, 900)])])
+        base = rides.BaseInfo(None, roads=roadnet.RoadNet([road]))
+        call = self.s.rides.road_call(base)
+        self.assertEqual(await call("query", {"what": "road_point", "pos": {"x": 30.0, "y": 400.0}}),
+                         {"found": True, "pos": {"x": 0.0, "y": 400.0}})
+        self.assertFalse([d for src, o, d in self.e.calls if d.get("what") == "road_point"])
+        await call("query", {"what": "scenery", "center": {"x": 0, "y": 0}, "radius": 10})
+        self.assertTrue([d for src, o, d in self.e.calls if d.get("what") == "scenery"])
+        self.assertEqual(self.s.rides.road_call(rides.BaseInfo(None)), self.e.mission_call)
+
+    def test_beside(self):
+        office = {"type": "AIRFIELDS_BUILDING_7", "pos": {"x": 0.0, "y": 0.0}}
+        hangar = {"type": "HANGAR_TYPE_1", "pos": {"x": 0.0, "y": 140.0}}
+        self.assertTrue(rides.plan_ride.beside(rides.Pos(0.0, 30.0), office, [office, hangar]))
+        self.assertFalse(rides.plan_ride.beside(rides.Pos(0.0, 100.0), office, [office, hangar]))
 
     async def test_a_stuck_humvee_is_given_up_on_and_the_ride_goes_on(self):
         self.e.stuck = True

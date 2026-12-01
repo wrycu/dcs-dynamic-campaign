@@ -62,7 +62,16 @@ def apron_rows(x0: float, y0: float, nx: int, ny: int) -> list[str]:
     return rows
 
 
-APRON_GRID = (0.0, -400.0, 201, 101)   # x0, y0, rows, cells: x 0..1000, y -400..100
+APRON_GRID = (0.0, -400.0, 201, 101)
+
+
+def dense(route: list[Pos], step: float) -> list[Pos]:
+    """The route's points every ``step`` metres or so."""
+    out = []
+    for a, b in zip(route, route[1:]):
+        n = max(1, int(math.dist((a.x, a.y), (b.x, b.y)) // step))
+        out += [Pos(a.x + (b.x - a.x) * k / n, a.y + (b.y - a.y) * k / n) for k in range(n)]
+    return out + route[-1:]   # x0, y0, rows, cells: x 0..1000, y -400..100
 
 
 class TaxiNetTest(unittest.TestCase):
@@ -329,6 +338,43 @@ class RideTest(unittest.TestCase):
         edge = ride.paving_edge(self.net, P(200, -150), 300, 40)
         self.assertTrue(any(abs(q.y - (Y0 - 200)) < 5 and X0 + 100 <= q.x <= X0 + 300 for q in edge))
         self.assertLess(ride._d(edge[0], P(200, -150)), 80)
+
+    def test_a_taxiway_line_through_a_building_is_kept_out_of(self) -> None:
+        # Run 57: a shelter's own line runs from its back wall out of its mouth; the ride hopped onto
+        # it from the road behind the shelter and DCS's driver went round. A building over the
+        # bottom taxiway (x 450..550): its line is kept out of by a vehicle (keep_out), not a jet.
+        x0, y0, nx, ny = APRON_GRID
+        ride.add_paving(self.net, X0 + x0, Y0 + y0, apron_rows(*APRON_GRID))
+        shed = ride.Footprint(P(500, 0), [P(450, -15), P(550, -15), P(550, 15), P(450, 15)], type="HANGARCOVERED3")
+        ride.carve_paving(self.net, [shed])
+        self.assertEqual([e.id for e in self.net.edges if e.inside], [3])
+        jet = self.net.route(P(300, -5), P(700, -5))
+        self.assertLess(max(q.y for q in jet), Y0 + 50)          # a jet: straight along it
+        car = self.net.route(P(300, -5), P(700, -5), keep_out=True)
+        self.assertGreater(max(q.y for q in car), Y0 + 900)   # round the square instead
+        self.assertEqual(ride.way(self.net, P(300, -5), P(700, -5)), car)
+
+    def test_off_the_road_along_a_side_road_onto_the_taxiway(self) -> None:
+        # Run 57: DCS's road route ran 200 m off the taxiway; a side road (x 600) led onto it, and
+        # the route hopped across the open ground instead. Road surface counts as paving does.
+        x0, y0, nx, ny = APRON_GRID
+        rows = [list(r) for r in apron_rows(*APRON_GRID)]
+        c = ride.PAVED_CELL_M
+        for i in range(nx):
+            for j in range(ny):
+                x, y = x0 + i * c, y0 + j * c
+                if (abs(y + 300) <= 5 and 0 <= x <= 1000) or (abs(x - 600) <= 5 and -300 <= y <= -10):
+                    rows[i][j] = ride.SURFACE_ROAD
+        rows = ["".join(r) for r in rows]
+        for i in range(nx):   # no apron here: land beside the bottom taxiway only
+            rows[i] = "".join("1" if ch == "5" and not abs(y0 + j * c) <= 10 else ch for j, ch in enumerate(rows[i]))
+        ride.add_paving(self.net, X0 + x0, Y0 + y0, rows)
+        road = [P(900, -300), P(100, -300)]
+        kept, on = ride.leave_road(self.net, road, P(300, 0))
+        self.assertLess(abs(kept[-1].x - (X0 + 600)), 25)                     # off at the side road
+        self.assertTrue(any(abs(q.x - (X0 + 600)) < 10 and Y0 - 250 < q.y < Y0 - 50 for q in
+                            dense(on, 10)))                                    # up it
+        self.assertTrue(all(ride._clear_line(self.net, a, b) for a, b in zip(on, on[1:])))
 
     def test_scenery_on_the_paving_is_driven_round(self) -> None:
         # Run 39: the straight line across a paved strip went through a shed. A shed on the apron

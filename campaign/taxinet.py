@@ -53,6 +53,7 @@ class Edge:
     points: list[Pos]
     length: float = 0.0
     runway: bool | None = None     # from the file's type names; None: type == RUNWAY
+    inside: bool = False           # runs through a building (a shelter's own line): campaign/ride.py's carve_paving
 
     def __post_init__(self) -> None:
         self.length = sum(math.dist((p.x, p.y), (q.x, q.y)) for p, q in zip(self.points, self.points[1:]))
@@ -83,11 +84,14 @@ class TaxiNet:
             return list(reversed(pts))
         return list(pts)
 
-    def nearest(self, p: Pos, keep_off_runway: bool = True) -> tuple[Edge, int, Pos, float]:
-        """The nearest point on the network to ``p``: (edge, segment index, the point, distance)."""
+    def nearest(self, p: Pos, keep_off_runway: bool = True, keep_out: bool = False) -> tuple[Edge, int, Pos, float]:
+        """The nearest point on the network to ``p``: (edge, segment index, the point, distance).
+        ``keep_out``: not on an edge that runs through a building (``Edge.inside``)."""
         best: tuple[Edge, int, Pos, float] | None = None
         for e in self.edges:
             if keep_off_runway and e.runway:
+                continue
+            if keep_out and e.inside:
                 continue
             for i, (a, b) in enumerate(zip(e.points, e.points[1:])):
                 q = _project(p, a, b)
@@ -95,6 +99,8 @@ class TaxiNet:
                 if best is None or d < best[3]:
                     best = (e, i, q, d)
         if best is None:
+            if keep_out:
+                return self.nearest(p, keep_off_runway)
             if keep_off_runway:
                 return self.nearest(p, keep_off_runway=False)
             raise ValueError("empty taxiway network")
@@ -102,12 +108,17 @@ class TaxiNet:
 
     # ----- routes -----
 
-    def route(self, start: Pos, goal: Pos, tolerance_m: float = 2.0) -> list[Pos]:
+    def route(self, start: Pos, goal: Pos, tolerance_m: float = 2.0, keep_out: bool = False) -> list[Pos]:
         """A route from ``start`` to ``goal`` along the taxiways: straight onto the network at its
         nearest point, along it (keeping off the runway where it can), and straight off it to the
-        goal. Thinned to ``tolerance_m``."""
-        e0, i0, p0, _ = self.nearest(start)
-        e1, i1, p1, _ = self.nearest(goal)
+        goal. Thinned to ``tolerance_m``. ``keep_out`` (a vehicle, not a jet): edges through a
+        building (``Edge.inside``: a shelter's own line, from its back wall out of its mouth) cost
+        as the runway does and aren't joined or left (Run 57: the ride hopped from the road behind
+        a shelter onto its line, and DCS's driver went round the shelter)."""
+        def cost(e: Edge) -> float:
+            return RUNWAY_PENALTY if e.runway or (keep_out and e.inside) else 1.0
+        e0, i0, p0, _ = self.nearest(start, keep_out=keep_out)
+        e1, i1, p1, _ = self.nearest(goal, keep_out=keep_out)
         if e0 is e1:   # the same edge: along it between the two points
             pts = e0.points
             if i0 <= i1:
@@ -124,7 +135,7 @@ class TaxiNet:
         prev: dict[int, tuple[int, Edge] | None] = {}
         heap: list[tuple[float, int]] = []
         for n, piece in out.items():
-            c = _length(piece) * (RUNWAY_PENALTY if e0.runway else 1.0)
+            c = _length(piece) * cost(e0)
             if c < dist.get(n, math.inf):
                 dist[n], prev[n] = c, None
                 heapq.heappush(heap, (c, n))
@@ -138,13 +149,13 @@ class TaxiNet:
                 if e is e0 or e is e1:
                     continue
                 m = e.b if e.a == n else e.a
-                nc = c + e.length * (RUNWAY_PENALTY if e.runway else 1.0)
+                nc = c + e.length * cost(e)
                 if nc < dist.get(m, math.inf):
                     dist[m], prev[m] = nc, (n, e)
                     heapq.heappush(heap, (nc, m))
         best_n, best_c = None, math.inf
         for n, piece in into.items():
-            c = dist.get(n, math.inf) + _length(piece) * (RUNWAY_PENALTY if e1.runway else 1.0)
+            c = dist.get(n, math.inf) + _length(piece) * cost(e1)
             if c < best_c:
                 best_n, best_c = n, c
         if best_n is None:

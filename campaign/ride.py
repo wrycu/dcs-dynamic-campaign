@@ -25,6 +25,7 @@ DIRECT_M = 150.0         # the next stop this close: straight there along the ro
 AWAY_M = 250.0           # after the last stop it drives on to a junction about this far away, as
 AWAY_RANGE_M = (120.0, 400.0)   # nearly ahead as there is (Run 30: it went back the way it came);
 AWAY_FAR_M = 1500.0      # none ahead that close: look this far
+AWAY_TRIES = 8           # junctions tried for a way off clear of buildings, most nearly ahead first
 DETOUR = 1.5             # a way off along the taxiways longer than this times the straight line turns
                          # back (jets on an open ramp past the taxiway's end): straight on instead
 BESIDE_M = 20.0          # the briefing-room start: this far from the building, towards the taxiways
@@ -38,6 +39,7 @@ class Leg:
     points: list[Pos]        # the way there, starting where the last leg ended
     jet: int | None          # the jet it stops at (its index), or None (driving off)
     road_end: Pos | None = None   # its points up to this one are DCS's road: driven "On Road" (Run 40)
+    road_from: Pos | None = None  # its points from this one on are DCS's road: driven "On Road" (the way off)
 
     @property
     def length(self) -> float:
@@ -132,11 +134,12 @@ def parked_heading(net: TaxiNet | None, jet: Pos) -> float | None:
 
 
 def way(net: TaxiNet | None, a: Pos, b: Pos) -> list[Pos]:
-    """The way from ``a`` to ``b``: along the taxiways, or straight without a network."""
+    """The way from ``a`` to ``b``: along the taxiways (not through a building: TaxiNet.route's
+    ``keep_out``), or straight without a network."""
     if net is None:
         return [a, b]
     try:
-        return net.route(a, b)
+        return net.route(a, b, keep_out=True)
     except ValueError:
         return [a, b]
 
@@ -263,6 +266,18 @@ def carve_paving(net: TaxiNet, obstacles: list["Footprint"]) -> int:
                     if (i, j) in cells:
                         cells.discard((i, j))
                         gone += 1
+    # A taxiway line through a building (a shelter's, from its back wall out of its mouth) isn't a
+    # way for the ride (TaxiNet.route's keep_out; Run 57). Only well inside: a line beside a wall
+    # touches the carved margin.
+    for e in net.edges:
+        if e.runway or e.inside:
+            continue
+        for a, b in zip(e.points, e.points[1:]):
+            n = max(1, int(_d(a, b) / (PAVED_CELL_M / 2)))
+            if any(o.distance(_toward(a, b, _d(a, b) * k / n)) <= 0.0 for o in obstacles
+                   if o.corners and _d(o.pos, a) < _d(a, b) + o.radius + 60.0 for k in range(n + 1)):
+                e.inside = True
+                break
     return gone
 
 
@@ -426,7 +441,13 @@ def leave_road(net: TaxiNet | None, road: list[Pos], goal: Pos) -> tuple[list[Po
             cands.append((done + seg * k / n, i, _toward(a, b, seg * k / n)))
         done += seg
     cands.append((done, len(road) - 2, road[-1]))
+    found = _leave_by_ground(net, road, cands, goal)
+    if found is not None:
+        return found
+    # A way on that crosses a building (carve_paving) only if every one does (Run 57: the paving
+    # nearest the road was a slab behind a shelter, and the way on went straight through it).
     best: tuple[float, list[Pos], list[Pos]] | None = None
+    blocked: tuple[float, list[Pos], list[Pos]] | None = None
     for m, i, p in cands:
         q = nearest_paving(net, p)
         off = _d(p, q) if q is not None else (net.nearest(p)[3] if net is not None else 0.0)
@@ -438,10 +459,91 @@ def leave_road(net: TaxiNet | None, road: list[Pos], goal: Pos) -> tuple[list[Po
         else:
             on = pull_string(net, way(net, p, goal))
         cost = m + route_length(on) + extra
+        found = (cost, [*road[:i + 1], p] if _d(p, road[i]) > 0.01 else road[:i + 1], on)
+        if net is not None and not all(_clear_line(net, a, b) for a, b in zip(on, on[1:])):
+            if blocked is None or cost < blocked[0] - 0.5:
+                blocked = found
+            continue
         if best is None or cost < best[0] - 0.5:
-            best = (cost, [*road[:i + 1], p] if _d(p, road[i]) > 0.01 else road[:i + 1], on)
+            best = found
+    best = best or blocked
     assert best is not None
     return best[1], best[2]
+
+
+HOP_MAX = 600.0          # the ground search from the road to the paving stops at this cost (road and
+                         # paving metres count 1, open ground OFF_PAVING_COST)
+HOP_TRIES = 25           # the cheapest places it reaches the paving, about HOP_BIN_M apart, scored on
+HOP_BIN_M = 20.0
+
+
+def _leave_by_ground(net: TaxiNet | None, road: list[Pos], cands: list[tuple[float, int, Pos]],
+                     goal: Pos) -> tuple[list[Pos], list[Pos]] | None:
+    """leave_road over DCS's ground (add_paving's grid): from the road route's points (each at its
+    road metres) across the cells to the paving, road surface counting as paving does, open ground
+    OFF_PAVING_COST times, never through a building (carve_paving); then the way on along the
+    taxiways, as leave_road scores it. Run 57: the route kept to DCS's road route past a road that
+    led straight onto the taxiway (a side road, not on the route), and hopped onto a slab behind a
+    shelter instead. None without DCS's grid, or if no way on is clear of buildings."""
+    if net is None or not getattr(net, "_dcs_paving", False):
+        return None
+    paved, roads, blocked = _paved_cells(net), _road_cells(net), _blocked_cells(net)
+    cost: dict[tuple[int, int], float] = {}
+    parent: dict[tuple[int, int], tuple[int, int] | None] = {}
+    source: dict[tuple[int, int], int] = {}
+    heap: list[tuple[float, tuple[int, int]]] = []
+    for k, (m, _i, p) in enumerate(cands):
+        c = _cell(p)
+        if c in blocked or m >= cost.get(c, math.inf):
+            continue
+        cost[c], parent[c], source[c] = m, None, k
+        heapq.heappush(heap, (m, c))
+    reached: list[tuple[float, tuple[int, int]]] = []
+    done: set[tuple[int, int]] = set()
+    steps = [(di, dj, math.hypot(di, dj) * PAVED_CELL_M) for di in (-1, 0, 1) for dj in (-1, 0, 1) if di or dj]
+    while heap:
+        cst, c = heapq.heappop(heap)
+        if c in done:
+            continue
+        done.add(c)
+        if c in paved:
+            reached.append((cst, c))
+            continue   # on the paving: the way on is the taxiways'
+        if cst - cands[source[c]][0] > HOP_MAX:
+            continue
+        for di, dj, step in steps:
+            n = (c[0] + di, c[1] + dj)
+            if n in blocked or n in done:
+                continue
+            nc = cst + step * (1.0 if n in roads or n in paved else OFF_PAVING_COST)
+            if nc < cost.get(n, math.inf):
+                cost[n], parent[n], source[n] = nc, c, source[c]
+                heapq.heappush(heap, (nc, n))
+    if not reached:
+        return None
+    bins: dict[tuple[int, int], tuple[float, tuple[int, int]]] = {}
+    for cst, c in reached:
+        p = _cell_pos(c)
+        key = (int(p.x // HOP_BIN_M), int(p.y // HOP_BIN_M))
+        if key not in bins or cst < bins[key][0]:
+            bins[key] = (cst, c)
+    best: tuple[float, list[Pos], list[Pos]] | None = None
+    for cst, c in sorted(bins.values())[:HOP_TRIES]:
+        if best is not None and cst + _d(_cell_pos(c), goal) >= best[0] - 0.5:
+            continue   # can't win even straight there
+        cells = [c]
+        while parent[cells[-1]] is not None:
+            cells.append(parent[cells[-1]])   # type: ignore[arg-type]
+        m, i, p = cands[source[c]]
+        hop = simplify([p, *[_cell_pos(x) for x in reversed(cells[:-1])]], 2.0) if len(cells) > 1 else [p]
+        rest = pull_string(net, way(net, hop[-1], goal))
+        on = [*hop, *rest[1:]] if _d(rest[0], hop[-1]) < 0.01 else [*hop, *rest]
+        if not all(_clear_line(net, a, b) for a, b in zip(on, on[1:])):
+            continue
+        total = cst + route_length(rest)
+        if best is None or total < best[0] - 0.5:
+            best = (total, [*road[:i + 1], p] if _d(p, road[i]) > 0.01 else road[:i + 1], on)
+    return (best[1], best[2]) if best else None
 
 
 def plan(net: TaxiNet | None, start: Pos, jets: list[Pos], headings: list[float | None] | None = None,
@@ -507,10 +609,17 @@ def plan(net: TaxiNet | None, start: Pos, jets: list[Pos], headings: list[float 
     # on an open ramp and the taxiways all lie behind).
     u = dirs[-1] if dirs else (1.0, 0.0)
     out = _along(here, u, APPROACH_M)
-    pts = [here, _along(here, u, away_m)]
     # Straight on only over paving, clear of the jets, where DCS's paving is known (Run 43: it
-    # drove off straight across the dirt); else along the taxiways, wherever they lead.
-    straight_ok = net is None or drivable(net, here, _along(here, u, min(away_m, 2 * APPROACH_M)), jets)
+    # drove off straight across the dirt), and only as far as that lasts (Run 57: the first 30 m
+    # were paved, the rest of the 250 m dirt and a road); too short, along the taxiways, wherever
+    # they lead.
+    straight = away_m
+    if net is not None:
+        straight = 0.0
+        while straight < away_m and drivable(net, here, _along(here, u, min(away_m, straight + 10.0)), jets):
+            straight = min(away_m, straight + 10.0)
+    straight_ok = straight >= min(away_m, AWAY_RANGE_M[0])
+    pts = [here, _along(here, u, straight if straight_ok else away_m)]
     if net is not None and not drivable(net, here, out, jets):
         out = here
     if net is not None:
@@ -520,22 +629,34 @@ def plan(net: TaxiNet | None, start: Pos, jets: list[Pos], headings: list[float 
         def is_ahead(p: Pos) -> bool:
             v = _unit(out, p)
             return v[0] * u[0] + v[1] * u[1] > 0.3
-        near = [p for p in net.nodes.values() if AWAY_RANGE_M[0] <= _d(out, p) <= AWAY_RANGE_M[1] and is_ahead(p)]
-        farther = [p for p in net.nodes.values() if AWAY_RANGE_M[0] <= _d(out, p) <= AWAY_FAR_M and is_ahead(p)]
+        # Junctions a vehicle may drive to: not the end of a line inside a building (a shelter's
+        # back wall: Run 57's drive off went through the shelter to the dirt behind it).
+        nodes = [p for n, p in net.nodes.items() if any(not e.inside and not e.runway for e in net._adj.get(n, []))]
+        near = [p for p in nodes if AWAY_RANGE_M[0] <= _d(out, p) <= AWAY_RANGE_M[1] and is_ahead(p)]
+        farther = [p for p in nodes if AWAY_RANGE_M[0] <= _d(out, p) <= AWAY_FAR_M and is_ahead(p)]
+
+        def clear(route: list[Pos]) -> bool:
+            return all(_clear_line(net, a, b) for a, b in zip(route, route[1:]))
         for options in (near, farther):
-            if not options:
-                continue
-            target = max(options, key=ahead_of)
-            on = pull_string(net, way(net, out, target), jets)
-            if route_length(on) <= DETOUR * _d(out, target):
-                pts = [here, *on] if out is not here else on
+            options = sorted(options, key=ahead_of, reverse=True)[:AWAY_TRIES]
+            found = None
+            for target in options:   # the most nearly ahead whose way there is clear of buildings
+                on = pull_string(net, way(net, out, target), jets)
+                if clear([here, *on]):
+                    found = (target, on)
+                    break
+            if found is not None and route_length(found[1]) <= DETOUR * _d(out, found[0]):
+                pts = [here, *found[1]] if out is not here else found[1]
                 break
         else:
             if not straight_ok:   # no taxiway ahead and the straight way isn't driveable: any way off
-                anywhere = [p for p in net.nodes.values() if AWAY_RANGE_M[0] <= _d(here, p) <= AWAY_FAR_M]
-                if anywhere:
-                    on = pull_string(net, way(net, here, max(anywhere, key=ahead_of)), jets)
-                    pts = on
+                anywhere = sorted((p for p in nodes if AWAY_RANGE_M[0] <= _d(here, p) <= AWAY_FAR_M),
+                                  key=ahead_of, reverse=True)[:AWAY_TRIES]
+                for target in anywhere:
+                    on = pull_string(net, way(net, here, target), jets)
+                    if clear(on):
+                        pts = on
+                        break
     pts = cut(pts, away_m)   # gone after away_m: out of sight, not a tour of the base
     legs.append(Leg(pts[-1], pts, None))
     return legs
@@ -559,18 +680,22 @@ SMOOTH_M = 3.0           # the route is smoothed this much
 MIN_GAP_M = 12.0         # waypoints closer than this to the last one are dropped (keeping the end)
 
 
-def waypoints(points: list[Pos], speed_ms: float, road_end: Pos | None = None) -> list[dict[str, Any]]:
+def waypoints(points: list[Pos], speed_ms: float, road_end: Pos | None = None,
+              road_from: Pos | None = None) -> list[dict[str, Any]]:
     """DCS ground route points ("Off Road": straight between them; the taxiways aren't DCS roads),
     all at ``speed_ms``: the AI slows for its turns and stops by itself (the user, after Run 35;
     braking points made it needlessly slow). The route is smoothed, its U-turns dropped, and
     crowded points too. Up to ``road_end`` (one of ``points``) the route is DCS's road: each point
     before it is "On Road", so DCS's driver keeps to the road from there (Run 40: straight lines
     between the road's points ran beside it, past the guardrail); from ``road_end`` on, "Off Road"
-    as before. (A point's action is how the group drives from it to the next.)"""
+    as before. From ``road_from`` (one of ``points``) on, "On Road" again: the way off, along DCS's
+    road (Run 57: DCS finds the road's way itself). (A point's action is how the group drives from
+    it to the next.)"""
     first: dict[Pos, int] = {}
     for k, p in enumerate(points):
         first.setdefault(p, k)
     road_k = first.get(road_end, -1) if road_end is not None else -1
+    from_k = first.get(road_from, len(first)) if road_from is not None else len(first)
     points = simplify(despike(points), SMOOTH_M) if len(points) > 2 else list(points)
     pts = [points[0]] if points else []
     for p in points[1:-1]:
@@ -582,7 +707,8 @@ def waypoints(points: list[Pos], speed_ms: float, road_end: Pos | None = None) -
         else:
             pts.append(points[-1])
     return [{"x": round(p.x, 1), "y": round(p.y, 1),
-             "action": "On Road" if first.get(p, len(first)) < road_k else "Off Road", "type": "Turning Point",
+             "action": "On Road" if first.get(p, len(first)) < road_k or from_k <= first.get(p, -1)
+             else "Off Road", "type": "Turning Point",
              "speed": speed_ms, "speed_locked": True, "ETA": 0, "ETA_locked": False, "formation_template": ""}
             for p in pts]
 
@@ -830,16 +956,22 @@ BRIEFING_IDS = {
 
 
 def pick_admin(objects: Iterable[dict[str, Any]], net: TaxiNet | None, jets: list[Pos]) -> dict[str, Any] | None:
-    """The administrative building for a ride to these jets: a known briefing building
-    (BRIEFING_IDS), the nearest to them; else by model (ADMIN_MODELS), the nearest to them, the
-    better models counting as nearer by their allowance."""
+    """The administrative building for a ride to these jets: the best of rank_admin."""
+    ranked = rank_admin(objects, net, jets)
+    return ranked[0] if ranked else None
+
+
+def rank_admin(objects: Iterable[dict[str, Any]], net: TaxiNet | None, jets: list[Pos]) -> list[dict[str, Any]]:
+    """The administrative buildings for a ride to these jets, best first: the known briefing
+    buildings (BRIEFING_IDS), nearest them first; else by model (ADMIN_MODELS), nearest them first,
+    the better models counting as nearer by their allowance."""
     c = Pos(sum(j.x for j in jets) / len(jets), sum(j.y for j in jets) / len(jets)) if jets else None
     objects = list(objects)
     known = [o for o in objects if str(o.get("id")) in BRIEFING_IDS and isinstance(o.get("pos"), dict)]
     if known:
-        return min(known, key=lambda o: _d(Pos(float(o["pos"]["x"]), float(o["pos"]["y"])), c) if c else 0.0)
-    best: tuple[float, dict[str, Any]] | None = None
-    for o in objects:
+        return sorted(known, key=lambda o: _d(Pos(float(o["pos"]["x"]), float(o["pos"]["y"])), c) if c else 0.0)
+    scored: list[tuple[float, int, dict[str, Any]]] = []
+    for i, o in enumerate(objects):
         t = str(o.get("type") or "").lower()
         if t not in ADMIN_MODELS or not isinstance(o.get("pos"), dict):
             continue
@@ -847,10 +979,22 @@ def pick_admin(objects: Iterable[dict[str, Any]], net: TaxiNet | None, jets: lis
         entry = taxi_entry(net, p)
         if entry is not None and _d(entry, p) > ADMIN_GROUNDS_M:
             continue
-        score = (_d(p, c) if c is not None else 0.0) + ADMIN_MODELS[t]
-        if best is None or score < best[0]:
-            best = (score, o)
-    return best[1] if best else None
+        scored.append(((_d(p, c) if c is not None else 0.0) + ADMIN_MODELS[t], i, o))
+    return [o for _, _, o in sorted(scored, key=lambda t: t[:2])]
+
+
+def beside(p: Pos, building: dict[str, Any], objects: Iterable[dict[str, Any]]) -> bool:
+    """``p`` is beside ``building``: no other building (of ``objects``, scenery as the ``scenery``
+    query gives it) is nearer it. Run 57: the road nearest an office was 100 m off it and 60 m from
+    a hangar, and the ride started at the hangar."""
+    bp = Pos(float(building["pos"]["x"]), float(building["pos"]["y"]))
+    mine = _d(p, bp)
+    for o in objects:
+        if o is building or not isinstance(o.get("pos"), dict):
+            continue
+        if _d(p, Pos(float(o["pos"]["x"]), float(o["pos"]["y"]))) < mine:
+            return False
+    return True
 
 
 def pick_building(objects: Iterable[dict[str, Any]], net: TaxiNet | None, jets: list[Pos],

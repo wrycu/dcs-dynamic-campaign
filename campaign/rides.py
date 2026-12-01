@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from . import ride as plan_ride
-from . import model_boxes, taxinet
+from . import model_boxes, roadnet, taxinet
 from .bridge import BridgeError
 from .catalog import COUNTRY_FOR_SIDE
 from .model import Flight, FlightState, Pos, Side, SpawnState
@@ -143,6 +143,7 @@ class Ride:
 @dataclass
 class BaseInfo:
     net: taxinet.TaxiNet | None
+    roads: roadnet.RoadNet | None = None   # DCS's roads round it, from its road file: road queries answered here
     paving: list[dict[str, Any]] = field(default_factory=list)   # DCS's paving fetched for the last ride, to replay
 
 
@@ -157,8 +158,11 @@ RIDE_DEBUG_PATH = Path("build/rides/last_ride.json")   # the last ride's route a
 FOOTPRINT_M = 250.0        # objects' footprints this far around the chosen building
 
 
+ADMIN_TRIES = 4            # office and admin buildings tried for a road beside them, best first
 ROAD_NEAR_M = 120.0        # a road this close to the building: start on it (Run 33: walls aren't in
                            # DCS's object search, so the way out of a compound is its road, through the gate)
+OFF_ROAD_M = 150.0         # the way off: a road this close to the last stop (by the ground) is driven off on
+OFF_ROAD_ALONG_M = 300.0   # ...for about this far along it, DCS's driver following the road ("On Road")
 ROAD_DETOUR = 3.0          # a road route longer than this times the straight line (plus ROAD_SLACK_M)
 ROAD_SLACK_M = 600.0       # isn't the way to the jets
 
@@ -279,6 +283,85 @@ async def road_start(call: Callable[[str, dict[str, Any]], Awaitable[Any]], buil
                      + f", {_dist(end, jets):.0f} m from the jets")
 
 
+async def road_away(call: Callable[[str, dict[str, Any]], Awaitable[Any]], net: taxinet.TaxiNet | None,
+                    leg: plan_ride.Leg, jets: list[Pos]) -> plan_ride.Leg:
+    """The way off after the last stop along DCS's road, if there's one near: across the ground to
+    the nearest road point (ride.leave_road's way, backwards: roads and paving before open ground,
+    never through a building), then "On Road" to a road point about OFF_ROAD_ALONG_M on, away from
+    the jets, so DCS's driver follows the road (the user, Run 57: the way off went across the dirt
+    and through things with a road beside it). Else ``leg`` as planned."""
+    here = leg.points[0]
+    try:
+        res = await call("query", {"what": "road_point", "pos": {"x": here.x, "y": here.y}})
+        if not res or not res.get("found"):
+            return leg
+        rp = Pos(float(res["pos"]["x"]), float(res["pos"]["y"]))
+        if _dist(rp, here) > OFF_ROAD_M:
+            return leg
+        _, on = plan_ride.leave_road(net, [rp, rp], here)
+        to_road = list(reversed(on))
+        if net is not None and not all(plan_ride._clear_line(net, a, b) for a, b in zip(to_road, to_road[1:])):
+            return leg
+        if plan_ride.route_length(to_road) > 2 * OFF_ROAD_M:
+            return leg
+        # Where along the road: the way the planned way off went, else away from the jets, else back.
+        c = Pos(sum(j.x for j in jets) / len(jets), sum(j.y for j in jets) / len(jets))
+        planned = (leg.points[-1].x - here.x, leg.points[-1].y - here.y)
+        road: list[Pos] = []
+        for ux, uy in (planned, (rp.x - c.x, rp.y - c.y), (-planned[0], -planned[1])):
+            n = math.hypot(ux, uy)
+            if n < 1.0:
+                continue
+            aim = Pos(rp.x + ux / n * OFF_ROAD_ALONG_M, rp.y + uy / n * OFF_ROAD_ALONG_M)
+            res = await call("query", {"what": "road_point", "pos": {"x": aim.x, "y": aim.y}})
+            if not res or not res.get("found"):
+                continue
+            end = Pos(float(res["pos"]["x"]), float(res["pos"]["y"]))
+            if _dist(end, rp) < OFF_ROAD_ALONG_M / 3:
+                continue
+            res = await call("query", {"what": "road_path", "from": {"x": rp.x, "y": rp.y}, "to": {"x": end.x, "y": end.y}})
+            road = [Pos(float(q["x"]), float(q["y"])) for q in as_list((res or {}).get("points")) if isinstance(q, dict)]
+            if len(road) >= 2 and plan_ride.route_length(road) <= ROAD_DETOUR * _dist(rp, end) + ROAD_SLACK_M:
+                break
+            road = []
+        if not road:
+            return leg
+    except (BridgeError, asyncio.TimeoutError, KeyError, TypeError, ValueError) as e:
+        log.warning("RIDE road queries for the way off failed: %s", e)
+        return leg
+    road = plan_ride.cut(simplify([rp, *road], 2.0), OFF_ROAD_ALONG_M)
+    pts = [*to_road[:-1], *road] if _dist(to_road[-1], rp) < 0.01 else [*to_road, *road]
+    log.info("RIDE the way off: %.0f m to the road at x %.0f y %.0f, then %.0f m along it", 
+             plan_ride.route_length(to_road), rp.x, rp.y, plan_ride.route_length(road))
+    return plan_ride.Leg(pts[-1], pts, None, road_from=rp)
+
+
+async def roadside_admin(call: Callable[[str, dict[str, Any]], Awaitable[Any]], ranked: list[dict[str, Any]],
+                         found: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The best of the ``ranked`` administrative buildings with a road beside it: DCS's road point
+    nearest it within ROAD_NEAR_M, and nearer it than any other building of ``found``
+    (ride.beside). None if none has."""
+    for o in ranked:
+        bp = Pos(float(o["pos"]["x"]), float(o["pos"]["y"]))
+        try:
+            res = await call("query", {"what": "road_point", "pos": {"x": bp.x, "y": bp.y}})
+        except (BridgeError, asyncio.TimeoutError) as e:
+            log.warning("RIDE road query failed: %s", e)
+            return None
+        if not res or not res.get("found"):
+            continue
+        rp = Pos(float(res["pos"]["x"]), float(res["pos"]["y"]))
+        if _dist(rp, bp) > ROAD_NEAR_M:
+            continue
+        if plan_ride.beside(rp, o, found):
+            return o
+        near = min((x for x in found if x is not o and isinstance(x.get("pos"), dict)),
+                   key=lambda x: _dist(rp, Pos(float(x["pos"]["x"]), float(x["pos"]["y"]))))
+        log.info("RIDE the road nearest %s (%.0f m off it) is nearer %s: not a start", o.get("type"),
+                 _dist(rp, bp), near.get("type"))
+    return None
+
+
 async def find_start(call: Callable[[str, dict[str, Any]], Awaitable[Any]], net: taxinet.TaxiNet | None,
                      jets: list[Pos], mapped: list[Pos] | None = None,
                      boxes: dict[str, list[float]] | None = None,
@@ -311,7 +394,9 @@ async def find_start(call: Callable[[str, dict[str, Any]], Awaitable[Any]], net:
         types[str(o.get("type"))] = types.get(str(o.get("type")), 0) + 1
     log.info("RIDE buildings within %.0f m of the jets: %s", SCENERY_M,
              ", ".join(f"{t} {n}" for t, n in sorted(types.items(), key=lambda kv: -kv[1])[:15]) or "none")
-    pick = plan_ride.pick_admin(found, net, jets) or plan_ride.pick_building(found, net, jets)
+    ranked = plan_ride.rank_admin(found, net, jets)
+    roadside = await roadside_admin(call, ranked[:ADMIN_TRIES], found)
+    pick = roadside or (ranked[0] if ranked else None) or plan_ride.pick_building(found, net, jets)
     if pick is None:
         try:   # what it saw, to see why (Run 44)
             DEBUG_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -328,7 +413,9 @@ async def find_start(call: Callable[[str, dict[str, Any]], Awaitable[Any]], net:
         grid = await fetch_paving(call, net, bp, BUILDING_PAVING_M, boxes, what="the start")
         if grid is not None and grids is not None:
             grids.append(grid)
-    road = await road_start(call, bp, c, net)
+    # The road only for a building with one beside it (an office or admin building found so, or
+    # any other building): not a road nearer some other building (Run 57: a hangar's).
+    road = await road_start(call, bp, c, net) if roadside is not None or not ranked else None
     if road is not None:
         p, way, note = road
         return p, what, f"on the road beside {what}: x {p.x:.0f} y {p.y:.0f}; {note}", way, True
@@ -391,6 +478,7 @@ class Rides:
         self.dcs_dir: Path | None = None             # the DCS install (taxiway files); None: tools' default
         self.boxes: dict[str, list[float]] | None = None   # scenery models' sizes (campaign/model_boxes.py)
         self.starts_path: Path = STARTS_PATH          # the mapped starts (tests use their own)
+        self.roads_dir: Path = roadnet.CACHE_DIR      # DCS's roads, cached (tools/extract_roads.py; tests: none)
         self._starts: RideStarts | None = None
         self.marked: dict[Any, tuple[str, Pos]] = {}  # F10 mark id -> the start it saved (airbase, spot)
         self.drawn: list[int] = []                   # the saved starts drawn on the F10 map
@@ -533,8 +621,32 @@ class Rides:
                 net, file = found
                 log.info("RIDE %s: %d taxiway segments, %.1f km (DCS's %s.rn5)", name, len(net.edges),
                          sum(e.length for e in net.edges) / 1000, file)
-        self.bases[name] = BaseInfo(net)
+        roads = None
+        if name and self.theatre and near is not None:
+            try:
+                roads = await asyncio.to_thread(roadnet.load_near, self.theatre, near, roadnet.RADIUS_M, self.roads_dir)
+            except (OSError, ValueError, KeyError, TypeError) as e:
+                log.warning("RIDE can't read the road cache: %s", e)
+            if roads is None:
+                log.info("RIDE no cached roads round %s (python3 -m tools.extract_roads): asking DCS for roads", name)
+            else:
+                log.info("RIDE %s: %d roads round it from DCS's road file: road queries answered here",
+                         name, len(roads.roads))
+        self.bases[name] = BaseInfo(net, roads=roads)
         return self.bases[name]
+
+    def road_call(self, base: BaseInfo) -> Callable[[str, dict[str, Any]], Awaitable[Any]]:
+        """The mission bridge's ``call``, its road queries answered from DCS's road file when the
+        base has its roads (campaign/roadnet.py: as DCS answers them, without the round trips)."""
+        if base.roads is None:
+            return self.e.mission_call
+        local = roadnet.caller(base.roads)
+
+        async def call(op: str, data: dict[str, Any]) -> Any:
+            if op == "query" and data.get("what") in ("road_point", "road_path"):
+                return await local(op, data)
+            return await self.e.mission_call(op, data)
+        return call
 
     async def start_for(self, f: Flight, base: BaseInfo, jets: list[RideJet]) -> tuple[Pos, str, list[Pos] | None, bool]:
         """Where the flight's ride starts, and what it's beside: see find_start."""
@@ -546,7 +658,7 @@ class Rides:
             grid = await fetch_paving(self.e.mission_call, base.net, c, boxes=self.boxes)
             base.paving = [grid] if grid is not None else []
         mapped = self.starts.at(self.theatre, self.airbase(f))
-        p, what, note, way, road = await find_start(self.e.mission_call, base.net, [j.pos for j in jets], mapped,
+        p, what, note, way, road = await find_start(self.road_call(base), base.net, [j.pos for j in jets], mapped,
                                                     self.boxes, base.paving)
         log.info("RIDE start %s", note)
         return p, what, way, road
@@ -887,6 +999,8 @@ class Rides:
         stop_m = [await self.stop_distance(j) for j in jets]
         legs = plan_ride.plan(base.net, start, [j.pos for j in jets], [j.heading for j in jets], lead=way,
                               stop_m=stop_m, lead_road=road)
+        if legs and legs[-1].jet is None:   # off along the road, if there's one by the last stop
+            legs[-1] = await road_away(self.road_call(base), base.net, legs[-1], [j.pos for j in jets])
         speed = float(getattr(self.e.settings.server, "ride_kmh", 50.0)) * KMH
         first = legs[0].points
         hdg = math.atan2(first[1].y - first[0].y, first[1].x - first[0].x) if len(first) > 1 else 0.0
@@ -905,7 +1019,9 @@ class Rides:
                 "lead": [[p.x, p.y] for p in way] if way else None, "lead_road": road,
                 "jets": [[j.pos.x, j.pos.y, j.heading] for j in jets], "stop_m": stop_m, "paving": base.paving,
                 "legs": [{"jet": leg.jet, "points": [[p.x, p.y] for p in leg.points],
-                          "waypoints": plan_ride.waypoints(leg.points, speed, leg.road_end)} for leg in legs], "track": []}
+                          "road_from": [leg.road_from.x, leg.road_from.y] if leg.road_from else None,
+                          "waypoints": plan_ride.waypoints(leg.points, speed, leg.road_end, leg.road_from)}
+                         for leg in legs], "track": []}
         save_debug(r)
         total = sum(leg.length for leg in legs)
         log.info("RIDE %s at %s: %d legs, %.0f m: %s", r.group, beside, len(legs), total,
@@ -936,7 +1052,8 @@ class Rides:
                 stop_no += 1
             else:
                 await self.announce(f"{f.callsign}'s ride: all pilots dropped off; the Humvee heads off.")
-            await self.retry("set_route", {"group": r.group, "points": plan_ride.waypoints(leg.points, speed, leg.road_end)})
+            await self.retry("set_route", {"group": r.group,
+                                           "points": plan_ride.waypoints(leg.points, speed, leg.road_end, leg.road_from)})
             if not await self.drive_leg(r, leg, what, speed):
                 break
             if leg.jet is not None:

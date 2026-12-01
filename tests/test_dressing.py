@@ -136,6 +136,23 @@ class DressingTests(unittest.IsolatedAsyncioTestCase):
         t = await Engine.takeoff_for(self.e, self.f, take_dressing=False, anywhere=True)
         self.assertEqual(len(t.parking), 2)
 
+    async def test_an_ai_flight_takes_its_squadrons_parked_jets_at_random(self):
+        from campaign.server import Engine
+        await self.s.on_mission()
+        self.e.session = self.s
+        ai = self.w.flight("cap1", "blue_sq", FlightState.PLANNED, takeoff=self.w.state.clock)
+        ai.aircraft = 2
+        leads = set()
+        for _ in range(30):
+            with mock.patch.object(self.s.dressing, "take", mock.AsyncMock()) as take:
+                t = await Engine.takeoff_for(self.e, ai)
+            terms = [term for term, _ in t.parking]
+            self.assertTrue(set(terms) <= set(range(10, 16)), terms)   # the squadron's parked jets
+            self.assertEqual(abs(terms[0] - terms[1]), 1, terms)
+            take.assert_awaited_once_with("Base", terms)               # their statics go
+            leads.add(terms[0])
+        self.assertGreater(len(leads), 2)
+
     async def test_other_flights_get_free_spots_before_the_dressings(self):
         await self.s.on_mission()
         free = [s for s in self.e.spots if s["term"] != 31]
