@@ -1794,9 +1794,9 @@ If getting in goes wrong, `armed_stand_ins = false` puts the statics back.
 
 ### Run 56: kneeboard pages (backlog item 39)
 `python3 -m campaign.server --scenario southern_syria`, commit a flight, and get in. The server log
-says `SESSION <callsign>: 5 kneeboard pages` (4 for a flight alone in its package). In the cockpit,
+says `SESSION <callsign>: 5 kneeboard pages`. In the cockpit,
 open the kneeboard (K; `[` and `]` turn pages). Check:
-- the pages for your flight (`ROUTE`, `MAP`, `TARGET & THREATS`, `PACKAGE`, `AIRFIELDS`), readable
+- the pages for your flight, in order (`PACKAGE`, `MAP`, `ROUTE`, `TARGET & THREATS`, `AIRFIELDS`), readable
   (in VR too), after any pages the mission already has;
 - the route: bearings and distances match the HSI or the F10 map's ruler between steerpoints,
   altitudes and times sensible, coordinates match the F10 map's; the target's altitude is the
@@ -1805,7 +1805,15 @@ open the kneeboard (K; `[` and `]` turn pages). Check:
 - the map: your route and your package's as the war map draws them, shared legs dashed in both
   flights' colours;
 - threats: the sites the war map shows on your flight's route; enemy air: any enemy CAP you meet
-  near the route was listed as expected;
-- package: the other flights' IP, target and egress times match where you see them (F10 map);
+  near the route was listed as expected, and the enemy's fighter squadrons by type and base;
+- package: the weather matches the mission's (F10 map's weather, or the editor's); the expected
+  runway is the one the tower gives you, and the wind's direction is where it comes *from* (the
+  page adds 180 to the mission file's, which stores where it blows to: if the page's wind is
+  backwards, that's wrong); your payload matches what's on the jet (counted from its pylons: Run 56's
+  Hornet showed 2 HARMs for 4; for every type's stores to be named, run the stores probe once:
+  copy `lua/devtools/stores_probe.lua` to `Saved Games/DCS/Scripts/Hooks/`, start DCS to the main
+  menu, look for `STORES-PROBE: wrote N stores` in dcs.log, then `python3 -m tools.extract_stores`;
+  delete the probe after); the other flights' IP, target and egress
+  times match where you see them (F10 map);
 - airfields: tower and TACAN/ILS match the F10 map's airfield info (the radio menu's tower frequency).
 

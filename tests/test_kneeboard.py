@@ -1,6 +1,7 @@
 import io
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 from PIL import Image
 
@@ -95,18 +96,16 @@ class PageTests(unittest.TestCase):
     def test_four_pages_for_the_type_named_for_the_flight(self):
         pages = kneeboard.Kneeboard(self.ctx).pages(self.f, "FA-18C_hornet")
         self.assertEqual(sorted(pages), [f"KNEEBOARD/FA-18C_hornet/IMAGES/campaign_uzi_4_{n}.png"
-                                         for n in ("1_route", "2_map", "3_target", "4_airfields")])
+                                         for n in ("1_package", "2_map", "3_route", "4_target", "5_airfields")])
         for data in pages.values():
             self.assertEqual(Image.open(io.BytesIO(data)).size, (768, 1024))
 
-    def test_a_package_page_before_the_airfields_with_others(self):
-        mate = self.w.flight("esc", "blue_sq", FlightState.PLANNED, mission="ESCORT", takeoff=self.f.takeoff_time)
-        self.w.state.packages.pop(mate.package_id)
-        mate.package_id = self.f.package_id
-        self.w.state.packages[self.f.package_id].flight_ids.append("esc")
-        pages = kneeboard.Kneeboard(self.ctx).pages(self.f, "FA-18C_hornet")
-        self.assertEqual(sorted(pages), [f"KNEEBOARD/FA-18C_hornet/IMAGES/campaign_uzi_4_{n}.png"
-                                         for n in ("1_route", "2_map", "3_target", "4_package", "5_airfields")])
+    def test_payload_as_a_pilot_reads_it(self):
+        self.assertEqual(kneeboard.payload_lines("AIM-9X*2, AIM-120C-5*2, AGM-88C*2, FUEL", 99),
+                         ["2x AIM-9X, 2x AIM-120C-5, 2x AGM-88C, fuel tank"])
+        self.assertEqual(kneeboard.payload_lines("AIM-120C x 2, GBU-12 x 4, TGP, FUel Tank x 2", 22),
+                         ["2x AIM-120C, 4x GBU-12,", "TGP, 2x fuel tanks"])
+        self.assertEqual(kneeboard.payload_lines(""), [])
 
     def test_package_times_ip_target_egress(self):
         self.f.waypoints.insert(1, Waypoint(Pos(0, -10_000), 6000))   # climb, IP, target, egress, land
@@ -139,6 +138,52 @@ class PageTests(unittest.TestCase):
         self.assertEqual(kb.air_threats(plan, Pos(0, 10_000))[0], [])
 
 
+class StoresTests(unittest.TestCase):
+    """The payload is counted from the pylons: the loadout's name can be wrong (Run 56)."""
+
+    def test_counted_from_the_pylons_named_as_the_loadout_spells_them(self):
+        from campaign import payloads
+        cat = {"FA-18C_hornet": {"HARMs": {"pylons": {"1": "{9X}", "2": "{HARM}", "3": "{HARM}", "4": "{TANK}",
+                                                     "7": "{HARM}", "8": "{HARM}", "9": "{9X}", "5": "<CLEAN>"}}}}
+        known = {"{9X}": {"name": "AIM-9X"}, "{HARM}": {"name": "LAU-118 + AGM-88"}, "{TANK}": {"name": "Fuel tank"}}
+        with mock.patch.object(payloads, "_catalog", lambda: cat), mock.patch.object(payloads, "_stores", lambda: known):
+            cat["FA-18C_hornet"]["AIM-9X*2, AGM-88C*2, FUEL"] = cat["FA-18C_hornet"].pop("HARMs")
+            self.assertEqual(payloads.stores("FA-18C_hornet", "AIM-9X*2, AGM-88C*2, FUEL"),
+                             [("AIM-9X", 2), ("AGM-88C", 4), ("fuel tank", 1)])
+            known.pop("{9X}")   # a store not known: None, and the kneeboard uses the name
+            self.assertIsNone(payloads.stores("FA-18C_hornet", "AIM-9X*2, AGM-88C*2, FUEL"))
+            self.assertEqual(kneeboard.payload_lines("AIM-9X*2, AGM-88C*2, FUEL", 99, "FA-18C_hornet"),
+                             ["2x AIM-9X, 2x AGM-88C, fuel tank"])
+
+    def test_racks(self):
+        from campaign.payloads import rack_count
+        self.assertEqual([rack_count(c) for c in ("{BRU57_2*GBU-38}", "{CFT_L_GBU_12_x_4}", "LAU_88_AGM_65H_3",
+                                                  "{F-15E_AAQ-14_LANTIRN}")], [2, 4, 3, 1])
+
+
+class WeatherTests(unittest.TestCase):
+    def test_runway_ends_from_names_or_course(self):
+        self.assertEqual(kneeboard.runway_ends({"name": "13-31"}, 5), [("13", 130.0), ("31", 310.0)])
+        self.assertEqual(kneeboard.runway_ends({"name": "4L"}, 5), [("04L", 40.0), ("22R", 220.0)])
+        self.assertEqual([n for n, _ in kneeboard.runway_ends({"course": -1.5708}, 5)], ["09", "27"])
+
+    def test_runway_into_the_wind(self):
+        ab = {"runways": [{"name": "09-27", "length": 2500}]}
+        # The mission's wind blows to 070 true: from 250 true, 245 magnetic.
+        self.assertEqual(kneeboard.runway_in_use(ab, {"wind_ground": {"speed": 6, "dir": 70}}, 5),
+                         ("27", "wind 245/12: 11 kt head, 5 kt cross"))
+        self.assertEqual(kneeboard.runway_in_use(ab, {"wind_ground": {"speed": 0.5, "dir": 70}}, 5), ("27", "wind calm"))
+        self.assertIsNone(kneeboard.runway_in_use(ab, None, 5))
+        self.assertIsNone(kneeboard.runway_in_use({}, {"wind_ground": {"speed": 6, "dir": 70}}, 5))
+
+    def test_weather_lines(self):
+        lines = kneeboard.weather_lines({"preset": "Preset7", "base": 2500, "visibility": 80_000, "temperature": 20,
+                                         "qnh": 760, "wind_ground": {"speed": 3, "dir": 70}}, 5)
+        self.assertEqual(lines, ["Scattered clouds at 8,000 ft", "Visibility 10+ nm, 20°C, QNH 29.92 (1013 hPa)",
+                                 "Wind SFC 245/6"])
+        self.assertEqual(kneeboard.weather_lines(None, 5), [])
+
+
 class MapTests(unittest.TestCase):
     def test_shared_legs_merge_colours(self):
         from campaign.kneeboard_map import shared_legs
@@ -157,7 +202,7 @@ class SessionKneeboardTests(unittest.IsolatedAsyncioTestCase):
         files = build.call_args.args[10]
         self.assertEqual(sorted(k for k in files if k.startswith("KNEEBOARD/")),
                          [f"KNEEBOARD/FA-18C_hornet/IMAGES/campaign_uzi_4_{n}.png"
-                          for n in ("1_route", "2_map", "3_target", "4_airfields")])
+                          for n in ("1_package", "2_map", "3_route", "4_target", "5_airfields")])
 
 
 if __name__ == "__main__":

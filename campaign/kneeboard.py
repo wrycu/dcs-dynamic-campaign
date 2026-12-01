@@ -5,14 +5,15 @@ The pages of each committed flight, built into the session mission when it's bui
 (DCS has no per-unit kneeboard in a .miz; Run 12). File names start with the flight's callsign,
 so two flights of one type keep theirs together; the pages themselves only carry their title.
 
-1. **Route:** take-off, each steerpoint (what it is, magnetic bearing and distance from the last,
-   altitude, time; an attack's at ground level), its coordinates, and remarks on where it is.
+1. **Package:** the flight's payload, and every flight of the package with its take-off and its
+   IP, target (or station) and egress times, and its target.
 2. **Map:** the route and the package's (campaign/kneeboard_map.py).
-3. **Target and threats:** the target, its coordinates, elevation and time on target, the enemy
+3. **Route:** take-off, each steerpoint (what it is, magnetic bearing and distance from the last,
+   altitude, time; an attack's at ground level), its coordinates, and remarks on where it is.
+4. **Target and threats:** the target, its coordinates, elevation and time on target, the enemy
    air defence along the route (what blue knows, as the war map shows a selected flight's:
    campaign/warmap.py), with where it is from the target and its range, and the enemy's fighters:
    those expected near the route while the flight flies it, and the squadrons that could come up.
-4. **Package:** every flight of it, with take-off, time on target and target (only with others).
 5. **Airfields:** departure, landing and a divert: elevation, runways, tower, TACAN/VOR and ILS
    (campaign/navaids.py, from the terrain's files).
 
@@ -22,17 +23,18 @@ from __future__ import annotations
 
 import io
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 
-from . import geo, navaids
+from . import geo, navaids, payloads
 from .geography import Geography, Ring
 from .model import CampaignState, Flight, FlightState, ObjectiveType, Pos, Side, Theater, Waypoint
 from .navaids import Airfield
-from .warmap import FIGHTER_MISSIONS, Picture, Territory, _dist_to_route, about, hhmm, territory
+from .warmap import FIGHTER_MISSIONS, KT, Picture, Territory, _dist_to_route, about, hhmm, territory, weather_text
 
 W, H = 768, 1024
 BAND_H = 62                  # the title band
@@ -77,6 +79,7 @@ class Context:
     side: Side = Side.BLUE
     geography: Geography | None = None     # borders, rivers, lakes, the sea (remarks and the map page)
     ground_m: dict[tuple[int, int], float] = field(default_factory=dict)   # ground_key(p) -> terrain elevation
+    weather: dict[str, Any] | None = None  # the mission's (bridge ``query mission``): clouds, wind, QNH...
 
 
 def ground_key(p: Pos) -> tuple[int, int]:
@@ -188,6 +191,118 @@ def line_dist(p: Pos, line: Ring) -> float:
 
 def file_stem(f: Flight) -> str:
     return "campaign_" + "".join(c if c.isalnum() else "_" for c in f.callsign.lower())
+
+
+def payload_lines(loadout: str, width: int = 38, aircraft_type: str = "") -> list[str]:
+    """What's on one jet, a few stores to a line: "2x AIM-9X, 4x AGM-88C, fuel tank". Counted from
+    the loadout's pylons (campaign/payloads.py stores()); from the loadout's name if a store on them
+    isn't known (its counts can be wrong)."""
+    counted = payloads.stores(aircraft_type, loadout) if aircraft_type else None
+    if counted is not None:
+        return _pack([f"{n}x {name}" if n > 1 else name for name, n in counted], width)
+    items = []
+    for part in (x.strip() for x in loadout.split(",")):
+        if not part:
+            continue
+        m = re.match(r"^(.+?)\s*(?:\*|\s+x\s+)\s*(\d+)$", part, re.IGNORECASE)
+        name, n = (m.group(1), int(m.group(2))) if m else (part, 1)
+        if "fuel" in name.lower():
+            name = "fuel tank" + ("s" if n > 1 else "")
+        items.append(f"{n}x {name}" if n > 1 else name)
+    return _pack(items, width)
+
+
+def _pack(items: list[str], width: int) -> list[str]:
+    lines, cur = [], ""
+    for it in items:
+        nxt = f"{cur}, {it}" if cur else it
+        if cur and len(nxt) > width:
+            lines.append(cur + ",")
+            cur = it
+        else:
+            cur = nxt
+    return lines + ([cur] if cur else [])
+
+
+def wind_from(w: dict[str, Any] | None) -> tuple[float, float] | None:
+    """(where the wind comes from, degrees true; its speed, m/s) from a mission's wind entry. A
+    mission stores the direction the wind blows *to* (the editor shows it +180)."""
+    if not isinstance(w, dict) or not isinstance(w.get("speed"), (int, float)):
+        return None
+    return (float(w.get("dir") or 0.0) + 180.0) % 360, float(w["speed"])
+
+
+def wind_text(w: dict[str, Any] | None, magvar: float) -> str:
+    """"270/12" (from, magnetic / kt), or "calm"."""
+    wf = wind_from(w)
+    if wf is None:
+        return "?"
+    if wf[1] / KT < 2:
+        return "calm"
+    return f"{(wf[0] - magvar) % 360:03.0f}/{wf[1] / KT:.0f}"
+
+
+def runway_ends(rw: dict[str, Any], magvar: float) -> list[tuple[str, float]]:
+    """A runway's two ends: (name, magnetic heading). From its name's numbers ("13-31", "04L"),
+    which are magnetic; else from DCS's course (radians, the negative of the true heading)."""
+    def other(tok: str) -> str:
+        n = int(tok[:2].rstrip("LRC") if tok[:2].isdigit() else tok[0])
+        side = {"L": "R", "R": "L", "C": "C"}.get(tok[-1], "")
+        return f"{(n + 17) % 36 + 1:02d}{side}"
+    toks = re.findall(r"\d{1,2}[LRC]?", str(rw.get("name") or ""))
+    toks = [f"{int(t.rstrip('LRC')):02d}{t[len(t.rstrip('LRC')):]}" for t in toks]
+    if len(toks) == 1:
+        toks.append(other(toks[0]))
+    if toks:
+        return [(t, int(re.match(r"\d+", t).group()) * 10.0 % 360) for t in toks[:2]]
+    if isinstance(rw.get("course"), (int, float)):
+        mag = (-math.degrees(rw["course"]) - magvar) % 360
+        a = f"{round(mag / 10) % 36 or 36:02d}"
+        return [(a, mag), (other(a), (mag + 180) % 360)]
+    return []
+
+
+def runway_in_use(ab: dict[str, Any], weather: dict[str, Any] | None, magvar: float) -> tuple[str, str] | None:
+    """The runway end most into the ground wind, and the wind's components on it: ("27", "wind
+    250/12: 11 kt head, 4 kt cross"). None without runways or wind."""
+    wf = wind_from((weather or {}).get("wind_ground"))
+    rws = [r for r in ab.get("runways") or [] if isinstance(r, dict)]
+    if wf is None or not rws:
+        return None
+    w_mag, spd = (wf[0] - magvar) % 360, wf[1] / KT
+    best = None
+    for r in rws:
+        for name, hdg in runway_ends(r, magvar):
+            off = math.radians(w_mag - hdg)
+            head, cross = spd * math.cos(off), abs(spd * math.sin(off))
+            key = (-round(head, 1), -float(r.get("length") or 0))
+            if best is None or key < best[0]:
+                best = (key, name, head, cross)
+    if best is None:
+        return None
+    _, name, head, cross = best
+    if spd < 2:
+        return name, "wind calm"
+    hw = f"{head:.0f} kt head" if head >= 0 else f"{-head:.0f} kt TAIL"
+    return name, f"wind {wind_text(weather.get('wind_ground'), magvar)}: {hw}, {cross:.0f} kt cross"
+
+
+def weather_lines(weather: dict[str, Any] | None, magvar: float) -> list[str]:
+    """The mission's weather for a kneeboard: sky, then wind aloft, then QNH."""
+    if not weather:
+        return []
+    parts = [x for x in weather_text({k: v for k, v in weather.items() if k != "wind_ground"}).split(", ") if x]
+    out = [parts[0][:1].upper() + parts[0][1:]] if parts else []
+    qnh = weather.get("qnh")
+    rest = parts[1:] + ([f"QNH {qnh / 25.4:.2f} ({qnh * 1.333224:.0f} hPa)"]
+                        if isinstance(qnh, (int, float)) and qnh > 0 else [])
+    if rest:
+        out.append(", ".join(rest)[:1].upper() + ", ".join(rest)[1:])
+    winds = [f"{label} {wind_text(weather.get(k), magvar)}" for k, label in
+             (("wind_ground", "SFC"), ("wind_2000", "6,500'"), ("wind_8000", "26,000'")) if weather.get(k)]
+    if winds:
+        out.append("Wind " + ", ".join(winds))
+    return out
 
 
 def short_type(aircraft_type: str) -> str:
@@ -310,10 +425,8 @@ class Kneeboard:
         """``KNEEBOARD/<type>/IMAGES/<name>.png`` -> the page, for the flight's pages, in order."""
         from .kneeboard_map import map_page
         base = f"KNEEBOARD/{aircraft_type}/IMAGES/{file_stem(f)}"
-        made = [("route", self.route(f)), ("map", map_page(self, f)), ("target", self.target(f))]
-        if self.others(f):
-            made.append(("package", self.package(f)))
-        made.append(("airfields", self.airfields(f)))
+        made = [("package", self.package(f)), ("map", map_page(self, f)), ("route", self.route(f)),
+                ("target", self.target(f)), ("airfields", self.airfields(f))]
         return {f"{base}_{i}_{name}.png": data for i, (name, data) in enumerate(made, 1)}
 
     def others(self, f: Flight) -> list[Flight]:
@@ -454,7 +567,7 @@ class Kneeboard:
                 for k, chunk in enumerate(wrap(text, 49)):
                     pg.line(("" if k == 0 else "  ") + chunk, 24, RED if k == 0 else INK, gap=2 if k == 0 else 6)
         if likely:
-            pg.line(f"{'Could come up':<25}{'FROM ' + ('TGT' if at_target else 'MID'):>8}  READY", 21, FAINT)
+            pg.line(f"{'TYPE':<11}{'BASE':<14}{'FROM ' + ('TGT' if at_target else 'MID'):>8}  READY", 21, FAINT)
             for text in likely[:MAX_AIR]:
                 pg.line(text, 24)
 
@@ -507,8 +620,8 @@ class Kneeboard:
         return [t for _, t in sorted(expected)], [t for _, t in sorted(likely)]
 
     def package(self, f: Flight) -> bytes:
-        """Every flight of the package, this one first: when it takes off, and when it's at its IP,
-        target (or station) and egress, so the pilots see where and when they meet."""
+        """Every flight of the package, this one first with its payload: when it takes off, and when
+        it's at its IP, target (or station) and egress, so the pilots see where and when they meet."""
         st = self.c.state
         pg = Page("PACKAGE")
         pkg = st.packages.get(f.package_id)
@@ -516,6 +629,12 @@ class Kneeboard:
             main = self.pic.target_name(pkg.target_id)
             if main:
                 pg.line(f"Target: {main}", 26, bold=True)
+        wx = weather_lines(self.c.weather, self.c.magvar)
+        if wx:
+            pg.section("Weather")
+            for ln in wx:
+                for chunk in wrap(ln, 52):
+                    pg.line(chunk, 22, gap=4)
         for g in [f] + sorted(self.others(f), key=lambda g: self.times(g).get("TGT", self.times(g).get("CAP", g.takeoff_time))):
             gsq = st.squadrons[g.squadron_id]
             mine = g is f
@@ -523,6 +642,11 @@ class Kneeboard:
             base = self.c.theater.objectives.get(gsq.base_id)
             pg.line(f"{g.aircraft}x {short_type(gsq.aircraft_type)}, take-off {self.tod(g.takeoff_time)} "
                     f"from {base.name if base else gsq.base_id}", 22)
+            if mine:
+                rw = self.runway(gsq.base_id)
+                if rw:
+                    pg.line(f"Expect runway {rw[0]}", 22, bold=True, gap=2)
+                    pg.line(f"  {rw[1]}", 21, FAINT)
             ts = self.times(g)
             when = [f"{k} {self.tod(ts[k])}" for k in ("IP", "TGT", "CAP", "OFF", "EGRESS") if k in ts]
             if when:
@@ -530,12 +654,24 @@ class Kneeboard:
             own = self.pic.own_target(g, pkg)
             if own is not None and own[1]:
                 pg.line(own[1], 21, FAINT)
+            if mine:
+                stores = payload_lines(g.loadout, aircraft_type=gsq.aircraft_type)
+                pg.line("Each jet: " + (stores[0] if stores else "clean"), 22, bold=True, gap=2)
+                for more in stores[1:]:
+                    pg.line("          " + more, 22, bold=True, gap=2)
+                pg.y += 4
             elif "CAP" in ts:
                 station = next((w for w in g.waypoints if w.action == "ORBIT"), None)
                 near = self.place(station.pos) if station else ""
                 if near:
                     pg.line(f"station near {near}", 21, FAINT)
         return pg.png()
+
+    def runway(self, oid: str) -> tuple[str, str] | None:
+        """The runway expected in use at an airbase (by the ground wind), and the wind on it."""
+        o = self.c.theater.objectives.get(oid)
+        ab = self.c.airbases.get(o.dcs_airbase if o and o.dcs_airbase else oid) or {}
+        return runway_in_use(ab, self.c.weather, self.c.magvar)
 
     def base_name(self, f: Flight) -> str:
         sq = self.c.state.squadrons[f.squadron_id]

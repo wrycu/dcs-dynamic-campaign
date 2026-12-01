@@ -1,0 +1,1617 @@
+{
+ "AGM114x2_OH_58": {
+  "count": null,
+  "name": "M272 AGM-114x2",
+  "source": "comment"
+ },
+ "ALQ_184": {
+  "count": null,
+  "name": "ALQ-184",
+  "source": "comment"
+ },
+ "ALQ_184_Long": {
+  "count": null,
+  "name": "ALQ-184 Long",
+  "source": "comment"
+ },
+ "BIN_200": {
+  "count": null,
+  "name": "BIN-200",
+  "source": "comment"
+ },
+ "BRU-42_3*BDU-33": {
+  "count": null,
+  "name": "BDU-33-TER",
+  "source": "comment"
+ },
+ "BRU-42_3*GBU-12": {
+  "count": null,
+  "name": "BRU-42 3*GBU-12",
+  "source": "comment"
+ },
+ "BR_250": {
+  "count": null,
+  "name": "BR-250",
+  "source": "comment"
+ },
+ "BR_500": {
+  "count": null,
+  "name": "BR_500",
+  "source": "comment"
+ },
+ "CATM-9M": {
+  "count": null,
+  "name": "CATM-9M",
+  "source": "comment"
+ },
+ "CBLS-200": {
+  "count": null,
+  "name": "BRU-42_3*BDU-33",
+  "source": "comment"
+ },
+ "DIS_GBU_10": {
+  "count": null,
+  "name": "GBU-10",
+  "source": "comment"
+ },
+ "DIS_GBU_12": {
+  "count": null,
+  "name": "GBU-12",
+  "source": "comment"
+ },
+ "DIS_GBU_12_DUAL_GDJ_II19_L": {
+  "count": null,
+  "name": "GBU-12 x2 gjd-ii19",
+  "source": "comment"
+ },
+ "DIS_GBU_12_DUAL_GDJ_II19_R": {
+  "count": null,
+  "name": "GBU-12 x2 gjd-ii19",
+  "source": "comment"
+ },
+ "DIS_GBU_16": {
+  "count": null,
+  "name": "GBU-16",
+  "source": "comment"
+ },
+ "DIS_GDJ_YJ83K": {
+  "count": null,
+  "name": "{ CLSID = \"DIS_MER6_250_2_N6\", arg_value = 1.0, },",
+  "source": "comment"
+ },
+ "DIS_MK_82S_DUAL_GDJ_II19_L": {
+  "count": null,
+  "name": "Mk-82 Snakeye x2 gjd-ii19",
+  "source": "comment"
+ },
+ "DIS_MK_82S_DUAL_GDJ_II19_R": {
+  "count": null,
+  "name": "Mk-82 Snakeye x2 gjd-ii19",
+  "source": "comment"
+ },
+ "DIS_MK_82_DUAL_GDJ_II19_L": {
+  "count": null,
+  "name": "Mk-82 x2 gjd-ii19",
+  "source": "comment"
+ },
+ "DIS_MK_82_DUAL_GDJ_II19_R": {
+  "count": null,
+  "name": "Mk-82 x2 gjd-ii19",
+  "source": "comment"
+ },
+ "DIS_PL-5EII": {
+  "count": null,
+  "name": "wing tip gain",
+  "source": "comment"
+ },
+ "DIS_TANK800": {
+  "count": null,
+  "name": "[[required = {{station = 5,loadout = {\"DIS_TANK800\"}}}]] },",
+  "source": "comment"
+ },
+ "I16_FAB_100SV": {
+  "count": null,
+  "name": "\"{FB3CE165-BF07-4979-887C-92B87F13276B}\",",
+  "source": "comment"
+ },
+ "LAU-115_2*LAU-127_AIM-120C": {
+  "count": null,
+  "name": "2xAIM-120C",
+  "source": "comment"
+ },
+ "LAU-115_2*LAU-127_AIM-9M": {
+  "count": null,
+  "name": "2xAIM-9M",
+  "source": "comment"
+ },
+ "LAU3_HE151": {
+  "count": null,
+  "name": "LAU-3 - 19 MK151 HE",
+  "source": "comment"
+ },
+ "LAU3_HE5": {
+  "count": null,
+  "name": "LAU-3 - 19 MK5 HEAT",
+  "source": "comment"
+ },
+ "LAU3_WP61": {
+  "count": null,
+  "name": "LAU-3 - 19 MK61 WP",
+  "source": "comment"
+ },
+ "LAU_117_AGM_65F": {
+  "count": null,
+  "name": "AGM-65EF",
+  "source": "comment"
+ },
+ "LAU_117_AGM_65G": {
+  "count": null,
+  "name": "LAU-117 AGM-65G",
+  "source": "comment"
+ },
+ "LAU_117_AGM_65H": {
+  "count": null,
+  "name": "LAU-117 AGM-65H",
+  "source": "comment"
+ },
+ "LAU_117_AGM_65L": {
+  "count": null,
+  "name": "AGM-65E2/L",
+  "source": "comment"
+ },
+ "LAU_131x3_HYDRA_70_M156": {
+  "count": null,
+  "name": "LAU-131x3 with Mk156",
+  "source": "comment"
+ },
+ "LAU_88_AGM_65H_2_L": {
+  "count": null,
+  "name": "LAU-88-2xAGM-65H",
+  "source": "comment"
+ },
+ "LAU_88_AGM_65H_2_R": {
+  "count": null,
+  "name": "LAU-88-2xAGM-65H",
+  "source": "comment"
+ },
+ "LAU_88_AGM_65H_3": {
+  "count": null,
+  "name": "LAU-88-3xAGM-65H",
+  "source": "comment"
+ },
+ "{00F5DAC4-0466-4122-998F-B1A298E34113}": {
+  "count": null,
+  "name": "M117",
+  "source": "comment"
+ },
+ "{0395076D-2F77-4420-9D33-087A4398130B}": {
+  "count": null,
+  "name": "275 gal drop tank",
+  "source": "comment"
+ },
+ "{0511E528-EA28-4caf-A212-00D1408DF10A}": {
+  "count": null,
+  "name": "SAB-100",
+  "source": "comment"
+ },
+ "{08164777-5E9C-4B08-B48E-5AA7AFB246E2}": {
+  "count": null,
+  "name": "BL-755",
+  "source": "comment"
+ },
+ "{0B9ABA77-93B8-45FC-9C63-82AFB2CB50A4}": {
+  "count": null,
+  "name": "Mk-20*2",
+  "source": "comment"
+ },
+ "{0D33DDAE-524F-4A4E-B5B8-621754FE3ADE}": {
+  "count": null,
+  "name": "GBU-16",
+  "source": "comment"
+ },
+ "{1461CD18-429A-42A9-A21F-4C621ECD4573}": {
+  "count": null,
+  "name": "SEA EAGLE",
+  "source": "comment"
+ },
+ "{14_3_M2_6xBAP100}": {
+  "count": null,
+  "name": "6XBAP100",
+  "source": "comment"
+ },
+ "{14_3_M2_6xBAT120}": {
+  "count": null,
+  "name": "6XBAT120",
+  "source": "comment"
+ },
+ "{174C6E6D-0C3D-42ff-BCB3-0853CB371F5C}": {
+  "count": null,
+  "name": "LAU-68-MK5",
+  "source": "comment"
+ },
+ "{1C2B16EB-8EB0-43de-8788-8EBB2D70B8BC}": {
+  "count": null,
+  "name": "AN/ASQ-173 LST/SCAM",
+  "source": "comment"
+ },
+ "{2234F529-1D57-4496-8BB0-0150F9BDBBD2}": {
+  "count": null,
+  "name": "! <->",
+  "source": "comment"
+ },
+ "{275A2855-4A79-4B2D-B082-91EA2ADF4691}": {
+  "count": null,
+  "name": "2xR-60M - /N/ bad launcher 3D model",
+  "source": "comment"
+ },
+ "{2AF2EC3F-9065-4de5-93E1-1739C9A71EF7}": {
+  "count": null,
+  "name": "LAU-131 with Mk156",
+  "source": "comment"
+ },
+ "{2x9M114_with_adapter}": {
+  "count": null,
+  "name": "9M114 Shturm-V-2",
+  "source": "comment"
+ },
+ "{319293F2-392C-4617-8315-7C88C22AF7C4}": {
+  "count": null,
+  "name": "LAU-131 with Mk5",
+  "source": "comment"
+ },
+ "{34759BBC-AF1E-4AEE-A581-498FF7A6EBCE}": {
+  "count": null,
+  "name": "GBU-24",
+  "source": "comment"
+ },
+ "{35B698AC-9FEF-4EC4-AD29-484A0085F62B}": {
+  "count": null,
+  "name": "BetAB-500",
+  "source": "comment"
+ },
+ "{37DCC01E-9E02-432F-B61D-10C166CA2798}": {
+  "count": null,
+  "name": "FAB-500 M-62 - 500kg GP Bomb LD",
+  "source": "comment"
+ },
+ "{3858707D-F5D5-4bbb-BDD8-ABB0530EBC7C}": {
+  "count": null,
+  "name": "S-24B ED",
+  "source": "comment"
+ },
+ "{3C612111-C7AD-476E-8A8E-2485812F4E5C}": {
+  "count": null,
+  "name": "FAB-250",
+  "source": "comment"
+ },
+ "{40AA4ABE-D6EB-4CD6-AEFE-A1A0477B24AB}": {
+  "count": null,
+  "name": "FAB-1500 M54",
+  "source": "comment"
+ },
+ "{40EF17B7-F508-45de-8566-6FFECC0C1AB8}": {
+  "count": null,
+  "name": "AIM-120C",
+  "source": "comment"
+ },
+ "{4203753F-8198-4E85-9924-6F8FF679F9FF}": {
+  "count": null,
+  "name": "RBK-250 PTAB",
+  "source": "comment"
+ },
+ "{444BA8AE-82A7-4345-842E-76154EFCCA46}": {
+  "count": null,
+  "name": "LAU-117 AGM-65D",
+  "source": "comment"
+ },
+ "{44EE8698-89F9-48EE-AF36-5FD31896A82A}": {
+  "count": null,
+  "name": "Sorbciya",
+  "source": "comment"
+ },
+ "{44EE8698-89F9-48EE-AF36-5FD31896A82F}": {
+  "count": null,
+  "name": "Sorbciya",
+  "source": "comment"
+ },
+ "{4F977A2A-CD25-44df-90EF-164BFA2AE72F}": {
+  "count": null,
+  "name": "LAU-68-MK156",
+  "source": "comment"
+ },
+ "{51F9AAE5-964F-4D21-83FB-502E3BFE5F8A}": {
+  "count": null,
+  "name": "GBU-10",
+  "source": "comment"
+ },
+ "{5335D97A-35A5-4643-9D9B-026C75961E52}": {
+  "count": null,
+  "name": "CBU-97",
+  "source": "comment"
+ },
+ "{5A1AC2B4-CA4B-4D09-A1AF-AC52FBC4B60B}": {
+  "count": null,
+  "name": "MER 4xFAB-100",
+  "source": "comment"
+ },
+ "{5CE2FF2A-645A-4197-B48D-8720AC69394F}": {
+  "count": null,
+  "name": "AIM-9X",
+  "source": "comment"
+ },
+ "{60CC734F-0AFA-4E2E-82B8-93B941AB11CF}": {
+  "count": null,
+  "name": "TER MK-82*3",
+  "source": "comment"
+ },
+ "{64329ED9-B14C-4c0b-A923-A3C911DA1527}": {
+  "count": null,
+  "name": "LAU-68x3 with Mk151",
+  "source": "comment"
+ },
+ "{65396399-9F5C-4ec3-A7D2-5A8F4C1D90C4}": {
+  "count": null,
+  "name": "LAU-68 with Mk61",
+  "source": "comment"
+ },
+ "{682A481F-0CB5-4693-A382-D00DD4A156D7}": {
+  "count": null,
+  "name": "R-60M {682A481F-0CB5-4693-A382-D00DD4A156D7}",
+  "source": "comment"
+ },
+ "{69926055-0DA8-4530-9F2F-C86B157EA9F6}": {
+  "count": null,
+  "name": "LAU-131 with Mk151",
+  "source": "comment"
+ },
+ "{69DC8AE7-8F77-427B-B8AA-B19D3F478B66}": {
+  "count": null,
+  "name": "LAU-117 AGM-65K",
+  "source": "comment"
+ },
+ "{6A4B9E69-64FE-439a-9163-3A87FB6A4D81}": {
+  "count": null,
+  "name": "B-8V20A pod - 20 x S-8KOM",
+  "source": "comment"
+ },
+ "{6C0D552F-570B-42ff-9F6D-F10D9C1D4E1C}": {
+  "count": null,
+  "name": "AN/AAS-38 \"Nite Hawk\"",
+  "source": "comment"
+ },
+ "{6CEB49FC-DED8-4DED-B053-E1F033FF72D3}": {
+  "count": null,
+  "name": "AIM-9M",
+  "source": "comment"
+ },
+ "{6D21ECEA-F85B-4E8D-9D51-31DC9B8AA4EF}": {
+  "count": null,
+  "name": "ALQ-131",
+  "source": "comment"
+ },
+ "{7A44FF09-527C-4B7E-B42B-3F111CFE50FB}": {
+  "count": null,
+  "name": "Mk-83",
+  "source": "comment"
+ },
+ "{7AEC222D-C523-425e-B714-719C0D1EB14D}": {
+  "count": null,
+  "name": "RBK-500 PTAB-1M",
+  "source": "comment"
+ },
+ "{8A0BE8AE-58D4-4572-9263-3144C0D06364}": {
+  "count": null,
+  "name": "300 gallon Fuel tank",
+  "source": "comment"
+ },
+ "{8B7CADF9-4954-46B3-8CFB-93F2F5B90B03}": {
+  "count": null,
+  "name": "AGM-84A",
+  "source": "comment"
+ },
+ "{8D399DDA-FF81-4F14-904D-099B34FE7918}": {
+  "count": null,
+  "name": "AIM-7",
+  "source": "comment"
+ },
+ "{90321C8E-7ED1-47D4-A160-E074D5ABD902}": {
+  "count": null,
+  "name": "MK-81",
+  "source": "comment"
+ },
+ "{96A7F676-F956-404A-AD04-F33FB2C74881}": {
+  "count": null,
+  "name": "KMGU-2 - 96 x AO-2.5KO Dispenser (CBU) HE/Frag",
+  "source": "comment"
+ },
+ "{96A7F676-F956-404A-AD04-F33FB2C74884}": {
+  "count": null,
+  "name": "KMGU-2 - 96 x AO-2.5RT Dispenser (CBU) HE/Frag",
+  "source": "comment"
+ },
+ "{9BCC2A2B-5708-4860-B1F1-053A18442067}": {
+  "count": null,
+  "name": "AGM-154C",
+  "source": "comment"
+ },
+ "{9BFD8C90-F7AE-4e90-833B-BFD0CED0E536}": {
+  "count": null,
+  "name": "AIM-9P",
+  "source": "comment"
+ },
+ "{A021F29D-18AB-4d3e-985C-FC9C60E35E9E}": {
+  "count": null,
+  "name": "LAU-68-M151",
+  "source": "comment"
+ },
+ "{A111396E-D3E8-4b9c-8AC9-2432489304D5}": {
+  "count": null,
+  "name": "AAQ-28",
+  "source": "comment"
+ },
+ "{AB8B8299-F1CC-4359-89B5-2172E0CF4A5A}": {
+  "count": null,
+  "name": "Mk-84",
+  "source": "comment"
+ },
+ "{AB_BETAB-500SHP_BDZ-UMK2-B}": {
+  "count": null,
+  "name": "betab500shp",
+  "source": "comment"
+ },
+ "{AB_BETAB-500_BDZ-UMK2-B}": {
+  "count": null,
+  "name": "betab500",
+  "source": "comment"
+ },
+ "{AB_FAB-250-M62_BDZ-UMK2-B}": {
+  "count": null,
+  "name": "FAB250M62",
+  "source": "comment"
+ },
+ "{AB_FAB-500_BDZ-UMK2-B}": {
+  "count": null,
+  "name": "FAB500",
+  "source": "comment"
+ },
+ "{AB_KMGU2-AO_BDZ-UMK2-B}": {
+  "count": null,
+  "name": "KMGU2",
+  "source": "comment"
+ },
+ "{AB_KMGU2-PTAB_BDZ-UMK2-B}": {
+  "count": null,
+  "name": "KMGU2",
+  "source": "comment"
+ },
+ "{AB_RBK-250_BDZ-UMK2-B}": {
+  "count": null,
+  "name": "RBK250",
+  "source": "comment"
+ },
+ "{AB_RBK-500-255-PTAB-10-5_BDZ-UMK2-B}": {
+  "count": null,
+  "name": "RBK-500-255 PTAB-10-5",
+  "source": "comment"
+ },
+ "{AB_RBK-500-PTAB-1M_BDZ-UMK2-B}": {
+  "count": null,
+  "name": "RBK-500 PTAB-1M",
+  "source": "comment"
+ },
+ "{ADD3FAE1-EBF6-4EF9-8EFC-B36B5DDF1E6B}": {
+  "count": null,
+  "name": "Mk20 Rockeye",
+  "source": "comment"
+ },
+ "{AF42E6DF-9A60-46D8-A9A0-1708B241AADB}": {
+  "count": null,
+  "name": "AGM-84E SLAM",
+  "source": "comment"
+ },
+ "{AGM_122_SIDEARM}": {
+  "count": null,
+  "name": "AGM-122 Sidearm",
+  "source": "comment"
+ },
+ "{AGM_12B}": {
+  "count": null,
+  "name": "AGM-12 BULLPUP AERO",
+  "source": "comment"
+ },
+ "{AGM_62_I}": {
+  "count": null,
+  "name": "AGM-62 Walleye I",
+  "source": "comment"
+ },
+ "{AGM_84D}": {
+  "count": null,
+  "name": "AGM-84D Harpoon",
+  "source": "comment"
+ },
+ "{AGM_84H}": {
+  "count": null,
+  "name": "AGM-84H SLAM-ER",
+  "source": "comment"
+ },
+ "{AIM-7H}": {
+  "count": null,
+  "name": "AIM-7H",
+  "source": "comment"
+ },
+ "{AIM-9B}": {
+  "count": null,
+  "name": "AIM_9B (GAR-8)",
+  "source": "comment"
+ },
+ "{AIM-9JULI}": {
+  "count": null,
+  "name": "German Ones?",
+  "source": "comment"
+ },
+ "{AIM-9J}": {
+  "count": null,
+  "name": "AIM_9J",
+  "source": "comment"
+ },
+ "{AIM-9L}": {
+  "count": null,
+  "name": "AIM-9L",
+  "source": "comment"
+ },
+ "{AIM-9M-ON-ADAPTER}": {
+  "count": null,
+  "name": "AIM-9M",
+  "source": "comment"
+ },
+ "{AIM-9P5}": {
+  "count": null,
+  "name": "AIM-9P5",
+  "source": "comment"
+ },
+ "{AIS_ASQ_T50}": {
+  "count": null,
+  "name": "ACMI pod",
+  "source": "comment"
+ },
+ "{AKAN}": {
+  "count": null,
+  "name": "AKAN gun pod",
+  "source": "comment"
+ },
+ "{AN-M3}": {
+  "count": null,
+  "name": "Machine Gun Pack AN M3 cal 0.50 ins",
+  "source": "comment"
+ },
+ "{AN_ASQ_213}": {
+  "count": null,
+  "name": "HTS",
+  "source": "comment"
+ },
+ "{AN_ASQ_228}": {
+  "count": null,
+  "name": "ATFLIR",
+  "source": "comment"
+ },
+ "{AN_M65}": {
+  "count": null,
+  "name": "AN-M65A1",
+  "source": "comment"
+ },
+ "{APU_68_S-24}": {
+  "count": null,
+  "name": "S-24",
+  "source": "comment"
+ },
+ "{ARAKM70BHE}": {
+  "count": null,
+  "name": "ARAK M70HE pod",
+  "source": "comment"
+ },
+ "{ASM_N_2}": {
+  "count": null,
+  "name": "test",
+  "source": "comment"
+ },
+ "{AWW-13}": {
+  "count": null,
+  "name": "AWW-13",
+  "source": "comment"
+ },
+ "{B06DD79A-F21E-4EB9-BD9D-AB3844618C93}": {
+  "count": null,
+  "name": "LAU-118 + AGM-88",
+  "source": "comment"
+ },
+ "{B0DBC591-0F52-4F7D-AD7B-51E67725FB81}": {
+  "count": null,
+  "name": "2xR-60M - /N/ bad launcher 3D model",
+  "source": "comment"
+ },
+ "{B4C01D60-A8A3-4237-BD72-CA7655BC0FE9}": {
+  "count": null,
+  "name": "R-77 AKU-170",
+  "source": "comment"
+ },
+ "{B5CA9846-776E-4230-B4FD-8BCC9BFB1676}": {
+  "count": null,
+  "name": "Kh-58U on aku-58",
+  "source": "comment"
+ },
+ "{B83CB620-5BBE-4BEA-910C-EB605A327EF9}": {
+  "count": null,
+  "name": "3 Mk-20 Rockeye",
+  "source": "comment"
+ },
+ "{B919B0F4-7C25-455E-9A02-CEA51DB895E3}": {
+  "count": null,
+  "name": "9M114 Shturm-V-2",
+  "source": "comment"
+ },
+ "{BCE4E030-38E9-423E-98ED-24BE3DA87C32}": {
+  "count": null,
+  "name": "Mk-82",
+  "source": "comment"
+ },
+ "{BD289E34-DF84-4C5E-9220-4B14C346E79D}": {
+  "count": null,
+  "name": "BetAB-500ShP",
+  "source": "comment"
+ },
+ "{BDU-50HD}": {
+  "count": null,
+  "name": "BDU-50HD",
+  "source": "comment"
+ },
+ "{BDU-50LD}": {
+  "count": null,
+  "name": "BDU-50LD",
+  "source": "comment"
+ },
+ "{BDU-50LGB}": {
+  "count": null,
+  "name": "BDU-50LGB",
+  "source": "comment"
+ },
+ "{BK90MJ1}": {
+  "count": null,
+  "name": "BK90 MJ1",
+  "source": "comment"
+ },
+ "{BLG66_AC}": {
+  "count": null,
+  "name": "BLG66 Belouga",
+  "source": "comment"
+ },
+ "{BLG66_BELOUGA_AC}": {
+  "count": null,
+  "name": "BLG-66 BELUGA",
+  "source": "comment"
+ },
+ "{BLU107B_DURANDAL}": {
+  "count": null,
+  "name": "BLU-107B DURANDAL",
+  "source": "comment"
+ },
+ "{BRD_4_250_4xMK76}": {
+  "count": null,
+  "name": "BRD-4-250 Mk-76",
+  "source": "comment"
+ },
+ "{BRU-42A_2*GBU-12_SIDE_LEFT}": {
+  "count": null,
+  "name": "GBU-12 x 2",
+  "source": "comment"
+ },
+ "{BRU-42A_2*GBU-12_SIDE_RIGHT}": {
+  "count": null,
+  "name": "GBU-12 x 2",
+  "source": "comment"
+ },
+ "{BRU-42_2*GBU-38_LEFT}": {
+  "count": null,
+  "name": "GBU-38 x 2",
+  "source": "comment"
+ },
+ "{BRU-42_2*GBU-38_RIGHT}": {
+  "count": null,
+  "name": "GBU-38 x 2",
+  "source": "comment"
+ },
+ "{BRU-42_2*MK-20_LEFT}": {
+  "count": null,
+  "name": "MK-20 x 2",
+  "source": "comment"
+ },
+ "{BRU-42_2*MK-20_RIGHT}": {
+  "count": null,
+  "name": "MK-20 x 2",
+  "source": "comment"
+ },
+ "{BRU-42_2*Mk-82SNAKEYE_LEFT}": {
+  "count": null,
+  "name": "MK-82 Snakeye x 2",
+  "source": "comment"
+ },
+ "{BRU-42_2*Mk-82SNAKEYE_RIGHT}": {
+  "count": null,
+  "name": "MK-82 Snakeye x 2",
+  "source": "comment"
+ },
+ "{BRU-42_2*Mk-82_LEFT}": {
+  "count": null,
+  "name": "MK-82 x 2",
+  "source": "comment"
+ },
+ "{BRU-42_2*Mk-82_RIGHT}": {
+  "count": null,
+  "name": "MK-82 x 2",
+  "source": "comment"
+ },
+ "{BRU-42_2*Mk-83_LEFT}": {
+  "count": null,
+  "name": "MK-83 x 2",
+  "source": "comment"
+ },
+ "{BRU-42_2*Mk-83_RIGHT}": {
+  "count": null,
+  "name": "MK-83 x 2",
+  "source": "comment"
+ },
+ "{BRU-42_3*Mk-82AIR}": {
+  "count": null,
+  "name": "TER 3*MK-82AIR",
+  "source": "comment"
+ },
+ "{BRU33_2*LAU10}": {
+  "count": null,
+  "name": "BRU-33 2*LAU-10",
+  "source": "comment"
+ },
+ "{BRU33_2*LAU61}": {
+  "count": null,
+  "name": "BRU-33 2*LAU-61",
+  "source": "comment"
+ },
+ "{BRU33_2*LAU68_MK5}": {
+  "count": null,
+  "name": "BRU-33 2*LAU-68-MK5",
+  "source": "comment"
+ },
+ "{BRU33_2X_CBU-99}": {
+  "count": null,
+  "name": "BRU-33 2*CBU-99",
+  "source": "comment"
+ },
+ "{BRU33_2X_GBU-12}": {
+  "count": null,
+  "name": "BRU-33 2*GBU-12",
+  "source": "comment"
+ },
+ "{BRU33_2X_MK-82_Snakeye}": {
+  "count": null,
+  "name": "BRU-33 2*Mk-82SE",
+  "source": "comment"
+ },
+ "{BRU33_2X_MK-82}": {
+  "count": null,
+  "name": "BRU-33 2*Mk-82",
+  "source": "comment"
+ },
+ "{BRU33_2X_MK-83}": {
+  "count": null,
+  "name": "BRU-33 2*Mk-83",
+  "source": "comment"
+ },
+ "{BRU33_2X_ROCKEYE}": {
+  "count": null,
+  "name": "BRU-33 2*Mk-20",
+  "source": "comment"
+ },
+ "{BRU55_2*GBU-38}": {
+  "count": null,
+  "name": "BRU-55 2*GBU-38",
+  "source": "comment"
+ },
+ "{BRU57_2*GBU-38}": {
+  "count": null,
+  "name": "BRU-57 * GBU-38",
+  "source": "comment"
+ },
+ "{C-101-DEFA553}": {
+  "count": null,
+  "name": "Canon Pack DEFA 553, cal 30 mm",
+  "source": "comment"
+ },
+ "{C40A1E3A-DD05-40D9-85A4-217729E37FAE}": {
+  "count": null,
+  "name": "WALLEYE II",
+  "source": "comment"
+ },
+ "{C8E06185-7CD6-4C90-959F-044679E90751}": {
+  "count": null,
+  "name": "AIM-120B",
+  "source": "comment"
+ },
+ "{CAE48299-A294-4bad-8EE6-89EFC5DCDF00}": {
+  "count": null,
+  "name": "SUU-25",
+  "source": "comment"
+ },
+ "{CBU-52B}": {
+  "count": null,
+  "name": "CBU-52",
+  "source": "comment"
+ },
+ "{CBU-87}": {
+  "count": null,
+  "name": "CBU-87",
+  "source": "comment"
+ },
+ "{CBU_103}": {
+  "count": null,
+  "name": "CBU-103",
+  "source": "comment"
+ },
+ "{CBU_105}": {
+  "count": null,
+  "name": "CBU-105",
+  "source": "comment"
+ },
+ "{COLOR-TANK}": {
+  "count": null,
+  "name": "OIL TANK",
+  "source": "comment"
+ },
+ "{D22C2D63-E5C9-4247-94FB-5E8F3DE22B71}": {
+  "count": null,
+  "name": "LAU-131 with Mk1",
+  "source": "comment"
+ },
+ "{D3F65166-1AB8-490f-AF2F-2FB6E22568B1}": {
+  "count": null,
+  "name": "Smoke Generator - red",
+  "source": "comment"
+ },
+ "{D3F65166-1AB8-490f-AF2F-2FB6E22568B4}": {
+  "count": null,
+  "name": "Smoke Generator - white",
+  "source": "comment"
+ },
+ "{D5435F26-F120-4FA3-9867-34ACE562EF1B}": {
+  "count": null,
+  "name": "RBK-500 PTAB-10-5",
+  "source": "comment"
+ },
+ "{DAC53A2F-79CA-42FF-A77A-F5649B601308}": {
+  "count": null,
+  "name": "LAU-88 AGM-65D*3",
+  "source": "comment"
+ },
+ "{DAD45FE5-CFF0-4a2b-99D4-5D044D3BC22F}": {
+  "count": null,
+  "name": "LAU-131 with M257",
+  "source": "comment"
+ },
+ "{DB434044-F5D0-4F1F-9BA9-B73027E18DD3}": {
+  "count": null,
+  "name": "AIM-9Mx2",
+  "source": "comment"
+ },
+ "{DB769D48-67D7-42ED-A2BE-108D566C8B1E}": {
+  "count": null,
+  "name": "GBU-12",
+  "source": "comment"
+ },
+ "{DDCE7D70-5313-4181-8977-F11018681662}": {
+  "count": null,
+  "name": "LAU-131 with WTU1B",
+  "source": "comment"
+ },
+ "{E6A6262A-CA08-4B3D-B030-E1A993B98452}": {
+  "count": null,
+  "name": "LAU-88 AGM-65D*2",
+  "source": "comment"
+ },
+ "{E6A6262A-CA08-4B3D-B030-E1A993B98453}": {
+  "count": null,
+  "name": "LAU-88-2xAGM-65D",
+  "source": "comment"
+ },
+ "{F14-ALQ167-POD}": {
+  "count": null,
+  "name": "ALQ-167",
+  "source": "comment"
+ },
+ "{F14-LANTIRN-TP}": {
+  "count": null,
+  "name": "LANTIRN",
+  "source": "comment"
+ },
+ "{F376DBEE-4CAE-41BA-ADD9-B2910AC95DEC}": {
+  "count": null,
+  "name": "370 gallon Fuel tank",
+  "source": "comment"
+ },
+ "{F3EFE0AB-E91A-42D8-9CA2-B63C91ED570A}": {
+  "count": null,
+  "name": "LAU-10 (FFR x 4)",
+  "source": "comment"
+ },
+ "{F4_SARGENT_TANK_600_GAL_EMPTY}": {
+  "count": null,
+  "name": "Set sway brace",
+  "source": "comment"
+ },
+ "{F4_SARGENT_TANK_600_GAL}": {
+  "count": null,
+  "name": "Set sway brace",
+  "source": "comment"
+ },
+ "{FB3CE165-BF07-4979-887C-92B87F13276B}": {
+  "count": null,
+  "name": "FAB-100",
+  "source": "comment"
+ },
+ "{FBC29BFE-3D24-4C64-B81D-941239D12249}": {
+  "count": null,
+  "name": "R-73",
+  "source": "comment"
+ },
+ "{FC23864E-3B80-48E3-9C03-4DA8B1D7497B}": {
+  "count": null,
+  "name": "R.550 Magic 2",
+  "source": "comment"
+ },
+ "{FC56DF80-9B09-44C5-8976-DCFAFF219062}": {
+  "count": null,
+  "name": "B-13L pod - 5 x S-13-OF",
+  "source": "comment"
+ },
+ "{FD90A1DC-9147-49FA-BF56-CB83EF0BD32B}": {
+  "count": null,
+  "name": "LAU-61 - 19x M151 HE",
+  "source": "comment"
+ },
+ "{FN_HMP400}": {
+  "count": null,
+  "name": "16",
+  "source": "comment"
+ },
+ "{FPU_8A_FUEL_TANK}": {
+  "count": null,
+  "name": "Fuel tank",
+  "source": "comment"
+ },
+ "{FUEL-SUBAL_TANK-330}": {
+  "count": null,
+  "name": "FUEL TANK",
+  "source": "comment"
+ },
+ "{GBU-31V3B}": {
+  "count": null,
+  "name": "USAF GBU-31 (BLU-109 warhead)",
+  "source": "comment"
+ },
+ "{GBU-31}": {
+  "count": null,
+  "name": "USAF GBU-31 (Mk-84 warhead)",
+  "source": "comment"
+ },
+ "{GBU-38}": {
+  "count": null,
+  "name": "GBU-38 JDAM",
+  "source": "comment"
+ },
+ "{GBU_31_V_4B}": {
+  "count": null,
+  "name": "USN GBU-31 (BLU-109 warhead)",
+  "source": "comment"
+ },
+ "{GBU_54_V_1B}": {
+  "count": null,
+  "name": "GBU-54/B Laser JDAM",
+  "source": "comment"
+ },
+ "{GBU_8_B}": {
+  "count": null,
+  "name": "HOBOS",
+  "source": "comment"
+ },
+ "{GIAT_M621_APHE}": {
+  "count": null,
+  "name": "1",
+  "source": "comment"
+ },
+ "{HB_A6E_AERO1D}": {
+  "count": null,
+  "name": "AERO-1D 300GAL",
+  "source": "comment"
+ },
+ "{HB_A6E_D704}": {
+  "count": null,
+  "name": "31-300 OR D-704 OR A/A43R-1 REFUELING STORE",
+  "source": "comment"
+ },
+ "{HB_A6E_GBU12_MER_2x_RIGHT}": {
+  "count": null,
+  "name": "GBU-12 MER 001010",
+  "source": "comment"
+ },
+ "{HB_A6E_LAU10_TER_2x_RIGHT}": {
+  "count": null,
+  "name": "LAU10  ZUNI MK32TER 011",
+  "source": "comment"
+ },
+ "{HB_A6E_LAU10_TER_3x}": {
+  "count": null,
+  "name": "LAU10 ZUNI MK32 TER",
+  "source": "comment"
+ },
+ "{HB_A6E_LAU61MK151_TER_2x_RIGHT}": {
+  "count": null,
+  "name": "LAU61 MK151 TER 011",
+  "source": "comment"
+ },
+ "{HB_A6E_LAU61MK151_TER_3x}": {
+  "count": null,
+  "name": "LAU61 MK151 TER",
+  "source": "comment"
+ },
+ "{HB_A6E_LAU7_AIM9L}": {
+  "count": null,
+  "name": "AIM-9L LAU7",
+  "source": "comment"
+ },
+ "{HB_A6E_LAU7_AIM9M}": {
+  "count": null,
+  "name": "AIM-9M LAU7",
+  "source": "comment"
+ },
+ "{HB_A6E_MK20_MER_3x_RIGHT}": {
+  "count": null,
+  "name": "ROCKEYE MER 011010",
+  "source": "comment"
+ },
+ "{HB_A6E_MK20_MER_5x_RIGHT}": {
+  "count": null,
+  "name": "ROCKEYE MER 011111",
+  "source": "comment"
+ },
+ "{HB_A6E_MK20_MER_6x}": {
+  "count": null,
+  "name": "ROCKEYE MER",
+  "source": "comment"
+ },
+ "{HB_A6E_MK81_MER_5x_RIGHT}": {
+  "count": null,
+  "name": "Mk81 MER 011111",
+  "source": "comment"
+ },
+ "{HB_A6E_MK81_MER_6x}": {
+  "count": null,
+  "name": "Mk81 MER",
+  "source": "comment"
+ },
+ "{HB_A6E_MK82SE_MER_5x_RIGHT}": {
+  "count": null,
+  "name": "Mk82SE MER 011111",
+  "source": "comment"
+ },
+ "{HB_A6E_MK82SE_MER_5x}": {
+  "count": null,
+  "name": "Mk82SE MER 111101",
+  "source": "comment"
+ },
+ "{HB_A6E_MK82SE_MER_6x}": {
+  "count": null,
+  "name": "Mk82SE MER",
+  "source": "comment"
+ },
+ "{HB_A6E_MK82_MER_5x_RIGHT}": {
+  "count": null,
+  "name": "Mk82 MER 011111",
+  "source": "comment"
+ },
+ "{HB_A6E_MK82_MER_6x}": {
+  "count": null,
+  "name": "Mk82 MER",
+  "source": "comment"
+ },
+ "{HB_A6E_MK83_MER_3x_AFT}": {
+  "count": null,
+  "name": "Mk83 MER 010101",
+  "source": "comment"
+ },
+ "{HB_A6E_MK83_MER_3x_FWD}": {
+  "count": null,
+  "name": "Mk83 MER 101010",
+  "source": "comment"
+ },
+ "{HB_A6E_TALD_MER_4x}": {
+  "count": null,
+  "name": "TALD MER 101101",
+  "source": "comment"
+ },
+ "{INV-SMOKE-BLUE}": {
+  "count": null,
+  "name": "Smoke Generator - blue",
+  "source": "comment"
+ },
+ "{INV-SMOKE-RED}": {
+  "count": null,
+  "name": "Smoke Generator - red",
+  "source": "comment"
+ },
+ "{INV-SMOKE-WHITE}": {
+  "count": null,
+  "name": "Smoke Generator - white",
+  "source": "comment"
+ },
+ "{KB}": {
+  "count": null,
+  "name": "KB countermeasure dispenser",
+  "source": "comment"
+ },
+ "{Kh-66_Grom}": {
+  "count": null,
+  "name": "/N/ Kh-23M AKA 66 Grom",
+  "source": "comment"
+ },
+ "{LAU-115 - AIM-7M}": {
+  "count": null,
+  "name": "AIM-7M on LAU-115",
+  "source": "comment"
+ },
+ "{LAU-131 - 7 AGR-20A}": {
+  "count": null,
+  "name": "LAU-131 with M151 APKWS",
+  "source": "comment"
+ },
+ "{LAU-138 wtip - AIM-9L}": {
+  "count": null,
+  "name": "AIM-9L",
+  "source": "comment"
+ },
+ "{LAU-138 wtip - AIM-9M}": {
+  "count": null,
+  "name": "AIM-9M",
+  "source": "comment"
+ },
+ "{LAU-138 wtip - CATM-9M}": {
+  "count": null,
+  "name": "CATM-9/CAP-9M",
+  "source": "comment"
+ },
+ "{LAU-138 wtip - TCTS R}": {
+  "count": null,
+  "name": "ACMI pod",
+  "source": "comment"
+ },
+ "{LAU-7 - AIM-9J}": {
+  "count": null,
+  "name": "AIM-9J",
+  "source": "comment"
+ },
+ "{LAU-7 - AIM-9L}": {
+  "count": null,
+  "name": "AIM-9L",
+  "source": "comment"
+ },
+ "{LAU-7 - AIM-9M}": {
+  "count": null,
+  "name": "AIM-9M",
+  "source": "comment"
+ },
+ "{LAU-7 - AIM-9P}": {
+  "count": null,
+  "name": "AIM-9P",
+  "source": "comment"
+ },
+ "{LAU-7 wtip - AIM-9J}": {
+  "count": null,
+  "name": "AIM-9J (LAU-7)",
+  "source": "comment"
+ },
+ "{LAU-7 wtip - AIM-9P}": {
+  "count": null,
+  "name": "AIM-9P (LAU-7)",
+  "source": "comment"
+ },
+ "{LAU3_FFAR_MK5HEAT}": {
+  "count": null,
+  "name": "LAU-3 FFAR Mk5 HEAT",
+  "source": "comment"
+ },
+ "{LAU3_FFAR_WP156}": {
+  "count": null,
+  "name": "LAU-3 FFAR WP156",
+  "source": "comment"
+ },
+ "{LAU_34_AGM_45A}": {
+  "count": null,
+  "name": "SHRIKE AERO/LAU118",
+  "source": "comment"
+ },
+ "{LAU_7_AGM_122_SIDEARM}": {
+  "count": null,
+  "name": "AGM-122 With Launcher",
+  "source": "comment"
+ },
+ "{LR25_ARF8M3_API}": {
+  "count": null,
+  "name": "LR-25 API ROCKET POD",
+  "source": "comment"
+ },
+ "{LR25_ARF8M3_HEI}": {
+  "count": null,
+  "name": "LR-25 HEI ROCKET POD",
+  "source": "comment"
+ },
+ "{LYSBOMB_S7H}": {
+  "count": null,
+  "name": "Illumination bomb",
+  "source": "comment"
+ },
+ "{LYSBOMB_S7V}": {
+  "count": null,
+  "name": "Illumination bomb",
+  "source": "comment"
+ },
+ "{LYSBOMB_V7H}": {
+  "count": null,
+  "name": "Illumination bomb",
+  "source": "comment"
+ },
+ "{LYSBOMB_V7V}": {
+  "count": null,
+  "name": "Illumination bomb",
+  "source": "comment"
+ },
+ "{M260_APKWS_M151}": {
+  "count": null,
+  "name": "H10 LG",
+  "source": "comment"
+ },
+ "{M260_A_M151_B_M257}": {
+  "count": null,
+  "name": "H10/ILLUM",
+  "source": "comment"
+ },
+ "{M260_M151}": {
+  "count": null,
+  "name": "H10",
+  "source": "comment"
+ },
+ "{M260_M229}": {
+  "count": null,
+  "name": "H17",
+  "source": "comment"
+ },
+ "{M71BOMBD}": {
+  "count": null,
+  "name": "HE bomb w chute",
+  "source": "comment"
+ },
+ "{M71BOMB}": {
+  "count": null,
+  "name": "HE bomb",
+  "source": "comment"
+ },
+ "{MB339_ANM3_L}": {
+  "count": null,
+  "name": "Gun Pod AN-M3",
+  "source": "comment"
+ },
+ "{MB339_ANM3_R}": {
+  "count": null,
+  "name": "Gun Pod AN-M3 (si pu\u00f2 abbinare a vinten opposto)",
+  "source": "comment"
+ },
+ "{MB339_DEFA553_L}": {
+  "count": null,
+  "name": "Gun Pod DEFA 553",
+  "source": "comment"
+ },
+ "{MB339_DEFA553_R}": {
+  "count": null,
+  "name": "Gun Pod DEFA 553",
+  "source": "comment"
+ },
+ "{MB339_TRAVELPOD}": {
+  "count": null,
+  "name": "libero",
+  "source": "comment"
+ },
+ "{MB339_VINTEN}": {
+  "count": null,
+  "name": "pOD FOTO pu\u00f2 essere abbinato ad an-m3 su semiala dx",
+  "source": "comment"
+ },
+ "{MER-5E_MK82x5}": {
+  "count": null,
+  "name": "MER-5E 5xMk-82",
+  "source": "comment"
+ },
+ "{MER-5E_Mk82SNAKEYEx5}": {
+  "count": null,
+  "name": "MER-5E 5xMk-82 Snakeye",
+  "source": "comment"
+ },
+ "{Matra155RocketPod}": {
+  "count": null,
+  "name": "MATRA 155",
+  "source": "comment"
+ },
+ "{Mk82AIR}": {
+  "count": null,
+  "name": "MK-82 AIR",
+  "source": "comment"
+ },
+ "{Mk82SNAKEYE}": {
+  "count": null,
+  "name": "Mk-82 Snakeye",
+  "source": "comment"
+ },
+ "{PTB-150GAL}": {
+  "count": null,
+  "name": "150 gal drop tank",
+  "source": "comment"
+ },
+ "{PTB_450}": {
+  "count": null,
+  "name": "PTB-450",
+  "source": "comment"
+ },
+ "{RB75T}": {
+  "count": null,
+  "name": "RB75T",
+  "source": "comment"
+ },
+ "{RB75}": {
+  "count": null,
+  "name": "RB75",
+  "source": "comment"
+ },
+ "{RBK_250_275_AO_1SCH}": {
+  "count": null,
+  "name": "RBK-250-275 AO-1SCh",
+  "source": "comment"
+ },
+ "{RBK_500U_OAB_2_5RT}": {
+  "count": null,
+  "name": "RBK-500U OAB-2.5RT",
+  "source": "comment"
+ },
+ "{RN-24}": {
+  "count": null,
+  "name": "\"nuclear\" 10KT",
+  "source": "comment"
+ },
+ "{RN-28}": {
+  "count": null,
+  "name": "\"nuclear\" 1KT",
+  "source": "comment"
+ },
+ "{ROCKETS_S24B_BDZ-UMK2-B}": {
+  "count": null,
+  "name": "S-24B",
+  "source": "comment"
+ },
+ "{ROCKETS_S8-KOM_BDZ-UMK2-B}": {
+  "count": null,
+  "name": "B-8M1 - 20*S-8KOM",
+  "source": "comment"
+ },
+ "{ROCKETS_S8-OFP2_BDZ-UMK2-B}": {
+  "count": null,
+  "name": "B-8M1 - 20*S-8OFP2",
+  "source": "comment"
+ },
+ "{ROCKETS_S8-TSM_BDZ-UMK2-B}": {
+  "count": null,
+  "name": "B-8M1 - 20*S-8TsM",
+  "source": "comment"
+ },
+ "{Rb04_HB}": {
+  "count": null,
+  "name": "Rb04 for humans",
+  "source": "comment"
+ },
+ "{Rb15_HB}": {
+  "count": null,
+  "name": "Rb15",
+  "source": "comment"
+ },
+ "{Robot05}": {
+  "count": null,
+  "name": "Rb05",
+  "source": "comment"
+ },
+ "{S-24A}": {
+  "count": null,
+  "name": "S-24A",
+  "source": "comment"
+ },
+ "{S-24B}": {
+  "count": null,
+  "name": "S-24B ED",
+  "source": "comment"
+ },
+ "{SMOKE-GREEN-MB339}": {
+  "count": null,
+  "name": "{SMOKE-GREEN-MB339} SMOKE POD",
+  "source": "comment"
+ },
+ "{SMOKE-RED-AVIOJET}": {
+  "count": null,
+  "name": "Sorbciya",
+  "source": "comment"
+ },
+ "{SMOKE-RED-MB339}": {
+  "count": null,
+  "name": "{SMOKE-RED-MB339} SMOKE POD",
+  "source": "comment"
+ },
+ "{SMOKE-SYSTEM-AVIOJET}": {
+  "count": null,
+  "name": "Sorbciya",
+  "source": "comment"
+ },
+ "{SMOKE-WHITE-MB339}": {
+  "count": null,
+  "name": "{SMOKE-WHITE-MB339} SMOKE POD",
+  "source": "comment"
+ },
+ "{SMOKE-YELLOW-AVIOJET}": {
+  "count": null,
+  "name": "Sorbciya",
+  "source": "comment"
+ },
+ "{TELSON8_SNEBT251}": {
+  "count": null,
+  "name": "7",
+  "source": "comment"
+ },
+ "{TER_9A_2L*CBU-87}": {
+  "count": null,
+  "name": "TER-9A + 2*CBU-87",
+  "source": "comment"
+ },
+ "{TER_9A_2L*CBU-97}": {
+  "count": null,
+  "name": "TER-9A + 2*CBU-97",
+  "source": "comment"
+ },
+ "{TER_9A_2L*GBU-12}": {
+  "count": null,
+  "name": "TER-9A + 2*GBU-12",
+  "source": "comment"
+ },
+ "{TER_9A_2L*MK-82AIR}": {
+  "count": null,
+  "name": "TER-9A + 2*MK-82 AIR",
+  "source": "comment"
+ },
+ "{TER_9A_2L*MK-82_Snakeye}": {
+  "count": null,
+  "name": "TER-9A + 2*MK-82 SNAKEYE",
+  "source": "comment"
+ },
+ "{TER_9A_2L*MK-82}": {
+  "count": null,
+  "name": "TER-9A + 2*MK-82",
+  "source": "comment"
+ },
+ "{TER_9A_2R*CBU-87}": {
+  "count": null,
+  "name": "TER-9A + 2*CBU-87",
+  "source": "comment"
+ },
+ "{TER_9A_2R*CBU-97}": {
+  "count": null,
+  "name": "TER-9A + 2*CBU-97",
+  "source": "comment"
+ },
+ "{TER_9A_2R*GBU-12}": {
+  "count": null,
+  "name": "TER-9A + 2*GBU-12",
+  "source": "comment"
+ },
+ "{TER_9A_2R*MK-82AIR}": {
+  "count": null,
+  "name": "TER-9A + 2*MK-82 AIR",
+  "source": "comment"
+ },
+ "{TER_9A_2R*MK-82_Snakeye}": {
+  "count": null,
+  "name": "TER-9A + 2*MK-82 SNAKEYE",
+  "source": "comment"
+ },
+ "{TER_9A_2R*MK-82}": {
+  "count": null,
+  "name": "TER-9A + 2*MK-82",
+  "source": "comment"
+ },
+ "{TER_9A_3*MK-82AIR}": {
+  "count": null,
+  "name": "TER-9A + 3*MK-82 AIR",
+  "source": "comment"
+ },
+ "{TER_9A_3*MK-82_Snakeye}": {
+  "count": null,
+  "name": "TER-9A + 3*MK-82 SNAKEYE",
+  "source": "comment"
+ },
+ "{TER_9A_3*MK-82}": {
+  "count": null,
+  "name": "TER-9A + 3*MK-82",
+  "source": "comment"
+ },
+ "{Tiny_Tim_Corsair_L}": {
+  "count": null,
+  "name": "/N/ left",
+  "source": "comment"
+ },
+ "{Tiny_Tim_Corsair_R}": {
+  "count": null,
+  "name": "/N/ right",
+  "source": "comment"
+ },
+ "{U22A}": {
+  "count": null,
+  "name": "U22/A jammer",
+  "source": "comment"
+ },
+ "{U22}": {
+  "count": null,
+  "name": "U22 jammer",
+  "source": "comment"
+ },
+ "{UB-16_S5M}": {
+  "count": null,
+  "name": "UB-16 S-5M",
+  "source": "comment"
+ },
+ "{UB-32A-24}": {
+  "count": null,
+  "name": "UB-32A-24 pod - 32 x S-5KO",
+  "source": "comment"
+ },
+ "{UPK-23-250 MiG-21}": {
+  "count": null,
+  "name": "UPK-23-250",
+  "source": "comment"
+ },
+ "{VIGGEN_X-TANK}": {
+  "count": null,
+  "name": "Viggen tank",
+  "source": "comment"
+ },
+ "{WHITE-TANK}": {
+  "count": null,
+  "name": "OIL TANK",
+  "source": "comment"
+ },
+ "{X-29L}": {
+  "count": null,
+  "name": "! <->",
+  "source": "comment"
+ },
+ "{X-31A}": {
+  "count": null,
+  "name": "! <->",
+  "source": "comment"
+ },
+ "{X-31P}": {
+  "count": null,
+  "name": "! <->",
+  "source": "comment"
+ },
+ "{ee368869-c35a-486a-afe7-284beb7c5d52}": {
+  "count": null,
+  "name": "AGM-114K",
+  "source": "comment"
+ }
+}

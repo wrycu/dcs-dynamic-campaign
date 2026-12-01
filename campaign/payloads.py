@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -41,3 +42,89 @@ def dcs_payload(aircraft_type: str, name: str | None, fuel: float = 1.0) -> dict
         pylons = {num: {"CLSID": clsid} for num, clsid in entry["pylons"].items()}
     chaff, flare = COUNTERMEASURES.get(aircraft_type, DEFAULT_COUNTERMEASURES)
     return {"pylons": pylons, "fuel_fraction": max(0.0, min(1.0, fuel)), "chaff": chaff, "flare": flare, "gun": 100}
+
+
+# ----- what's on the pylons, as a pilot reads it (the kneeboard) -----
+
+STORES_JSON = PAYLOADS_JSON.parent / "stores.json"   # clsid -> {name, count} (tools/extract_stores.py)
+FUEL_WORDS = ("fuel", "tank", "ptb")
+
+
+@lru_cache(maxsize=1)
+def _stores(path: Path = STORES_JSON) -> dict[str, dict]:
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _norm(s: str) -> str:
+    return "".join(c for c in s.lower() if c.isalnum())
+
+
+def _common(a: str, b: str) -> int:
+    """The longest run of characters ``a`` and ``b`` share."""
+    best = 0
+    for i in range(len(a)):
+        for j in range(len(b)):
+            k = 0
+            while i + k < len(a) and j + k < len(b) and a[i + k] == b[j + k]:
+                k += 1
+            best = max(best, k)
+    return best
+
+
+def loadout_items(name: str) -> list[str]:
+    """The stores a loadout's name lists, without their counts: "AIM-9X*2, AGM-88C*2, FUEL" ->
+    ["AIM-9X", "AGM-88C", "FUEL"]. The names are DCS's and readable; their counts aren't reliable."""
+    out = []
+    for part in (x.strip() for x in (name or "").split(",")):
+        m = re.match(r"^(.+?)\s*(?:\*|\s+x\s+)\s*\d+$", part, re.IGNORECASE)
+        if part:
+            out.append(m.group(1) if m else part)
+    return out
+
+
+def rack_count(text: str) -> int:
+    """Weapons on one pylon, from a store's id or name: "{BRU57_2*GBU-38}" 2, "{CFT_L_GBU_12_x_4}" 4,
+    "LAU_88_AGM_65H_3" 3; else 1."""
+    t = text.strip("{}")
+    for pat in (r"(\d+)\s*\*", r"[_ ]x_?(\d+)\b", r"_(\d+)$", r"\*\s*(\d+)$"):
+        m = re.search(pat, t, re.IGNORECASE)
+        if m and 1 < int(m.group(1)) <= 12:
+            return int(m.group(1))
+    return 1
+
+
+def stores(aircraft_type: str, loadout: str | None) -> list[tuple[str, int]] | None:
+    """Each kind of store on one jet with the loadout and how many: [("AIM-9X", 2), ("AGM-88C", 4),
+    ("fuel tank", 1)], counted from its pylons (the loadout's name can be wrong: Run 56's "AGM-88C*2"
+    had four). Named as the loadout's name spells it where it matches DCS's name for the store.
+    None if a store isn't known (data/stores.json): the caller falls back to the loadout's name."""
+    if not loadout:
+        return []
+    entry = _catalog().get(aircraft_type, {}).get(loadout)
+    if entry is None:
+        return None
+    items = loadout_items(loadout)
+    known = _stores()
+    counts: dict[str, int] = {}
+    for clsid in entry["pylons"].values():
+        if not clsid or clsid == "<CLEAN>":
+            continue
+        info = known.get(clsid)
+        base = str(info.get("name") or "") if info else ""
+        if not base:
+            return None
+        n = int(info.get("count") or 0) or max(rack_count(clsid), rack_count(base))
+        if any(w in (base + clsid).lower() for w in FUEL_WORDS):
+            name = "fuel tank"
+        else:
+            nb = _norm(base)
+            scored = [(_common(_norm(it), nb), it) for it in items if not any(w in it.lower() for w in FUEL_WORDS)]
+            score, best = max(scored, default=(0, ""))
+            # A loadout item matches when most of it is in DCS's name ("AGM-88C" in "LAU-118 + AGM-88").
+            name = best if best and score >= 4 and score >= len(_norm(best)) - 2 else base
+        counts[name] = counts.get(name, 0) + n
+    order = {it: i for i, it in enumerate(items)}
+    return sorted(counts.items(), key=lambda kv: (kv[0] == "fuel tank", order.get(kv[0], len(order))))

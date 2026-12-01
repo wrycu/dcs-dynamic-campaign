@@ -5,7 +5,7 @@
     python3 -m tools.kneeboard_preview --all           # every planned flight
 
 Writes PNGs to build/kneeboards/ (``--out``), as the session mission would carry them. Airfield ids,
-runways and elevations, and the mission clock, come from the engine's cache of the last mission it
+runways and elevations, the weather, and the mission clock, come from the engine's cache of the last mission it
 saw (build/cache/airbases/<map>.json); without it, airfields are matched by name for their radios
 and navaids, and times are on the campaign clock.
 """
@@ -48,6 +48,7 @@ def main() -> None:
               "airfields without runways or elevation")
     ctx = kneeboard.Context(st, th, theatre, magvar=sd.magvar if sd else 0.0,
                             tod_offset=float(cached.get("tod_offset") or 0.0), airbases=cached.get("airbases") or {},
+                            weather=cached.get("weather"),
                             navaids=navaids.load(DCS_DIR, theatre), geography=load_geography(theater_dir(map_name)))
     want = {w.lower() for w in args.flights}
     flights = [f for f in st.flights.values()

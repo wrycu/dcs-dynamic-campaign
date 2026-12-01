@@ -469,21 +469,25 @@ are (pilot deaths, replacements), and each side's relative strength.
 
 **Built (2026-11-30, first DCS run is Run 56):** campaign/kneeboard.py. Each committed flight's
 session mission carries its pages, in `KNEEBOARD/<type>/IMAGES` (every jet of the type has them;
-file names start with the flight's callsign, the pages only carry their title): **route**
+file names start with the flight's callsign, the pages only carry their title), in this order:
+**package** (the mission's weather: clouds, visibility, temperature, QNH, winds at the surface,
+6,500 and 26,000 ft; the flight's expected departure runway, the end most into the surface wind,
+with its head and cross wind; the flight's payload per jet, counted from its pylons (campaign/payloads.py stores(), names from
+data/stores.json: tools/extract_stores.py, with DCS's own names from lua/devtools/stores_probe.lua;
+the stock loadouts' names can be wrong, "AGM-88C*2" for four), and each flight of the package: aircraft, take-off and
+base, IP, target or station, and egress times, and its target, so pilots see where and when they
+meet), **map** (campaign/kneeboard_map.py: the route and the package's other flights' on a plain
+map of the area: sea, lakes, rivers, borders, roads, enemy ground and the front, towns, airbases,
+air defence rings near the routes; legs flights share are dashed in each one's colour), **route**
 (take-off, each steerpoint: what it is, magnetic bearing/nm from the last, altitude (an attack's
 is the ground's elevation, asked of DCS when the mission is built), time, lat/long, and remarks:
 where it is from the nearest town or airbase, lakes, rivers, the sea, borders crossed, the front,
-landmarks), **map** (campaign/kneeboard_map.py: the route and the package's other flights' on a
-plain map of the area: sea, lakes, rivers, borders, roads, enemy ground and the front, towns,
-airbases, air defence rings near the routes; legs flights share are dashed in each one's colour),
-**target and threats** (target, coordinates, elevation, time on target, the enemy air defence
-along the route as the war map knows it: long range first, grouped by place; and enemy air: the
-enemy's fighters planned or flying near the route while the flight is on it, and the fighter
-squadrons based within 150 nm that could come up), **package** (only with other flights: each
-flight's aircraft, take-off and base, IP, target or station, and egress times, and its target, so
-pilots see where and when they meet), and **airfields** (departure, landing, nearest friendly
-divert: elevation, runways, tower UHF/VHF, TACAN/VOR, ILS, read from the terrain's `radio.lua`
-and `beacons.lua` by campaign/navaids.py). `python3 -m tools.kneeboard_preview` draws them from
+landmarks), **target and threats** (target, coordinates, elevation, time on target, the enemy air
+defence along the route as the war map knows it: long range first, grouped by place; and enemy
+air: the enemy's fighters planned or flying near the route while the flight is on it, and the
+fighter squadrons, by type and base, within 150 nm that could come up), and **airfields**
+(departure, landing, nearest friendly divert: elevation, runways, tower UHF/VHF, TACAN/VOR, ILS,
+read from the terrain's `radio.lua` and `beacons.lua` by campaign/navaids.py). `python3 -m tools.kneeboard_preview` draws them from
 the save without DCS (build/kneeboards/). Not yet: target pictures (item 50), comms (no
 frequencies are planned yet: support and package frequencies come with item 14), live updates
 during the mission (would need the opt-in client script writing Saved Games/DCS/Kneeboard, Run

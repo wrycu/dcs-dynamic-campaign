@@ -253,7 +253,7 @@ class Session:
             ctx = kneeboard.Context(
                 self.st, th, theatre or "Syria", magvar=float(getattr(self.e.scenario, "magvar", 0.0) or 0.0),
                 tod_offset=self.e.warmap.tod_offset if self.e.warmap is not None else 0.0,
-                airbases=getattr(self.e, "airbases", {}) or {},
+                airbases=getattr(self.e, "airbases", {}) or {}, weather=getattr(self.e, "weather", None),
                 navaids=await asyncio.to_thread(navaids.load, self.rides.dcs_dir or DCS_DIR, theatre or "Syria"),
                 geography=await asyncio.to_thread(self.geography))
             kb = await asyncio.to_thread(kneeboard.Kneeboard, ctx)

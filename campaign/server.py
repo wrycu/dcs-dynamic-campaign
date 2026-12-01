@@ -173,6 +173,7 @@ class Engine:
             s.restore((extra.get("systems") or {}).get(s.name) or {})
         self.runs = snap.runs if snap else {}
         self.airbases: dict[str, dict] = {}     # DCS airbase name -> {name, id, pos, alt, ...}
+        self.weather: dict | None = None        # the loaded mission's weather (bridge ``query mission``)
         self._stands: dict[int, list[Stand]] = {}   # airdrome id -> its parking stands with sizes
         self._sizes: dict[str, Size] = {}           # aircraft type -> its size
         self._no_stands: set[int] = set()           # airdromes whose stands couldn't be read (warned once)
@@ -354,6 +355,7 @@ class Engine:
                     info = await self.mission_call("query", {"what": "mission"})
                     if isinstance(info, dict):
                         self.warmap.set_mission(info, self.state.clock)
+                        self.weather = info.get("weather") if isinstance(info.get("weather"), dict) else None
                 except (BridgeError, asyncio.TimeoutError) as e:
                     log.warning("MAP no mission time and weather: %s", e)
             self.cache_airbases()
@@ -370,13 +372,13 @@ class Engine:
         self.save_if_due(force=True)
 
     def cache_airbases(self) -> None:
-        """DCS's airbases (ids, runways, elevation) and the mission clock's offset, for previews made
+        """DCS's airbases (ids, runways, elevation), the weather and the mission clock's offset, for previews made
         without DCS (tools/kneeboard_preview.py). Never raises."""
         path = AIRBASES_CACHE / f"{(self.state.theater_map or 'map').lower()}.json"
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps({"airbases": self.airbases, "tod_offset": self.warmap.tod_offset
-                                        if self.warmap is not None else 0.0}))
+            path.write_text(json.dumps({"airbases": self.airbases, "weather": self.weather,
+                                        "tod_offset": self.warmap.tod_offset if self.warmap is not None else 0.0}))
         except (OSError, TypeError, ValueError) as e:
             log.warning("airbases not cached (%s): %s", path, e)
 
