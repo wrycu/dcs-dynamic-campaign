@@ -80,6 +80,7 @@ class Context:
     geography: Geography | None = None     # borders, rivers, lakes, the sea (remarks and the map page)
     ground_m: dict[tuple[int, int], float] = field(default_factory=dict)   # ground_key(p) -> terrain elevation
     weather: dict[str, Any] | None = None  # the mission's (bridge ``query mission``): clouds, wind, QNH...
+    taxi: tuple[Any, Any, list[str]] | None = None   # (TaxiNet, taxi_brief.Plan, who's in each seat): the taxi page
 
 
 def ground_key(p: Pos) -> tuple[int, int]:
@@ -425,8 +426,12 @@ class Kneeboard:
         """``KNEEBOARD/<type>/IMAGES/<name>.png`` -> the page, for the flight's pages, in order."""
         from .kneeboard_map import map_page
         base = f"KNEEBOARD/{aircraft_type}/IMAGES/{file_stem(f)}"
-        made = [("package", self.package(f)), ("map", map_page(self, f)), ("route", self.route(f)),
-                ("target", self.target(f)), ("airfields", self.airfields(f))]
+        made = [("package", self.package(f))]
+        if self.c.taxi is not None:
+            from .taxi_brief import page as taxi_page
+            made.append(("taxi", taxi_page(*self.c.taxi)))
+        made += [("map", map_page(self, f)), ("route", self.route(f)), ("target", self.target(f)),
+                 ("airfields", self.airfields(f))]
         return {f"{base}_{i}_{name}.png": data for i, (name, data) in enumerate(made, 1)}
 
     def others(self, f: Flight) -> list[Flight]:

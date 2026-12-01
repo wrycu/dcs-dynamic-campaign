@@ -1,0 +1,87 @@
+import io
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from PIL import Image
+
+from campaign import taxi_brief, taxinet
+from campaign.model import Pos
+from campaign.rides import BaseInfo
+from tests.test_session import SessionTests
+from tests.test_taxinet import SQUARE, P, rn5
+
+KT = 0.514444
+
+
+def wind(frm_true: float, kt: float) -> dict:
+    """A mission's weather with this surface wind (a mission stores where it blows to)."""
+    return {"wind_ground": {"dir": (frm_true + 180) % 360, "speed": kt * KT}}
+
+
+class TaxiBriefTests(unittest.TestCase):
+    """The SQUARE's runway runs from its south-west corner (node 0) to the north-east (node 2): 045
+    true, 040 magnetic with a variation of 5."""
+
+    def setUp(self):
+        self.net = taxinet.parse(rn5(SQUARE))
+        self.spots = [P(500, -30), P(530, -30)]   # beside the west taxiway
+
+    def test_the_runway_end_into_the_wind(self):
+        rw, how = taxi_brief.in_use(self.net, wind(45, 10), magvar=5)
+        self.assertEqual(rw.name, "04")
+        self.assertLess(abs(rw.threshold.x - P(0, 0).x) + abs(rw.threshold.y - P(0, 0).y), 20)
+        self.assertEqual(how, "wind 040/10: 10 kt head, 0 kt cross")
+        rw, _ = taxi_brief.in_use(self.net, wind(225, 10), magvar=5)
+        self.assertEqual(rw.name, "22")
+
+    def test_calm_or_unknown_takes_the_end_nearest_the_jets(self):
+        rw, how = taxi_brief.in_use(self.net, None, magvar=5, near=P(0, 0))
+        self.assertEqual((rw.name, how), ("04", "wind unknown"))
+        rw, how = taxi_brief.in_use(self.net, wind(45, 0.5), magvar=5, near=P(1000, 1000))
+        self.assertEqual((rw.name, how), ("22", "wind calm"))
+
+    def test_routes_to_the_threshold_and_the_hold_short(self):
+        pl = taxi_brief.plan(self.net, "Test", self.spots, wind(45, 10), magvar=5, takeoff="08:30")
+        self.assertEqual(len(pl.routes), 2)
+        lead = pl.routes[0]
+        self.assertEqual((lead[0].x, lead[0].y), (self.spots[0].x, self.spots[0].y))
+        self.assertLess(abs(lead[-1].x - pl.runway.threshold.x) + abs(lead[-1].y - pl.runway.threshold.y), 1)
+        # down the west taxiway (y = 0), holding short of the runway near the corner
+        self.assertIsNotNone(pl.hold)
+        self.assertLess(pl.hold.x - P(0, 0).x, 120)
+        self.assertLess(taxi_brief.route_length(lead, pl.hold), taxi_brief.route_length(lead))
+
+    def test_the_kneeboard_page(self):
+        pl = taxi_brief.plan(self.net, "Test", self.spots, wind(45, 10), magvar=5, takeoff="08:30")
+        png = taxi_brief.page(self.net, pl, ["Uzi 4-1 (lead), Wrycu", "Uzi 4-2, AI"])
+        self.assertEqual(Image.open(io.BytesIO(png)).size, (768, 1024))   # a kneeboard page
+
+    def test_runways_from_the_network(self):
+        (a, b), = taxi_brief.runways(self.net)
+        self.assertGreater(taxi_brief._d(a, b), 1350)
+        self.assertEqual(sorted(e.name for e in taxi_brief.ends(self.net, 5)), ["04", "22"])
+
+
+class SessionTaxiTests(unittest.IsolatedAsyncioTestCase):
+    """The session mission carries a taxi picture per seat, as mission resources."""
+    setUp, settle, commit = SessionTests.setUp, SessionTests.settle, SessionTests.commit
+
+    async def test_commit_puts_the_taxi_page_on_the_kneeboard(self):
+        net = taxinet.parse(rn5(SQUARE))
+        with mock.patch.object(self.s.rides, "base", mock.AsyncMock(return_value=BaseInfo(net))), \
+                mock.patch.object(self.s, "paths", return_value=(Path("/nonexistent.miz"), Path("out"),
+                                                                 "campaign-session-a.miz", "campaign-dev\\x.miz")):
+            with mock.patch.object(self.s, "kneeboard_pages", mock.AsyncMock(return_value={})) as pages:
+                reply, build = await self.commit()
+        self.assertEqual(build.call_args.args[2], "campaign-session-a.miz")   # the mission keeps its name
+        net_, pl, seats = pages.call_args.args[3]
+        self.assertIs(net_, net)
+        self.assertEqual(len(pl.spots), self.f.aircraft)
+        self.assertIsNotNone(pl.runway)
+        self.assertEqual(seats[0].split(",")[0], "Uzi 4-1 (lead)")
+        self.assertFalse([k for k in build.call_args.args[10] if k.startswith("l10n/")])
+
+
+if __name__ == "__main__":
+    unittest.main()

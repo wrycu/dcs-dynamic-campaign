@@ -100,6 +100,24 @@ class PageTests(unittest.TestCase):
         for data in pages.values():
             self.assertEqual(Image.open(io.BytesIO(data)).size, (768, 1024))
 
+    def test_the_taxi_page_comes_after_the_package(self):
+        from campaign import taxi_brief, taxinet
+        from tests.test_taxinet import SQUARE, P, rn5
+        net = taxinet.parse(rn5(SQUARE))
+        pl = taxi_brief.plan(net, "Test", [P(500, -30), P(530, -30)], None, magvar=5)
+        self.ctx.taxi = (net, pl, ["Uzi 4-1 (lead), AI", "Uzi 4-2, AI"])
+        pages = kneeboard.Kneeboard(self.ctx).pages(self.f, "FA-18C_hornet")
+        self.assertEqual([k.rsplit("_", 2)[-2:] for k in pages][:3], [["1", "package.png"], ["2", "taxi.png"],
+                                                                       ["3", "map.png"]])
+
+    def test_dcs_store_names_shortened_to_the_weapon(self):
+        from campaign.payloads import short_name
+        self.assertEqual(short_name("TER-9/A - 2 x GBU-12 - 500lb Laser Guided Bomb"), "GBU-12")
+        self.assertEqual(short_name("LAU-117 - AGM-65D - Maverick D (IIR ASM)"), "AGM-65D")
+        self.assertEqual(short_name("BDU-50LGB * 2"), "BDU-50LGB")
+        self.assertEqual(short_name("6x Mk-82 - 500lb GP Bomb LD (MER)"), "Mk-82")
+        self.assertEqual(short_name("AN/AAQ-28 LITENING - Targeting Pod"), "AN/AAQ-28 LITENING")
+
     def test_payload_as_a_pilot_reads_it(self):
         self.assertEqual(kneeboard.payload_lines("AIM-9X*2, AIM-120C-5*2, AGM-88C*2, FUEL", 99),
                          ["2x AIM-9X, 2x AIM-120C-5, 2x AGM-88C, fuel tank"])

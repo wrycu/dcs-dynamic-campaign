@@ -1817,3 +1817,17 @@ open the kneeboard (K; `[` and `]` turn pages). Check:
   times match where you see them (F10 map);
 - airfields: tower and TACAN/ILS match the F10 map's airfield info (the radio menu's tower frequency).
 
+### Run 57: the taxi page on the kneeboard (backlog item 47)
+Tried first: a picture in the mission shown during the ride (DCS unpacks only the mission's `DTC`
+and `KNEEBOARD` folders, not `l10n`, so it never showed), then the war map's window during the ride
+(worked, but dropped for the kneeboard). Nothing shows during the drive now.
+
+No client script change (it's version 26 again; a newer copy from the tries is harmless).
+`python3 -m campaign.server --scenario southern_syria`, commit a flight. The server log says
+`SESSION <callsign>: taxi page, runway NN (wind ...)` at the commit. In the jet, the kneeboard's
+second page (after the package) is TAXI. Check:
+- the runway in use, take-off time, taxi length and wind at the top;
+- the airfield: the runway in use darker, its number behind the end you take off from, the
+  take-off arrow, each jet's route in orange (the lead's wider), the red hold short bar;
+- each jet numbered by seat on its spot, and under the view each seat's callsign and pilot;
+- the runway is the one the tower gives you, and the route is the one you'd taxi.

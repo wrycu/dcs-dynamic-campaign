@@ -295,13 +295,37 @@ Players fly the Hornet, so carrier groups are needed.
   the wind for recoveries. Carrier slots move with the ship (another reason for item 12).
 - AI flights launching from and recovering to the carrier, and planned cycles.
 
-## 14. Support aircraft
+## 14. Support aircraft: tankers, AWACS, ELINT and others (asked for again 2026-12-01)
 
-- AWACS and tankers planned on the ATO like other flights, on station where the packages need
-  them, and in DCS while players or AI flights are close enough to use them.
-- Their frequencies, TACAN and orbits in the flight briefing and cartridge (item 16).
-- AWACS feeds what its side knows (item 10). Losing one is a real loss.
-- JTAC for CAS: a ground or airborne controller that marks targets for players near the front.
+Today there are none. The planner only plans combat missions (campaign/planner.py's `ROLE`), and
+AWACS is a flat bonus: blue always has it (campaign/air_war.py `awacs`, "a superpower"), and a
+defender has GCI over its own ground. The war map already has symbols for AWACS and tanker
+flights (campaign/warmap.py), and the catalog has tanker speeds (campaign/catalog.py). Wanted:
+support flights as real campaign flights, from real squadrons, that can be lost.
+
+- **Squadrons and roles:** support squadrons in the scenario (e.g. E-3A, E-2D, KC-135,
+  KC-135MPRS, KC-130, S-3B Tanker; the other side's A-50, IL-78M) with roles AWACS, TANKER, ELINT,
+  and others as they're worth it (JSTARS-like ground surveillance, EW jamming, recon). Check what
+  DCS has as AI for each. Where DCS has nothing (e.g. ELINT), the campaign models the role and
+  the flight is a stand-in type in DCS, or isn't spawned at all.
+- **Planned on the ATO** like other flights, in orbits (racetracks) where the packages need them:
+  - **AWACS:** a standoff orbit behind the front, covering the packages' routes; it replaces the
+    flat bonus, so there's no AWACS bonus where it isn't, or after it's shot down.
+  - **Tankers:** the right kind for the receivers (basket for the Hornet and the Harrier, boom
+    for the F-16 and the F-15), on the packages' routes for longer missions; fuel in the
+    abstract air war (item 17) for AI flights that refuel.
+  - **ELINT:** finds the enemy's radars (SAM sites, EWRs) over time, feeding what its side knows
+    (item 10): a SAM appears on the map and kneeboard when ELINT has heard it, not before.
+  - Each with its own escort or CAP when the threat calls for it (item 46), and a target for
+    the enemy's fighters: a high-value airborne asset that's a real loss.
+- **In DCS:** spawned in their orbit while players or AI flights are near enough to use them
+  (the bubble), with their frequencies and TACAN set (tankers), and the right DCS tasks (AWACS,
+  Tanker, Orbit) so players can join up, refuel and get pictures from them.
+- **For players:** their callsigns, frequencies, TACAN and orbits on the kneeboard (item 39:
+  the package page, or a comms page) and in the cartridge, and drawn on the war map. AWACS calls
+  (item 36) come from a real AWACS that's up.
+- **JTAC** for CAS: a ground or airborne controller that marks targets for players near the
+  front.
 
 ## 15. Lasting damage
 
@@ -774,6 +798,20 @@ the TOT (SEAD 2 minutes early). Needed:
   route through the threats starts.
 
 ## 47. Taxi briefing during the ride to the jet (asked for after Run 33)
+
+**Built (2026-12-01, Run 57): a kneeboard page.** campaign/taxi_brief.py plans it at commit: the
+runway in use (the end most into the mission's surface wind, its number from its direction on the
+ground; DCS's taxiway file's segment type names say which segments are runways,
+campaign/taxinet.py), each jet's taxi route to it along the taxiways, and the hold short point. The
+kneeboard's second page (after the package) draws it: the runway, take-off time, taxi length and
+wind; the airfield with the routes, the hold short bar, the take-off arrow and each jet numbered
+by seat; and under it who's in each seat. The kneeboard is shared by every
+jet of the type, so it names seats rather than marking "you". Tried first and dropped: a picture
+in the mission shown during the ride (clients don't unpack the .miz's `l10n` folder, so it never
+showed), then the war map's window during the ride (it worked, full screen and then small, but
+the user preferred the kneeboard and nothing over the drive). `python3 -m tools.taxi_preview`
+draws the page from the last ride without DCS. Not yet: the take-off order and times per element,
+the departure, frequencies, and the AI wingmen's taxi following it.
 
 While the Humvee drives a flight to its jets (item 2, "Getting to the jet"), the pilots have a
 minute or two with nothing to do. Use it for a **taxi briefing** they can look at during the ride

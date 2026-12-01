@@ -46,7 +46,7 @@ def main() -> None:
     d = ImageDraw.Draw(im)
     if net is not None:
         for e in net.edges:
-            d.line([px(p) for p in e.points], fill=(220, 0, 0) if e.type == taxinet.RUNWAY else (120, 120, 220), width=4)
+            d.line([px(p) for p in e.points], fill=(220, 0, 0) if e.runway else (120, 120, 220), width=4)
     for f in obstacles:
         if f.corners:
             d.polygon([px(p) for p in f.corners], outline=(0, 0, 0), fill=(200, 200, 200))

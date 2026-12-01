@@ -6,7 +6,8 @@
    flight still on the ground. Seats with a player are Client slots, the rest AI in the same group
    (the native wingman, Run 25). Each group has the flight's type, loadout, route, callsigns
    (``Uzi 4-1``), parking (checked as for AI ramp starts) and, for a Hornet, each Client seat's
-   cartridge, set to load itself. Each flight's kneeboard pages go in too (campaign/kneeboard.py).
+   cartridge, set to load itself. Each flight's kneeboard pages go in too (campaign/kneeboard.py),
+   with its taxi page (campaign/taxi_brief.py): the runway in use, and the taxi from its spots.
    The mission's date and time are the campaign's now. The template's own player slots are dropped. The Hooks then load it, so everyone goes back to the
    slot screen. Refused while a player is in a jet: the reload would take it away.
 3. **Fly:** from ``FLY_OPEN_S`` before take-off, a seat's Fly button moves its player into their
@@ -36,7 +37,7 @@ from .dtc import DtcWaypoint, hornet_dtc
 from .flight_spawn import Takeoff, build_flight_spawn
 from .model import Flight, FlightState, Side, SpawnState, StartMode
 from .protocol import as_list
-from . import kneeboard, navaids
+from . import kneeboard, navaids, taxi_brief
 from .geography import Geography, load_geography
 from .theater import theater_dir
 from .dressing import Dressing
@@ -223,7 +224,8 @@ class Session:
                                        cruise_ms=flight_cruise_ms(self.st, f), theatre=str(info.get("theatre") or ""))
             groups.append(group)
             files.update(more)
-            files.update(await self.kneeboard_pages(f, sq.aircraft_type, str(info.get("theatre") or "")))
+            taxi = await self.taxi_plan(f, takeoff, str(info.get("theatre") or ""))
+            files.update(await self.kneeboard_pages(f, sq.aircraft_type, str(info.get("theatre") or ""), taxi))
             f.client_group = group["name"]
         extra = {"client_groups": groups, "drop_players": True, **mission_now(info)}
         path = await asyncio.to_thread(build, template, out, name, "lua/mission/campaign_bridge.lua", "",
@@ -232,6 +234,31 @@ class Session:
         self.st.session_builds += 1
         log.info("SESSION built %s: %s", path, ", ".join(g["name"] for g in groups))
         return rel
+
+    async def taxi_plan(self, f: Flight, takeoff: Takeoff, theatre: str) -> tuple[Any, taxi_brief.Plan, list[str]] | None:
+        """The flight's taxi page's makings (campaign/taxi_brief.py): the airbase's taxiways, the
+        plan (its spots, and the taxi to the runway in use), and who's in each seat. None if its
+        airbase's taxiways aren't known; never raises."""
+        spots = [p for _, p in takeoff.parking or []]
+        if not spots:
+            return None
+        try:
+            if theatre and not self.rides.theatre:
+                self.rides.theatre = theatre
+            base = await self.rides.base(f)
+            if base.net is None:
+                return None
+            magvar = float(getattr(getattr(self.e, "scenario", None), "magvar", 0.0) or 0.0)
+            pl = taxi_brief.plan(base.net, self.rides.airbase(f), spots, getattr(self.e, "weather", None), magvar,
+                                 takeoff=self.tod(f.takeoff_time))
+            seats = [f"{seat_name(f, i)}" + (" (lead)" if i == 1 else "") +
+                     (f", {self.rides.name_of(f.player_seats[i])}" if f.player_seats.get(i) else ", AI")
+                     for i in range(1, len(spots) + 1)]
+            log.info("SESSION %s: taxi page, runway %s (%s)", f.callsign, pl.runway.name if pl.runway else "?", pl.wind)
+            return base.net, pl, seats
+        except Exception as e:  # noqa: BLE001 - the page is an extra
+            log.warning("SESSION %s's taxi page failed: %s", f.callsign, e)
+            return None
 
     def geography(self) -> Geography | None:
         """The map's borders, rivers, lakes and sea, for the kneeboard (loaded once)."""
@@ -243,8 +270,10 @@ class Session:
                 self._geography = None
         return self._geography
 
-    async def kneeboard_pages(self, f: Flight, aircraft_type: str, theatre: str) -> dict[str, bytes]:
-        """The flight's kneeboard pages for the .miz (campaign/kneeboard.py); none if they fail."""
+    async def kneeboard_pages(self, f: Flight, aircraft_type: str, theatre: str,
+                              taxi: tuple[Any, taxi_brief.Plan, list[str]] | None = None) -> dict[str, bytes]:
+        """The flight's kneeboard pages for the .miz (campaign/kneeboard.py), with the taxi page if
+        ``taxi`` (Session.taxi_plan); none if they fail."""
         th = getattr(self.e.scenario, "theater", None) if hasattr(self.e, "scenario") else None
         if th is None:
             return {}
@@ -253,7 +282,7 @@ class Session:
             ctx = kneeboard.Context(
                 self.st, th, theatre or "Syria", magvar=float(getattr(self.e.scenario, "magvar", 0.0) or 0.0),
                 tod_offset=self.e.warmap.tod_offset if self.e.warmap is not None else 0.0,
-                airbases=getattr(self.e, "airbases", {}) or {}, weather=getattr(self.e, "weather", None),
+                airbases=getattr(self.e, "airbases", {}) or {}, weather=getattr(self.e, "weather", None), taxi=taxi,
                 navaids=await asyncio.to_thread(navaids.load, self.rides.dcs_dir or DCS_DIR, theatre or "Syria"),
                 geography=await asyncio.to_thread(self.geography))
             kb = await asyncio.to_thread(kneeboard.Kneeboard, ctx)

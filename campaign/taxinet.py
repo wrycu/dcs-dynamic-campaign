@@ -7,11 +7,14 @@ ride's Humvee waypoints along the taxiways ("Off Road" waypoints, close together
 straight line across the ground.
 
 The format isn't documented; what this reads (decoded 2026-11-27 from Khalkhalah.rn5, DCS 2.9.32):
-after a header and a list of segment type names (``taxiway_15m``, ``taxiway_24m``, ``taxiway_34m``,
-``runway_45m``, then stand and junction names), each edge is a record of 32-bit ints
+after a header (at byte 32 a 32-bit length and ``t5::rn5file``, then 4 bytes) and a list of segment
+type names (their count, then each as a 32-bit length and its characters: ``taxiway_15m``, ``taxiway_24m``, ``taxiway_34m``, ``runway_45m``...;
+then stand and junction names), each edge is a record of 32-bit ints
 ``[?, edge id, type, node a, ?, node b, ?, 0, n]`` followed by ``n`` points of three float64s
 ``(x, height, z)`` in DCS world coordinates (x north, z east), then more data this doesn't use.
-Type 3 is the runway. The polylines stop short of their junctions, so the network is joined by
+An edge's type is its index in the file's own list: a ``runway_*`` type is a runway (``vpp``,
+``vpp_60`` on the Caucasus and Persian Gulf maps; index 3 at
+Khalkhalah, but 2 at Prince Hassan, whose list starts ``taxiway_15m, taxiway_41m, runway_60m``). The polylines stop short of their junctions, so the network is joined by
 the node ids, and each node sits where its edges' nearest ends are. Records are found by
 scanning for that shape, which is robust to the parts not understood.
 """
@@ -27,7 +30,14 @@ from pathlib import Path
 from .model import Pos
 from .roads import simplify
 
-RUNWAY = 3                 # the edge type of runway segments
+RUNWAY = 3                 # the runway's edge type when a file's type names can't be read
+
+
+def is_runway(type_name: str) -> bool:
+    """A segment type that's a runway: Syria's ``runway_60m``; the Caucasus's and the Persian
+    Gulf's ``vpp``, ``vpp_60`` (Russian ВПП, runway)."""
+    t = type_name.lower()
+    return t.startswith("runway") or t == "vpp" or t.startswith("vpp_")
 RUNWAY_PENALTY = 20.0      # a metre of runway counts as this many (vehicles keep off it)
 WORLD_M = 1.0e6            # coordinates beyond this aren't points
 HEIGHT_M = 1.0e4
@@ -42,9 +52,12 @@ class Edge:
     b: int
     points: list[Pos]
     length: float = 0.0
+    runway: bool | None = None     # from the file's type names; None: type == RUNWAY
 
     def __post_init__(self) -> None:
         self.length = sum(math.dist((p.x, p.y), (q.x, q.y)) for p, q in zip(self.points, self.points[1:]))
+        if self.runway is None:
+            self.runway = self.type == RUNWAY
 
 
 @dataclass
@@ -74,7 +87,7 @@ class TaxiNet:
         """The nearest point on the network to ``p``: (edge, segment index, the point, distance)."""
         best: tuple[Edge, int, Pos, float] | None = None
         for e in self.edges:
-            if keep_off_runway and e.type == RUNWAY:
+            if keep_off_runway and e.runway:
                 continue
             for i, (a, b) in enumerate(zip(e.points, e.points[1:])):
                 q = _project(p, a, b)
@@ -111,7 +124,7 @@ class TaxiNet:
         prev: dict[int, tuple[int, Edge] | None] = {}
         heap: list[tuple[float, int]] = []
         for n, piece in out.items():
-            c = _length(piece) * (RUNWAY_PENALTY if e0.type == RUNWAY else 1.0)
+            c = _length(piece) * (RUNWAY_PENALTY if e0.runway else 1.0)
             if c < dist.get(n, math.inf):
                 dist[n], prev[n] = c, None
                 heapq.heappush(heap, (c, n))
@@ -125,13 +138,13 @@ class TaxiNet:
                 if e is e0 or e is e1:
                     continue
                 m = e.b if e.a == n else e.a
-                nc = c + e.length * (RUNWAY_PENALTY if e.type == RUNWAY else 1.0)
+                nc = c + e.length * (RUNWAY_PENALTY if e.runway else 1.0)
                 if nc < dist.get(m, math.inf):
                     dist[m], prev[m] = nc, (n, e)
                     heapq.heappush(heap, (nc, m))
         best_n, best_c = None, math.inf
         for n, piece in into.items():
-            c = dist.get(n, math.inf) + _length(piece) * (RUNWAY_PENALTY if e1.type == RUNWAY else 1.0)
+            c = dist.get(n, math.inf) + _length(piece) * (RUNWAY_PENALTY if e1.runway else 1.0)
             if c < best_c:
                 best_n, best_c = n, c
         if best_n is None:
@@ -166,8 +179,34 @@ def route_length(points: list[Pos]) -> float:
 
 # ---------- reading the file ----------
 
+def type_names(data: bytes) -> list[str]:
+    """The file's segment type names, in order (an edge's type indexes them); [] if not readable."""
+    try:
+        magic = struct.unpack_from("<i", data, 32)[0]      # the length of "t5::rn5file"
+        if not 0 < magic < 32:
+            return []
+        o = 36 + magic + 4
+        n = struct.unpack_from("<i", data, o)[0]
+        if not 0 < n < 64:
+            return []
+        o, out = o + 4, []
+        for _ in range(n):
+            k = struct.unpack_from("<i", data, o)[0]
+            if not 0 < k < 64:
+                return []
+            name = data[o + 4:o + 4 + k].decode("ascii")
+            if not name.replace("_", "").isalnum():
+                return []
+            out.append(name)
+            o += 4 + k
+        return out
+    except (struct.error, UnicodeDecodeError):
+        return []
+
+
 def parse(data: bytes) -> TaxiNet:
     """The network in an .rn5 file's bytes (see the module docstring)."""
+    names = type_names(data)
     edges: dict[int, Edge] = {}
     o = 40
     size = len(data)
@@ -179,7 +218,8 @@ def parse(data: bytes) -> TaxiNet:
                 hdr = struct.unpack_from("<9i", data, o - 36)
                 _, eid, etype, a, _, b, _, zero, _ = hdr
                 if 0 <= eid < 100_000 and 0 <= etype < 64 and a >= 0 and b >= 0 and zero == 0 and eid not in edges:
-                    edges[eid] = Edge(eid, etype, a, b, [Pos(x, z) for x, _, z in pts])
+                    edges[eid] = Edge(eid, etype, a, b, [Pos(x, z) for x, _, z in pts],
+                                      runway=is_runway(names[etype]) if etype < len(names) else None)
                     o += 24 * n
                     continue
         o += 1

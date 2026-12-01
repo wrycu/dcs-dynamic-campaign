@@ -15,11 +15,15 @@ def record(eid: int, etype: int, a: int, b: int, pts: list[tuple[float, float]])
     return head + body + struct.pack("<5i", 5, 7, 0, 3, 1) + b"\x00" * 13
 
 
-def rn5(edges: list[tuple[int, int, int, int, list[tuple[float, float]]]]) -> bytes:
-    names = b"".join(struct.pack("<i", len(n)) + n for n in (b"t5::rn5file", b"taxiway_15m", b"taxiway_24m",
-                                                              b"taxiway_34m", b"runway_45m"))
-    return struct.pack("<4i", 2, 48, 0, 0) + b"\x00" * 24 + names + struct.pack("<i", len(edges)) + b"".join(
-        record(*e) for e in edges)
+TYPES = (b"taxiway_15m", b"taxiway_24m", b"taxiway_34m", b"runway_45m")
+
+
+def rn5(edges: list[tuple[int, int, int, int, list[tuple[float, float]]]], types: tuple[bytes, ...] = TYPES) -> bytes:
+    """A file as DCS writes it: at byte 32 the length of "t5::rn5file" and it, 4 bytes, the segment
+    type names (a count, then each with its length), then the edges."""
+    names = struct.pack("<i", len(types)) + b"".join(struct.pack("<i", len(n)) + n for n in types)
+    return struct.pack("<4i", 2, 48, 0, 0) + b"\x00" * 16 + struct.pack("<i", 11) + b"t5::rn5file" + b"\x00" * 4 + \
+        names + struct.pack("<i", len(edges)) + b"".join(record(*e) for e in edges)
 
 
 #   A square of taxiways with a runway as the short cut across it. Nodes: 0 (0,0), 1 (0,1000),
@@ -64,6 +68,18 @@ APRON_GRID = (0.0, -400.0, 201, 101)   # x0, y0, rows, cells: x 0..1000, y -400.
 class TaxiNetTest(unittest.TestCase):
     def setUp(self) -> None:
         self.net = taxinet.parse(rn5(SQUARE))
+
+    def test_runways_by_the_files_type_names(self) -> None:
+        self.assertEqual(taxinet.type_names(rn5(SQUARE)), [t.decode() for t in TYPES])
+        self.assertEqual([e.runway for e in self.net.edges], [False] * 4 + [True])
+        # Prince Hassan's list: the runway is type 2, and type 3 a taxiway
+        ph = (b"taxiway_15m", b"taxiway_41m", b"runway_60m", b"taxiway_12_5m")
+        net = taxinet.parse(rn5([(0, 3, 0, 1, [p(0, 10), p(0, 990)]), (1, 2, 1, 2, [p(10, 1000), p(990, 1000)])], ph))
+        self.assertEqual([e.runway for e in net.edges], [False, True])
+        # the Caucasus's and the Persian Gulf's: "vpp" (ВПП)
+        for names in ((b"markingforbigair", b"marking_type2", b"vpp"), (b"taxiway_30m", b"taxiway_44m", b"vpp_60")):
+            net = taxinet.parse(rn5([(0, 0, 0, 1, [p(0, 10), p(0, 990)]), (1, 2, 1, 2, [p(10, 1000), p(990, 1000)])], names))
+            self.assertEqual([e.runway for e in net.edges], [False, True], names)
 
     def test_parse(self) -> None:
         self.assertEqual([e.id for e in self.net.edges], [0, 1, 2, 3, 4])

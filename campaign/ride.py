@@ -13,7 +13,7 @@ from typing import Any, Iterable
 
 from .model import Pos
 from .roads import simplify
-from .taxinet import RUNWAY as RUNWAY_TYPE, TaxiNet, route_length
+from .taxinet import TaxiNet, route_length
 
 STOP_M = 15.0            # the Humvee stops this far ahead of a jet's centre, beside its nose (a
                          # Hornet is 17 m long), side on to it (Run 30: driving into each stand to
@@ -184,7 +184,7 @@ def _paved_cells(net: TaxiNet) -> set[tuple[int, int]]:
     cells: set[tuple[int, int]] = set()
     r = int(math.ceil(PAVED_M / PAVED_CELL_M)) - 1
     for e in net.edges:
-        if e.type == RUNWAY_TYPE:
+        if e.runway:
             continue
         for a, b in zip(e.points, e.points[1:]):
             n = max(1, int(_d(a, b) / PAVED_CELL_M))
@@ -210,7 +210,7 @@ def add_paving(net: TaxiNet, x0: float, y0: float, rows: list[str], min_share: f
     runway: set[tuple[int, int]] = set()
     r = int(math.ceil(RUNWAY_CLEAR_M / PAVED_CELL_M))
     for e in net.edges:
-        if e.type != RUNWAY_TYPE:
+        if not e.runway:
             continue
         for a, b in zip(e.points, e.points[1:]):
             n = max(1, int(_d(a, b) / PAVED_CELL_M))
@@ -692,7 +692,7 @@ class WayOut:
         goals: set[int] = set()
         if net is not None:
             for e in net.edges:
-                if e.type == RUNWAY_TYPE:
+                if e.runway:
                     continue
                 for a, b in zip(e.points, e.points[1:]):
                     steps = max(1, int(_d(a, b) / (GRID_M / 2)))
@@ -892,7 +892,7 @@ def fallback_start(net: TaxiNet, jets: list[Pos]) -> Pos:
     c = Pos(sum(j.x for j in jets) / len(jets), sum(j.y for j in jets) / len(jets))
     best: tuple[float, Pos] | None = None
     for e in net.edges:
-        if e.type == RUNWAY_TYPE:
+        if e.runway:
             continue
         for a, b in zip(e.points, e.points[1:]):
             n = max(1, int(_d(a, b) // 20))

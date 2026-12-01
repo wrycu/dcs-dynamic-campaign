@@ -74,7 +74,7 @@ def main() -> None:
         if o.corners:
             d.polygon([px(p) for p in o.corners], outline=(90, 90, 90))
     for e in net.edges:
-        d.line([px(p) for p in e.points], fill=(220, 0, 0) if e.type == taxinet.RUNWAY else (120, 120, 220), width=2)
+        d.line([px(p) for p in e.points], fill=(220, 0, 0) if e.runway else (120, 120, 220), width=2)
     if lead:
         d.line([px(p) for p in lead], fill=(160, 60, 0), width=7)
     for leg in saved["legs"]:   # as driven: thin orange

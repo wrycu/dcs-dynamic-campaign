@@ -85,6 +85,31 @@ def loadout_items(name: str) -> list[str]:
     return out
 
 
+RACKS = ("LAU", "TER", "MER", "BRU", "MBD", "CLB", "SUU", "MAK", "CBLS", "APU", "AKU", "BRD")
+
+
+def short_name(name: str) -> str:
+    """The weapon in DCS's name for a store, as a pilot calls it: "TER-9/A - 2 x GBU-12 - 500lb
+    Laser Guided Bomb" GBU-12, "LAU-117 - AGM-65D - Maverick D (IIR ASM)" AGM-65D, "AIM-120C AMRAAM -
+    Active Radar AAM" AIM-120C AMRAAM, "BDU-50LGB * 2" BDU-50LGB, "6x Mk-82 - 500lb GP Bomb LD
+    (MER)" Mk-82."""
+    parts = [p.strip() for p in re.sub(r"^\d+\s*[x*]\s*", "", name.strip()).split(" - ") if p.strip()]
+    if not parts:
+        return name
+    pick = parts[0]
+    for p in parts[1:]:
+        m = re.match(r"^\d+\s*x\s*(.+)$", p)
+        if m:   # "2 x GBU-12": what the rack holds
+            pick = m.group(1)
+            break
+    else:
+        if len(parts) > 1 and parts[0].upper().startswith(RACKS):   # a launcher, then what's on it
+            pick = parts[1]
+    pick = re.sub(r"\s*[*x]\s*\d+$", "", pick)          # "BDU-50LGB * 2"
+    pick = re.sub(r"\s*\((?:MER|TER|[A-Z]{3}-\d+[A-Z/]*)\)$", "", pick)   # "(MER)", "(LAU-34)"
+    return pick.strip() or name
+
+
 def rack_count(text: str) -> int:
     """Weapons on one pylon, from a store's id or name: "{BRU57_2*GBU-38}" 2, "{CFT_L_GBU_12_x_4}" 4,
     "LAU_88_AGM_65H_3" 3; else 1."""
@@ -124,7 +149,7 @@ def stores(aircraft_type: str, loadout: str | None) -> list[tuple[str, int]] | N
             scored = [(_common(_norm(it), nb), it) for it in items if not any(w in it.lower() for w in FUEL_WORDS)]
             score, best = max(scored, default=(0, ""))
             # A loadout item matches when most of it is in DCS's name ("AGM-88C" in "LAU-118 + AGM-88").
-            name = best if best and score >= 4 and score >= len(_norm(best)) - 2 else base
+            name = best if best and score >= 4 and score >= len(_norm(best)) - 2 else short_name(base)
         counts[name] = counts.get(name, 0) + n
     order = {it: i for i, it in enumerate(items)}
     return sorted(counts.items(), key=lambda kv: (kv[0] == "fuel tank", order.get(kv[0], len(order))))
