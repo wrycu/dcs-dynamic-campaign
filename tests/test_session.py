@@ -121,6 +121,23 @@ class ClientGroupTests(unittest.TestCase):
         self.assertEqual(seq[f"STPT{attack + 1}"]["alt"], f.waypoints[attack].alt_m)  # flown at its altitude
         self.assertEqual(seq["STPT1"]["speed"], 720.0)                               # 200 m/s
         self.assertEqual(pts[0]["alt"], f.waypoints[0].alt_m)
+        # named as the kneeboard names them; a waypoint only for the route keeps its number
+        self.assertEqual([p["note"] for p in pts], ["CLIMB", "TGT", "EGRESS"])
+
+    def test_waypoints_named_as_the_kneeboard_names_them(self):
+        from campaign import kneeboard
+        from campaign.model import Pos, Waypoint
+        wps = [Waypoint(Pos(0, 0), 6000.0), Waypoint(Pos(0, 1), 6000.0), Waypoint(Pos(0, 2), 6000.0),
+               Waypoint(Pos(0, 3), 6000.0, action="BOMB"), Waypoint(Pos(0, 4), 6000.0),
+               Waypoint(Pos(0, 5), 6000.0), Waypoint(Pos(0, 6), 600.0, action="LAND")]
+        self.assertEqual(kneeboard.steerpoint_names(wps), ["CLIMB", "WP2", "IP", "TGT", "EGRESS", "WP6", "LAND"])
+        w = World()
+        f = w.flight("bai2", "blue_sq", FlightState.PLANNED, mission="BAI", takeoff=w.state.clock + 1800, player=True)
+        f.callsign, f.number, f.loadout = "Uzi 4", 22, ""
+        f.player_seats = {1: "abc"}
+        f.waypoints = wps[:-1]
+        group, _ = client_group(f, "F-16C_50", w.state.squadrons["blue_sq"].side, TAKEOFF)   # any type
+        self.assertEqual([p.get("name") for p in group["points"][1:]], ["CLIMB", "WP2", "IP", "TGT", "EGRESS", "WP6"])
 
     def test_mission_starts_where_the_last_one_is_now(self):
         self.assertEqual(mission_now({"date": {"Year": 2024, "Month": 6, "Day": 1}, "abs": 26 * 3600 + 65}),

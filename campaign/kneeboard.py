@@ -329,6 +329,12 @@ def labels(wps: list[Waypoint]) -> list[str]:
     return out
 
 
+def steerpoint_names(wps: list[Waypoint]) -> list[str]:
+    """Each waypoint's name in the jet, as the kneeboard's route page names it (``labels``): IP,
+    TGT, EGRESS, CLIMB, CAP, LAND...; a waypoint only for the route (NAV) keeps its number, WP<n>."""
+    return [f"WP{i}" if tag == "NAV" else tag for i, tag in enumerate(labels(wps), 1)]
+
+
 # ----- the pages -----
 
 class Kneeboard:

@@ -80,6 +80,11 @@ def client_group(f: Flight, aircraft_type: str, side: Side, takeoff: Takeoff, *,
     spawn = build_flight_spawn(dataclasses.replace(f, start=start, next_wp=0), aircraft_type, side, takeoff=takeoff,
                                number=f.number or None, speed_ms=cruise_ms)
     g = spawn.data["group"]
+    # Each waypoint named as the kneeboard names it (IP, TGT, EGRESS...), in the jet too: the route's
+    # points (the take-off point first) for every type, the Hornet's cartridge below.
+    names = kneeboard.steerpoint_names(f.waypoints)
+    for p, nm in zip(g["route"]["points"][1:], names):
+        p["name"] = nm
     fuel = fuel_kg or FUEL_KG.get(aircraft_type)
     files: dict[str, bytes] = {}
     units = []
@@ -101,7 +106,7 @@ def client_group(f: Flight, aircraft_type: str, side: Side, takeoff: Takeoff, *,
             pts = []
             for n, wp in enumerate(f.waypoints[:HORNET_MAX_WP], 1):
                 ground = (ground_m or {}).get(kneeboard.ground_key(wp.pos)) if wp.action in kneeboard.ATTACKS else None
-                pts.append(DtcWaypoint(wp.pos, ground if ground is not None else wp.alt_m, wp.action or f"WP{n}",
+                pts.append(DtcWaypoint(wp.pos, ground if ground is not None else wp.alt_m, names[n - 1],
                                        alt_m=wp.alt_m, speed_kmh=kmh))
             files[f"DTC/{name}.dtc"] = json.dumps(hornet_dtc(name, theatre, pts, route=1), indent=4).encode()
             spec["dtc"] = name
