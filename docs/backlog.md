@@ -252,6 +252,13 @@ Originally:
 
 ## 9. Supply and replacements
 
+**Turnaround built (2026-12-01):** aircraft back from a sortie (landed, left the map, or players
+who left their jets in the air) are on the base but not ready for `TURNAROUND_S` (2 h,
+campaign/model.py `Squadron.aircraft_turning`); a flight that never took off is ready at once.
+They count towards the squadron's size (its sortie budget), are parked with the rest, and are lost
+with the base or in strikes on it (ready ones first). Offline, 72 h of Southern Syria: blue's sorties
+barely change (its rate is the limit), red flies about 15% fewer (its few fighters are kept back).
+
 - Squadrons get replacement aircraft and pilots at a rate set by the scenario. Damaged aircraft
   (`Squadron.aircraft_damaged`) are repaired over time.
 - Ground units use and receive supply over links from depots. Cut links (bridges, rail, convoys)
@@ -892,7 +899,7 @@ stays free.
   squadron. From the campaign state, so losses show as empty spots (item 44: a static destroyed
   costs the squadron that aircraft).
   **Built (2026-11-29, first DCS run is Run 50):** campaign/dressing.py. When the session mission
-  loads, each committed flight's squadron parks `aircraft_ready + aircraft_damaged`, less the
+  loads, each committed flight's squadron parks its aircraft on the base (ready, turning round, damaged), less the
   committed flights' own jets, as statics `st:<squadron>#<n>`, at most `[server]
   squadron_statics` (12): shelters within 1 km of the jets first, then the nearest spots, never
   the jets' own. Kept in step every tick: an AI flight of the squadron starting on the ramp takes

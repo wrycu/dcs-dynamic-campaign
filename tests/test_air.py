@@ -200,7 +200,7 @@ class AirSpawnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.air.due(), [])  # still taxiing in
         self.air.on_event({"kind": "engine_shutdown", "unit": {"name": "fl:f1#1"}})
         await self.air.tick()
-        self.assertEqual((f.spawn, f.state, self.sq.aircraft_ready), (SpawnState.AGGREGATED, FlightState.LANDED, 5))
+        self.assertEqual((f.spawn, f.state, self.sq.on_base()), (SpawnState.AGGREGATED, FlightState.LANDED, 5))
         self.assertNotIn("fl:f1", self.dcs.groups)
 
     async def test_landed_without_shutdown_is_recovered_after_timeout(self):
@@ -212,7 +212,7 @@ class AirSpawnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.air.due(), [])
         self.now = 300
         await self.air.tick()
-        self.assertEqual((f.spawn, self.sq.aircraft_ready), (SpawnState.AGGREGATED, 6))
+        self.assertEqual((f.spawn, self.sq.on_base()), (SpawnState.AGGREGATED, 6))
 
     async def test_stuck_on_ramp_is_aborted(self):
         f = self.add(flight(start=StartMode.RAMP_COLD))
@@ -271,7 +271,7 @@ class AirSpawnerTests(unittest.IsolatedAsyncioTestCase):
         exits = self.air.on_telemetry({"groups": [{"id": "fl:f1", "pos": {"x": 99_000, "y": 0}, "in_air": True}]})
         self.assertEqual(exits, [f])
         await self.air.tick(exits)
-        self.assertEqual((f.spawn, f.state, self.sq.aircraft_ready), (SpawnState.AGGREGATED, FlightState.LANDED, 6))
+        self.assertEqual((f.spawn, f.state, self.sq.on_base()), (SpawnState.AGGREGATED, FlightState.LANDED, 6))
 
     def tele(self, x):
         return self.air.on_telemetry({"groups": [{"id": "fl:f1", "pos": {"x": x, "y": 0}, "in_air": True}]})
@@ -336,7 +336,7 @@ class AirSpawnerTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             self.air.launch_aggregated(f, None)
         self.air.arrive_aggregated(f, "EXIT")
-        self.assertEqual((f.state, self.sq.aircraft_ready), (FlightState.LANDED, 6))
+        self.assertEqual((f.state, self.sq.aircraft_ready, len(self.sq.aircraft_turning)), (FlightState.LANDED, 4, 2))
         self.assertIn("left the map (not in DCS): 2 aircraft back to the squadron", self.notes)
 
     async def test_destroyed(self):

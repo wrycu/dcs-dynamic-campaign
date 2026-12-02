@@ -271,7 +271,8 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             self.e.air.on_event({"kind": "engine_shutdown", "unit": {"name": n}})
         await self.e.air.tick()
         self.assertEqual(self.f.state, FlightState.LANDED)
-        self.assertEqual(self.w.state.squadrons["blue_sq"].aircraft_ready, ready)
+        sq = self.w.state.squadrons["blue_sq"]
+        self.assertEqual((sq.aircraft_ready, len(sq.aircraft_turning)), (ready - 2, 2))   # turning round
         self.assertFalse(any(op == "despawn_group" for _, op, _ in self.e.calls))
         await self.s.tick()
         self.assertFalse(self.f.committed)
@@ -285,7 +286,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         for _ in range(3):
             self.e.air.on_telemetry({"groups": []})
         self.assertEqual(self.f.state, FlightState.LANDED)
-        self.assertEqual(self.w.state.squadrons["blue_sq"].aircraft_ready, ready + 2)
+        self.assertEqual(len(self.w.state.squadrons["blue_sq"].aircraft_turning), 2)   # home, turning round
         self.assertEqual(self.f.spawn, SpawnState.AGGREGATED)
 
     async def test_nobody_in_by_the_deadline_the_ai_flies_it(self):

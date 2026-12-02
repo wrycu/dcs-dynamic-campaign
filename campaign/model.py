@@ -114,6 +114,9 @@ class Warehouse:
     fuel_t: float = 0.0
 
 
+TURNAROUND_S = 2 * 3600.0   # an aircraft back from a sortie is ready to fly again this long after it lands
+
+
 @dataclass
 class Squadron:
     id: str
@@ -126,6 +129,40 @@ class Squadron:
     aircraft_damaged: int  # repaired over time if the base is supplied
     pilots: int
     player_flyable: bool
+    # Aircraft back from a sortie, being turned round (refuelled, rearmed, checked): the campaign
+    # time each is ready again. On the base, but not ready to fly (``TURNAROUND_S``).
+    aircraft_turning: list[float] = field(default_factory=list)
+
+    def home(self, n: int, ready_at: float) -> None:
+        """``n`` aircraft back from a sortie, ready again at ``ready_at``."""
+        self.aircraft_turning = sorted([*self.aircraft_turning, *[ready_at] * max(0, n)])
+
+    def turned(self, now: float) -> int:
+        """The turned-round aircraft ready by ``now`` join the ready ones; how many."""
+        due = sum(1 for t in self.aircraft_turning if t <= now)
+        if due:
+            self.aircraft_turning = [t for t in self.aircraft_turning if t > now]
+            self.aircraft_ready += due
+        return due
+
+    def on_base(self) -> int:
+        """Aircraft on the base: ready, being turned round, or damaged."""
+        return self.aircraft_ready + len(self.aircraft_turning) + self.aircraft_damaged
+
+    def lose_on_base(self, k: int) -> int:
+        """``k`` aircraft on the base destroyed: ready ones first, then turning, then damaged; how many."""
+        lost = 0
+        for _ in range(k):
+            if self.aircraft_ready > 0:
+                self.aircraft_ready -= 1
+            elif self.aircraft_turning:
+                self.aircraft_turning.pop()
+            elif self.aircraft_damaged > 0:
+                self.aircraft_damaged -= 1
+            else:
+                break
+            lost += 1
+        return lost
 
 
 class FlightState(Enum):

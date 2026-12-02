@@ -181,7 +181,7 @@ class AirBubbleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sq.aircraft_ready, 6)
         for t in range(0, 400, 100):
             self.players((0, 200 * NM), t=t)
-        self.assertEqual((f.state, self.sq.aircraft_ready), (FlightState.LANDED, 8))
+        self.assertEqual((f.state, self.sq.aircraft_ready, len(self.sq.aircraft_turning)), (FlightState.LANDED, 6, 2))
         self.assertEqual((await self.bubble.tick()).spawn, [])
 
     def test_clock_follows_model_time(self):

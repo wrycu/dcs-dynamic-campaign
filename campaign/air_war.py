@@ -301,9 +301,9 @@ class AirWar:
             os_.feature_damage[feat.id] = min(1.0, os_.feature_damage.get(feat.id, 0.0) + STRIKE_RUNWAY * f.aircraft)
         parked = 0
         for sq in self.state.squadrons.values():
-            if sq.base_id == ab and sq.side is not side and sq.aircraft_ready > 0:
-                k = combat.binomial(rng, sq.aircraft_ready, STRIKE_PARKED * f.aircraft)
-                sq.aircraft_ready -= k
+            here = sq.aircraft_ready + len(sq.aircraft_turning)
+            if sq.base_id == ab and sq.side is not side and here > 0:
+                k = sq.lose_on_base(combat.binomial(rng, here, STRIKE_PARKED * f.aircraft))
                 parked += k
                 for _ in range(k):
                     self.losses.append((self.state.clock, sq.side, "on the ground"))

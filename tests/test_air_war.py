@@ -253,6 +253,34 @@ class PlannerTests(unittest.TestCase):
         from campaign import routing
         self.assertLessEqual(routing.length(route), 2 * combat_radius_m(sq.aircraft_type))
 
+    def test_aircraft_home_are_turned_round_before_they_fly_again(self):
+        from campaign.model import TURNAROUND_S
+        sq = self.s.state.squadrons["vipers"]
+        sq.aircraft_ready = 2
+        sq.home(4, 1000.0 + TURNAROUND_S)
+        self.assertEqual(self.planner.available(sq, self.planner.reserved()), 2)   # not the ones turning round
+        self.assertEqual(self.planner.size(sq), 6)                                  # but they're the squadron's
+        self.planner.advance(0, 1000.0 + TURNAROUND_S - 1)
+        self.assertEqual(len(sq.aircraft_turning), 4)
+        self.planner.advance(1000.0 + TURNAROUND_S - 1, 1000.0 + TURNAROUND_S)
+        self.assertEqual(sq.aircraft_turning, [])
+        self.assertGreaterEqual(sq.aircraft_ready + sum(f.aircraft for f in self.s.state.flights.values()
+                                                        if f.squadron_id == "vipers"), 6)
+
+    def test_parked_aircraft_lost_ready_ones_first(self):
+        sq = self.s.state.squadrons["vipers"]
+        sq.aircraft_ready, sq.aircraft_turning, sq.aircraft_damaged = 1, [5.0, 9.0], 1
+        self.assertEqual(sq.lose_on_base(3), 3)
+        self.assertEqual((sq.aircraft_ready, sq.aircraft_turning, sq.aircraft_damaged), (0, [], 1))
+        self.assertEqual(sq.lose_on_base(5), 1)
+        self.assertEqual(sq.on_base(), 0)
+
+    def test_an_old_save_has_nothing_turning_round(self):
+        from campaign.model import Squadron
+        data = encode(self.s.state.squadrons["vipers"])
+        del data["aircraft_turning"]
+        self.assertEqual(decode(Squadron, data, "sq").aircraft_turning, [])
+
     def test_defender_keeps_cap_at_home_and_fighters_back(self):
         self.planner.advance(0, 60)
         red = [f for f in self.s.state.flights.values() if self.s.state.squadrons[f.squadron_id].side is Side.RED]

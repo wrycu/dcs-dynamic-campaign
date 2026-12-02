@@ -30,7 +30,7 @@ from typing import Any, Awaitable, Callable
 
 from .catalog import flight_cruise_ms
 from .flight_spawn import ATTACK_RADIUS_M, ORBIT_DEFAULT_S, Takeoff, build_flight_spawn, flight_number_hint
-from .model import CampaignState, Flight, FlightState, Pos, Side, SpawnState, StartMode
+from .model import TURNAROUND_S, CampaignState, Flight, FlightState, Pos, Side, SpawnState, StartMode
 from .protocol import PREFIX_FLIGHT, Hello, Op, as_list, group_name, parse_dcs_name
 
 log = logging.getLogger(__name__)
@@ -222,10 +222,14 @@ class AirSpawner:
 
     def arrive_aggregated(self, flight: Flight, action: str) -> None:
         """A flight that isn't in DCS reached its LAND or EXIT waypoint: its aircraft are home."""
-        self.state.squadrons[flight.squadron_id].aircraft_ready += flight.aircraft
+        self._home(flight, flight.aircraft)
         flight.state = FlightState.LANDED
         self._notify(flight, f"{'landed' if action == 'LAND' else 'left the map'} (not in DCS): "
                              f"{flight.aircraft} aircraft back to the squadron")
+
+    def _home(self, flight: Flight, n: int) -> None:
+        """``n`` of the flight's aircraft back from the sortie: ready again after their turnaround."""
+        self.state.squadrons[flight.squadron_id].home(n, self.state.clock + TURNAROUND_S)
 
     async def recover(self, flight: Flight, why: str = "recovered") -> None:
         """Despawn a flight that is home (landed, or left the map) and return its aircraft."""
@@ -235,7 +239,10 @@ class AirSpawner:
         else:
             res = await self._despawn(flight, live) or {}
         survivors = 0 if res.get("gone") else len(as_list(res.get("alive")))
-        self.state.squadrons[flight.squadron_id].aircraft_ready += survivors
+        if live is not None and not live.took_off:   # never flew (aborted on the ground): ready now
+            self.state.squadrons[flight.squadron_id].aircraft_ready += survivors
+        else:
+            self._home(flight, survivors)
         flight.aircraft = survivors
         flight.state = FlightState.LANDED if survivors else FlightState.LOST
         self._detach(flight)
@@ -438,7 +445,7 @@ class AirSpawner:
         live = self.live.get(f.id)
         if f.id in self.client and live is not None and live.took_off and f.state is not FlightState.LANDED:
             # Players left their jets in the air (or the mission ended under them): they're home.
-            self.state.squadrons[f.squadron_id].aircraft_ready += f.aircraft
+            self._home(f, f.aircraft)
             f.state = FlightState.LANDED
             self._detach(f)
             self._notify(f, f"players left in the air: counted as back at base ({f.aircraft} aircraft)")
@@ -448,7 +455,7 @@ class AirSpawner:
             self.state.squadrons[f.squadron_id].aircraft_ready += f.aircraft
             f.state = FlightState.PLANNED
         elif f.state is FlightState.LANDED:
-            self.state.squadrons[f.squadron_id].aircraft_ready += f.aircraft
+            self._home(f, f.aircraft)
         else:
             f.start = StartMode.AIR  # resume in the air where it was last seen
         early = (live is not None and not live.took_off and self.clock() - live.spawned_at < 60

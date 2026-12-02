@@ -3,7 +3,7 @@
 **The rest of the squadron** (built first): when the session mission loads, each committed flight's
 squadron parks the aircraft it has at home and isn't flying as statics on its base's parking, near
 the flight's jets (hardened shelters within SHELTER_NEAR_M first, then the rest, nearest first), so the players ride past
-their own squadron. The number is the campaign's: ``aircraft_ready`` and ``aircraft_damaged``, less
+their own squadron. The number is the campaign's: aircraft ready, turning round and damaged, less
 the committed flights' own jets (their stand-ins are those), at most ``[server] squadron_statics``.
 It follows the squadron through the mission:
 
@@ -143,7 +143,7 @@ class Dressing:
         waiting = sum(f.aircraft for f in self.st.flights.values()
                       if f.squadron_id == sq_id and f.committed and f.state is FlightState.PLANNED
                       and f.spawn is SpawnState.AGGREGATED)
-        return max(0, min(self.cap, sq.aircraft_ready + sq.aircraft_damaged - waiting))
+        return max(0, min(self.cap, sq.on_base() - waiting))
 
     # ----- the mission -----
 
@@ -200,7 +200,7 @@ class Dressing:
             await self.clear_old(sq_id)
             await self.sync(sq_id)
             log.info("DRESS %s at %s: %d of %d aircraft parked (%d spots, %d shelters)", sq.name, airbase,
-                     self.lines[sq_id].shown, sq.aircraft_ready + sq.aircraft_damaged, len(spots),
+                     self.lines[sq_id].shown, sq.on_base(), len(spots),
                      sum(1 for s in spots if s.type == SHELTER))
 
     async def spots_for(self, airbase: str, aircraft_type: str, jets: list[Pos], taken: set[int]) -> list[Spot]:
@@ -429,12 +429,9 @@ class Dressing:
             return
         spot.wreck = True
         sq = self.st.squadrons[line.squadron_id]
-        if sq.aircraft_ready > 0:
-            sq.aircraft_ready -= 1
-        elif sq.aircraft_damaged > 0:
-            sq.aircraft_damaged -= 1
-        log.info("DRESS %s's parked %s at %s destroyed: %d ready, %d damaged", sq.name, line.type, line.airbase,
-                 sq.aircraft_ready, sq.aircraft_damaged)
+        sq.lose_on_base(1)
+        log.info("DRESS %s's parked %s at %s destroyed: %d ready, %d turning round, %d damaged", sq.name, line.type,
+                 line.airbase, sq.aircraft_ready, len(sq.aircraft_turning), sq.aircraft_damaged)
         self.e.news(f"{sq.name} lost a parked {line.type} at {line.airbase}")
 
     # ----- parking for flights -----

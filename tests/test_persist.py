@@ -181,7 +181,7 @@ class EngineRestartTests(unittest.IsolatedAsyncioTestCase):
         air2.on_event({"kind": "land", "unit": {"name": "fl:f1#1"}})  # the dead wingman doesn't block landing
         air2.on_event({"kind": "engine_shutdown", "unit": {"name": "fl:f1#1"}})
         await air2.tick()
-        self.assertEqual((f2.spawn, snap.state.squadrons["sq"].aircraft_ready), (SpawnState.AGGREGATED, 5))
+        self.assertEqual((f2.spawn, snap.state.squadrons["sq"].on_base()), (SpawnState.AGGREGATED, 5))
 
 
 if __name__ == "__main__":

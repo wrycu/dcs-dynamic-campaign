@@ -165,6 +165,8 @@ class Planner:
         pass
 
     def advance(self, t0: float, t1: float) -> None:
+        for sq in self.state.squadrons.values():   # turned round: ready to plan again
+            sq.turned(t1)
         for side in self.postures:
             until = self.planned_until.get(side)
             if until is None:
@@ -192,7 +194,7 @@ class Planner:
     def size(self, sq: Squadron) -> int:
         out = sum(f.aircraft for f in self.state.flights.values() if f.squadron_id == sq.id
                   and f.state not in (FlightState.PLANNED, FlightState.LANDED, FlightState.LOST))
-        return sq.aircraft_ready + out
+        return sq.aircraft_ready + len(sq.aircraft_turning) + out
 
     def available(self, sq: Squadron, reserved: dict[str, int]) -> int:
         keep = ALERT if self.postures.get(sq.side) == "defensive" and "CAP" in sq.roles else 0

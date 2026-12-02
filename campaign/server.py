@@ -600,7 +600,8 @@ class Engine:
             live = [u for u in gar if u.spawn is SpawnState.SPAWNED]
             lines.append(f"Garrisons: {len(gar)}, {len(live)} in DCS ({sum(strength(u) for u in live)} veh)")
         for sq in st.squadrons.values():
-            lines.append(f"{sq.name}: {sq.aircraft_ready} ready")
+            lines.append(f"{sq.name}: {sq.aircraft_ready} ready"
+                         + (f", {len(sq.aircraft_turning)} turning round" if sq.aircraft_turning else ""))
         for sys_ in self.systems:
             lines += getattr(sys_, "status_lines", lambda: [])()
         return "\n".join(lines)

@@ -761,8 +761,9 @@ class GroundWar:
                 sq.base_id = min(safe, key=lambda b: self.dist(b, oid))
                 self.notify(f"{sq.name} moves to {self.oname(sq.base_id)}")
             else:
-                self.notify(f"{sq.name} has no base left: {sq.aircraft_ready} aircraft lost")
+                self.notify(f"{sq.name} has no base left: {sq.aircraft_ready + len(sq.aircraft_turning)} aircraft lost")
                 sq.aircraft_ready = 0
+                sq.aircraft_turning = []
 
     def _recover(self) -> None:
         sources = {s: [o for o, os_ in self.state.objectives.items() if os_.owner is s and o in self.g.adj
