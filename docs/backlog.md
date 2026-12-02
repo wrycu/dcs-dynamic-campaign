@@ -290,6 +290,40 @@ if squadron A's tail 1 is damaged, that aircraft sits at its base being repaired
   static destroyed is that airframe lost; a flight starting from parked spots flies those spots'
   airframes (`Dressing.airframes_at`, in `Engine.takeoff_for`). The war map and the server status
   list the damaged by tail and time to ready ("2 damaged: 104 (5 h), 107 (1 d)").
+  **Hangars and crews (asked for 2026-12-02; not yet tried in DCS).** The damaged go in the
+  airfield's maintenance hangars (campaign/bays.py: open hangars, hangar covers, airport hangars,
+  not hardened shelters or wrecks; jet-sized bays inside each, up to three abreast, nose to the
+  nearest taxiway), then shelters, then the farthest spots; repaired, one leaves its bay for the
+  line. Each parked jet's ground crew is its airframe's state (`Dressing.crew_for`): a turnaround
+  is fuelling for 40 min, arming for 60, then checks; a repair crew, light or heavy (from 25%
+  damage: a generator, lights, a ring of cones, more crew, sometimes a crash truck); about 60% of
+  the ready ones a "parked" set. Inside a hangar or shelter, each set's inside version
+  (campaign/ground_crew.py `INSIDE`); in a hangar items keep 1.5 m off its walls. The crew changes
+  as the state does. A player's jet shut down after its sortie gets a fuelling crew, gone when the
+  jet moves or the player leaves (DCS then takes the jet away, and it's parked as a static, turning
+  round). Not known: whether a hangar's doors are open (a jet in a closed one isn't seen); the props
+  are Run 50's gallery (a probe for better repair props: a crane, a tent, an engine stand).
+  **Run 60 (2026-12-02):** the damaged went in (one bay in a HANGAR_TYPE_1, one in a shelter) with
+  repair crews, and the turnaround's crews by step; but at Prince Hassan nearly every spot is a
+  hardened shelter, and the inside sets were too thin to tell apart (the lift and truck didn't fit).
+  Now: fuller inside sets (arming: the lift and pallets; checks; repair: generator, lights, ladders,
+  three crew), all within 6 m of the centreline, and fuelling's truck parked outside the mouth.
+  Tails don't show on statics (DCS ignores `onboard_num` there; the editor doesn't save one for a
+  static either): only flights' jets carry them. And a toolbox cart stood where 202's wing would
+  sweep as it taxied: a flight's jets (and a held AI flight's) now keep a lane as wide as their
+  wings clear, from just ahead of the wing on out. A parked jet that isn't leaving keeps no lane (the user: blocking
+  its own way out is fine), so bigger kit stands in front of it: fuelling's truck nosed into the
+  shelter mouth (27 of Prince Hassan's 35 shelters have room). Every crew keeps 9 m off the taxiways
+  aircraft use (taxinet `through`: not runways, not a stand's dead-end lead-in up to 150 m).
+  Only one bay was found at Prince Hassan, so the other damaged jet went in a shelter (and, its
+  spot remembered, stayed there): the search for hangars was cut off by its 1,500-object limit (now
+  hangars only, 3 km round), and a bay wanted 3 m round the jet (now 1 m to the walls, 2 m between
+  jets, the nose up to 2 m out of an open front). Prince Hassan's hangars: about 54 bays (9 airport
+  hangars x 3, 13 hangar covers, 3 open hangars x 2, 2 HANGAR_TYPE_1 x 3, an Akrotiri hangar). A
+  damaged jet now takes a bay before its spot from last time. Run 62: they went into the airport hangars (nearest),
+  closed buildings, and couldn't be seen; only open hangars are used now (open hangars, hangar
+  covers, HANGAR_TYPE_1: about 25 bays at Prince Hassan). Run 63: the crews' soldiers stood on the hangars' roofs
+  (DCS stands a static soldier on whatever is above its spot): no soldiers inside buildings now.
 - **d. Replacements. Built (2026-12-01).** campaign/replacements.py: each side's
   `replacements_per_day` (scenario; Southern Syria: blue 4, red 1), built up hour by hour, each a
   new airframe (new number, new tail) to the squadron furthest below its starting strength

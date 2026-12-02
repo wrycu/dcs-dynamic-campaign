@@ -31,6 +31,7 @@ class Stand:
     width: float | None
     length: float | None
     height: float | None = None
+    name: str | None = None           # as DCS names it on the map and in the editor ("HS03", "11")
 
 
 @dataclass(frozen=True)
@@ -48,7 +49,7 @@ def stands_from(raw: dict[str, Any]) -> list[Stand]:
             v = s.get(k)
             return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
         out.append(Stand(Pos(float(s["x"]), float(s["y"])), bool(s.get("shelter")), bool(s.get("airplanes", True)),
-                         num("width"), num("length"), num("height")))
+                         num("width"), num("length"), num("height"), str(s["name"]) if s.get("name") else None))
     return out
 
 
@@ -68,6 +69,12 @@ def _nearest(pos: Pos, stands: list[Stand]) -> Stand | None:
     if best is None or math.hypot(best.pos.x - pos.x, best.pos.y - pos.y) > MATCH_M:
         return None
     return best
+
+
+def stand_name(pos: Pos, stands: list[Stand] | None) -> str | None:
+    """The name DCS gives the stand at ``pos`` (on the map, in the editor), if it's known."""
+    stand = _nearest(pos, stands) if stands else None
+    return stand.name if stand is not None else None
 
 
 def usable_spots(spots: list[dict[str, Any]], stands: list[Stand] | None, size: Size | None,

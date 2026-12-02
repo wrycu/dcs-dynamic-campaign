@@ -58,5 +58,16 @@ class ParkingTests(unittest.TestCase):
         self.assertEqual(size_from({"span": 12.3, "length": 17.1, "height": 4.7}), HORNET)
 
 
+
+class StandNameTests(unittest.TestCase):
+    def test_a_spot_has_its_stand_name(self):
+        from campaign.parking import stand_name, stands_from
+        stands = stands_from({"stands": [{"x": 100.0, "y": 50.0, "shelter": True, "name": "HS03", "width": 20,
+                                          "length": 25}, {"x": 400.0, "y": 50.0}]})
+        self.assertEqual(stand_name(Pos(102.0, 49.0), stands), "HS03")
+        self.assertIsNone(stand_name(Pos(400.0, 50.0), stands))      # DCS gave none
+        self.assertIsNone(stand_name(Pos(0.0, 0.0), None))
+
+
 if __name__ == "__main__":
     unittest.main()

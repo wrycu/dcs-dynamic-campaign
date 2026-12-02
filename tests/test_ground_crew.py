@@ -35,6 +35,46 @@ class GroundCrewTests(unittest.TestCase):
                                        taken=[gc.jet_footprint("j", Pos(0, 0), 0.0)])
                     self.assertEqual(len(placed), 1, f"{s.name}: {it.types[0]} seed {seed}")
 
+    def test_a_shelter_set_reads_as_what_its_doing(self):
+        # In a hardened shelter (Prince Hassan's, 30 x 38 m): fuelling has its truck out at the
+        # mouth, the rest inside; arming has the bomb lift and its pallets.
+        from campaign.ride import Footprint
+        sh = Footprint(Pos(0, 0), [Pos(-15.1, -19.15), Pos(15.1, -19.15), Pos(15.1, 19.15), Pos(-15.1, 19.15)],
+                       type="HANGARCOVERED3")
+        jet = gc.jet_footprint("j", Pos(0, 0), 0.0)
+        fuel = gc.layout(gc.pick(random.Random(1), "fuelling", shelter=True), Pos(0, 0), 0.0, random.Random(1),
+                         taken=[jet], buildings=[sh], shelter=sh)
+        trucks = [p for p in fuel if p.type in ("M978 HEMTT Tanker", "r11_volvo")]
+        self.assertTrue(trucks)
+        self.assertTrue(all(sh.distance(c) > 0 for t in trucks for c, _ in t.circles))      # outside
+        self.assertTrue(all(sh.distance(p.pos) == 0 for p in fuel if p not in trucks))      # the rest in
+        arm = gc.layout(gc.pick(random.Random(2), "arming", shelter=True), Pos(0, 0), 0.0, random.Random(2),
+                        taken=[gc.jet_footprint("j", Pos(0, 0), 0.0)], buildings=[sh], shelter=sh)
+        self.assertTrue({"MJ-1_01", "MJ-1_02"} & {p.type for p in arm})
+        self.assertIn("m117_cargo", {p.type for p in arm})
+
+    def test_off_the_taxiways(self):
+        # A taxiway 12 m ahead of the jet, across it: nothing within TAXIWAY_CLEAR_M of it.
+        way = [(Pos(12.0, -50.0), Pos(12.0, 50.0))]
+        for name in ("fuelling", "arming", "repair heavy", "parked"):
+            for k in range(30):
+                items = gc.layout(gc.SETS[name], Pos(0, 0), 0.0, random.Random(k),
+                                  taken=[gc.jet_footprint("j", Pos(0, 0), 0.0)], taxiways=way)
+                for it in items:
+                    for c, r in it.circles:
+                        self.assertGreaterEqual(abs(c.x - 12.0), r + gc.TAXIWAY_CLEAR_M - 1e-6, (name, it.type))
+
+    def test_no_soldiers_inside_a_building(self):
+        # DCS puts a static soldier on the roof of the building it's in (Run 63): none inside.
+        from campaign.ride import Footprint
+        sh = Footprint(Pos(0, 0), [Pos(-15.1, -19.15), Pos(15.1, -19.15), Pos(15.1, 19.15), Pos(-15.1, 19.15)],
+                       type="HANGARCOVERED3")
+        for name in ("fuelling", "arming", "checks", "repair heavy"):
+            for k in range(20):
+                items = gc.layout(gc.pick(random.Random(k), name, shelter=True), Pos(0, 0), 0.0, random.Random(k),
+                                  taken=[gc.jet_footprint("j", Pos(0, 0), 0.0)], buildings=[sh], shelter=sh)
+                self.assertNotIn("Soldier M4", {p.type for p in items}, name)
+
     def test_seeded(self):
         a = gc.layout(gc.SETS["arming"], Pos(0, 0), 1.0, random.Random(7))
         b = gc.layout(gc.SETS["arming"], Pos(0, 0), 1.0, random.Random(7))

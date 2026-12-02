@@ -371,7 +371,8 @@ function commands.stands(d)
   for _, v in pairs(list or {}) do
     local p = v.params or {}
     local function num(k) return tonumber(p[k]) end
-    out[#out + 1] = { index = v.crossroad_index, x = v.x, y = v.y, shelter = (num("SHELTER") or 0) ~= 0,
+    out[#out + 1] = { index = v.crossroad_index, name = v.name and tostring(v.name) or nil, x = v.x, y = v.y,
+                      shelter = (num("SHELTER") or 0) ~= 0,
                       airplanes = (num("FOR_AIRPLANES") or 0) ~= 0, helicopters = (num("FOR_HELICOPTERS") or 0) ~= 0,
                       width = num("WIDTH"), length = num("LENGTH"), height = num("HEIGHT") }
   end

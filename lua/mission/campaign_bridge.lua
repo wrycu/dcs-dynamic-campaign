@@ -942,6 +942,8 @@ function commands.query(d)
     local found = {}
     local limit = d.limit or 1500
     local min_size = tonumber(d.min_size) or 0
+    local match = {}   -- d.match: only objects whose type name contains one of these (case-insensitive)
+    for _, m in ipairs(d.match or {}) do match[#match + 1] = string.lower(m) end
     local vol = { id = world.VolumeType.SPHERE,
                   params = { point = { x = d.center.x, y = land.getHeight({ x = d.center.x, y = d.center.y }),
                                        z = d.center.y }, radius = d.radius } }
@@ -972,6 +974,11 @@ function commands.query(d)
         if d.scenery_only then e.id = tostring(o:getName()) end   -- the map object's id
       end)
       if not e.box and d.keep_unboxed then big = true end   -- most scenery has no box (Run 32)
+      if #match > 0 then
+        local lt, hit = string.lower(e.type or ""), false
+        for _, m in ipairs(match) do if string.find(lt, m, 1, true) then hit = true break end end
+        if not hit then return true end
+      end
       if e.pos and big then found[#found + 1] = e end
       return true
     end)

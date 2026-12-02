@@ -76,6 +76,20 @@ class TaxiNet:
 
     # ----- geometry -----
 
+    def through(self, near: Pos, radius: float, stub_m: float = 150.0) -> list[tuple[Pos, Pos]]:
+        """The taxiways' segments within ``radius`` of ``near`` that aircraft taxi along: not the
+        runways, not a stand's own lead-in (a line shorter than ``stub_m`` with a dead end: a shelter's
+        is up to 125 m at Prince Hassan), and not
+        a line through a building (a shelter's own)."""
+        out = []
+        for e in self.edges:
+            if e.runway or e.inside or (e.length < stub_m and (len(self._adj.get(e.a, ())) == 1 or len(self._adj.get(e.b, ())) == 1)):
+                continue
+            for a, b in zip(e.points, e.points[1:]):
+                if _d(near, _project(near, a, b)) <= radius:
+                    out.append((a, b))
+        return out
+
     def oriented(self, e: Edge, start_node: int) -> list[Pos]:
         """The edge's points running away from ``start_node``."""
         pts = e.points

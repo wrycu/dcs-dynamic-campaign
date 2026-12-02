@@ -503,5 +503,23 @@ class RideTest(unittest.TestCase):
         self.assertIsNone(ride.briefing_point(objs[2:3], self.net, []))
 
 
+
+class ThroughTests(unittest.TestCase):
+    def test_the_taxiways_aircraft_use_not_stands_or_runways(self):
+        from campaign.taxinet import Edge, TaxiNet
+        net = TaxiNet([
+            Edge(1, 0, 1, 2, [Pos(0, 0), Pos(500, 0)]),            # the taxiway
+            Edge(2, 0, 2, 3, [Pos(500, 0), Pos(1000, 0)]),
+            Edge(3, 0, 2, 9, [Pos(500, 0), Pos(500, 40)]),          # a stand's lead-in (dead end, short)
+            Edge(4, 0, 3, 8, [Pos(1000, 0), Pos(1000, 300)]),       # a long dead end: still a taxiway
+            Edge(5, 0, 1, 7, [Pos(0, 0), Pos(0, -60)], runway=True),
+        ])
+        got = net.through(Pos(500, 30), 400)
+        self.assertIn((Pos(0, 0), Pos(500, 0)), got)
+        self.assertNotIn((Pos(500, 0), Pos(500, 40)), got)
+        self.assertNotIn((Pos(0, 0), Pos(0, -60)), got)
+        self.assertIn((Pos(1000, 0), Pos(1000, 300)), net.through(Pos(1000, 100), 50))
+
+
 if __name__ == "__main__":
     unittest.main()
