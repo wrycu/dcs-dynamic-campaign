@@ -94,7 +94,7 @@ def load_scenario_def(path: Path) -> ScenarioDef:
     if set(rules) - rule_keys:
         raise ScenarioError(f"{path.name}: unknown keys in [rules]: {sorted(set(rules) - rule_keys)}")
     for k, v in (d.get("sides") or {}).items():
-        extra = set(v) - {"name", "countries", "posture", "goal", "air"}
+        extra = set(v) - {"name", "countries", "posture", "goal", "air", "replacements_per_day"}
         if extra:
             raise ScenarioError(f"{path.name}: unknown keys in [sides.{k}]: {sorted(extra)}")
         if v.get("posture", "defend") not in ("attack", "defend"):
@@ -157,7 +157,9 @@ def build_state(sd: ScenarioDef, theater: Theater | None = None, geo: Geography 
     in_play = {oid for oid, o in objs.items() if math.dist((o.pos.x, o.pos.y), (c.x, c.y)) <= sd.radius_nm * NM}
 
     st = CampaignState(theater_map=sd.map, clock=0.0,
-                       sides={s: SideState(side=s, target_weights={}) for s in (Side.BLUE, Side.RED)})
+                       sides={s: SideState(side=s, target_weights={},
+                                           aircraft_per_day=float(sd.sides.get(s, {}).get("replacements_per_day", 0.0)))
+                              for s in (Side.BLUE, Side.RED)})
     country_side = {country: s for s, v in sd.sides.items() for country in v.get("countries", [])}
     for oid in sorted(in_play):
         o = objs[oid]
@@ -190,10 +192,11 @@ def build_state(sd: ScenarioDef, theater: Theater | None = None, geo: Geography 
                 raise ScenarioError(f"{where}: base {base} belongs to {owner(base).name.lower()}, not {q['side']}")
             st.squadrons[q["id"]] = Squadron(
                 id=q["id"], side=side, name=q.get("name", q["id"]), aircraft_type=q["type"], base_id=base,
-                roles=set(q.get("roles") or []), aircraft_ready=int(q["aircraft"]), aircraft_damaged=0,
+                roles=set(q.get("roles") or []), aircraft=int(q["aircraft"]), damaged=0,
                 pilots=int(q.get("pilots", q["aircraft"])), player_flyable=bool(q.get("player", False)))
         except KeyError as e:
             raise ScenarioError(f"{where}: missing {e}") from None
+    st.number_squadrons()
 
     # Formations: hand-placed first, then the rules.
     placements = list(sd.placements)

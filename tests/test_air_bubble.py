@@ -46,7 +46,7 @@ class AirBubbleTests(unittest.IsolatedAsyncioTestCase):
         self.dcs = FakeDCS()
         self.state = CampaignState(theater_map="Syria", clock=0, sides={})
         self.state.squadrons["sq"] = Squadron(id="sq", side=Side.RED, name="1st", aircraft_type="MiG-29A",
-                                              base_id="b", roles={"CAP"}, aircraft_ready=8, aircraft_damaged=0,
+                                              base_id="b", roles={"CAP"}, aircraft=8, damaged=0,
                                               pilots=8, player_flyable=False)
         self.sq = self.state.squadrons["sq"]
         self.base = Pos(0, 0)

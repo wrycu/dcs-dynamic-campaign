@@ -41,7 +41,7 @@ from typing import Any, Awaitable, Callable
 from . import combat
 from .bubble import strength
 from .combat import Fighter
-from .model import (Battle, CampaignState, GroundOrder, GroundRole, GroundUnit, Link, ObjectiveDef, ObjectiveType,
+from .model import (AirframeState, Battle, CampaignState, GroundOrder, GroundRole, GroundUnit, Link, ObjectiveDef, ObjectiveType,
                     Pos, Side, SpawnState, Theater)
 
 log = logging.getLogger(__name__)
@@ -758,12 +758,15 @@ class GroundWar:
             enemy = [o for o in self.g.adj if self.owner(o) not in (sq.side, Side.NEUTRAL)]
             safe = [b for b in bases if min((self.dist(b, e) for e in enemy), default=math.inf) > 25 * NM] or bases
             if safe:
+                # The damaged can't fly out: they're left behind, lost.
+                left = [a.n for a in sq.airframes if a.state is AirframeState.DAMAGED]
+                sq.lose(left)
                 sq.base_id = min(safe, key=lambda b: self.dist(b, oid))
-                self.notify(f"{sq.name} moves to {self.oname(sq.base_id)}")
+                self.notify(f"{sq.name} moves to {self.oname(sq.base_id)}"
+                            + (f", leaving {len(left)} damaged aircraft behind" if left else ""))
             else:
-                self.notify(f"{sq.name} has no base left: {sq.aircraft_ready + len(sq.aircraft_turning)} aircraft lost")
-                sq.aircraft_ready = 0
-                sq.aircraft_turning = []
+                self.notify(f"{sq.name} has no base left: {sq.on_base()} aircraft lost")
+                sq.lose_on_base(sq.on_base())
 
     def _recover(self) -> None:
         sources = {s: [o for o, os_ in self.state.objectives.items() if os_.owner is s and o in self.g.adj

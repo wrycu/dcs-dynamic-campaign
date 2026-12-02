@@ -183,7 +183,7 @@ def _first_tasks(flight: Flight) -> list[dict]:
 def build_flight_spawn(flight: Flight, aircraft_type: str, side: Side, *,
                        takeoff: Takeoff | None = None, uncontrolled: bool = False,
                        speed_ms: float | None = None, number: int | None = None,
-                       orbit_left_s: float | None = None) -> FlightSpawn:
+                       orbit_left_s: float | None = None, tails: list[str] | None = None) -> FlightSpawn:
     """DCS spawn for ``flight``.
 
     AIR starts begin at the flight's last known position (``pos``/``alt_m``/``hdg``/``speed_ms``,
@@ -191,7 +191,8 @@ def build_flight_spawn(flight: Flight, aircraft_type: str, side: Side, *,
     ``takeoff``; RAMP_* starts also need one parking spot per aircraft. ``uncontrolled`` parks a
     RAMP_COLD flight until a ``Start`` command. ``number`` (1-89) sets callsigns and board numbers;
     by default it comes from the flight id. ``orbit_left_s`` shortens an ORBIT the flight is
-    already in (its next waypoint) to what's left of it.
+    already in (its next waypoint) to what's left of it. ``tails``, one per aircraft in order, are
+    their board numbers instead (the airframes' tails, campaign/model.py ``Squadron.tail``).
     """
     speed_ms = speed_ms or cruise_ms(aircraft_type)
     if flight.aircraft < 1:
@@ -258,4 +259,6 @@ def build_flight_spawn(flight: Flight, aircraft_type: str, side: Side, *,
     number = number if number is not None else flight_number_hint(flight.id)
     for i, u in enumerate(units, 1):
         u.update(unit_identity(side, number, i))
+        if tails and i <= len(tails):
+            u["onboard_num"] = tails[i - 1]
     return FlightSpawn({"category": "airplane", "country": COUNTRY_FOR_SIDE[side], "group": group}, names)

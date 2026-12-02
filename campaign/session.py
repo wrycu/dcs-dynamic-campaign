@@ -69,16 +69,17 @@ def cartridge_name(f: Flight, seat: int) -> str:
 
 def client_group(f: Flight, aircraft_type: str, side: Side, takeoff: Takeoff, *, cold: bool = False,
                  fuel_kg: float | None = None, cruise_ms: float | None = None,
-                 theatre: str = "Syria", ground_m: dict[tuple[int, int], float] | None = None
-                 ) -> tuple[dict[str, Any], dict[str, bytes]]:
+                 theatre: str = "Syria", ground_m: dict[tuple[int, int], float] | None = None,
+                 tails: list[str] | None = None) -> tuple[dict[str, Any], dict[str, bytes]]:
     """The flight's Client group for the session mission (the patcher's ``client_groups`` entry,
     tools/miz/patch_mission.lua), and the files it needs in the .miz (cartridges). A Hornet
     player's cartridge loads itself in the jet with the flight's waypoints as sequence 1, at their
     planned altitudes and speed; attack steerpoints at ground level (``ground_m``: the terrain's
-    elevation there, by kneeboard.ground_key), as the kneeboard gives them."""
+    elevation there, by kneeboard.ground_key), as the kneeboard gives them. ``tails``: the jets'
+    board numbers (the airframes held for the flight)."""
     start = StartMode.RAMP_COLD if cold else StartMode.RAMP_HOT
     spawn = build_flight_spawn(dataclasses.replace(f, start=start, next_wp=0), aircraft_type, side, takeoff=takeoff,
-                               number=f.number or None, speed_ms=cruise_ms)
+                               number=f.number or None, speed_ms=cruise_ms, tails=tails)
     g = spawn.data["group"]
     # Each waypoint named as the kneeboard names it (IP, TGT, EGRESS...), in the jet too: the route's
     # points (the take-off point first) for every type, the Hornet's cartridge below.
@@ -235,8 +236,11 @@ class Session:
             except (BridgeError, asyncio.TimeoutError, AttributeError) as e:
                 log.warning("SESSION fuel of %s unknown (%s)", sq.aircraft_type, e)
             ground = await self.ground_heights([wp.pos for wp in f.waypoints if wp.action in kneeboard.ATTACKS])
+            # Its jets are the squadron's airframes, held for it: their tails on them.
+            f.airframes = sq.hold(f.aircraft, self.st.held(sq.id, f.id), f.airframes)
             group, more = client_group(f, sq.aircraft_type, sq.side, takeoff, cold=cold, fuel_kg=fuel, ground_m=ground,
-                                       cruise_ms=flight_cruise_ms(self.st, f), theatre=str(info.get("theatre") or ""))
+                                       cruise_ms=flight_cruise_ms(self.st, f), theatre=str(info.get("theatre") or ""),
+                                       tails=[sq.tail(n) for n in f.airframes] or None)
             groups.append(group)
             files.update(more)
             taxi = await self.taxi_plan(f, takeoff, str(info.get("theatre") or ""))

@@ -1,4 +1,5 @@
 import json
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,14 +19,17 @@ def full_state() -> CampaignState:
     s = CampaignState(theater_map="Syria", clock=3600.5,
                       sides={Side.BLUE: SideState(Side.BLUE, {"sam1": 2.0}, supply_pool=10)})
     s.squadrons["vfa"] = Squadron(id="vfa", side=Side.BLUE, name="VFA-1", aircraft_type="FA-18C_hornet",
-                                  base_id="khal", roles={"CAP", "CAS"}, aircraft_ready=10, aircraft_damaged=2,
+                                  base_id="khal", roles={"CAP", "CAS"}, aircraft=10, damaged=2,
                                   pilots=12, player_flyable=True)
     s.flights["f1"] = Flight(id="f1", package_id="p1", squadron_id="vfa", callsign="Uzi 1", mission="CAP",
                              aircraft=2, loadout="AIM-9X*2, AIM-120C-5*6, FUEL*3", takeoff_time=0,
                              waypoints=[Waypoint(Pos(1, 2), 6000), Waypoint(Pos(3, 4), 6000, action="ORBIT",
                                                                            params={"duration_s": 600})],
                              state=FlightState.ENROUTE, start=StartMode.RAMP_HOT, pos=Pos(5.5, 6.5), alt_m=6000,
-                             hdg=90.0, fuel=0.7, next_wp=1, player_seats={1: "ucid", 2: None})
+                             hdg=90.0, fuel=0.7, next_wp=1, player_seats={1: "ucid", 2: None},
+                             airframes=s.squadrons["vfa"].take(2))
+    s.squadrons["vfa"].home([3], 9000.0)
+    s.number_squadrons()
     s.ground_units["a"] = gu("a", 5_000, comp={"T-72B": 3})
     s.ground_units["a"].order = GroundOrder.ATTACK
     s.atos[Side.RED] = ATO(Side.RED, 0.0, ["p2"])
@@ -35,6 +39,26 @@ def full_state() -> CampaignState:
 
 
 class CodecTests(unittest.TestCase):
+    def test_an_older_save_gets_airframes(self):
+        # Squadrons saved as counts (before airframes): airframes, numbered; a flight out on a
+        # sortie gets its own.
+        from campaign.model import AirframeState
+        s = full_state()
+        doc = json.loads(dumps(Snapshot(s)))
+        sq = doc["state"]["squadrons"]["vfa"]
+        for k in ("airframes", "tail_prefix"):
+            del sq[k]
+        sq.update(aircraft_ready=5, aircraft_turning=[7200.0], aircraft_damaged=2)
+        del doc["state"]["flights"]["f1"]["airframes"]
+        back = loads(json.dumps(doc)).state.squadrons["vfa"]
+        self.assertEqual((back.aircraft_ready, len(back.aircraft_turning), back.aircraft_damaged), (5, 1, 2))
+        self.assertEqual(back.aircraft_turning[0].ready_at, 7200.0)
+        f1 = loads(json.dumps(doc)).state.flights["f1"]
+        self.assertEqual(len(f1.airframes), 2)
+        self.assertEqual([a.state for a in back.airframes][-2:], [AirframeState.FLYING] * 2)
+        self.assertEqual(back.tail_prefix, "1")
+        self.assertEqual(back.tail(7), "107")
+
     def test_round_trip(self):
         s = full_state()
         back = loads(dumps(Snapshot(s, runs={"mission": ("123", 45)}, extra={"x": {"y": [1]}})))
@@ -159,7 +183,7 @@ class EngineRestartTests(unittest.IsolatedAsyncioTestCase):
         dcs = test_air.FakeDCS()
         state = CampaignState(theater_map="Syria", clock=0, sides={})
         state.squadrons["sq"] = Squadron(id="sq", side=Side.RED, name="1st", aircraft_type="MiG-29A", base_id="b",
-                                         roles={"CAP"}, aircraft_ready=6, aircraft_damaged=0, pilots=6,
+                                         roles={"CAP"}, aircraft=6, damaged=0, pilots=6,
                                          player_flyable=False)
         f = test_air.flight(start=StartMode.RAMP_HOT)
         state.flights[f.id] = f

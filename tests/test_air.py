@@ -174,7 +174,7 @@ class AirSpawnerTests(unittest.IsolatedAsyncioTestCase):
         self.dcs = FakeDCS()
         self.state = CampaignState(theater_map="Syria", clock=0, sides={})
         self.state.squadrons["sq"] = Squadron(id="sq", side=Side.RED, name="1st", aircraft_type="MiG-29A",
-                                              base_id="b", roles={"CAP"}, aircraft_ready=6, aircraft_damaged=0,
+                                              base_id="b", roles={"CAP"}, aircraft=6, damaged=0,
                                               pilots=6, player_flyable=False)
         self.notes = []
         self.air = AirSpawner(self.state, self.dcs.call, AirConfig(taxi_timeout_s=600, shutdown_timeout_s=300),
@@ -202,6 +202,57 @@ class AirSpawnerTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         self.assertEqual((f.spawn, f.state, self.sq.on_base()), (SpawnState.AGGREGATED, FlightState.LANDED, 5))
         self.assertNotIn("fl:f1", self.dcs.groups)
+
+    async def test_the_same_airframes_from_sortie_to_sortie(self):
+        # Each jet is one of the squadron's airframes, its tail on it; the one shot down is lost, the
+        # other comes home and is turned round, and the flight held on the ground gets its own back.
+        from campaign.model import AirframeState
+        self.state.number_squadrons()
+        f = self.add(flight(start=StartMode.RAMP_HOT))
+        f.airframes = [4, 2]                       # held for it (its jets in the session mission)
+        await self.air.spawn(f, takeoff=TAKEOFF)
+        units = self.dcs.calls[-1][1]["group"]["units"]
+        self.assertEqual([u["onboard_num"] for u in units], ["104", "102"])
+        self.assertEqual(f.airframes, [4, 2])
+        self.assertIs(self.sq.airframe(4).state, AirframeState.FLYING)
+        self.air.on_event({"kind": "takeoff", "unit": {"name": "fl:f1#1"}})
+        self.air.on_event(self.dcs.kill("fl:f1", "fl:f1#1"))
+        self.assertIs(self.sq.airframe(4).state, AirframeState.LOST)
+        self.assertEqual((f.airframes, f.aircraft), ([2], 1))
+        self.air.on_event({"kind": "land", "unit": {"name": "fl:f1#2"}})
+        self.air.on_event({"kind": "engine_shutdown", "unit": {"name": "fl:f1#2"}})
+        await self.air.tick()
+        self.assertIs(self.sq.airframe(2).state, AirframeState.TURNING)
+        self.assertEqual((self.sq.aircraft_ready, self.sq.on_base()), (4, 5))
+
+    async def test_a_jet_that_lands_hurt_is_repaired(self):
+        # DCS says how hurt each jet is when it lands (life against full life): 60% left is 40%
+        # damage, repaired before it flies again; the other is only turned round.
+        from campaign.model import REPAIR_S_PER_DAMAGE, TURNAROUND_S, AirframeState
+        f = self.add(flight(start=StartMode.RAMP_HOT))
+        await self.air.spawn(f, takeoff=TAKEOFF)
+        a, b = f.airframes
+        for n in ("fl:f1#1", "fl:f1#2"):
+            self.air.on_event({"kind": "takeoff", "unit": {"name": n}})
+        self.air.on_event({"kind": "land", "unit": {"name": "fl:f1#1"}, "health": 0.6})
+        self.air.on_event({"kind": "land", "unit": {"name": "fl:f1#2"}, "health": 1.0})
+        for n in ("fl:f1#1", "fl:f1#2"):
+            self.air.on_event({"kind": "engine_shutdown", "unit": {"name": n}})
+        self.state.clock = 500.0
+        await self.air.tick()
+        self.assertIs(self.sq.airframe(a).state, AirframeState.DAMAGED)
+        self.assertAlmostEqual(self.sq.airframe(a).ready_at, 500.0 + TURNAROUND_S + 0.4 * REPAIR_S_PER_DAMAGE)
+        self.assertIs(self.sq.airframe(b).state, AirframeState.TURNING)
+
+    async def test_a_flight_that_never_took_off_keeps_its_airframes_ready(self):
+        from campaign.model import AirframeState
+        f = self.add(flight(start=StartMode.RAMP_COLD))
+        await self.air.spawn(f, takeoff=TAKEOFF)
+        frames = list(f.airframes)
+        self.now = 10_000
+        await self.air.tick()                      # never took off: aborted
+        self.assertEqual(f.airframes, frames)
+        self.assertTrue(all(self.sq.airframe(n).state is AirframeState.READY for n in frames))
 
     async def test_landed_without_shutdown_is_recovered_after_timeout(self):
         f = self.add(flight())

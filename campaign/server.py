@@ -324,8 +324,13 @@ class Engine:
         elif anywhere:   # none parked yet: the best kind of spot, where the squadron will be
             best = [s for s in spots if s["type"] == spots[0]["type"]]
             spots = pick_together(best if len(best) >= f.aircraft else spots, f.aircraft)
+        terms = [int(s["term"]) for s in spots[:f.aircraft]]
+        if self.session is not None and f.state is FlightState.PLANNED:   # the airframes parked there fly
+            frames = self.session.dressing.airframes_at(name, sq.id, terms)
+            if frames:
+                f.airframes = (frames + [n for n in f.airframes if n not in frames])[:f.aircraft]
         if dressing is not None:
-            await dressing.take(name, [int(s["term"]) for s in spots[:f.aircraft]])
+            await dressing.take(name, terms)
         return Takeoff(airdrome_id=int(ab["id"]), pos=Pos(ab["pos"]["x"], ab["pos"]["y"]),
                        elev_m=float(ab.get("alt") or 0.0),
                        parking=[(int(s["term"]), Pos(s["pos"]["x"], s["pos"]["y"])) for s in spots[:f.aircraft]])
@@ -601,7 +606,8 @@ class Engine:
             lines.append(f"Garrisons: {len(gar)}, {len(live)} in DCS ({sum(strength(u) for u in live)} veh)")
         for sq in st.squadrons.values():
             lines.append(f"{sq.name}: {sq.aircraft_ready} ready"
-                         + (f", {len(sq.aircraft_turning)} turning round" if sq.aircraft_turning else ""))
+                         + (f", {len(sq.aircraft_turning)} turning round" if sq.aircraft_turning else "")
+                         + (f", {sq.aircraft_damaged} damaged: {sq.in_repair(self.state.clock)}" if sq.aircraft_damaged else ""))
         for sys_ in self.systems:
             lines += getattr(sys_, "status_lines", lambda: [])()
         return "\n".join(lines)

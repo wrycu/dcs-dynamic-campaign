@@ -256,30 +256,73 @@ class PlannerTests(unittest.TestCase):
     def test_aircraft_home_are_turned_round_before_they_fly_again(self):
         from campaign.model import TURNAROUND_S
         sq = self.s.state.squadrons["vipers"]
-        sq.aircraft_ready = 2
-        sq.home(4, 1000.0 + TURNAROUND_S)
+        out = sq.take(10)                         # 2 left ready
+        sq.home(out[:4], 1000.0)                   # 4 back at 1000 s, being turned round
         self.assertEqual(self.planner.available(sq, self.planner.reserved()), 2)   # not the ones turning round
         self.assertEqual(self.planner.size(sq), 6)                                  # but they're the squadron's
         self.planner.advance(0, 1000.0 + TURNAROUND_S - 1)
         self.assertEqual(len(sq.aircraft_turning), 4)
         self.planner.advance(1000.0 + TURNAROUND_S - 1, 1000.0 + TURNAROUND_S)
         self.assertEqual(sq.aircraft_turning, [])
-        self.assertGreaterEqual(sq.aircraft_ready + sum(f.aircraft for f in self.s.state.flights.values()
-                                                        if f.squadron_id == "vipers"), 6)
+        self.assertEqual(sq.aircraft_ready, 6)                                      # the same airframes
 
     def test_parked_aircraft_lost_ready_ones_first(self):
-        sq = self.s.state.squadrons["vipers"]
-        sq.aircraft_ready, sq.aircraft_turning, sq.aircraft_damaged = 1, [5.0, 9.0], 1
-        self.assertEqual(sq.lose_on_base(3), 3)
+        from campaign.model import AirframeState, Squadron
+        sq = Squadron("s", Side.BLUE, "S", "F-16C_50", "bab", {"CAP"}, 1, 1)
+        sq.add_airframe(AirframeState.TURNING, 5.0)
+        sq.add_airframe(AirframeState.TURNING, 9.0)
+        self.assertEqual(sorted(sq.lose_on_base(3)), [1, 3, 4])                 # the ready one, then the turning
         self.assertEqual((sq.aircraft_ready, sq.aircraft_turning, sq.aircraft_damaged), (0, [], 1))
-        self.assertEqual(sq.lose_on_base(5), 1)
+        self.assertEqual(sq.lose_on_base(5), [2])
         self.assertEqual(sq.on_base(), 0)
+        self.assertEqual(len(sq.airframes), 4)                                   # kept, lost, for the record
 
-    def test_an_old_save_has_nothing_turning_round(self):
-        from campaign.model import Squadron
-        data = encode(self.s.state.squadrons["vipers"])
-        del data["aircraft_turning"]
-        self.assertEqual(decode(Squadron, data, "sq").aircraft_turning, [])
+    def test_airframes_lost_in_the_air_war_are_the_flights_own(self):
+        from campaign.model import AirframeState
+        sq = self.s.state.squadrons["vipers"]
+        f = self.s.flight("cas1", "vipers", "CAS", [Waypoint(Pos(0, 0), 5000)], n=2)
+        f.airframes = sq.take(2, prefer=[5, 9])
+        self.assertEqual(f.airframes, [5, 9])
+        with mock.patch("campaign.air_war.DAMAGE_SHARE", 0.0):
+            self.s.air._lose(f, [1], "SAM")
+        self.assertEqual((f.airframes, f.aircraft), ([5], 1))
+        self.assertIs(sq.airframe(9).state, AirframeState.LOST)
+        self.assertIs(sq.airframe(5).state, AirframeState.FLYING)
+
+    def test_damaged_aircraft_fly_home_and_are_repaired(self):
+        # Hit, but only damaged: it flies on with the flight, and once home it's repaired for its
+        # damage before it's ready again; one too damaged is written off.
+        from campaign.model import MINOR_DAMAGE, REPAIR_S_PER_DAMAGE, TURNAROUND_S, WRITE_OFF, AirframeState
+        sq = self.s.state.squadrons["vipers"]
+        f = self.s.flight("cas1", "vipers", "CAS", [Waypoint(Pos(0, 0), 5000)], n=2)
+        f.airframes = sq.take(2)
+        a, b = f.airframes
+        with mock.patch("campaign.air_war.DAMAGE_SHARE", 1.0):
+            self.s.air._lose(f, [0], "SAM")
+        self.assertEqual((f.airframes, f.aircraft), ([a, b], 2))           # still with the flight
+        dmg = sq.airframe(a).damage
+        self.assertTrue(MINOR_DAMAGE <= dmg < WRITE_OFF)
+        sq.hurt(b, 0.9)
+        sq.home([a, b], 100.0)
+        self.assertIs(sq.airframe(a).state, AirframeState.DAMAGED)
+        self.assertIs(sq.airframe(b).state, AirframeState.LOST)            # written off
+        ready_at = 100.0 + TURNAROUND_S + dmg * REPAIR_S_PER_DAMAGE
+        self.assertAlmostEqual(sq.airframe(a).ready_at, ready_at)
+        self.assertEqual(sq.turned(ready_at - 1), 0)
+        self.assertEqual(sq.turned(ready_at), 1)
+        self.assertEqual((sq.airframe(a).state, sq.airframe(a).damage), (AirframeState.READY, 0.0))
+
+    def test_a_strike_on_a_base_damages_some_parked_aircraft(self):
+        from campaign.model import AirframeState
+        sq = self.s.state.squadrons["fulcrums"]
+        f = self.s.flight("str1", "vipers", "STRIKE", [Waypoint(Pos(100 * KM, 0), 5000, action="BOMB",
+                                                                 params={"target": "rab"})], n=4)
+        with mock.patch("campaign.air_war.STRIKE_PARKED", 1.0), mock.patch("campaign.air_war.DAMAGE_SHARE", 0.5):
+            self.s.air.on_waypoint(f, 0)
+        states = [a.state for a in sq.airframes]
+        self.assertIn(AirframeState.DAMAGED, states)
+        self.assertIn(AirframeState.LOST, states)
+        self.assertTrue(all(a.ready_at for a in sq.airframes if a.state is AirframeState.DAMAGED))
 
     def test_defender_keeps_cap_at_home_and_fighters_back(self):
         self.planner.advance(0, 60)

@@ -25,12 +25,12 @@ from __future__ import annotations
 import logging
 import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
 from .catalog import flight_cruise_ms
 from .flight_spawn import ATTACK_RADIUS_M, ORBIT_DEFAULT_S, Takeoff, build_flight_spawn, flight_number_hint
-from .model import TURNAROUND_S, CampaignState, Flight, FlightState, Pos, Side, SpawnState, StartMode
+from .model import CampaignState, Flight, FlightState, Pos, Side, SpawnState, StartMode
 from .protocol import PREFIX_FLIGHT, Hello, Op, as_list, group_name, parse_dcs_name
 
 log = logging.getLogger(__name__)
@@ -61,6 +61,7 @@ class _Live:
     missing: int = 0
     busy: bool = False
     number: int = 0                   # callsign/board-number flight number
+    frames: list[int] = field(default_factory=list)   # the airframe (Airframe.n) in each unit, as ``names``
 
 
 class AirSpawner:
@@ -86,7 +87,8 @@ class AirSpawner:
         return {fid: {"names": live.names, "age": age(live.spawned_at), "started_age": age(live.started_at),
                       "landed_age": age(live.landed_at), "dead": sorted(live.dead),
                       "landed": sorted(live.landed), "shutdown": sorted(live.shutdown),
-                      "took_off": live.took_off, "number": live.number, "client": fid in self.client}
+                      "took_off": live.took_off, "number": live.number, "client": fid in self.client,
+                      "frames": live.frames}
                 for fid, live in self.live.items()}
 
     def restore(self, data: dict[str, Any]) -> None:
@@ -103,7 +105,8 @@ class AirSpawner:
                                    started_at=at(d.get("started_age")), dead=set(d.get("dead", ())),
                                    landed=set(d.get("landed", ())), shutdown=set(d.get("shutdown", ())),
                                    landed_at=at(d.get("landed_age")), took_off=bool(d.get("took_off")),
-                                   number=int(d.get("number", 0)))
+                                   number=int(d.get("number", 0)),
+                                   frames=[int(n) for n in d.get("frames", f.airframes)])
             if d.get("client"):
                 self._name_client(f, f.dcs_group or "", list(d["names"]))
         # A flight saved as spawned without bookkeeping (shouldn't happen) is adopted with what we know.
@@ -111,7 +114,8 @@ class AirSpawner:
             if f.spawn is SpawnState.SPAWNED and f.id not in self.live:
                 names = [f"{f.dcs_group}#{i}" for i in range(1, f.aircraft + 1)]
                 self.live[f.id] = _Live(names=names, spawned_at=now, started_at=now, dead=set(), landed=set(),
-                                        shutdown=set(), took_off=f.state is not FlightState.TAXI)
+                                        shutdown=set(), took_off=f.state is not FlightState.TAXI,
+                                        frames=list(f.airframes))
 
     # ---------- commands ----------
 
@@ -127,13 +131,17 @@ class AirSpawner:
         orbit_left = None
         if flight.hold_until is not None and flight.start is StartMode.AIR:
             orbit_left = max(0.0, flight.hold_until - self.state.clock)
+        frames = (sq.hold(flight.aircraft, self.state.held(sq.id, flight.id), flight.airframes) if first_launch
+                  else list(flight.airframes))
         spec = build_flight_spawn(flight, sq.aircraft_type, sq.side, takeoff=takeoff, uncontrolled=uncontrolled,
                                   number=number, orbit_left_s=orbit_left,
-                                  speed_ms=flight_cruise_ms(self.state, flight))
+                                  speed_ms=flight_cruise_ms(self.state, flight),
+                                  tails=[sq.tail(n) for n in frames] or None)
         await self.call(Op.SPAWN_GROUP, spec.data)
         now = self.clock()
         if first_launch:
-            sq.aircraft_ready -= flight.aircraft
+            flight.airframes = sq.take(flight.aircraft, self.state.held(sq.id, flight.id), frames)
+            frames = flight.airframes
         flight.spawn = SpawnState.SPAWNED
         flight.dcs_group = spec.data["group"]["name"]
         airborne = flight.start is StartMode.AIR
@@ -141,7 +149,7 @@ class AirSpawner:
         self.live[flight.id] = _Live(names=spec.unit_names, spawned_at=now,
                                      started_at=None if uncontrolled else now,
                                      dead=set(), landed=set(), shutdown=set(), took_off=airborne,
-                                     number=number)
+                                     number=number, frames=list(frames))
         self._notify(flight, "held on the ramp" if uncontrolled else "spawned")
 
     def adopt(self, flight: Flight, group: str, unit_names: list[str]) -> None:
@@ -154,13 +162,15 @@ class AirSpawner:
             if sq.aircraft_ready < flight.aircraft:
                 log.warning("%s: %s has %d aircraft ready for %d seats; flying anyway", flight.id, sq.name,
                             sq.aircraft_ready, flight.aircraft)
-            sq.aircraft_ready = max(0, sq.aircraft_ready - flight.aircraft)
+            # The airframes held for it in the session mission (their tails on the jets), if still ready.
+            flight.airframes = sq.take(flight.aircraft, self.state.held(sq.id, flight.id), flight.airframes)
         flight.spawn = SpawnState.SPAWNED
         flight.dcs_group = group
         flight.state = FlightState.TAXI
         # started_at None: no taxi watchdog, the players take off when they're ready.
         self.live[flight.id] = _Live(names=list(unit_names), spawned_at=self.clock(), started_at=None,
-                                     dead=set(), landed=set(), shutdown=set(), number=flight.number)
+                                     dead=set(), landed=set(), shutdown=set(), number=flight.number,
+                                     frames=list(flight.airframes))
         self._name_client(flight, group, unit_names)
         self._notify(flight, "in DCS: players in its jets")
 
@@ -195,7 +205,10 @@ class AirSpawner:
         if res.get("gone"):
             self._gone(flight)
             return
-        flight.aircraft = len(as_list(res.get("alive"))) or flight.aircraft
+        alive = as_list(res.get("alive"))
+        self._health(flight, live, res.get("health"))
+        if alive:
+            self._keep(flight, live, alive)
         pos = res.get("pos")
         if isinstance(pos, dict):
             flight.pos = Pos(float(pos["x"]), float(pos["y"]))
@@ -213,7 +226,7 @@ class AirSpawner:
         sq = self.state.squadrons[flight.squadron_id]
         if sq.aircraft_ready < flight.aircraft:
             raise ValueError(f"{sq.name} has {sq.aircraft_ready} aircraft ready, {flight.id} needs {flight.aircraft}")
-        sq.aircraft_ready -= flight.aircraft
+        flight.airframes = sq.take(flight.aircraft, self.state.held(sq.id, flight.id), flight.airframes)
         flight.start = StartMode.AIR
         flight.state = FlightState.ENROUTE
         flight.pos = pos or flight.waypoints[flight.next_wp].pos
@@ -222,14 +235,36 @@ class AirSpawner:
 
     def arrive_aggregated(self, flight: Flight, action: str) -> None:
         """A flight that isn't in DCS reached its LAND or EXIT waypoint: its aircraft are home."""
-        self._home(flight, flight.aircraft)
+        self._home(flight)
         flight.state = FlightState.LANDED
         self._notify(flight, f"{'landed' if action == 'LAND' else 'left the map'} (not in DCS): "
                              f"{flight.aircraft} aircraft back to the squadron")
 
-    def _home(self, flight: Flight, n: int) -> None:
-        """``n`` of the flight's aircraft back from the sortie: ready again after their turnaround."""
-        self.state.squadrons[flight.squadron_id].home(n, self.state.clock + TURNAROUND_S)
+    def _home(self, flight: Flight) -> None:
+        """The flight's aircraft are back from the sortie: ready again after their turnaround."""
+        self.state.squadrons[flight.squadron_id].home(flight.airframes, self.state.clock)
+
+    def _health(self, flight: Flight, live: _Live, health: Any) -> None:
+        """DCS's health (life against full life, 0 to 1) of the flight's units, by name: their
+        airframes' damage."""
+        if not isinstance(health, dict):
+            return
+        sq = self.state.squadrons[flight.squadron_id]
+        for name, h in health.items():
+            n = self._frame(live, str(name))
+            if n is not None and isinstance(h, (int, float)):
+                sq.hurt(n, 1.0 - float(h))
+
+    def _keep(self, flight: Flight, live: _Live, alive: list[str]) -> None:
+        """Only the units ``alive`` are left of the flight in DCS: the others' airframes are lost."""
+        gone = [live.frames[i] for i, n in enumerate(live.names) if n not in alive and i < len(live.frames)]
+        self.state.squadrons[flight.squadron_id].lose(gone)
+        flight.airframes = [a for a in flight.airframes if a not in gone]
+        flight.aircraft = len(alive)
+
+    def _frame(self, live: _Live, name: str) -> int | None:
+        i = live.names.index(name) if name in live.names else -1
+        return live.frames[i] if 0 <= i < len(live.frames) else None
 
     async def recover(self, flight: Flight, why: str = "recovered") -> None:
         """Despawn a flight that is home (landed, or left the map) and return its aircraft."""
@@ -238,12 +273,14 @@ class AirSpawner:
             res = {"alive": [n for n in live.names if n not in live.dead]}
         else:
             res = await self._despawn(flight, live) or {}
-        survivors = 0 if res.get("gone") else len(as_list(res.get("alive")))
-        if live is not None and not live.took_off:   # never flew (aborted on the ground): ready now
-            self.state.squadrons[flight.squadron_id].aircraft_ready += survivors
+        alive = [] if res.get("gone") else [str(n) for n in as_list(res.get("alive"))]
+        self._health(flight, live, res.get("health"))
+        self._keep(flight, live, alive)
+        survivors = flight.aircraft
+        if not live.took_off:   # never flew (aborted on the ground): ready now
+            self.state.squadrons[flight.squadron_id].back(flight.airframes)
         else:
-            self._home(flight, survivors)
-        flight.aircraft = survivors
+            self._home(flight)
         flight.state = FlightState.LANDED if survivors else FlightState.LOST
         self._detach(flight)
         self._notify(flight, f"{why}: {survivors} aircraft back to the squadron")
@@ -352,6 +389,8 @@ class AirSpawner:
                 self._notify(f, f"took off from {data.get('place') or 'the airbase'}")
         elif kind == "land":
             live.landed.add(name)
+            if isinstance(data.get("health"), (int, float)):   # how hurt it came home
+                self._health(f, live, {name: data["health"]})
             if self._all(live, live.landed) and f.state is not FlightState.LANDED:
                 f.state = FlightState.LANDED
                 live.landed_at = self.clock()
@@ -363,6 +402,10 @@ class AirSpawner:
                 return
             live.dead.add(name)
             f.aircraft = max(0, f.aircraft - 1)
+            n = self._frame(live, name)
+            if n is not None:
+                self.state.squadrons[f.squadron_id].lose([n])
+                f.airframes = [a for a in f.airframes if a != n]
             self._notify(f, f"lost {unit.get('type') or 'an aircraft'}: {f.aircraft} left")
             if f.aircraft == 0:
                 f.state = FlightState.LOST
@@ -445,17 +488,17 @@ class AirSpawner:
         live = self.live.get(f.id)
         if f.id in self.client and live is not None and live.took_off and f.state is not FlightState.LANDED:
             # Players left their jets in the air (or the mission ended under them): they're home.
-            self._home(f, f.aircraft)
+            self._home(f)
             f.state = FlightState.LANDED
             self._detach(f)
             self._notify(f, f"players left in the air: counted as back at base ({f.aircraft} aircraft)")
             return
         if f.state in (FlightState.PLANNED, FlightState.TAXI) or (live and not live.took_off):
-            # Never got airborne: the aircraft are still at the base.
-            self.state.squadrons[f.squadron_id].aircraft_ready += f.aircraft
+            # Never got airborne: the aircraft are still at the base (held for it again).
+            self.state.squadrons[f.squadron_id].back(f.airframes)
             f.state = FlightState.PLANNED
         elif f.state is FlightState.LANDED:
-            self._home(f, f.aircraft)
+            self._home(f)
         else:
             f.start = StartMode.AIR  # resume in the air where it was last seen
         early = (live is not None and not live.took_off and self.clock() - live.spawned_at < 60
@@ -469,6 +512,8 @@ class AirSpawner:
             self._notify(f, "no longer in DCS")
 
     def _gone(self, f: Flight) -> None:
+        self.state.squadrons[f.squadron_id].lose(f.airframes)
+        f.airframes = []
         f.aircraft = 0
         f.state = FlightState.LOST
         self._detach(f)

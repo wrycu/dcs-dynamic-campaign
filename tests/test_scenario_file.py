@@ -130,6 +130,10 @@ class ScenarioFileTests(unittest.TestCase):
         self.assertEqual(st.objectives["ab_khalkhalah"].owner, Side.RED)
         self.assertEqual(st.objectives["ab_muwaffaq_salti"].owner, Side.BLUE)
         self.assertGreater(len(front_links(b)), 0)
+        # Replacements, and airframes with tails: squadron 1 on each side is "1".
+        self.assertEqual((st.sides[Side.BLUE].aircraft_per_day, st.sides[Side.RED].aircraft_per_day), (4.0, 1.0))
+        vipers = st.squadrons["blue_vipers"]
+        self.assertEqual((vipers.strength, vipers.tail(1)), (16, "101"))
         self.assertGreater(len(st.ground_units), 50)
 
 

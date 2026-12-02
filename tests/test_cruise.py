@@ -8,7 +8,7 @@ from campaign.model import CampaignState, Flight, Package, Pos, Side, Squadron, 
 
 def squadron(sid, actype):
     return Squadron(id=sid, side=Side.BLUE, name=sid, aircraft_type=actype, base_id="x", roles=set(),
-                    aircraft_ready=8, aircraft_damaged=0, pilots=8, player_flyable=False)
+                    aircraft=8, damaged=0, pilots=8, player_flyable=False)
 
 
 def flight(fid, sid, package="p1", wps=None):

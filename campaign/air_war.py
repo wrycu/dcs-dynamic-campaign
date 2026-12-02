@@ -33,7 +33,7 @@ from . import combat
 from .bubble import strength
 from .combat import AirSide
 from .flight_spawn import assign_number, callsign_of
-from .model import (CampaignState, Flight, FlightState, GroundRole, GroundUnit, ObjectiveType, Pos, Side,
+from .model import (MINOR_DAMAGE, WRITE_OFF, AirframeState, CampaignState, Flight, FlightState, GroundRole, GroundUnit, ObjectiveType, Pos, Side,
                     SpawnState, StartMode, Theater, Waypoint)
 
 log = logging.getLogger(__name__)
@@ -45,7 +45,8 @@ SUPPRESS_S = 1800           # a package is safer from SAMs this long after its S
 CAS_COVER_TOWN = 2.0        # formations standing in a town are harder to find and kill
 RUNWAY_REPAIR_H = 0.04      # runway damage repaired per hour (about a day from closed)
 STRIKE_RUNWAY = 0.15        # runway damage per striking aircraft
-STRIKE_PARKED = 0.015       # chance per striking aircraft to destroy each parked aircraft (most are sheltered)
+STRIKE_PARKED = 0.015       # chance per striking aircraft to hit each parked aircraft (most are sheltered)
+DAMAGE_SHARE = 1 / 3        # of the aircraft hit (in the air or parked), the share damaged rather than destroyed
 CANCEL_LATE_S = 1200        # a planned flight that couldn't take off by then is cancelled
 KEEP_DONE_S = 6 * 3600      # finished flights stay in the state this long (for status and stats)
 SCRAMBLE_REACH_M = 150_000  # an intercept is launched only at flights this close to a fighter base
@@ -176,10 +177,26 @@ class AirWar:
         return out
 
     def _lose(self, f: Flight, idx: list[int], cause: str) -> None:
+        """Aircraft ``idx`` (seats) of the flight hit: some (DAMAGE_SHARE) only damaged, flying on
+        and repaired once home; the rest lost."""
         if not idx:
             return
+        if f.airframes:
+            rng = self.rng(f.id, "damage", cause, round(self.state.clock))
+            sq = self.state.squadrons[f.squadron_id]
+            hurt = [i for i in idx if 0 <= i < len(f.airframes) and rng.random() < DAMAGE_SHARE]
+            for i in hurt:
+                sq.hurt(f.airframes[i], rng.uniform(MINOR_DAMAGE, WRITE_OFF))
+            if hurt:
+                log.info("AIR %s %s: %d damaged by %s", f.callsign, f.mission, len(hurt), cause)
+            idx = [i for i in idx if i not in hurt]
+            if not idx:
+                return
         side = self.side_of(f)
         n = min(len(idx), f.aircraft)
+        gone = [f.airframes[i] for i in idx[:n] if 0 <= i < len(f.airframes)]
+        self.state.squadrons[f.squadron_id].lose(gone)
+        f.airframes = [a for a in f.airframes if a not in gone]
         f.aircraft -= n
         for _ in range(n):
             self.losses.append((self.state.clock, side, cause))
@@ -299,18 +316,25 @@ class AirWar:
         os_ = self.state.objectives[ab]
         for feat in self.objs[ab].features:
             os_.feature_damage[feat.id] = min(1.0, os_.feature_damage.get(feat.id, 0.0) + STRIKE_RUNWAY * f.aircraft)
-        parked = 0
+        parked = damaged = 0
         for sq in self.state.squadrons.values():
-            here = sq.aircraft_ready + len(sq.aircraft_turning)
-            if sq.base_id == ab and sq.side is not side and here > 0:
-                k = sq.lose_on_base(combat.binomial(rng, here, STRIKE_PARKED * f.aircraft))
-                parked += k
-                for _ in range(k):
-                    self.losses.append((self.state.clock, sq.side, "on the ground"))
-        log.info("AIR %s strikes %s: runway %.0f%% down, %d aircraft destroyed on the ground", f.callsign,
-                 self.objs[ab].name, 100 * (1 - os_.function(self.objs[ab])), parked)
+            pool = sq.parked()
+            if sq.base_id == ab and sq.side is not side and pool:
+                for a in pool[:combat.binomial(rng, len(pool), STRIKE_PARKED * f.aircraft)]:
+                    if rng.random() < DAMAGE_SHARE:
+                        sq.damage_on_base(a.n, rng.uniform(MINOR_DAMAGE, WRITE_OFF), self.state.clock)
+                    else:
+                        sq.lose([a.n])
+                    if a.state is AirframeState.LOST:
+                        parked += 1
+                        self.losses.append((self.state.clock, sq.side, "on the ground"))
+                    else:
+                        damaged += 1
+        log.info("AIR %s strikes %s: runway %.0f%% down, %d aircraft destroyed and %d damaged on the ground",
+                 f.callsign, self.objs[ab].name, 100 * (1 - os_.function(self.objs[ab])), parked, damaged)
         self.notify(f"{f.callsign} strikes {self.objs[ab].name}"
-                    + (f": {parked} aircraft destroyed on the ground" if parked else ""))
+                    + (f": {parked} aircraft destroyed on the ground" if parked else "")
+                    + (f"{',' if parked else ':'} {damaged} damaged" if damaged else ""))
 
     # ---------- air to air ----------
 

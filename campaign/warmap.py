@@ -617,7 +617,8 @@ class Picture:
             if owner is self.side:
                 lines += [f"{sq.name}: {sq.aircraft_ready} {sq.aircraft_type} ready" +
                           (f", {len(sq.aircraft_turning)} turning round" if sq.aircraft_turning else "") +
-                          (f", {sq.aircraft_damaged} damaged" if sq.aircraft_damaged else "") for sq in here]
+                          (f", {sq.aircraft_damaged} damaged: {sq.in_repair(self.st.clock)}" if sq.aircraft_damaged else "")
+                          for sq in here]
             elif here:
                 types = sorted({sq.aircraft_type for sq in here if sq.side is owner})
                 if types:

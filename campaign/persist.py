@@ -100,6 +100,8 @@ def decode(tp: Any, raw: Any, where: str = "state") -> Any:
             raise SaveError(f"{where}: {raw!r} is not a {tp.__name__}") from None
     if dataclasses.is_dataclass(tp):
         data = _expect(raw, dict, where)
+        if hasattr(tp, "from_save"):   # the type turns an older save's fields into its own
+            data = tp.from_save(data)
         hints = typing.get_type_hints(tp)
         kwargs = {}
         for f in dataclasses.fields(tp):

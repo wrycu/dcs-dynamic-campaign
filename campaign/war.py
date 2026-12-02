@@ -93,7 +93,7 @@ def main() -> None:
     class Collect(logging.Handler):
         def emit(self, rec: logging.LogRecord) -> None:
             msg = rec.getMessage()
-            if msg.startswith(("AIR", "PLAN")):
+            if msg.startswith(("AIR", "PLAN", "SUPPLY")):
                 events.append(f"{stamp()}  {msg}")
 
     root = logging.getLogger("campaign")

@@ -77,9 +77,9 @@ class Khalkhalah(Scenario):
                              params={"airdrome_id": hid})
         squadrons = [
             Squadron(id="red", side=Side.RED, name="Red MiG-29s (off map)", aircraft_type="MiG-29A", base_id="offmap",
-                     roles={"FERRY"}, aircraft_ready=8, aircraft_damaged=0, pilots=8, player_flyable=False),
+                     roles={"FERRY"}, aircraft=8, damaged=0, pilots=8, player_flyable=False),
             Squadron(id="blue_home", side=Side.BLUE, name=f"Blue Hornets ({HOME})", aircraft_type="FA-18C_hornet",
-                     base_id=HOME, roles={"CAS"}, aircraft_ready=8, aircraft_damaged=0, pilots=8,
+                     base_id=HOME, roles={"CAS"}, aircraft=8, damaged=0, pilots=8,
                      player_flyable=False),
         ]
         north = lambda d: Pos(home.x + d * NM, home.y)  # noqa: E731
@@ -103,8 +103,8 @@ class Khalkhalah(Scenario):
             d = math.dist((fp.x, fp.y), (home.x, home.y))
             toward = lambda k: Pos(fp.x + (home.x - fp.x) * k, fp.y + (home.y - fp.y) * k)  # noqa: E731
             squadrons.append(Squadron(id="blue_far", side=Side.BLUE, name=f"Blue Hornets ({far})",
-                                      aircraft_type="FA-18C_hornet", base_id=far, roles={"FERRY"}, aircraft_ready=8,
-                                      aircraft_damaged=0, pilots=8, player_flyable=False))
+                                      aircraft_type="FA-18C_hornet", base_id=far, roles={"FERRY"}, aircraft=8,
+                                      damaged=0, pilots=8, player_flyable=False))
             flights.append(Flight(
                 id="bluferry", package_id="test", squadron_id="blue_far", callsign="Blue Ferry", mission="FERRY",
                 aircraft=2, loadout="", takeoff_time=st.clock + 60, start=StartMode.RAMP_HOT, waypoints=[
@@ -113,6 +113,7 @@ class Khalkhalah(Scenario):
                     land_home]))
         for sq in squadrons:
             st.squadrons[sq.id] = sq
+        st.number_squadrons()
         for f in flights:
             st.flights[f.id] = f
 

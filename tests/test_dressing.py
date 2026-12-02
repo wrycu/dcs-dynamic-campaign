@@ -69,7 +69,8 @@ class DressingTests(unittest.IsolatedAsyncioTestCase):
              "heading": 0.0},
             {"name": "Uzi 4-2", "id": "42", "skill": "High", "type": "FA-18C_hornet", "x": 1000.0, "y": 40.0,
              "heading": 0.0}]}]
-        self.sq = self.w.state.squadrons["blue_sq"]   # 10 ready, 2 damaged
+        self.sq = self.w.state.squadrons["blue_sq"]
+        self.sq.lose([a.n for a in self.sq.airframes if a.state.name == "DAMAGED"])   # 10 ready (damaged: below)
 
     def tearDown(self):
         self.patch.stop()
@@ -83,7 +84,7 @@ class DressingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_the_squadron_is_parked_near_the_jets_up_to_the_cap(self):
         await self.s.on_mission()
-        # 10 ready + 2 damaged - the flight's 2 = 10, capped at 6; nearest the jets first, never their spot.
+        # 10 ready - the flight's 2 = 8, capped at 6; nearest the jets first, never their spot.
         self.assertEqual(self.parked(), [10, 11, 12, 13, 14, 15])
         statics = [d["static"] for d in self.mission("spawn_static") if d["static"]["name"].startswith("st:blue_sq#")]
         self.assertEqual(len(statics), 6)
@@ -97,7 +98,8 @@ class DressingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.parked(), [10, 50, 51])
 
     async def test_fewer_aircraft_fewer_statics(self):
-        self.sq.aircraft_ready, self.sq.aircraft_damaged = 4, 0
+        self.sq.lose([a.n for a in self.sq.airframes if a.state.name == "DAMAGED"])
+        out = self.sq.take(self.sq.aircraft_ready - 4)   # 4 at home: the rest out flying
         await self.s.on_mission()
         self.assertEqual(self.parked(), [10, 11])   # 4 less the flight's 2
 
@@ -110,7 +112,7 @@ class DressingTests(unittest.IsolatedAsyncioTestCase):
         await self.s.dressing.take("Base", [10, 11])
         removed = [d["name"] for d in self.mission("remove_static")]
         self.assertIn("st:blue_sq#1", removed)
-        self.sq.aircraft_ready -= ai.aircraft   # it spawned
+        ai.airframes = self.sq.take(ai.aircraft)   # it spawned
         await self.s.dressing.tick()
         # 8 at home, capped at 6: two more parked further along, not back on the flight's spots.
         self.assertEqual(self.parked(), [12, 13, 14, 15, 16, 17])
@@ -165,23 +167,89 @@ class DressingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.sq.aircraft_ready, 9)
         line = self.s.dressing.lines["blue_sq"]
         self.assertTrue(next(s for s in line.spots if s.term == 10).wreck)
-        await self.s.dressing.tick()   # 9 + 2 - 2 = 9 still over the cap: a new one, not on the wreck
+        await self.s.dressing.tick()   # 9 - 2 = 7 still over the cap: a new one, not on the wreck
         self.assertEqual(self.parked(), [11, 12, 13, 14, 15, 16])
         self.assertNotIn(10, [s["term"] for s in self.s.dressing.offer("Base", "blue_sq", self.e.spots)])
 
     async def test_aircraft_home_are_parked_again(self):
-        self.sq.aircraft_ready, self.sq.aircraft_damaged = 4, 0
+        self.sq.lose([a.n for a in self.sq.airframes if a.state.name == "DAMAGED"])
+        out = self.sq.take(self.sq.aircraft_ready - 4)   # 4 at home: the rest out flying
         await self.s.on_mission()
-        self.sq.aircraft_ready += 2   # a flight recovered
+        self.sq.home(out[:2], self.w.state.clock + 3600)   # a flight recovered
         await self.s.dressing.tick()
         self.assertEqual(self.parked(), [10, 11, 12, 13])
 
     async def test_once_the_flight_is_in_dcs_its_jets_are_not_counted_twice(self):
         self.e.settings.server.squadron_statics = 40
-        self.assertEqual(self.s.dressing.wanted("blue_sq"), 10)   # 10 + 2, less the waiting flight's 2
-        self.sq.aircraft_ready -= 2
+        self.assertEqual(self.s.dressing.wanted("blue_sq"), 8)    # 10, less the waiting flight's 2
+        self.f.airframes = self.sq.take(2)
         self.f.spawn = SpawnState.SPAWNED      # adopted: ready already less its 2
-        self.assertEqual(self.s.dressing.wanted("blue_sq"), 10)
+        self.assertEqual(self.s.dressing.wanted("blue_sq"), 8)
+
+    async def test_each_static_is_an_airframe_with_its_tail(self):
+        await self.s.on_mission()
+        line = self.s.dressing.lines["blue_sq"]
+        statics = {d["static"]["name"]: d["static"] for d in self.mission("spawn_static")
+                   if d["static"]["name"].startswith("st:blue_sq#")}
+        for s in line.spots:
+            if s.static:
+                self.assertEqual(statics[s.static]["onboard_num"], self.sq.tail(s.airframe))
+                self.assertEqual(self.sq.airframe(s.airframe).stand, ("Base", s.term))
+        # Destroyed: that airframe is lost, not another.
+        spot = next(s for s in line.spots if s.static)
+        self.s.on_event({"kind": "unit_killed", "unit": {"name": spot.static, "category": "static"}})
+        self.assertEqual(self.sq.airframe(spot.airframe).state.name, "LOST")
+
+    async def test_a_damaged_airframe_is_parked_in_a_shelter_and_not_flown(self):
+        from campaign.model import AirframeState
+        self.e.spots += [spot(50, 1600.0, 0.0, 68)]
+        out = self.sq.take(4)
+        self.sq.hurt(out[0], 0.4)
+        self.sq.home(out, self.w.state.clock)              # one of them came home hurt
+        n = out[0]
+        self.assertIs(self.sq.airframe(n).state, AirframeState.DAMAGED)
+        await self.s.on_mission()
+        line = self.s.dressing.lines["blue_sq"]
+        shelter = next(s for s in line.spots if s.term == 50)
+        self.assertEqual(shelter.airframe, n)                 # in the shelter, being repaired
+        self.assertNotIn(50, [s["term"] for s in self.s.dressing.parked("Base", "blue_sq")])
+        self.assertNotIn(50, [s["term"] for s in self.s.dressing.offer("Base", "blue_sq", self.e.spots)])
+
+    async def test_parked_on_the_same_spot_next_mission(self):
+        await self.s.on_mission()
+        before = {s.airframe: s.term for s in self.s.dressing.lines["blue_sq"].spots if s.static}
+        first = min(before, key=before.get)
+        self.sq.lose([first])                  # the one on the best spot is lost (elsewhere)
+        # The next mission: the others keep their own spots (rather than all moving up one); the
+        # best spot goes to one not parked before.
+        await self.s.on_mission()
+        after = {s.airframe: s.term for s in self.s.dressing.lines["blue_sq"].spots if s.static}
+        self.assertEqual({a: t for a, t in after.items() if a in before}, {a: t for a, t in before.items() if a != first})
+        self.assertEqual(len(after), 6)
+
+    async def test_a_spot_is_kept_while_its_aircraft_stays_not_once_it_leaves(self):
+        await self.s.on_mission()
+        before = {s.airframe: s.term for s in self.s.dressing.lines["blue_sq"].spots if s.static}
+        gone = min(before, key=before.get)                     # on the best spot
+        self.sq.take(1, prefer=[gone])                         # it flies off (and stays out)
+        self.assertIsNone(self.sq.airframe(gone).stand)
+        unparked = [a.n for a in self.sq.airframes if a.state.name == "READY" and a.n not in before]
+        self.sq.take(len(unparked) - 3, prefer=unparked[3:])   # 3 of the rest at home (2 for the waiting flight)
+        await self.s.on_mission()
+        after = {s.airframe: s.term for s in self.s.dressing.lines["blue_sq"].spots if s.static}
+        self.assertEqual({a: t for a, t in after.items() if a in before}, {a: t for a, t in before.items() if a != gone})
+        self.assertEqual(after[unparked[0]], before[gone])     # another has its spot now
+
+    async def test_a_flight_flies_the_airframes_parked_where_it_starts(self):
+        from campaign.server import Engine
+        await self.s.on_mission()
+        self.e.session = self.s
+        ai = self.w.flight("cap1", "blue_sq", FlightState.PLANNED, takeoff=self.w.state.clock)
+        ai.aircraft = 2
+        line = self.s.dressing.lines["blue_sq"]
+        by_term = {s.term: s.airframe for s in line.spots if s.static}
+        t = await Engine.takeoff_for(self.e, ai)
+        self.assertEqual(ai.airframes, [by_term[term] for term, _ in t.parking])
 
     async def test_off_without_the_cap(self):
         self.e.settings.server.squadron_statics = 0

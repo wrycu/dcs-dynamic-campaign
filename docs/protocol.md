@@ -91,7 +91,7 @@ Each event's `data.kind` is one of the following. Unit and object descriptors lo
 | kind | data |
 |---|---|
 | `birth` | `unit`, `place` |
-| `takeoff` / `land` | `unit`, `place` (airbase name) |
+| `takeoff` / `land` | `unit`, `place` (airbase name); `land` also `health` (life against full life, 0 to 1) |
 | `engine_shutdown` | `unit` |
 | `unit_killed` | `unit`. DEAD, UNIT_LOST and CRASH merged, once per unit life (player slots reuse unit names). Not sent for despawns or `remove_static`. |
 | `unit_removed` | `unit`, `reason` (`player_left`). DCS deletes an aircraft when its player changes slot or disconnects, and fires loss events for it. The bridge reports this instead of `unit_killed`/`pilot_dead`, unless the pilot had ejected. Whether the airframe is lost is campaign policy. |
@@ -150,7 +150,7 @@ From Python: `await bridge.call("mission", "despawn_group", {"group": "gu:2f9a"}
 | op | data | result |
 |---|---|---|
 | `spawn_group` | `category` (`airplane`, `helicopter`, `ground` or `ship`), `country` (id or `country.id` name), `group` (a full DCS group table; `name` required) | `{group, units}`. Fails if DCS created no units, which is what a ramp or runway start does when the airbase warehouse has none of the type |
-| `despawn_group` | `group` | `{survivors: {type: count}, alive: [unit names], pos}`, or `{survivors: {}, gone: true}` |
+| `despawn_group` | `group` | `{survivors: {type: count}, alive: [unit names], health: {unit name: 0 to 1}, pos}`, or `{survivors: {}, gone: true}` |
 | `spawn_static` | `country`, `static` (a DCS static table; `name` required) | `{name}` |
 | `remove_static` | `name` | `{removed}` |
 | `set_route` | `group`, `points` (DCS route points) | – |

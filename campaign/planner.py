@@ -33,7 +33,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import combat, routing
+from . import combat, replacements, routing
 from .air_war import AirWar, seg_dist
 from .bubble import strength
 from .catalog import combat_radius_m, cruise_ms
@@ -165,8 +165,9 @@ class Planner:
         pass
 
     def advance(self, t0: float, t1: float) -> None:
-        for sq in self.state.squadrons.values():   # turned round: ready to plan again
+        for sq in self.state.squadrons.values():   # turned round or repaired: ready to plan again
             sq.turned(t1)
+        replacements.deliver(self.state, t0, t1, self.runway)   # new aircraft
         for side in self.postures:
             until = self.planned_until.get(side)
             if until is None:

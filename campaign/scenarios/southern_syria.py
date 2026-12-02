@@ -47,6 +47,13 @@ class SouthernSyria(Scenario):
         def air_news(text: str) -> None:   # far from players: the log only
             log.info("AIR %s %s", engine.clock_text(), text)
 
+        # The scenario's replacement rates and full strengths, a loaded save's too (campaign/replacements.py).
+        for side, v in self.sd.sides.items():
+            if side in engine.state.sides:
+                engine.state.sides[side].aircraft_per_day = float(v.get("replacements_per_day", 0.0))
+        for q in self.sd.squadrons:
+            if q["id"] in engine.state.squadrons:
+                engine.state.squadrons[q["id"]].strength = int(q["aircraft"])
         sides = sides_from(self.sd)
         postures = {s: o.air_posture() for s, o in sides.items()}
         ground = GroundWar(engine.state, self.theater, sides, notify=news, call=engine.mission_call,

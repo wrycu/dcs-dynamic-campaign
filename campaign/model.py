@@ -9,7 +9,7 @@ Principles:
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
 from enum import Enum, auto
 
 
@@ -115,54 +115,212 @@ class Warehouse:
 
 
 TURNAROUND_S = 2 * 3600.0   # an aircraft back from a sortie is ready to fly again this long after it lands
+# Damage (``Airframe.damage``, 0 to 1) an aircraft brings home: under MINOR_DAMAGE it's only turned
+# round; from it, repaired for REPAIR_S_PER_DAMAGE x its damage (on top of the turnaround); from
+# WRITE_OFF, written off.
+MINOR_DAMAGE = 0.05
+REPAIR_S_PER_DAMAGE = 48 * 3600.0   # half damaged: a day
+WRITE_OFF = 0.75
+
+
+class AirframeState(Enum):
+    READY = auto()     # on the base, ready to fly (perhaps held for a planned flight: ``Flight.airframes``)
+    TURNING = auto()   # back from a sortie, being turned round (refuelled, rearmed, checked) until ``ready_at``
+    DAMAGED = auto()   # on the base, being repaired until ``ready_at``
+    FLYING = auto()    # out with a flight (``Flight.airframes``)
+    LOST = auto()      # shot down, destroyed on the ground, or written off: kept for the record
+
+
+@dataclass
+class Airframe:
+    """One of a squadron's aircraft: the same one from sortie to sortie, by its number."""
+    n: int                           # its number in the squadron, never reused; its tail is ``Squadron.tail``
+    state: AirframeState = AirframeState.READY
+    ready_at: float | None = None    # TURNING, DAMAGED: the campaign time it's ready again
+    damage: float = 0.0              # 0 (none) to 1: taken on a sortie, until it's repaired
+    # Where it's parked (DCS airbase, spot) while it stays on the ground: parked there again next
+    # mission. Forgotten when it leaves (or is lost): the spot is anyone's then.
+    stand: tuple[str, int] | None = None
+
+
+ON_BASE = (AirframeState.READY, AirframeState.TURNING, AirframeState.DAMAGED)
 
 
 @dataclass
 class Squadron:
+    """A squadron and its aircraft (``airframes``). The counts (``aircraft_ready`` and the rest) are
+    views of the airframes; ``aircraft`` and ``damaged`` only make the first ones."""
     id: str
     side: Side
     name: str
     aircraft_type: str
     base_id: str  # objective id
     roles: set[str]  # {"CAP", "SEAD", "STRIKE", "CAS", ...}
-    aircraft_ready: int
-    aircraft_damaged: int  # repaired over time if the base is supplied
-    pilots: int
-    player_flyable: bool
-    # Aircraft back from a sortie, being turned round (refuelled, rearmed, checked): the campaign
-    # time each is ready again. On the base, but not ready to fly (``TURNAROUND_S``).
-    aircraft_turning: list[float] = field(default_factory=list)
+    aircraft: InitVar[int] = 0     # a new squadron: this many ready airframes...
+    damaged: InitVar[int] = 0      # ...and this many damaged
+    pilots: int = 0
+    player_flyable: bool = False
+    airframes: list[Airframe] = field(default_factory=list)
+    strength: int = 0              # its full strength: its aircraft at the start (replacements fill it up to this)
+    # Tails are this and the airframe's number (two digits): "1" and 7 make "107", the DCS board
+    # number. Given per side by ``CampaignState.number_squadrons`` (squadron 1, 2, ...).
+    tail_prefix: str = ""
 
-    def home(self, n: int, ready_at: float) -> None:
-        """``n`` aircraft back from a sortie, ready again at ``ready_at``."""
-        self.aircraft_turning = sorted([*self.aircraft_turning, *[ready_at] * max(0, n)])
+    def __post_init__(self, aircraft: int, damaged: int) -> None:
+        if not self.airframes:
+            for _ in range(aircraft):
+                self.add_airframe()
+            for _ in range(damaged):
+                self.add_airframe(AirframeState.DAMAGED).damage = 0.3
+        if not self.strength:
+            self.strength = self.alive()
 
-    def turned(self, now: float) -> int:
-        """The turned-round aircraft ready by ``now`` join the ready ones; how many."""
-        due = sum(1 for t in self.aircraft_turning if t <= now)
-        if due:
-            self.aircraft_turning = [t for t in self.aircraft_turning if t > now]
-            self.aircraft_ready += due
-        return due
+    @staticmethod
+    def from_save(data: dict) -> dict:
+        """An older save's squadron (counts, not airframes): its airframes."""
+        if "airframes" not in data:
+            frames = [{"n": 0, "state": "READY"} for _ in range(int(data.get("aircraft_ready", 0)))]
+            frames += [{"n": 0, "state": "TURNING", "ready_at": float(t)} for t in data.get("aircraft_turning", [])]
+            frames += [{"n": 0, "state": "DAMAGED"} for _ in range(int(data.get("aircraft_damaged", 0)))]
+            for i, a in enumerate(frames, 1):
+                a["n"] = i
+            data = dict(data, airframes=frames)
+        return data
+
+    # ----- the airframes -----
+
+    def tail(self, n: int) -> str:
+        """Airframe ``n``'s tail (its DCS board number): the squadron's prefix and two digits."""
+        return f"{self.tail_prefix}{(n - 1) % 99 + 1:02d}"
+
+    def airframe(self, n: int) -> Airframe | None:
+        return next((a for a in self.airframes if a.n == n), None)
+
+    def add_airframe(self, state: AirframeState = AirframeState.READY, ready_at: float | None = None) -> Airframe:
+        a = Airframe(max((a.n for a in self.airframes), default=0) + 1, state, ready_at)
+        self.airframes.append(a)
+        return a
+
+    def _in(self, *states: AirframeState) -> list[Airframe]:
+        return [a for a in self.airframes if a.state in states]
+
+    @property
+    def aircraft_ready(self) -> int:
+        return len(self._in(AirframeState.READY))
+
+    @property
+    def aircraft_damaged(self) -> int:
+        return len(self._in(AirframeState.DAMAGED))
+
+    @property
+    def aircraft_turning(self) -> list[Airframe]:
+        """Back from a sortie, being turned round (``TURNAROUND_S``): on the base, not ready to fly."""
+        return self._in(AirframeState.TURNING)
+
+    def in_repair(self, now: float) -> str:
+        """The damaged airframes, for people: "104 (5 h), 107 (1 d)": tail and time to ready."""
+        def left(a: Airframe) -> str:
+            at = a.ready_at if a.ready_at is not None else now + max(a.damage, MINOR_DAMAGE) * REPAIR_S_PER_DAMAGE
+            h = max(0.0, at - now) / 3600
+            return f"{h / 24:.0f} d" if h >= 36 else f"{max(1, round(h))} h"
+        return ", ".join(f"{self.tail(a.n)} ({left(a)})" for a in sorted(self._in(AirframeState.DAMAGED),
+                                                                         key=lambda a: a.ready_at or now))
+
+    def alive(self) -> int:
+        """Its aircraft, at home or flying: all but the lost."""
+        return sum(1 for a in self.airframes if a.state is not AirframeState.LOST)
 
     def on_base(self) -> int:
         """Aircraft on the base: ready, being turned round, or damaged."""
-        return self.aircraft_ready + len(self.aircraft_turning) + self.aircraft_damaged
+        return len(self._in(*ON_BASE))
 
-    def lose_on_base(self, k: int) -> int:
-        """``k`` aircraft on the base destroyed: ready ones first, then turning, then damaged; how many."""
-        lost = 0
-        for _ in range(k):
-            if self.aircraft_ready > 0:
-                self.aircraft_ready -= 1
-            elif self.aircraft_turning:
-                self.aircraft_turning.pop()
-            elif self.aircraft_damaged > 0:
-                self.aircraft_damaged -= 1
+    def take(self, k: int, held: set[int] = frozenset(), prefer: list[int] = ()) -> list[int]:
+        """``k`` ready airframes go flying (fewer if there aren't): those in ``prefer`` that are ready
+        first, then ones not ``held`` (for other planned flights), then any; their numbers."""
+        ready = self._in(AirframeState.READY)
+        order = ([a for n in prefer for a in ready if a.n == n]
+                 + [a for a in ready if a.n not in prefer and a.n not in held]
+                 + [a for a in ready if a.n not in prefer and a.n in held])
+        out = order[:max(0, k)]
+        for a in out:
+            a.state, a.ready_at, a.stand = AirframeState.FLYING, None, None
+        return [a.n for a in out]
+
+    def hold(self, k: int, held: set[int] = frozenset(), prefer: list[int] = ()) -> list[int]:
+        """``k`` ready airframes for a planned flight (its jets in the session mission), as ``take``
+        picks them, still ready: their numbers."""
+        ready = self._in(AirframeState.READY)
+        order = ([a for n in prefer for a in ready if a.n == n]
+                 + [a for a in ready if a.n not in prefer and a.n not in held])
+        return [a.n for a in order[:max(0, k)]]
+
+    def home(self, ns: list[int], now: float) -> None:
+        """Airframes ``ns`` back from a sortie at ``now``: turned round (``TURNAROUND_S``), repaired
+        for their damage as well, or written off."""
+        for n in ns:
+            a = self.airframe(n)
+            if a is None or a.state is AirframeState.LOST:
+                continue
+            if a.damage >= WRITE_OFF:
+                a.state, a.ready_at = AirframeState.LOST, None
+            elif a.damage >= MINOR_DAMAGE:
+                a.state, a.ready_at = AirframeState.DAMAGED, now + TURNAROUND_S + a.damage * REPAIR_S_PER_DAMAGE
             else:
-                break
-            lost += 1
-        return lost
+                a.state, a.ready_at = AirframeState.TURNING, now + TURNAROUND_S
+
+    def hurt(self, n: int, damage: float) -> None:
+        """Airframe ``n`` took ``damage`` (0 to 1) on its sortie; the worst counts."""
+        a = self.airframe(n)
+        if a is not None:
+            a.damage = max(a.damage, min(1.0, max(0.0, damage)))
+
+    def back(self, ns: list[int]) -> None:
+        """Airframes ``ns`` never flew (the flight didn't get airborne): ready."""
+        for n in ns:
+            a = self.airframe(n)
+            if a is not None and a.state is not AirframeState.LOST:
+                a.state, a.ready_at = AirframeState.READY, None
+
+    def lose(self, ns: list[int]) -> None:
+        for n in ns:
+            a = self.airframe(n)
+            if a is not None:
+                a.state, a.ready_at, a.stand = AirframeState.LOST, None, None
+
+    def turned(self, now: float) -> int:
+        """The airframes turned round or repaired by ``now`` are ready; how many. (A damaged one
+        without a time, from a scenario or an older save, gets one by its damage.)"""
+        for a in self._in(AirframeState.DAMAGED):
+            if a.ready_at is None:
+                a.ready_at = now + max(a.damage, MINOR_DAMAGE) * REPAIR_S_PER_DAMAGE
+        due = [a for a in self._in(AirframeState.TURNING, AirframeState.DAMAGED)
+               if a.ready_at is None or a.ready_at <= now]
+        for a in due:
+            a.state, a.ready_at, a.damage = AirframeState.READY, None, 0.0
+        return len(due)
+
+    def parked(self) -> list[Airframe]:
+        """The airframes on the base, in the order a strike finds them: ready ones (in the open),
+        then turning, then damaged (in the hangars)."""
+        return self._in(AirframeState.READY) + self._in(AirframeState.TURNING) + self._in(AirframeState.DAMAGED)
+
+    def lose_on_base(self, k: int) -> list[int]:
+        """``k`` aircraft on the base destroyed (``parked`` order); their numbers."""
+        out = [a.n for a in self.parked()[:max(0, k)]]
+        self.lose(out)
+        return out
+
+    def damage_on_base(self, n: int, damage: float, now: float) -> None:
+        """Airframe ``n``, on the base, damaged: repaired for it (written off past WRITE_OFF)."""
+        a = self.airframe(n)
+        if a is None or a.state not in ON_BASE:
+            return
+        a.damage = min(1.0, a.damage + damage)
+        if a.damage >= WRITE_OFF:
+            a.state, a.ready_at = AirframeState.LOST, None
+        else:
+            a.state = AirframeState.DAMAGED
+            a.ready_at = max(a.ready_at or now, now + a.damage * REPAIR_S_PER_DAMAGE)
 
 
 class FlightState(Enum):
@@ -173,6 +331,9 @@ class FlightState(Enum):
     EGRESS = auto()
     LANDED = auto()
     LOST = auto()
+
+
+OUT = (FlightState.TAXI, FlightState.ENROUTE, FlightState.ON_STATION, FlightState.EGRESS)   # on a sortie
 
 
 class StartMode(Enum):
@@ -231,6 +392,9 @@ class Flight:
     committed: bool = False
     client_group: str | None = None    # the DCS group name of its Client group in the session mission
     slots: dict[int, str] = field(default_factory=dict)   # player seat -> DCS slot id (Client units only)
+    # Its squadron's airframes (``Airframe.n``), in seat order: held when its jets go in the session
+    # mission, taken when it takes off; the ones still with it after that (``aircraft`` of them).
+    airframes: list[int] = field(default_factory=list)
 
 
 @dataclass
@@ -315,6 +479,10 @@ class SideState:
     side: Side
     target_weights: dict[str, float]  # commander priorities feeding the ATO planner
     supply_pool: float = 0.0  # produced by factories, consumed by units
+    # New aircraft a day for the side's squadrons (campaign/replacements.py), and what's built up
+    # towards the next one.
+    aircraft_per_day: float = 0.0
+    aircraft_due: float = 0.0
     reinforcements: list[GroundUnit] = field(default_factory=list)  # arrive over time
 
 
@@ -358,3 +526,29 @@ class CampaignState:
     # how many it has built (they alternate between two file names).
     session_mission: str | None = None
     session_builds: int = 0
+
+    def __post_init__(self) -> None:
+        # An older save: flights out on a sortie have no airframes; they get new ones.
+        for f in self.flights.values():
+            sq = self.squadrons.get(f.squadron_id)
+            if sq is not None and not f.airframes and f.aircraft > 0 and f.state in OUT:
+                f.airframes = [sq.add_airframe(AirframeState.FLYING).n for _ in range(f.aircraft)]
+        self.number_squadrons()
+
+    def number_squadrons(self) -> None:
+        """Each squadron without a tail prefix gets the next free one on its side: "1", "2", ..."""
+        for side in Side:
+            mine = [sq for sq in self.squadrons.values() if sq.side is side]
+            used = {sq.tail_prefix for sq in mine}
+            k = 1
+            for sq in mine:
+                if not sq.tail_prefix:
+                    while str(k) in used:
+                        k += 1
+                    sq.tail_prefix = str(k)
+                    used.add(sq.tail_prefix)
+
+    def held(self, squadron_id: str, but: str | None = None) -> set[int]:
+        """The squadron's airframes held for its planned flights (but flight ``but``)."""
+        return {n for f in self.flights.values() if f.squadron_id == squadron_id and f.id != but
+                and f.state is FlightState.PLANNED for n in f.airframes}

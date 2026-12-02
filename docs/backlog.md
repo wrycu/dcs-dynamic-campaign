@@ -259,6 +259,49 @@ They count towards the squadron's size (its sortie budget), are parked with the 
 with the base or in strikes on it (ready ones first). Offline, 72 h of Southern Syria: blue's sorties
 barely change (its rate is the limit), red flies about 15% fewer (its few fighters are kept back).
 
+**Airframes (asked for 2026-12-01): each aircraft is the same one from sortie to sortie.** The goal:
+if squadron A's tail 1 is damaged, that aircraft sits at its base being repaired. In four steps:
+
+- **a. Airframes, and flights carrying them. Built (2026-12-01).** A squadron's aircraft are
+  `Squadron.airframes` (campaign/model.py `Airframe`: its number, state READY, TURNING, DAMAGED,
+  FLYING or LOST, when it's ready again, its damage); the counts (`aircraft_ready` and the rest)
+  are views of them. Tails are the squadron's prefix (its number on its side, given by
+  `CampaignState.number_squadrons`) and two digits: "107" is squadron 1's airframe 7, and it's the
+  jet's board number in DCS. A flight carries its airframes (`Flight.airframes`, seat order): held
+  for it when its jets go in the session mission, taken when it takes off (DCS's units map to them
+  by seat, `_Live.frames`); the one shot down is lost, the others come home and are turned round. A
+  flight that never took off keeps its airframes, ready. Lost airframes stay, for the record. Older
+  saves get airframes from their counts (`Squadron.from_save`), and flights out on a sortie new ones.
+  Checked offline: 72 h of Southern Syria, every flight's jets are its airframes, none in two flights.
+- **b. Damage and repairs. Built (2026-12-01; not yet tried in DCS).** An airframe's damage (0 to 1)
+  is taken on its sortie: in DCS, its health when it lands or is despawned (the bridge's `land`
+  event and `despawn_group` reply now carry it: life against full life); out of DCS, a third of
+  the hits in the air war (`DAMAGE_SHARE`) damage rather than destroy (25% to 75%), and fly on.
+  Home: under 5% (`MINOR_DAMAGE`) it's only turned round; from 75% (`WRITE_OFF`) written off;
+  between, DAMAGED and repaired for 48 h x its damage after the turnaround (half damaged: a day).
+  A strike on a base damages a third of the parked aircraft it hits rather than destroying them.
+  A squadron whose base falls leaves its damaged aircraft behind, lost. Not modelled: repairs
+  needing supply, or a damaged jet aborting its mission.
+- **c. On the airfield. Built (2026-12-01; not yet tried in DCS).** Each parked static is an
+  airframe (campaign/dressing.py, `Spot.airframe`): its tail as the static's board number
+  (`onboard_num`); parking is kept but not owned: one that stays on the ground keeps its spot
+  from mission to mission (`Airframe.stand`), and once it leaves, the spot is anyone's; the damaged
+  shown first and parked in shelters (or on the farthest spots), and never offered to a flight; a
+  static destroyed is that airframe lost; a flight starting from parked spots flies those spots'
+  airframes (`Dressing.airframes_at`, in `Engine.takeoff_for`). The war map and the server status
+  list the damaged by tail and time to ready ("2 damaged: 104 (5 h), 107 (1 d)").
+- **d. Replacements. Built (2026-12-01).** campaign/replacements.py: each side's
+  `replacements_per_day` (scenario; Southern Syria: blue 4, red 1), built up hour by hour, each a
+  new airframe (new number, new tail) to the squadron furthest below its starting strength
+  (`Squadron.strength`) whose base is held with a working runway; never over strength; at most 3
+  wait when none can take one. The scenario's rates and strengths are applied again at each server
+  start (a save's too). Offline, 7 days of Southern Syria: blue holds 64 aircraft (without: down to
+  42), red falls from 37 to 13 (without: 16) as blue keeps flying 150-160 sorties a day. Not done:
+  pilots (item 11), per-squadron rates, ferry flights bringing them in.
+
+Not done: tails go past 99 by wrapping round (a squadron with more than 99 airframes in its history
+repeats a tail); pilots aren't airframes' (item 11).
+
 - Squadrons get replacement aircraft and pilots at a rate set by the scenario. Damaged aircraft
   (`Squadron.aircraft_damaged`) are repaired over time.
 - Ground units use and receive supply over links from depots. Cut links (bridges, rail, convoys)

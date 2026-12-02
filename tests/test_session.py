@@ -177,6 +177,12 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(extra["drop_players"])
         self.assertEqual(extra["start_time"], 2 * 3600 + 300)
         self.assertEqual([g["name"] for g in extra["client_groups"]], ["Uzi 4 BAI"])
+        # Its jets are two of the squadron's airframes, held for it, with their tails.
+        sq = self.w.state.squadrons["blue_sq"]
+        self.assertEqual(len(self.f.airframes), 2)
+        self.assertEqual([u["onboard_num"] for u in extra["client_groups"][0]["units"]],
+                         [sq.tail(n) for n in self.f.airframes])
+        self.assertEqual(sq.aircraft_ready, 10)                    # still ready until they fly
         self.assertEqual((args[11], args[12]), (None, False))   # no test airbase, the player group not moved
         self.assertEqual(self.e.hooks("load_mission"), [{"file": "campaign-dev\\campaign-session-a.miz", "delay": 15}])
         self.assertEqual(self.w.state.session_builds, 1)

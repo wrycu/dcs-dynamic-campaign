@@ -15,8 +15,15 @@ It follows the squadron through the mission:
   every time; the next session mission parks the squadron round a player flight's again;
 - any other flight short of parking can have a dressing spot too (that static goes);
 - aircraft coming home (recovered) are parked again; aircraft lost elsewhere go;
-- a static destroyed costs the squadron that aircraft (from ready first, then damaged). Its wreck
-  stays, and its spot stays taken, so losses show as empty spots.
+- a static destroyed costs the squadron that aircraft. Its wreck stays, and its spot stays taken,
+  so losses show as empty spots.
+
+Each static is one of the squadron's airframes (campaign/model.py ``Airframe``, backlog item 9):
+its tail on it (the static's board number). Parking is kept, not owned: one that stays on the ground
+keeps its spot from mission to mission (``Airframe.stand``), but once it leaves the spot is free, and
+whatever lands next may get it. The damaged go first, in the shelters (or, without one, on the
+farthest spots);
+a flight starting from parked spots takes those spots' airframes (``airframes_at``, ``take``).
 
 The statics stay for the whole mission (cheap), so the line is still there when the flight comes
 home. Statics are named ``st:<squadron id>#<n>``. Needs the ride's jets (``Rides.jets``): only with
@@ -48,7 +55,7 @@ from . import model_boxes
 from . import ride as plan_ride
 from .bridge import BridgeError
 from .catalog import COUNTRY_FOR_SIDE
-from .model import FlightState, Pos, SpawnState
+from .model import ON_BASE, AirframeState, FlightState, Pos, SpawnState
 from .parking import MATCH_M, SHELTER, usable_spots
 from .protocol import PREFIX_STATIC, as_list, parse_dcs_name, unit_name
 from .seats import seat_name
@@ -86,6 +93,7 @@ class Spot:
     static: str | None = None     # its static's name while one stands there
     wreck: bool = False           # its static was destroyed: the spot stays taken
     crew: str | None = None       # its ground crew's key (Dressing.crews) while it has one
+    airframe: int | None = None   # the squadron's airframe its static is (Airframe.n)
 
     def as_dict(self) -> dict[str, Any]:
         return {"term": self.term, "type": self.type, "pos": {"x": self.pos.x, "y": self.pos.y},
@@ -137,13 +145,28 @@ class Dressing:
 
     def wanted(self, sq_id: str) -> int:
         """The squadron's aircraft at home and not in a flight in DCS or waiting for its players."""
+        return len(self.wanted_frames(sq_id))
+
+    def wanted_frames(self, sq_id: str) -> list[Any]:
+        """The squadron's airframes to park: at home and not waiting for their players (a committed
+        flight's own jets), at most ``cap``: those parked now first, then by number."""
         sq = self.st.squadrons.get(sq_id)
         if sq is None:
-            return 0
-        waiting = sum(f.aircraft for f in self.st.flights.values()
-                      if f.squadron_id == sq_id and f.committed and f.state is FlightState.PLANNED
-                      and f.spawn is SpawnState.AGGREGATED)
-        return max(0, min(self.cap, sq.on_base() - waiting))
+            return []
+        waiting = [f for f in self.st.flights.values() if f.squadron_id == sq_id and f.committed
+                   and f.state is FlightState.PLANNED and f.spawn is SpawnState.AGGREGATED]
+        held = {n for f in waiting for n in f.airframes}
+        home = [a for a in sq.parked() if a.n not in held]
+        # A waiting flight without its airframes yet (held when the mission is built) will have ready ones.
+        missing = sum(max(0, f.aircraft - len(f.airframes)) for f in waiting)
+        ready = [a.n for a in home if a.state is AirframeState.READY]
+        drop = set(ready[len(ready) - missing:]) if missing else set()
+        home = [a for a in home if a.n not in drop]
+        line = self.lines.get(sq_id)
+        shown = {s.airframe for s in line.spots if s.static and not s.wreck} if line else set()
+        # Those parked now stay; then the damaged (being repaired: worth seeing), then by number.
+        home.sort(key=lambda a: (a.n not in shown, a.state is not AirframeState.DAMAGED, a.n))
+        return home[:self.cap]
 
     # ----- the mission -----
 
@@ -231,20 +254,37 @@ class Dressing:
     # ----- keeping it in step -----
 
     async def sync(self, sq_id: str) -> None:
-        """As many statics as the squadron has aircraft at home: added on the best free spots,
-        removed from the worst."""
+        """A static for each airframe at home (``wanted_frames``), and none for the rest: on its own
+        spot from last time if that's free; a damaged one in a shelter (or on the farthest spot),
+        the others on the best free spots."""
         line = self.lines.get(sq_id)
         if line is None:
             return
-        want = self.wanted(sq_id)
-        if line.shown < want:
-            free = await self.free_terms(line.airbase)
-            for spot in [s for s in line.spots if not s.static and not s.wreck and s.term in free]:
-                if line.shown >= want or not await self.park(line, spot):
-                    break
-        while line.shown > want:
-            spot = next(s for s in reversed(line.spots) if s.static and not s.wreck)
+        want = self.wanted_frames(sq_id)
+        keep = {a.n for a in want}
+        for spot in [s for s in line.spots if s.static and not s.wreck and s.airframe not in keep]:
             await self.unpark(spot)
+        shown = {s.airframe for s in line.spots if s.static and not s.wreck}
+        todo = [a for a in want if a.n not in shown]
+        if not todo:
+            return
+        free = await self.free_terms(line.airbase)
+        open_ = [s for s in line.spots if not s.static and not s.wreck and s.term in free]
+        todo.sort(key=lambda a: (a.state is not AirframeState.DAMAGED, a.n))   # the damaged into the shelters first
+        for a in todo:
+            if not open_:
+                break
+            spot = next((s for s in open_ if a.stand == (line.airbase, s.term)), None)
+            # Not another's own spot, while there's another.
+            others = {b.stand[1] for b in todo if b is not a and b.stand and b.stand[0] == line.airbase}
+            mine = [s for s in open_ if s.term not in others] or open_
+            if spot is None and a.state is AirframeState.DAMAGED:
+                spot = next((s for s in mine if s.type == SHELTER), mine[-1])
+            spot = spot or mine[0]
+            if not await self.park(line, spot, a.n):
+                break
+            open_.remove(spot)
+
 
     async def free_terms(self, airbase: str) -> set[int]:
         """The spots DCS has free now (a flight may have parked on one since)."""
@@ -255,19 +295,24 @@ class Dressing:
             return set()
         return {int(s["term"]) for s in as_list((res or {}).get("spots")) if isinstance(s, dict) and "term" in s}
 
-    async def park(self, line: Line, spot: Spot) -> bool:
+    async def park(self, line: Line, spot: Spot, airframe: int | None = None) -> bool:
         sq = self.st.squadrons[line.squadron_id]
         name = unit_name(PREFIX_STATIC, line.squadron_id, line.next_n)
         line.next_n += 1
         h = plan_ride.parked_heading(line.net, spot.pos)
+        static = {"name": name, "type": line.type, "category": "Planes", "x": spot.pos.x, "y": spot.pos.y,
+                  "heading": line.heading if h is None else h, "livery_id": ""}
+        if airframe is not None:
+            static["onboard_num"] = sq.tail(airframe)
         try:
-            await self.e.mission_call("spawn_static", {"country": COUNTRY_FOR_SIDE[sq.side], "static": {
-                "name": name, "type": line.type, "category": "Planes", "x": spot.pos.x, "y": spot.pos.y,
-                "heading": line.heading if h is None else h, "livery_id": ""}})
+            await self.e.mission_call("spawn_static", {"country": COUNTRY_FOR_SIDE[sq.side], "static": static})
         except (BridgeError, asyncio.TimeoutError) as e:
             log.warning("DRESS parking a %s at %s spot %d: %s", line.type, line.airbase, spot.term, e)
             return False
-        spot.static = name
+        spot.static, spot.airframe = name, airframe
+        a = sq.airframe(airframe) if airframe is not None else None
+        if a is not None:
+            a.stand = (line.airbase, spot.term)
         key = f"crew_{line.squadron_id}_{spot.term}"
         heading = line.heading if h is None else h
         self.outlines[key] = self.jet_outline(line.type, spot.pos, heading)
@@ -281,7 +326,7 @@ class Dressing:
             await self.undress(spot.crew)
             self.outlines.pop(spot.crew, None)
             spot.crew = None
-        name, spot.static = spot.static, None
+        name, spot.static, spot.airframe = spot.static, None, None
         if name is None:
             return
         try:
@@ -429,7 +474,11 @@ class Dressing:
             return
         spot.wreck = True
         sq = self.st.squadrons[line.squadron_id]
-        sq.lose_on_base(1)
+        a = sq.airframe(spot.airframe) if spot.airframe is not None else None
+        if a is not None and a.state in ON_BASE:
+            sq.lose([a.n])
+        else:
+            sq.lose_on_base(1)
         log.info("DRESS %s's parked %s at %s destroyed: %d ready, %d turning round, %d damaged", sq.name, line.type,
                  line.airbase, sq.aircraft_ready, len(sq.aircraft_turning), sq.aircraft_damaged)
         self.e.news(f"{sq.name} lost a parked {line.type} at {line.airbase}")
@@ -441,11 +490,21 @@ class Dressing:
         return {s.term: (sq_id, s) for sq_id, line in self.lines.items() if line.airbase == airbase
                 for s in line.spots if s.static or s.wreck}
 
+    def flyable(self, squadron_id: str, spot: Spot) -> bool:
+        """A static of the squadron's that a flight could fly: not a wreck, and its airframe ready
+        (not being turned round or repaired)."""
+        if not spot.static or spot.wreck:
+            return False
+        sq = self.st.squadrons.get(squadron_id)
+        a = sq.airframe(spot.airframe) if sq is not None and spot.airframe is not None else None
+        return a is None or a.state is AirframeState.READY
+
     def parked(self, airbase: str, squadron_id: str) -> list[dict[str, Any]]:
-        """The spots of the squadron's aircraft parked at the airbase now (statics, not wrecks), as
-        the parking query gives spots: a player flight's jets are picked from these."""
+        """The spots of the squadron's aircraft parked at the airbase now that could fly (statics,
+        not wrecks, ready), as the parking query gives spots: a player flight's jets are picked
+        from these."""
         return [s.as_dict() for sq_id, s in self.reserved(airbase).values()
-                if sq_id == squadron_id and s.static and not s.wreck]
+                if sq_id == squadron_id and self.flyable(sq_id, s)]
 
     def offer(self, airbase: str, squadron_id: str, free: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """The spots a flight of ``squadron_id`` may start from, best first: its own squadron's
@@ -453,11 +512,20 @@ class Dressing:
         dressing's, then the other squadrons' dressing spots that are in ``free`` (so the type is
         known to fit). Wrecks are never offered."""
         mine = self.reserved(airbase)
-        own = [s.as_dict() for sq_id, s in mine.values() if sq_id == squadron_id and s.static and not s.wreck]
+        own = [s.as_dict() for sq_id, s in mine.values() if sq_id == squadron_id and self.flyable(sq_id, s)]
         rest = [s for s in free if s.get("term") not in mine]
         others = [s for s in free if s.get("term") in mine and mine[s["term"]][0] != squadron_id
                   and not mine[s["term"]][1].wreck]
         return own + rest + others
+
+    def airframes_at(self, airbase: str, squadron_id: str, terms: list[int]) -> list[int]:
+        """The squadron's airframes parked on these spots, in their order (a flight starting there
+        flies them)."""
+        line = self.lines.get(squadron_id)
+        if line is None or line.airbase != airbase:
+            return []
+        by_term = {s.term: s.airframe for s in line.spots if s.static and not s.wreck and s.airframe is not None}
+        return [by_term[t] for t in terms if t in by_term]
 
     async def take(self, airbase: str, terms: list[int]) -> None:
         """A flight starts on these spots: the dressing gives them up (their statics go first)."""

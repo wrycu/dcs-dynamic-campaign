@@ -175,7 +175,7 @@ class IntelTests(unittest.TestCase):
 
     def test_airbases_and_targets(self):
         text = "\n".join(infos(self.w.picture()))
-        self.assertIn("Blue Ab (Coalition)\nVFA-1: 10 FA-18C_hornet ready, 2 damaged", text)
+        self.assertIn("Blue Ab (Coalition)\nVFA-1: 10 FA-18C_hornet ready, 2 damaged: 11 (14 h), 12 (14 h)", text)   # (unnumbered squadron: no prefix)
         self.assertIn("Red Ab (red)\nReported here: MiG-29A", text)
         self.assertNotIn("1 Sqn", text)          # the enemy's squadron details aren't known
         self.assertIn("Red Depot: depot (red)", text)

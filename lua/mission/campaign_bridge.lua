@@ -284,6 +284,15 @@ local function describe(o)
   return d
 end
 
+-- A unit's health: its life against its full life, 0 to 1 (nil if DCS won't say).
+local function health_of(u)
+  local ok, h = pcall(function()
+    local life, life0 = u:getLife(), u:getLife0()
+    if life and life0 and life0 > 0 then return math.max(0, math.min(1, life / life0)) end
+  end)
+  return ok and h or nil
+end
+
 local function place_name(e)
   if not e.place then return nil end
   local ok, name = pcall(function() return e.place:getName() end)
@@ -414,7 +423,9 @@ local event_map = {
     if d and d.category == "unit" and d.player and d.group then B.spawned[d.group] = true end
   end,
   [E.S_EVENT_TAKEOFF] = function(e) emit("takeoff", { unit = describe(e.initiator), place = place_name(e) }) end,
-  [E.S_EVENT_LAND] = function(e) emit("land", { unit = describe(e.initiator), place = place_name(e) }) end,
+  [E.S_EVENT_LAND] = function(e)
+    emit("land", { unit = describe(e.initiator), place = place_name(e), health = e.initiator and health_of(e.initiator) })
+  end,
   [E.S_EVENT_ENGINE_SHUTDOWN] = function(e) emit("engine_shutdown", { unit = describe(e.initiator) }) end,
   [E.S_EVENT_DEAD] = function(e) report_loss(e.initiator) end,
   [E.S_EVENT_UNIT_LOST] = function(e) report_loss(e.initiator) end,
@@ -637,7 +648,7 @@ function commands.despawn_group(d)
   local g = Group.getByName(d.group)
   B.spawned[d.group] = nil
   if not g or not g:isExist() then return { survivors = {}, gone = true } end
-  local survivors, alive, pos = {}, {}, nil
+  local survivors, alive, pos, health = {}, {}, nil, {}
   local air = g:getCategory() == Group.Category.AIRPLANE or g:getCategory() == Group.Category.HELICOPTER
   local fuel, ammo, state = nil, {}, nil
   for _, u in ipairs(g:getUnits()) do
@@ -645,6 +656,7 @@ function commands.despawn_group(d)
       local t = u:getTypeName()
       survivors[t] = (survivors[t] or 0) + 1
       alive[#alive + 1] = u:getName()
+      health[u:getName()] = health_of(u)
       if not pos then
         pos = pos2(u:getPoint())
         if air then state = unit_state(u) end
@@ -664,7 +676,7 @@ function commands.despawn_group(d)
   B.suppressed[name] = true
   g:destroy()
   timer.scheduleFunction(function() B.suppressed[name] = nil end, nil, now() + 5)
-  local res = { survivors = survivors, alive = alive, pos = pos }
+  local res = { survivors = survivors, alive = alive, pos = pos, health = health }
   if air then
     res.fuel, res.ammo = fuel, ammo
     if state then res.alt, res.hdg, res.spd = state.alt, state.hdg, state.spd end

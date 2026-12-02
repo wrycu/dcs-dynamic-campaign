@@ -21,12 +21,14 @@ countries = ["Jordan", "Israel"]
 posture = "attack"           # its ground commander attacks (campaign/ground_war.py)...
 goal = "town_damascus"       # ...towards this
 air = "offensive"            # its planner goes after targets everywhere (campaign/planner.py)
+replacements_per_day = 4     # new aircraft a day, to the squadrons furthest below strength (campaign/replacements.py)
 
 [sides.red]
 name = "Syria"
 countries = ["Syria"]
 posture = "defend"           # holds, reinforces, counterattacks
 air = "defensive"            # attrition: CAP at home, intercepts where blue is weak, its own counterattacks
+replacements_per_day = 1
 # Everything else in the area (Lebanon, the Golan's Israeli side is Israel's) is neutral.
 
 [owners]                     # hand overrides of who holds an objective at the start
