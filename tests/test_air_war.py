@@ -187,6 +187,72 @@ class PlannerTests(unittest.TestCase):
         main, sead = (self.s.state.flights[i] for i in p.flight_ids[:2])
         self.assertLess(sead.takeoff_time, main.takeoff_time + 1)   # SEAD gets there first
 
+    def test_a_package_goes_round_the_sams_together(self):
+        # Items 45, 46: an SA-10 on the straight line from the base to the target, with a way round:
+        # the package goes round it, and its flights meet at one RV and fly one way in.
+        from campaign import routing
+        from campaign.planner import ROUTE_MAX, Task
+        self.s.unit("sa10", Side.RED, 60 * KM, {"S-300PS 5P85C ln": 4, "S-300PS 40B6M tr": 1}, GroundRole.SAM)
+        target = Pos(200 * KM, 0)
+        task = Task(5.0, "STRIKE", target, "x", n=2, escort=True)
+        used = self.planner._package(Side.BLUE, task, 1000.0, self.planner.reserved(), 20.0)
+        self.assertGreater(used, 0)
+        pkg = next(p for p in self.s.state.packages.values() if p.target_id == "x")
+        flights = [self.s.state.flights[i] for i in pkg.flight_ids]
+        self.assertEqual({f.mission for f in flights}, {"STRIKE", "ESCORT"})
+        th = self.planner.threats(Side.BLUE)
+        base = self.planner.base_pos(self.s.state.squadrons[flights[0].squadron_id])
+        self.assertGreater(th.exposure([base, target]), 0.05)                 # straight there: through it
+        for f in flights:
+            route = [self.planner.base_pos(self.s.state.squadrons[f.squadron_id]), *(w.pos for w in f.waypoints)]
+            self.assertLessEqual(th.exposure(route), ROUTE_MAX + 0.001)
+        rvs = {next(w.pos for w in f.waypoints if w.params.get("tag") == "RV") for f in flights}
+        self.assertEqual(len(rvs), 1)                                         # one rendezvous
+        ips = {f.waypoints[next(i for i, w in enumerate(f.waypoints) if w.action == "BOMB" or w.params.get("target")) - 1].pos
+               for f in flights}
+        self.assertEqual(len(ips), 1)                                         # one way in
+
+    def test_no_package_without_a_way_in(self):
+        # SA-10s all round the target: no way in clear of them, so no package.
+        import math
+        from campaign.planner import Task
+        target = Pos(250 * KM, 0)
+        for k in range(10):
+            a = 2 * math.pi * k / 10
+            self.s.unit(f"sa10_{k}", Side.RED, 0, {"S-300PS 5P85C ln": 4, "S-300PS 40B6M tr": 1}, GroundRole.SAM)
+            self.s.state.ground_units[f"sa10_{k}"].pos = Pos(target.x + 90 * KM * math.cos(a), 90 * KM * math.sin(a))
+        task = Task(5.0, "STRIKE", target, "x", n=2)
+        self.assertEqual(self.planner._package(Side.BLUE, task, 1000.0, self.planner.reserved(), 20.0), 0)
+        self.assertFalse([p for p in self.s.state.packages.values() if p.target_id == "x"])
+
+    def _strike_eagles_at(self, x):
+        # A better strike squadron (F-15E) at a far base: x along the line.
+        from campaign.model import Feature
+        from campaign.planner import Task
+        far = obj("far", x, ObjectiveType.AIRBASE, feats=[Feature("rwy_0", "1", 1.0)])
+        self.s.theater.objectives["far"] = self.planner.objs["far"] = far
+        self.s.state.objectives["far"] = ObjectiveState("far", Side.BLUE)
+        self.s.state.squadrons["strike_eagles"] = Squadron("strike_eagles", Side.BLUE, "Strike Eagles", "F-15ESE",
+                                                           "far", {"STRIKE"}, 8, 0, 8, False)
+        task = Task(5.0, "STRIKE", Pos(150 * KM, 0), "x", n=2)
+        self.assertGreater(self.planner._package(Side.BLUE, task, 1000.0, self.planner.reserved(), 20.0), 0)
+        pkg = next(p for p in self.s.state.packages.values() if p.target_id == "x")
+        return self.s.state.flights[pkg.flight_ids[0]].squadron_id
+
+    def test_the_best_aircraft_goes_when_it_can_make_it(self):
+        # F-15Es 400 km behind the Vipers: a 1,100 km sortie, within their reach: they go.
+        self.assertEqual(self._strike_eagles_at(-460 * KM), "strike_eagles")
+
+    def test_a_closer_one_goes_when_the_best_cant(self):
+        # F-15Es 1,200 km back: out of their reach (600 nm radius), so the Vipers go instead.
+        from campaign.catalog import combat_radius_m
+        self.assertEqual(self._strike_eagles_at(-1200 * KM), "vipers")
+        sq = self.s.state.squadrons["vipers"]
+        f = next(f for f in self.s.state.flights.values() if f.squadron_id == "vipers")
+        route = [self.planner.base_pos(sq), *(w.pos for w in f.waypoints)]
+        from campaign import routing
+        self.assertLessEqual(routing.length(route), 2 * combat_radius_m(sq.aircraft_type))
+
     def test_defender_keeps_cap_at_home_and_fighters_back(self):
         self.planner.advance(0, 60)
         red = [f for f in self.s.state.flights.values() if self.s.state.squadrons[f.squadron_id].side is Side.RED]

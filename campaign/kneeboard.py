@@ -312,11 +312,16 @@ def short_type(aircraft_type: str) -> str:
 
 
 def labels(wps: list[Waypoint]) -> list[str]:
-    """What each waypoint is: CLIMB, IP, TGT, EGRESS, CAP, LAND, or NAV."""
-    attack = [i for i, w in enumerate(wps) if w.action in ATTACKS]
+    """What each waypoint is: CLIMB, RV (the package's rendezvous: its ``tag``), IP, TGT, EGRESS, CAP,
+    LAND, or NAV."""
+    attack = [i for i, w in enumerate(wps) if w.action in ATTACKS or w.params.get("target")]   # an escort's too
     out = []
     for i, w in enumerate(wps):
-        if w.action in ACTION_NAME:
+        if w.params.get("tag"):
+            out.append(str(w.params["tag"]))
+        elif w.params.get("target") and w.action is None:
+            out.append("TGT")
+        elif w.action in ACTION_NAME:
             out.append(ACTION_NAME[w.action])
         elif attack and i == attack[0] - 1 and i > 0:
             out.append("IP")

@@ -13,9 +13,16 @@
     own counterattacks, and attacks on exposed enemy formations on its ground (no escort near).
     Its intercepts are launched as they happen (campaign/air_war.py), from fighters kept back.
 - **Packages.** A package is a target and a time on target: the main flight, SEAD (offensive side)
-  if a SAM site covers its target or route, and an escort if enemy fighters can reach it.
-- **Routes:** climb, an ingress point ``IP_M`` short of the target, the target with its action, an
-  egress point off to the side, and home (``LAND``).
+  if a SAM site covers its way in or its target, and an escort if enemy fighters can reach it.
+- **Routes (backlog items 45, 46):** round the enemy's SAM rings (campaign/routing.py). The IP,
+  ``IP_M`` from the target, is on the side the way in is least exposed from; the package meets at
+  a rendezvous (RV) ``RV_BACK_M`` back along that way, clear of the rings, and its flights fly the
+  same way from there: RV, IP, the target, an egress point, back to the RV. Each flight's way
+  between its base and the RV is its own, round the rings; its squadron is the best for the job
+  whose way there is clear (``ROUTE_MAX``) and whose whole sortie is within twice its combat radius
+  (catalog.COMBAT_RADIUS_NM), the cheapest way first among equals: a closer, lesser one only when
+  the best can't make it. No clear way for the main flight, no squadron in range, or a target area
+  too dangerous even with SEAD (``MAX_RISK``): no package.
 """
 from __future__ import annotations
 
@@ -26,10 +33,10 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import combat
+from . import combat, routing
 from .air_war import AirWar, seg_dist
 from .bubble import strength
-from .catalog import cruise_ms
+from .catalog import combat_radius_m, cruise_ms
 from .flight_spawn import assign_number, callsign_of
 from .ground_war import MANEUVER, GroundWar
 from .model import (CampaignState, Flight, FlightState, GroundRole, GroundUnit, Package, Pos, Side, SpawnState,
@@ -50,6 +57,9 @@ ALERT = 2                    # a defensive side keeps this many fighters per CAP
 BORROW = 2                   # aircraft a package may take from the next hour's share
 SEAD_PER_SLOT = 2            # SEAD missions of their own (not with a package) per hour
 ESCORT_REACH_M = 250_000
+RV_BACK_M = 40_000          # the rendezvous: this far back from the IP along the way in, clear of the rings
+IP_DIRECTIONS = 8           # IPs tried round the target
+ROUTE_MAX = 0.03            # a flight's way to the RV (or the package's to the IP) exposed more than this: not flown
 RISK_WEIGHT = 8.0            # a task's score is divided by 1 + this x its SAM risk
 MAX_RISK = 0.15              # tasks riskier than this (summed shot-down chances) aren't flown     # enemy fighters based this close to a target can reach it
 SORTIES_PER_DAY = {"offensive": 2.5, "defensive": 2.0, "cautious": 1.2}
@@ -91,6 +101,19 @@ class Task:
     escort: bool = False
     params: dict = field(default_factory=dict)
     lead_s: float = 0.0   # want the time on target at least this long after takeoff slot start
+
+
+@dataclass
+class Ingress:
+    """A package's way in and out (Planner.ingress)."""
+    ip: Pos
+    field: routing.Field                 # the way to the IP from anywhere
+    way: list[Pos]                       # from the best base to the IP
+    rv: Pos = Pos(0, 0)                  # the rendezvous
+    shared: list[Pos] = field(default_factory=list)   # RV ... IP: flown together
+    rv_field: routing.Field | None = None   # the way to the RV from anywhere (each flight's)
+    egress: Pos = Pos(0, 0)
+    out: list[Pos] = field(default_factory=list)      # egress ... RV
 
 
 def _d(a: Pos, b: Pos) -> float:
@@ -175,7 +198,13 @@ class Planner:
         keep = ALERT if self.postures.get(sq.side) == "defensive" and "CAP" in sq.roles else 0
         return max(0, sq.aircraft_ready - reserved[sq.id] - keep)
 
-    def squadron_for(self, side: Side, mission: str, target: Pos, n: int, reserved: dict[str, int]) -> Squadron | None:
+    def squadron_for(self, side: Side, mission: str, target: Pos, n: int, reserved: dict[str, int],
+                     ing: "Ingress | None" = None) -> Squadron | None:
+        """The best squadron for the mission with ``n`` aircraft free that can fly the whole sortie
+        on its fuel (``sortie_m`` within twice its type's combat radius). With ``ing`` (the
+        package's way in), only one whose own way to the RV is clear enough (``ROUTE_MAX``): the
+        best fit first, then the cheapest way to the RV; so the best aircraft for the job goes
+        when it can join the package, and a closer one when it can't. Without, the nearest."""
         role = ROLE[mission]
 
         def fit(sq: Squadron) -> float:
@@ -185,9 +214,37 @@ class Planner:
         options = [sq for sq in self.state.squadrons.values() if sq.side is side and role in sq.roles
                    and self.available(sq, reserved) >= n and self.runway(sq) > 0.2
                    and (mission != "SEAD" or combat.atype(sq.aircraft_type).sead > 0)]
-        if not options:
+        if ing is not None:
+            th = ing.rv_field.threats
+            options = [sq for sq in options if th.exposure(ing.rv_field.path(self.base_pos(sq))) <= ROUTE_MAX]
+        reach = [sq for sq in options if self.sortie_m(sq, target, ing) <= 2 * combat_radius_m(sq.aircraft_type)]
+        if not reach:
             return None
-        return max(options, key=lambda sq: (round(fit(sq), 1), -_d(self.base_pos(sq), target), sq.id))
+        if ing is not None:
+            best = max(reach, key=lambda sq: (round(fit(sq), 1), -ing.rv_field.route_cost(self.base_pos(sq)), sq.id))
+        else:
+            best = max(reach, key=lambda sq: (round(fit(sq), 1), -_d(self.base_pos(sq), target), sq.id))
+        short = [sq for sq in options if sq not in reach and round(fit(sq), 1) > round(fit(best), 1)]
+        if short:
+            log.debug("PLAN %s %s: %s out of range (%.0f nm sortie), %s goes", side.name.lower(), mission,
+                      short[0].id, self.sortie_m(short[0], target, ing) / 1852, best.id)
+        return best
+
+    def sortie_m(self, sq: Squadron, target: Pos, ing: "Ingress | None" = None) -> float:
+        """How far a flight from ``sq`` flies: out to the RV its own way, the package's way in, the
+        target, the egress and back to the RV, then home the way it came (``_flight``'s route);
+        without a package's way in, straight there and back."""
+        base = self.base_pos(sq)
+        if ing is None:
+            return 2 * _d(base, target)
+        to_rv = routing.length(ing.rv_field.path(base))
+        return (2 * to_rv + routing.length(ing.shared) + _d(ing.ip, target) + _d(target, ing.egress)
+                + routing.length(ing.out))
+
+    def threats(self, side: Side) -> routing.Threats:
+        """The enemy's SAM sites that can fire, as rings (campaign/routing.py)."""
+        return routing.Threats(routing.Ring(u.pos, combat.SAM_TYPES[cls].range_m, combat.SAM_TYPES[cls].pk, u.id)
+                               for u, cls in self.air.sam_sites(_enemy(side)))
 
     # ---------- the plan ----------
 
@@ -329,14 +386,19 @@ class Planner:
         base = min(bases, key=lambda b: _d(b, task.target))
         cfg = combat.SamConfig()
         total = 0.0
+        at_target = set()
         for u, cls in sites:
             st = combat.SAM_TYPES[cls]
             if u.id == task.target_id:
                 total += st.pk * cfg.sead_factor
+                at_target.add(u.id)
             elif _d(u.pos, task.target) <= st.range_m:
                 total += st.pk * (cfg.sead_factor if task.sead else 1.0)
-            elif seg_dist(u.pos, base, task.target) <= st.range_m:
-                total += st.pk * cfg.transit_factor
+                at_target.add(u.id)
+        # On the way there: the way round the other sites, not the straight line (items 45, 46).
+        others = self.threats(side).without(at_target)
+        if others.rings:
+            total += others.exposure(routing.Field(task.target, others, [base]).path(base))
         return total
 
     def clear_of_sams(self, side: Side, pos: Pos) -> Pos:
@@ -386,31 +448,84 @@ class Planner:
 
     # ---------- building a package ----------
 
+    def ingress(self, side: Side, target: Pos, bases: list[Pos], th: routing.Threats) -> "Ingress | None":
+        """The package's way in (items 45, 46): the IP (of IP_DIRECTIONS round the target) whose way
+        in from the best of ``bases`` is least exposed, then shortest; the RV ``RV_BACK_M`` back
+        along it, moved back clear of the rings. None if no way in is clear enough."""
+        best: tuple[tuple[float, float], Ingress] | None = None
+        for k in range(IP_DIRECTIONS):
+            a = 2 * math.pi * k / IP_DIRECTIONS
+            ip = Pos(target.x + IP_M * math.cos(a), target.y + IP_M * math.sin(a))
+            fld = routing.Field(ip, th, [*bases, target])
+            base = min(bases, key=fld.route_cost)
+            way = fld.path(base)
+            exposure = th.exposure(way)
+            if exposure > ROUTE_MAX:
+                continue
+            ing = Ingress(ip, fld, way)
+            key = (round(exposure + th.exposure([ip, target]), 3), routing.length(way))
+            if best is None or key < best[0]:
+                best = (key, ing)
+        if best is None:
+            return None
+        ing = best[1]
+        back = RV_BACK_M
+        rv = routing.back_along(ing.way, back)
+        while th.pk_at(rv) > 0 and back < routing.length(ing.way):
+            back += 5000.0
+            rv = routing.back_along(ing.way, back)
+        ing.rv = rv
+        ing.shared = routing.cut_at(ing.way, rv)[1]
+        ing.rv_field = routing.Field(rv, th, [*bases, target])
+        # Egress: off to the side least exposed on the way back to the RV.
+        options = []
+        for k in range(IP_DIRECTIONS):
+            a = 2 * math.pi * k / IP_DIRECTIONS
+            e = Pos(target.x + EGRESS_M * math.cos(a), target.y + EGRESS_M * math.sin(a))
+            if _d(e, ip) < EGRESS_M * 0.75:
+                continue   # not back the way in
+            out = ing.rv_field.path(e)
+            options.append(((round(th.exposure([target, *out]), 3), routing.length(out)), e, out))
+        _, ing.egress, ing.out = min(options, key=lambda t: t[0])
+        return ing
+
     def _package(self, side: Side, task: Task, takeoff: float, reserved: dict[str, int], budget: float) -> int:
-        main_sq = self.squadron_for(side, task.mission, task.target, task.n, reserved)
-        if main_sq is None:
+        th = self.threats(side)
+        role = ROLE[task.mission]
+        bases = [self.base_pos(sq) for sq in self.state.squadrons.values() if sq.side is side and role in sq.roles
+                 and self.available(sq, reserved) >= task.n and self.runway(sq) > 0.2
+                 and _d(self.base_pos(sq), task.target) <= combat_radius_m(sq.aircraft_type)]   # within reach
+        if not bases:
             return 0
-        enemy = _enemy(side)
-        base = self.base_pos(main_sq)
-        # SEAD: SAM sites covering the target or the way there.
+        ing = self.ingress(side, task.target, bases, th) if task.mission != "CAP" else None
+        if task.mission != "CAP" and ing is None:
+            log.info("PLAN %s %s %s: no way in clear of the air defence: not flown", side.name.lower(), task.mission,
+                     self._name(task))
+            return 0
+        main_sq = self.squadron_for(side, task.mission, task.target, task.n, reserved, ing)
+        if main_sq is None:
+            log.info("PLAN %s %s %s: no squadron in range with a clear way to the RV: not flown", side.name.lower(),
+                     task.mission, self._name(task))
+            return 0
+        # SEAD: SAM sites covering the package's way in from the RV, or its target.
         sead_site = None
-        if task.sead and task.mission != "SEAD":
-            sites = [(u, cls) for u, cls in self.air.sam_sites(enemy)
-                     if seg_dist(u.pos, base, task.target) <= combat.SAM_TYPES[cls].range_m]
+        if task.sead and task.mission != "SEAD" and ing is not None:
+            ids = {r.id for r in th.covering([*ing.shared, task.target])}
+            sites = [(u, cls) for u, cls in self.air.sam_sites(_enemy(side)) if u.id in ids]
             if sites:
-                sead_site = min(sites, key=lambda p: (_d(p[0].pos, task.target), p[0].id))[0]
+                sead_site = max(sites, key=lambda p: (combat.SAM_TYPES[p[1]].pk, -_d(p[0].pos, task.target), p[0].id))[0]
         escort = task.escort
         # Short of aircraft this hour: the escort goes first, then SEAD (and then maybe the package).
         # A package may borrow up to BORROW aircraft from the next hour.
         if escort and task.n + (2 if sead_site else 0) + 2 > budget + BORROW:
             escort = False
         sead_short = sead_site is not None and task.n + 2 > budget + BORROW
-        reserved_try = dict(reserved)
+        reserved_try = defaultdict(int, reserved)
         reserved_try[main_sq.id] += task.n
-        sead_sq = self.squadron_for(side, "SEAD", sead_site.pos, 2, reserved_try) if sead_site else None
+        sead_sq = self.squadron_for(side, "SEAD", sead_site.pos, 2, reserved_try, ing) if sead_site else None
         if sead_sq:
             reserved_try[sead_sq.id] += 2
-        esc_sq = self.squadron_for(side, "ESCORT", task.target, 2, reserved_try) if escort else None
+        esc_sq = self.squadron_for(side, "ESCORT", task.target, 2, reserved_try, ing) if escort else None
         if esc_sq:
             reserved_try[esc_sq.id] += 2
         if sead_site is not None and (sead_sq is None or sead_short):
@@ -422,11 +537,11 @@ class Planner:
         pid = f"pkg_{side.name.lower()}_{self.counter}"
         pkg = Package(pid, side, task.target_id, 0.0, [])
         self.state.packages[pid] = pkg
-        flights = [self._flight(pkg, main_sq, task.mission, task.target, task.n, task.params)]
+        flights = [self._flight(pkg, main_sq, task.mission, task.target, task.n, task.params, ing)]
         if sead_sq:
-            flights.append(self._flight(pkg, sead_sq, "SEAD", sead_site.pos, 2, {"radius_m": 15_000}))
+            flights.append(self._flight(pkg, sead_sq, "SEAD", sead_site.pos, 2, {"radius_m": 15_000}, ing))
         if esc_sq:
-            flights.append(self._flight(pkg, esc_sq, "ESCORT", task.target, 2, {}))
+            flights.append(self._flight(pkg, esc_sq, "ESCORT", task.target, 2, {}, ing))
         # Times: the slowest flight sets the package's speed; SEAD arrives 2 minutes early.
         speed = min(cruise_ms(self.state.squadrons[f.squadron_id].aircraft_type) for f in flights)
         tot = takeoff + self._to_target(flights[0], speed)
@@ -461,28 +576,40 @@ class Planner:
                 return t
         return t
 
-    def _flight(self, pkg: Package, sq: Squadron, mission: str, target: Pos, n: int, params: dict) -> Flight:
+    def _flight(self, pkg: Package, sq: Squadron, mission: str, target: Pos, n: int, params: dict,
+                ing: "Ingress | None" = None) -> Flight:
         base = self.base_pos(sq)
         alt = ALT_M.get(mission, 20_000 * FT)
-        dx, dy = target.x - base.x, target.y - base.y
-        d = math.hypot(dx, dy) or 1.0
-        ux, uy = dx / d, dy / d
-        climb = Pos(base.x + ux * min(20_000, d * 0.3), base.y + uy * min(20_000, d * 0.3))
         land = Waypoint(base, 0, action="LAND", params={"base": sq.base_id})
-        if mission == "CAP":
-            wps = [Waypoint(climb, alt), Waypoint(target, alt, action="ORBIT",
-                                                   params={"duration_s": params.get("duration_s", 3600)}), land]
+        action = {"CAS": "CAS", "BAI": "CAS", "STRIKE": "BOMB", "SEAD": "SEAD"}.get(mission)
+        p = {k: v for k, v in params.items() if k != "moving"}
+        if mission == "ESCORT":
+            p["target"] = True
+        if mission == "CAP" or ing is None:
+            dx, dy = target.x - base.x, target.y - base.y
+            d = math.hypot(dx, dy) or 1.0
+            ux, uy = dx / d, dy / d
+            climb = Pos(base.x + ux * min(20_000, d * 0.3), base.y + uy * min(20_000, d * 0.3))
+            if mission == "CAP":
+                wps = [Waypoint(climb, alt), Waypoint(target, alt, action="ORBIT",
+                                                       params={"duration_s": params.get("duration_s", 3600)}), land]
+            else:
+                back = min(IP_M, d * 0.5)
+                ip = Pos(target.x - ux * back, target.y - uy * back)
+                side_sign = 1 if random.Random(f"{self.seed}:{pkg.id}").random() < 0.5 else -1
+                egress = Pos(ip.x - uy * EGRESS_M * side_sign, ip.y + ux * EGRESS_M * side_sign)
+                wps = [Waypoint(climb, alt), Waypoint(ip, alt), Waypoint(target, alt, action=action, params=p),
+                       Waypoint(egress, alt), land]
         else:
-            back = min(IP_M, d * 0.5)
-            ip = Pos(target.x - ux * back, target.y - uy * back)
-            side_sign = 1 if random.Random(f"{self.seed}:{pkg.id}").random() < 0.5 else -1
-            egress = Pos(ip.x - uy * EGRESS_M * side_sign, ip.y + ux * EGRESS_M * side_sign)
-            action = {"CAS": "CAS", "BAI": "CAS", "STRIKE": "BOMB", "SEAD": "SEAD"}.get(mission)
-            p = {k: v for k, v in params.items() if k != "moving"}
-            if mission == "ESCORT":
-                p["target"] = True
-            wps = [Waypoint(climb, alt), Waypoint(ip, alt), Waypoint(target, alt, action=action, params=p),
-                   Waypoint(egress, alt), land]
+            # Its own way to the RV, the package's way in, the target, the egress, back to the RV, home.
+            to_rv = ing.rv_field.path(base)
+            climb = routing.back_along(list(reversed(to_rv)), min(20_000, routing.length(to_rv) * 0.3))
+            nav = [Waypoint(q, alt) for q in to_rv[1:-1] if _d(q, climb) > 5_000]
+            wps = [Waypoint(climb, alt), *nav, Waypoint(ing.rv, alt, params={"tag": "RV"}),
+                   *[Waypoint(q, alt) for q in ing.shared[1:-1]], Waypoint(ing.ip, alt),
+                   Waypoint(target, alt, action=action, params=p), Waypoint(ing.egress, alt),
+                   *[Waypoint(q, alt) for q in ing.out[1:]],
+                   *[Waypoint(q, alt) for q in list(reversed(to_rv))[1:-1]], land]
         self.counter += 1
         side = sq.side
         fid = f"{side.name.lower()}_{mission.lower()}_{self.counter}"

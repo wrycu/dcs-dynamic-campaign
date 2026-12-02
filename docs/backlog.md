@@ -749,6 +749,15 @@ What shows comes from the campaign state, so it is also worth hitting: a target 
 
 ## 45. Routes that avoid the air defence (asked for after Run 27)
 
+**Built (2026-12-01):** campaign/routing.py: the enemy's SAM sites as rings (range, pk); a route's
+exposure is the share of each ring flown through times its pk. Routes are the cheapest way on a
+5 km grid where inside a ring costs 1 + 400 x pk per metre, straightened into a few turn points.
+The planner (campaign/planner.py) routes every package so (item 46), screens tasks by the routed
+way in, not the straight line, and doesn't fly a package with no way in clear enough
+(``ROUTE_MAX``). Southern Syria, the first strike on Al Dumayr: straight there and back crossed
+SAM cover worth 0.47 (about half an aircraft); routed, 0.035. Not yet: terrain masking, SHORAD
+and AAA along the way, and only known sites (item 10: all are known today).
+
 The planner flies every flight in straight lines: base, a climb point, the IP, the target, an
 egress point and home (`Planner._flight` in `campaign/planner.py`). Run 27's war map showed what
 that means: a STRIKE and its SEAD from Ramat David to a target north-east of Damascus went
@@ -774,6 +783,16 @@ Needed:
   selected, so the difference will be easy to see.
 
 ## 46. Packages that fly together: escort, CAP and a rendezvous (asked for after Run 27)
+
+**Built in part (2026-12-01):** a package's flights meet at a rendezvous (RV, tagged on the
+kneeboard and in the jet) 40 km back from the IP, clear of the rings, and fly one way from there:
+RV, IP (whichever of 8 round the target has the least exposed way in), the target, an egress point,
+back to the RV; each flight's way between its base and the RV is its own, round the rings, from
+the squadron best for the job whose way there is clear and whose whole sortie is within twice its
+type's combat radius (catalog.COMBAT_RADIUS_NM; a closer, lesser squadron only when the best can't
+make it; the cheapest way first among equals). SEAD goes after the sites covering that way
+in or the target. Not yet: holds at the RV (the flights get there together only by their timing),
+TARCAP/BARCAP cover, and the abstract air war crediting an escort only when it's really with them.
 
 A package today is a main flight plus SEAD (if its route crosses a known SAM) and an escort (if
 red fighters can reach it), each flying its own straight route from its own base, timed only to

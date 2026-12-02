@@ -92,6 +92,31 @@ CRUISE_KT: dict[str, float] = {
 DEFAULT_CRUISE_KT = 430
 
 
+# Combat radius by DCS aircraft type, in nautical miles: how far out a loaded sortie can fly and still
+# get home with a reserve (typical tanks, medium altitude, no tanker). The planner keeps each flight's
+# whole route (out to the package's RV, in, off target, and home) under twice this.
+COMBAT_RADIUS_NM: dict[str, float] = {
+    # fighters and attack
+    "FA-18C_hornet": 330, "F-16C_50": 340, "F-15C": 500, "F-15ESE": 600, "F-14A-135-GR": 450, "F-14B": 450,
+    "F-4E-45MC": 350, "F-5E-3": 200, "M-2000C": 350, "Mirage-F1CE": 300, "Mirage-F1EE": 300, "JF-17": 350,
+    "AV8BNA": 250, "A-10C": 250, "A-10C_2": 250, "A-4E-C": 300,
+    "MiG-29A": 300, "MiG-29S": 330, "MiG-29G": 300, "MiG-31": 400, "MiG-25PD": 350, "MiG-23MLD": 350,
+    "MiG-21Bis": 200, "Su-27": 600, "Su-33": 550, "J-11A": 600, "Su-30": 650, "Su-34": 600, "Su-24M": 330,
+    "Su-25": 220, "Su-25T": 220, "Su-17M4": 300, "L-39ZA": 200, "Tornado IDS": 450,
+    # bombers
+    "B-52H": 3500, "B-1B": 2500, "Tu-22M3": 1200, "Tu-95MS": 3500, "Tu-160": 3000,
+    # helicopters
+    "AH-64D_BLK_II": 120, "Ka-50": 120, "Ka-50_3": 120, "Mi-24P": 110, "Mi-8MT": 150, "UH-1H": 100,
+    "SA342M": 100, "CH-47Fbl1": 200, "UH-60A": 150,
+}
+DEFAULT_RADIUS_NM = 300
+
+
+def combat_radius_m(aircraft_type: str) -> float:
+    """A DCS aircraft type's combat radius, metres (DEFAULT_RADIUS_NM if not listed)."""
+    return COMBAT_RADIUS_NM.get(aircraft_type, DEFAULT_RADIUS_NM) * 1852
+
+
 def cruise_ms(aircraft_type: str) -> float:
     """Cruise true airspeed for a DCS aircraft type, m/s (DEFAULT_CRUISE_KT if not listed)."""
     return CRUISE_KT.get(aircraft_type, DEFAULT_CRUISE_KT) * KT
