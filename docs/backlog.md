@@ -943,6 +943,69 @@ To find out:
   for moving targets (a ground formation) only where it was last seen.
 - **What's marked:** the aim points, north, the attack heading and a scale.
 
+## 51. DEAD apart from SEAD (asked for 2026-12-01)
+
+Today one mission, SEAD, does both jobs:
+- **Package support:** a strike's SEAD pair goes 2 minutes ahead of it to the SAM site covering the
+  target or the way there (campaign/planner.py).
+- **Hunting:** standalone "SEAD" tasks go after the most dangerous sites near the front.
+
+Both are resolved the same way (campaign/air_war.py `_sead`): the package is covered for
+`SUPPRESS_S`, with a chance to take out one radar. DCS's task table already maps a "DEAD" mission
+to DCS's SEAD task (campaign/flight_spawn.py), but nothing plans one. Separate them:
+
+- **SEAD** (suppression): with a package, timed to its strike. It keeps the SAMs' heads down while
+  the package passes: radars shut down or engaged, HARMs at whatever lights up. Success is the
+  package getting through. Kills are a bonus.
+- **DEAD** (destruction): its own package, against a known site (its position from what the side
+  knows, item 10). The site is the target: bombs or missiles on the launchers and radars, usually
+  with its own SEAD and escort. Success is the site destroyed, or out of action for days, like other
+  lasting damage (item 15).
+- **Planner:** the front's dangerous sites get DEAD tasks, not SEAD ones. A strike's package keeps
+  its SEAD. A site too dangerous to get past (today: no package without SEAD) is a reason to plan
+  its DEAD first and the strike after (item 45's "plan the DEAD that opens the way first").
+- **Loadouts and squadrons:** SEAD wants anti-radiation missiles (HARM, ALARM, Kh-58/Kh-31P); DEAD
+  wants guided bombs or standoff weapons (and a targeting pod). Pick loadouts by mission, and which
+  squadrons can do each (`combat.atype(...).sead` is used for both now).
+- **Abstract air war:** separate resolution. SEAD gives suppression plus a small chance at a radar;
+  DEAD gives the chance to destroy launchers and radars, exposed to the site and its SHORAD while
+  it attacks.
+- **In DCS:** SEAD flights get DCS's SEAD task with HARMs; DEAD flights a ground attack task on the
+  site's units. Both are shown so on the war map, the kneeboard and the package page.
+
+## 52. Campaign messages out of the chat (asked for 2026-12-01)
+
+The campaign tells players what's going on in DCS's chat (the Hooks' ``chat_to``), where it scrolls
+away, mixes with what players say, and covers part of the view during the ride. What goes there now:
+
+- **The ride, for everyone in it:** waiting for pilots to embark, ferrying N pilots (the stops, the
+  distance, about how long), en route to the next jet, at a jet (waiting for its pilot to get out,
+  or dropping off the AI pilot), all dropped off (campaign/rides.py ``announce``).
+- **The ride, to one player:** "To Colt 4-1 by Humvee: front passenger seat...", when the ride comes
+  ("Your ride to ... comes at 08:00"), and what went wrong (no jet in this mission, someone else in
+  it, DCS didn't move you in: pick blue first).
+- **Joining and committing** (the war map's buttons): "You're Colt 4-1: SEAD, take-off 08:03...",
+  "Committing Colt 4...", "Commit failed: ..." (campaign/session.py, campaign/warmap.py).
+- **The war map's own hints:** "War map ready: Ctrl+Shift+F8 shows or hides it".
+- **Campaign news to everyone** (``MSG Campaign``: a flight committed, the mission restarting in 15 s,
+  the order of battle).
+
+Wanted: each where it belongs, with the chat only as the fallback for players without the client
+script, and for what's said between players.
+
+- **During the ride:** a small strip on screen from the client script (a dxgui window, as the war
+  map's), out of the way of the view: the next stop and who's for it, about how long, who's aboard.
+  It updates in place instead of adding lines, and goes when you're in the jet.
+- **On the war map:** the result of a button where the button is (Join, Commit, Fly: its label and
+  a line under it), and a short list of recent events in the panel (flights committed, rides
+  coming, the mission about to restart, with the time). The hints in the panel, not the chat.
+- **Things that need doing now:** a short notice on screen for a few seconds, e.g. "The mission
+  restarts in 15 s" or "DCS didn't move you in: pick blue first".
+- **In the cockpit:** what's worth keeping goes on the kneeboard (the flight's pages already do),
+  not the chat.
+- **Settings:** a server option to still copy all of it to the chat, for servers whose players
+  don't use the client script.
+
 ## Minor improvements
 
 Small additions that make the campaign easier to use; each can be done once the parts it

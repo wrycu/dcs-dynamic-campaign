@@ -20,6 +20,7 @@ open fire: only what their tasks name), RTB on bingo fuel, and an en-route
 from __future__ import annotations
 
 import math
+import random
 import zlib
 from dataclasses import dataclass
 
@@ -87,17 +88,15 @@ def callsign_of(side: Side, number: int) -> str:
 
 def assign_number(state, side: Side, flight_id: str) -> int:
     """A flight number for a new flight: one no other flight of the side still flying or planned has
-    (on blue, each with a callsign of its own), starting from the flight's stable hint."""
+    (on blue, each with a callsign of its own: name and digit), picked at random among those."""
     used = {f.number for f in state.flights.values() if f.number and f.id != flight_id
             and f.state not in (FlightState.LANDED, FlightState.LOST)
             and f.squadron_id in state.squadrons and state.squadrons[f.squadron_id].side is side}
     top = BLUE_NUMBERS if side is Side.BLUE else 89
-    n = (flight_number_hint(flight_id) - 1) % top + 1
-    for k in range(top):
-        cand = (n - 1 + k) % top + 1
-        if cand not in used:
-            return cand
-    return n
+    free = [n for n in range(1, top + 1) if n not in used]
+    if free:   # at random, so callsigns differ from run to run (the user, after Run 58)
+        return random.choice(free)
+    return (flight_number_hint(flight_id) - 1) % top + 1
 
 
 def unit_identity(side: Side, number: int, i: int) -> dict:

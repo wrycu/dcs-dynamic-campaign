@@ -123,6 +123,14 @@ class IdentityTests(unittest.TestCase):
         st.flights["f0"].state = FlightState.LANDED                          # its number is free again
         self.assertEqual(assign_number(st, Side.BLUE, "new"), st.flights["f0"].number)
 
+    def test_callsigns_differ_from_run_to_run(self):
+        # The same flight (its id is the same every run) doesn't always get the same callsign: both
+        # the name and the digit vary.
+        st = CampaignState(theater_map="Syria", clock=0, sides={})
+        got = {callsign_of(Side.BLUE, assign_number(st, Side.BLUE, "blue_sead_5")) for _ in range(200)}
+        self.assertGreater(len({c.split()[0] for c in got}), 4)
+        self.assertGreater(len({c.split()[1] for c in got}), 4)
+
     def test_red_numeric_callsigns(self):
         g = build_flight_spawn(flight(), "MiG-29A", Side.RED, number=1).data["group"]
         self.assertEqual([(u["callsign"], u["onboard_num"]) for u in g["units"]], [(111, "011"), (112, "012")])
