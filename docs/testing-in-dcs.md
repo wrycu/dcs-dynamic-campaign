@@ -1831,3 +1831,12 @@ second page (after the package) is TAXI. Check:
   take-off arrow, each jet's route in orange (the lead's wider), the red hold short bar;
 - each jet numbered by seat on its spot, and under the view each seat's callsign and pilot;
 - the runway is the one the tower gives you, and the route is the one you'd taxi.
+
+### Run 59: the route as sequence 1 in the jet
+The Hornet cartridge built into the session mission (Run 25: it loads itself) now has the flight's
+waypoints in sequence 1, at their planned altitudes and cruise speed, attack steerpoints at ground
+level. `python3 -m campaign.server --scenario southern_syria`, commit a Hornet flight, Fly. Check:
+- the HSI shows the route as a sequence (SEQ 1), drawn as a line through the waypoints in order;
+- the waypoints' elevations: the target's at ground level, the others at the planned altitude;
+- the DTC window (RShift+RCtrl+K): ROUTE SEQ 1 lists every waypoint;
+- a cold start (`[server] player_start = "cold"`): is it there without a MUMI transfer?

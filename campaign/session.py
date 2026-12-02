@@ -35,7 +35,7 @@ from .bridge import BridgeError
 from .catalog import flight_cruise_ms
 from .dtc import DtcWaypoint, hornet_dtc
 from .flight_spawn import Takeoff, build_flight_spawn
-from .model import Flight, FlightState, Side, SpawnState, StartMode
+from .model import Flight, FlightState, Pos, Side, SpawnState, StartMode
 from .protocol import as_list
 from . import kneeboard, navaids, taxi_brief
 from .geography import Geography, load_geography
@@ -69,9 +69,13 @@ def cartridge_name(f: Flight, seat: int) -> str:
 
 def client_group(f: Flight, aircraft_type: str, side: Side, takeoff: Takeoff, *, cold: bool = False,
                  fuel_kg: float | None = None, cruise_ms: float | None = None,
-                 theatre: str = "Syria") -> tuple[dict[str, Any], dict[str, bytes]]:
+                 theatre: str = "Syria", ground_m: dict[tuple[int, int], float] | None = None
+                 ) -> tuple[dict[str, Any], dict[str, bytes]]:
     """The flight's Client group for the session mission (the patcher's ``client_groups`` entry,
-    tools/miz/patch_mission.lua), and the files it needs in the .miz (cartridges)."""
+    tools/miz/patch_mission.lua), and the files it needs in the .miz (cartridges). A Hornet
+    player's cartridge loads itself in the jet with the flight's waypoints as sequence 1, at their
+    planned altitudes and speed; attack steerpoints at ground level (``ground_m``: the terrain's
+    elevation there, by kneeboard.ground_key), as the kneeboard gives them."""
     start = StartMode.RAMP_COLD if cold else StartMode.RAMP_HOT
     spawn = build_flight_spawn(dataclasses.replace(f, start=start, next_wp=0), aircraft_type, side, takeoff=takeoff,
                                number=f.number or None, speed_ms=cruise_ms)
@@ -93,9 +97,13 @@ def client_group(f: Flight, aircraft_type: str, side: Side, takeoff: Takeoff, *,
             spec["parking"] = u["parking"]
         if player and aircraft_type == HORNET:
             name = cartridge_name(f, i)
-            pts = [DtcWaypoint(wp.pos, 0.0, wp.action or f"WP{n}")
-                   for n, wp in enumerate(f.waypoints[:HORNET_MAX_WP], 1)]
-            files[f"DTC/{name}.dtc"] = json.dumps(hornet_dtc(name, theatre, pts), indent=4).encode()
+            kmh = (cruise_ms or 0.0) * 3.6 or None
+            pts = []
+            for n, wp in enumerate(f.waypoints[:HORNET_MAX_WP], 1):
+                ground = (ground_m or {}).get(kneeboard.ground_key(wp.pos)) if wp.action in kneeboard.ATTACKS else None
+                pts.append(DtcWaypoint(wp.pos, ground if ground is not None else wp.alt_m, wp.action or f"WP{n}",
+                                       alt_m=wp.alt_m, speed_kmh=kmh))
+            files[f"DTC/{name}.dtc"] = json.dumps(hornet_dtc(name, theatre, pts, route=1), indent=4).encode()
             spec["dtc"] = name
         units.append(spec)
     group = {"name": group_label(f), "airdrome_id": takeoff.airdrome_id, "x": takeoff.pos.x, "y": takeoff.pos.y,
@@ -221,7 +229,8 @@ class Session:
                 fuel = (await self.e.mission_call("query", {"what": "type_size", "type": sq.aircraft_type})).get("fuel_max")
             except (BridgeError, asyncio.TimeoutError, AttributeError) as e:
                 log.warning("SESSION fuel of %s unknown (%s)", sq.aircraft_type, e)
-            group, more = client_group(f, sq.aircraft_type, sq.side, takeoff, cold=cold, fuel_kg=fuel,
+            ground = await self.ground_heights([wp.pos for wp in f.waypoints if wp.action in kneeboard.ATTACKS])
+            group, more = client_group(f, sq.aircraft_type, sq.side, takeoff, cold=cold, fuel_kg=fuel, ground_m=ground,
                                        cruise_ms=flight_cruise_ms(self.st, f), theatre=str(info.get("theatre") or ""))
             groups.append(group)
             files.update(more)
@@ -270,6 +279,18 @@ class Session:
                 log.warning("SESSION no geography for the kneeboard: %s", e)
                 self._geography = None
         return self._geography
+
+    async def ground_heights(self, pts: list[Pos]) -> dict[tuple[int, int], float]:
+        """The terrain's elevation at ``pts`` (the bridge's ``heights`` query), by
+        kneeboard.ground_key; {} if DCS can't say."""
+        if not pts:
+            return {}
+        try:
+            res = await self.e.mission_call("query", {"what": "heights", "points": [{"x": p.x, "y": p.y} for p in pts]})
+            return {kneeboard.ground_key(p): float(h) for p, h in zip(pts, res.get("heights") or [])}
+        except (BridgeError, asyncio.TimeoutError, AttributeError, TypeError, ValueError) as e:
+            log.warning("SESSION ground heights unknown (%s)", e)
+            return {}
 
     async def kneeboard_pages(self, f: Flight, aircraft_type: str, theatre: str,
                               taxi: tuple[Any, taxi_brief.Plan, list[str]] | None = None) -> dict[str, bytes]:

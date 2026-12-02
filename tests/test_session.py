@@ -96,6 +96,32 @@ class ClientGroupTests(unittest.TestCase):
         cold, _ = client_group(f, "FA-18C_hornet", w.state.squadrons["blue_sq"].side, TAKEOFF, cold=True)
         self.assertEqual((cold["start"], cold["points"][0]["type"]), ("cold", "TakeOffParking"))
 
+    def test_the_cartridge_has_the_route_as_sequence_1(self):
+        # The flight's waypoints in the jet as sequence 1, at their planned altitudes and speed; an
+        # attack steerpoint at ground level.
+        from campaign import kneeboard
+        w = World()
+        f = w.flight("bai2", "blue_sq", FlightState.PLANNED, mission="BAI", takeoff=w.state.clock + 1800, player=True)
+        f.callsign, f.number, f.loadout = "Uzi 4", 22, ""
+        f.player_seats = {1: "abc"}
+        from campaign.model import Pos, Waypoint
+        f.waypoints = [Waypoint(Pos(-300_000, 90_000), 6000.0), Waypoint(Pos(-280_000, 60_000), 6000.0, action="CAS"),
+                       Waypoint(Pos(-300_000, 90_000), 4000.0)]
+        attack = 1
+        ground = {kneeboard.ground_key(f.waypoints[attack].pos): 412.0}
+        _, files = client_group(f, "FA-18C_hornet", w.state.squadrons["blue_sq"].side, TAKEOFF, cruise_ms=200.0,
+                                ground_m=ground)
+        wypt = json.loads(files["DTC/uzi_4_1.dtc"])["data"]["WYPT"]
+        pts, seq = wypt["NAV_PTS"], wypt["NAV_ROUTE"][0]
+        self.assertEqual(len(pts), len(f.waypoints))
+        self.assertTrue(all(p["R1"] for p in pts))
+        self.assertEqual([p["R1_order"] for p in pts], list(range(1, len(pts) + 1)))
+        self.assertEqual(sorted(seq), sorted(f"STPT{n}" for n in range(1, len(pts) + 1)))
+        self.assertEqual(pts[attack]["alt"], 412.0)                                  # the target: on the ground
+        self.assertEqual(seq[f"STPT{attack + 1}"]["alt"], f.waypoints[attack].alt_m)  # flown at its altitude
+        self.assertEqual(seq["STPT1"]["speed"], 720.0)                               # 200 m/s
+        self.assertEqual(pts[0]["alt"], f.waypoints[0].alt_m)
+
     def test_mission_starts_where_the_last_one_is_now(self):
         self.assertEqual(mission_now({"date": {"Year": 2024, "Month": 6, "Day": 1}, "abs": 26 * 3600 + 65}),
                          {"date": {"Year": 2024, "Month": 6, "Day": 2}, "start_time": 2 * 3600 + 65})

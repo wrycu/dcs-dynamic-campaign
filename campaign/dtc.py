@@ -20,8 +20,10 @@ from .model import Pos
 @dataclass
 class DtcWaypoint:
     pos: Pos
-    elev_m: float      # terrain elevation at the point (the Hornet stores waypoint elevation)
+    elev_m: float      # the waypoint's elevation (the Hornet's WYPT ELEV: ground level for a target)
     note: str = ""
+    alt_m: float | None = None       # the planned altitude there, in a sequence (else elev_m)
+    speed_kmh: float | None = None   # the planned speed on the way there, in a sequence
 
 
 def _hornet_nav_point(num: int, wp: DtcWaypoint, route: int | None = None) -> dict:
@@ -44,8 +46,9 @@ def _hornet_nav_point(num: int, wp: DtcWaypoint, route: int | None = None) -> di
 
 def _route_plan(route: int, num: int, wp: DtcWaypoint) -> dict:
     # What ROUTE_SEQ.lua creates for each point of a sequence (speed in km/h, alt in m).
-    return {"route_num": route, "wypt_num": num, "alt": wp.elev_m, "altitudeType": 1,
-            "speed": 463.0, "ETA": 0, "FIX_Time": False, "TGT": False}
+    return {"route_num": route, "wypt_num": num, "alt": wp.alt_m if wp.alt_m is not None else wp.elev_m,
+            "altitudeType": 1, "speed": round(wp.speed_kmh, 1) if wp.speed_kmh else 463.0, "ETA": 0,
+            "FIX_Time": False, "TGT": False}
 
 
 def hornet_dtc(name: str, theatre: str, waypoints: list[DtcWaypoint], route: int | None = None) -> dict:
