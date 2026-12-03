@@ -6,7 +6,8 @@ Route: an optional start point (takeoff from an airbase, or the airborne spawn p
 flight's waypoints from ``next_wp`` on. Waypoint actions:
 
 - ``None``    fly through
-- ``ORBIT``   circle the point for ``params.duration_s`` (default 1200) at the waypoint's altitude
+- ``ORBIT``   circle the point for ``params.duration_s`` (default 1200) at the waypoint's altitude;
+              with ``params.race_to`` ({x, y}), a racetrack from the point to that one
 - ``CAS``     engage ground units within ``params.radius_m`` (default 9 km) of the point
 - ``SEAD``    engage air defences within ``params.radius_m`` (default 30 km) of the point
 - ``BOMB``    bomb the point
@@ -16,15 +17,22 @@ flight's waypoints from ``next_wp`` on. Waypoint actions:
 Every flight also gets, at its first point: ROE (fighters weapons free, ferries weapons hold, others
 open fire: only what their tasks name), RTB on bingo fuel, and an en-route
 "engage air targets within ``AIR_ENGAGE_M``" for fighter missions (CAP, SWEEP, ESCORT, INTERCEPT).
+
+Support flights (campaign/support.py; their station is the ORBIT with ``params.support``): the
+AWACS task (with datalink: EPLRS on) or the Tanker task, weapons hold, their track's radio
+(``params.freq_mhz``, catalog.SUPPORT_COMMS) and, on blue, their callsign (Overlord, Texaco, ...).
+A tanker's TACAN (``params.tacan``) needs its lead's DCS unit id, so it's a ``set_command`` sent
+after the spawn (``FlightSpawn.after``).
 """
 from __future__ import annotations
 
+import dataclasses
 import math
 import random
 import zlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from .catalog import COUNTRY_FOR_SIDE, DEFAULT_CRUISE_KT, KT, cruise_ms
+from .catalog import COUNTRY_FOR_SIDE, DEFAULT_CRUISE_KT, KT, ORBIT_KT, cruise_ms, support_comms, tacan_hz
 from .model import Flight, FlightState, Pos, Side, StartMode, Waypoint
 from .payloads import dcs_payload
 from .protocol import PREFIX_FLIGHT, group_name, unit_name
@@ -41,10 +49,12 @@ FORMATION_M = 150          # spacing between aircraft at an air start
 GROUP_TASK = {
     "BARCAP": "CAP", "CAP": "CAP", "TARCAP": "CAP", "SWEEP": "Fighter Sweep", "ESCORT": "Escort",
     "INTERCEPT": "Intercept", "SEAD": "SEAD", "DEAD": "SEAD", "CAS": "CAS", "BAI": "CAS",
-    "STRIKE": "Ground Attack",
+    "STRIKE": "Ground Attack", "AWACS": "AWACS", "TANKER": "Refueling",
 }
 FIGHTER_MISSIONS = {"BARCAP", "CAP", "TARCAP", "SWEEP", "ESCORT", "INTERCEPT"}
-NON_COMBAT_MISSIONS = {"FERRY", "TRANSPORT"}   # weapons hold
+NON_COMBAT_MISSIONS = {"FERRY", "TRANSPORT", "AWACS", "TANKER"}   # weapons hold
+# DCS's callsign names for AWACS and tankers (index = DCS callsign number), as support.CALLSIGNS.
+SUPPORT_CALLSIGNS = {"AWACS": ("Overlord", "Magic", "Wizard", "Focus", "Darkstar"), "TANKER": ("Texaco", "Arco", "Shell")}
 SKILL = {Side.BLUE: "High", Side.RED: "Good"}
 # Western callsign names every NATO-side type has (index = DCS callsign number).
 CALLSIGN_NAMES = ("Enfield", "Springfield", "Uzi", "Colt", "Dodge", "Ford", "Chevy", "Pontiac")
@@ -68,6 +78,7 @@ class Takeoff:
 class FlightSpawn:
     data: dict              # the spawn_group command payload
     unit_names: list[str]
+    after: list[dict] = field(default_factory=list)   # set_command payloads to send once it's spawned
 
 
 def flight_number_hint(flight_id: str) -> int:
@@ -137,6 +148,8 @@ def _wp_tasks(wp: Waypoint, cruise: float, orbit_s: float | None = None) -> list
     if wp.action == "ORBIT":
         orbit = {"id": "Orbit", "params": {"pattern": "Circle", "point": pt, "altitude": wp.alt_m,
                                            "speed": p.get("speed_ms", cruise * ORBIT_SPEED)}}
+        if p.get("race_to"):
+            orbit["params"].update(pattern="Race-Track", point2={"x": p["race_to"]["x"], "y": p["race_to"]["y"]})
         return [_task(1, "ControlledTask", {"task": orbit,
                                             "stopCondition": {"duration": round(
                                                 orbit_s if orbit_s is not None
@@ -167,7 +180,7 @@ def _point(wp: Waypoint, cruise: float, orbit_s: float | None = None) -> dict:
     return pt
 
 
-def _first_tasks(flight: Flight) -> list[dict]:
+def _first_tasks(flight: Flight, side: Side | None = None) -> list[dict]:
     # Fighters are weapons free. Everything else fires only at what its tasks name (open fire):
     # weapons free, Run 15's CAS lead left its attack to go after an SA-6 32 nm off its route.
     mission = flight.mission.upper()
@@ -177,7 +190,48 @@ def _first_tasks(flight: Flight) -> list[dict]:
     if flight.mission.upper() in FIGHTER_MISSIONS:
         tasks.append(_task(3, "EngageTargets", {"targetTypes": ["Air"], "priority": 0,
                                                 "maxDistEnabled": True, "maxDist": AIR_ENGAGE_M}))
+    if mission == "AWACS":
+        tasks += [_task(3, "AWACS", {}),
+                  _task(4, "WrappedAction", {"action": {"id": "EPLRS", "params": {"value": True}}})]
+    elif mission == "TANKER":
+        tasks.append(_task(3, "Tanker", {}))
+    freq = comms_of(flight, side).get("freq_mhz")
+    if freq:
+        tasks.append(_task(len(tasks) + 1, "WrappedAction", {"action": {"id": "SetFrequency", "params": {
+            "frequency": round(freq * 1_000_000), "modulation": 0, "power": 10}}}))
     return tasks
+
+
+def comms_of(flight: Flight, side: Side | None = None) -> dict:
+    """A support flight's radio and TACAN, from its station (or its track's, catalog.SUPPORT_COMMS)."""
+    w = next((w for w in flight.waypoints if w.action == "ORBIT" and "support" in w.params), None)
+    if w is None:
+        return {}
+    out = support_comms(side, w.params["support"]) if side is not None else {}
+    out.update({k: w.params[k] for k in ("freq_mhz", "tacan") if k in w.params})
+    return out
+
+
+def support_identity(flight: Flight, i: int) -> dict | None:
+    """Blue AWACS and tankers: DCS's own callsigns, from the flight's ("Texaco 2" -> Texaco 2-1, 2-2)."""
+    names = SUPPORT_CALLSIGNS.get(flight.mission.upper())
+    parts = flight.callsign.split()
+    if not names or len(parts) != 2 or parts[0] not in names or not parts[1].isdigit():
+        return None
+    ix, n = names.index(parts[0]) + 1, int(parts[1])
+    return {1: ix, 2: n, 3: i, "name": f"{parts[0]}{n}{i}"}
+
+
+def beacon_commands(flight: Flight, side: Side, group: str, lead: str) -> list[dict]:
+    """A tanker's air-to-air TACAN on its lead: ``set_command`` payloads (the bridge fills in the unit id)."""
+    tacan = comms_of(flight, side).get("tacan")
+    if flight.mission.upper() != "TANKER" or not tacan:
+        return []
+    channel, mode = int(tacan[0]), str(tacan[1])
+    code = (flight.callsign.split()[0][:3] if flight.callsign else "TKR").upper()
+    return [{"group": group, "unit": lead, "command": {"id": "ActivateBeacon", "params": {
+        "type": 4, "system": 5 if mode == "Y" else 4, "channel": channel, "modeChannel": mode,
+        "frequency": tacan_hz(channel, mode), "callsign": code, "AA": False, "bearing": True}}}]
 
 
 def build_flight_spawn(flight: Flight, aircraft_type: str, side: Side, *,
@@ -202,6 +256,9 @@ def build_flight_spawn(flight: Flight, aircraft_type: str, side: Side, *,
         raise ValueError(f"flight {flight.id} has no waypoints left")
     if any(wp.action == "LAND" for wp in route[:-1]):
         raise ValueError("LAND must be the last waypoint")
+    if aircraft_type in ORBIT_KT:   # AWACS and tankers: their own speed on station (catalog.ORBIT_KT)
+        route = [dataclasses.replace(w, params={"speed_ms": ORBIT_KT[aircraft_type] * KT, **w.params})
+                 if w.action == "ORBIT" else w for w in route]
     gname = group_name(PREFIX_FLIGHT, flight.id)
     names = [unit_name(PREFIX_FLIGHT, flight.id, i) for i in range(1, flight.aircraft + 1)]
     payload = dcs_payload(aircraft_type, flight.loadout, flight.fuel)
@@ -247,11 +304,14 @@ def build_flight_spawn(flight: Flight, aircraft_type: str, side: Side, *,
 
     points += [_point(wp, speed_ms, orbit_left_s if i == 0 else None) for i, wp in enumerate(route)]
     first = points[0]
-    first["task"] = {"id": "ComboTask", "params": {"tasks": _first_tasks(flight) + [
+    first["task"] = {"id": "ComboTask", "params": {"tasks": _first_tasks(flight, side) + [
         dict(t, number=t["number"] + 3) for t in (first.get("task") or {}).get("params", {}).get("tasks", [])]}}
 
     group = {"name": gname, "task": GROUP_TASK.get(flight.mission.upper(), "Nothing"),
              "route": {"points": points}, "units": units, "communication": True, "start_time": 0}
+    freq = comms_of(flight, side).get("freq_mhz")
+    if freq:
+        group.update(frequency=freq, modulation=0)
     if uncontrolled:
         if flight.start is not StartMode.RAMP_COLD:
             raise ValueError("only RAMP_COLD flights can be held uncontrolled")
@@ -259,6 +319,10 @@ def build_flight_spawn(flight: Flight, aircraft_type: str, side: Side, *,
     number = number if number is not None else flight_number_hint(flight.id)
     for i, u in enumerate(units, 1):
         u.update(unit_identity(side, number, i))
+        cs = support_identity(flight, i) if side is Side.BLUE else None
+        if cs:
+            u["callsign"] = cs
         if tails and i <= len(tails):
             u["onboard_num"] = tails[i - 1]
-    return FlightSpawn({"category": "airplane", "country": COUNTRY_FOR_SIDE[side], "group": group}, names)
+    return FlightSpawn({"category": "airplane", "country": COUNTRY_FOR_SIDE[side], "group": group}, names,
+                       beacon_commands(flight, side, gname, names[0]))

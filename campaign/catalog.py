@@ -82,7 +82,7 @@ CRUISE_KT: dict[str, float] = {
     "B-52H": 450, "B-1B": 480, "Tu-22M3": 470, "Tu-95MS": 400, "Tu-160": 480,
     # support
     "KC-135": 450, "KC135MPRS": 450, "KC130": 290, "IL-78M": 420, "S-3B Tanker": 350,
-    "E-3A": 360, "A-50": 400, "E-2C": 290, "KJ-2000": 400,
+    "E-3A": 430, "A-50": 430, "E-2C": 290, "KJ-2000": 430,
     "C-130": 290, "C-17A": 450, "IL-76MD": 430, "An-26B": 230, "An-30M": 230, "Yak-40": 300,
     # drones and helicopters
     "MQ-9 Reaper": 170, "MQ-1A Predator": 70,
@@ -108,8 +108,64 @@ COMBAT_RADIUS_NM: dict[str, float] = {
     # helicopters
     "AH-64D_BLK_II": 120, "Ka-50": 120, "Ka-50_3": 120, "Mi-24P": 110, "Mi-8MT": 150, "UH-1H": 100,
     "SA342M": 100, "CH-47Fbl1": 200, "UH-60A": 150,
+    # support: out to an orbit and back, with hours on station (campaign/support.py)
+    "E-3A": 1000, "A-50": 1000, "E-2C": 500, "KJ-2000": 1000,
+    "KC-135": 1500, "KC135MPRS": 1500, "KC130": 1000, "IL-78M": 1500, "S-3B Tanker": 600,
 }
 DEFAULT_RADIUS_NM = 300
+
+# Support aircraft (campaign/support.py). A tanker's refuelling kind, and each receiver's: a boom
+# tanker only refuels boom receivers (receptacle), a basket (drogue) tanker probe-equipped ones.
+TANKER_KIND: dict[str, str] = {
+    "KC-135": "boom", "KC135MPRS": "basket", "KC130": "basket", "S-3B Tanker": "basket", "IL-78M": "basket",
+}
+RECEIVER_KIND: dict[str, str] = {
+    "F-16C_50": "boom", "F-15C": "boom", "F-15ESE": "boom", "A-10C": "boom", "A-10C_2": "boom", "F-4E-45MC": "boom",
+    "B-52H": "boom", "B-1B": "boom",
+    "FA-18C_hornet": "basket", "AV8BNA": "basket", "F-14A-135-GR": "basket", "F-14B": "basket",
+    "M-2000C": "basket", "Mirage-F1CE": "basket", "Mirage-F1EE": "basket", "JF-17": "basket", "Tornado IDS": "basket",
+    "Su-24M": "basket", "Su-30": "basket", "Su-33": "basket", "Su-34": "basket", "MiG-31": "basket",
+    "Tu-22M3": "basket", "Tu-95MS": "basket", "Tu-160": "basket",
+}
+# Support aircraft's speed on station, knots true airspeed (campaign/flight_spawn.py: instead of the
+# usual ORBIT_SPEED share of cruise, which left an E-3 at 30,000 ft near 180 KIAS). Tankers at their
+# track's altitude (support.ALT_M), at a speed their receivers refuel at: boom about 290 KIAS at
+# 25,000 ft, basket (Hornets, Harriers) about 270 KIAS at 21,000 ft; AWACS about 285 KIAS at 30,000 ft.
+ORBIT_KT: dict[str, float] = {
+    "E-3A": 450, "A-50": 440, "KJ-2000": 450, "E-2C": 300,
+    "KC-135": 420, "KC135MPRS": 380, "KC130": 300, "IL-78M": 400, "S-3B Tanker": 330,
+}
+
+# AWACS radar: how far out it sees aircraft, nautical miles.
+AWACS_RANGE_NM: dict[str, float] = {"E-3A": 200, "KJ-2000": 200, "A-50": 150, "E-2C": 150}
+
+# Support tracks' radios (MHz, AM) and tankers' air-to-air TACAN (channel, mode), by side and
+# track (campaign/support.py ``Track.key``): the same for every jet that flies the track, so
+# players' presets and the kneeboard stay right through reliefs.
+SUPPORT_COMMS: dict[tuple[Side, str], dict] = {
+    (Side.BLUE, "AWACS"): {"freq_mhz": 251.0},
+    (Side.BLUE, "TANKER boom"): {"freq_mhz": 252.0, "tacan": [41, "Y"]},
+    (Side.BLUE, "TANKER basket"): {"freq_mhz": 253.0, "tacan": [42, "Y"]},
+    (Side.RED, "AWACS"): {"freq_mhz": 124.0},
+    (Side.RED, "TANKER boom"): {"freq_mhz": 125.0, "tacan": [43, "Y"]},
+    (Side.RED, "TANKER basket"): {"freq_mhz": 126.0, "tacan": [44, "Y"]},
+}
+
+
+def support_comms(side: Side, key: str) -> dict:
+    """A support track's radio and TACAN (``SUPPORT_COMMS``); {} if it has none."""
+    return dict(SUPPORT_COMMS.get((side, key), {}))
+
+
+def tacan_hz(channel: int, mode: str) -> int:
+    """The frequency DCS's ActivateBeacon wants for a TACAN channel (1-126, X or Y), Hz."""
+    if not 1 <= channel <= 126 or mode not in ("X", "Y"):
+        raise ValueError(f"no TACAN channel {channel}{mode}")
+    if mode == "Y":
+        base = 1088 if channel < 64 else 1025
+    else:
+        base = 962 if channel < 64 else 1151
+    return (base + channel - (1 if channel < 64 else 64)) * 1_000_000
 
 
 def combat_radius_m(aircraft_type: str) -> float:

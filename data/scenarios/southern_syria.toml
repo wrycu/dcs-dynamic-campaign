@@ -85,6 +85,35 @@ base = "ab_ramat_david"
 aircraft = 12
 roles = ["CAP"]
 
+# Support (campaign/support.py): AWACS and tankers on tracks behind the front, around the clock.
+# Boom tankers refuel the Vipers, Strike Eagles, Eagles and Hogs; basket (MPRS) the Hornets.
+[[squadrons]]
+id = "blue_sentries"
+name = "Sentries (E-3A)"
+side = "blue"
+type = "E-3A"
+base = "ab_marka"
+aircraft = 3
+roles = ["AWACS"]
+
+[[squadrons]]
+id = "blue_stratotankers"
+name = "Stratotankers (KC-135)"
+side = "blue"
+type = "KC-135"
+base = "ab_muwaffaq_salti"
+aircraft = 4
+roles = ["TANKER"]
+
+[[squadrons]]
+id = "blue_mprs"
+name = "Stratotankers (KC-135 MPRS)"
+side = "blue"
+type = "KC135MPRS"
+base = "ab_muwaffaq_salti"
+aircraft = 3
+roles = ["TANKER"]
+
 [[squadrons]]
 id = "red_fulcrums"
 name = "MiG-29 squadron"
@@ -129,6 +158,15 @@ type = "Su-24M"
 base = "ab_shayrat"
 aircraft = 6
 roles = ["STRIKE"]
+
+[[squadrons]]
+id = "red_mainstays"
+name = "A-50 squadron"
+side = "red"
+type = "A-50"
+base = "ab_shayrat"
+aircraft = 2
+roles = ["AWACS"]
 
 # ---------- ground: placed by hand ----------
 # at: an objective id; brg_nm: [magnetic bearing, nm] from it (otherwise at it).

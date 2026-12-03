@@ -9,6 +9,10 @@ Rules:
   DCS. Flights with an AIR start, or no base, begin at their first waypoint.
 - Flights that aren't in DCS fly their route at their cruise speed (``catalog.flight_cruise_ms``), orbit for the ORBIT waypoint's
   duration, and are home when they reach LAND or EXIT.
+- Support flights (campaign/support.py) are wanted further out: an AWACS whenever any player is in
+  the mission (so its datalink picture is real), a tanker while a player is within
+  ``SUPPORT_SPAWN_M`` of it or its track (out again beyond ``SUPPORT_DESPAWN_M``). They're first
+  in line under ``max_flights``.
 - Flights on the ground in DCS (taxiing, landed) are left to ``AirSpawner``: it recovers them.
 - A flight due off within ``air_early_s`` from a base with a player within ``air_early`` (a waiting
   player counts, at their jet: campaign/rides.py) is put in DCS early, parked and held: an
@@ -44,6 +48,9 @@ MAX_STEP_S = 120.0   # largest model-time jump applied at once (a stalled or pau
 PIN_S = 300.0        # a flight stays in DCS this long after it kills, is hit or loses an aircraft
 FAIL_BACKOFF_S = 60.0
 AIRBORNE = (FlightState.ENROUTE, FlightState.ON_STATION, FlightState.EGRESS)
+NM = 1852.0
+SUPPORT_SPAWN_M = 100 * NM
+SUPPORT_DESPAWN_M = 120 * NM
 
 
 def fly(f: Flight, t0: float, t1: float, cruise: float = CRUISE_MS) -> str | None:
@@ -221,14 +228,16 @@ class AirBubble:
                 if base is not None and nearest(base, self.observers) <= cfg.air_early:
                     wanted.append((1, nearest(base, self.observers), f.id))
             elif f.spawn is SpawnState.AGGREGATED and f.state in AIRBORNE and f.pos is not None:
-                d = nearest(f.pos, self.observers)
-                if d <= cfg.air_spawn:
-                    wanted.append((0, d, f.id))
+                sup = self.support_distance(f)
+                d = nearest(f.pos, self.observers) if sup is None else sup
+                if d <= (cfg.air_spawn if sup is None else SUPPORT_SPAWN_M):
+                    wanted.append((0, d if sup is None else -1.0, f.id))
             elif f.spawn is SpawnState.SPAWNED and f.state in AIRBORNE and f.pos is not None:
                 live = self.air.live.get(f.id)
                 if live is None or not live.took_off:
                     continue
-                if (nearest(f.pos, self.observers) > cfg.air_despawn
+                sup = self.support_distance(f)
+                if ((nearest(f.pos, self.observers) > cfg.air_despawn if sup is None else sup > SUPPORT_DESPAWN_M)
                         and now - self.spawned_at.get(f.id, -math.inf) >= cfg.air_min_dwell
                         and self.pinned_until.get(f.id, -math.inf) <= now):
                     plan.aggregate.append(f.id)
@@ -241,6 +250,21 @@ class AirBubble:
             if not early and self.state.flights[fid].state is FlightState.PLANNED:
                 plan.launch_virtual.append(fid)
         return plan
+
+    def support_distance(self, f: Flight) -> float | None:
+        """For a support flight on its way to its station or on it: 0 for an AWACS while any player is
+        in, else the nearest player's distance from it or its track; None for any other flight."""
+        if f.mission not in ("AWACS", "TANKER"):
+            return None
+        i, w = next(((i, w) for i, w in enumerate(f.waypoints) if w.action == "ORBIT" and "support" in w.params),
+                    (None, None))
+        if w is None or f.next_wp > i:
+            return None    # going home: an ordinary flight
+        if not self.observers:
+            return math.inf
+        if f.mission == "AWACS":
+            return 0.0
+        return min(nearest(f.pos, self.observers), nearest(w.pos, self.observers))
 
     async def tick(self) -> AirPlan:
         plan = self.plan()

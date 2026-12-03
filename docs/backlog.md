@@ -389,6 +389,29 @@ Players fly the Hornet, so carrier groups are needed.
 
 ## 14. Support aircraft: tankers, AWACS, ELINT and others (asked for again 2026-12-01)
 
+**Steps 1-3 built (2026-12-02; engine only, not yet in DCS):** campaign/support.py. Roles AWACS
+and TANKER; catalog.TANKER_KIND / RECEIVER_KIND (boom or basket) and AWACS_RANGE_NM. Southern
+Syria: blue E-3A x3 (Marka), KC-135 x4 and KC-135MPRS x3 (Muwaffaq Salti); red A-50 x2 (Shayrat),
+no tankers (no red receivers). Each side's planner keeps its tracks manned around the clock before
+it plans packages, outside the sortie budget: one AWACS racetrack 60 nm behind the front, one
+tanker track per kind with receivers 35 nm behind, all clear of known SAM rings. A flight passing a
+tanker of its kind gets 1.4x the range and notes it (`Flight.tanker`). The flat AWACS bonus is
+gone: only within radar range of a side's AWACS that's up, or GCI over its own ground. A defensive
+side intercepts AWACS and tankers anywhere its fighter bases reach, unless guarded: a 2-hour cover
+CAP 10 nm ahead of the tracks, first in every other hour's plan, guards out to 40 nm. Offline 72 h:
+blue lost no support jets, red's A-50s were damaged twice.
+
+**Step 4 built (2026-12-03; not yet tried in DCS):** in DCS, an AWACS is spawned whenever any player
+is in the mission, a tanker while a player is within 100 nm of it or its track (out beyond 120 nm);
+they're first under max_flights (campaign/air_bubble.py). Group task AWACS (AWACS task, EPLRS on)
+or Refueling (Tanker task), weapons hold, a race-track Orbit, the track's radio (group frequency and
+SetFrequency) and, on blue, DCS's own callsigns (Overlord, Magic...; Texaco, Arco, Shell). Comms
+plan per track (catalog.SUPPORT_COMMS): blue AWACS 251.0, boom tanker 252.0 / TACAN 41Y, basket
+253.0 / 42Y. A tanker's TACAN is an ActivateBeacon `set_command` after the spawn, the bridge filling
+in its lead's unit id. Test save: build/saves/support_test.json. Next: step 5 (kneeboard comms
+page, tanker on the package page, tracks on the maps). Not yet: ELINT, JTAC, a fuel model in the
+abstract air war.
+
 Today there are none. The planner only plans combat missions (campaign/planner.py's `ROLE`), and
 AWACS is a flat bonus: blue always has it (campaign/air_war.py `awacs`, "a superpower"), and a
 defender has GCI over its own ground. The war map already has symbols for AWACS and tanker
@@ -1116,6 +1139,22 @@ script, and for what's said between players.
   not the chat.
 - **Settings:** a server option to still copy all of it to the chat, for servers whose players
   don't use the client script.
+
+## 53. Parked aircraft at every airfield (asked for 2026-12-03)
+
+Today only the committed players' squadron is parked (campaign/dressing.py, item 49): every other
+squadron's aircraft at home, including the AWACS and tankers (item 14), aren't anywhere in DCS.
+
+- Park every squadron's aircraft at home, at every airfield near players (not only the players'
+  base), as the players' squadron is now: one uncontrolled AI aircraft per airframe, its tail on
+  it, on parking spots that fit it (E-3s and KC-135s need big ones), keeping its stand, with its
+  crew by state. Further out, statics or nothing, to keep the object count down.
+- Flights from those bases take their parked airframes' spots, as the players' squadron's do.
+- Support flights depart from their base for real: while players are in the mission, an AWACS
+  due off starts on the ramp in DCS wherever its base is (it'll be wanted in DCS anyway), a
+  tanker when its base is within ``SUPPORT_SPAWN_M`` of a player (item 14).
+- Watch the cost: object counts and the ride's camera (Run 65: with the support jets in, F7 never
+  reached the Humvee).
 
 ## Minor improvements
 

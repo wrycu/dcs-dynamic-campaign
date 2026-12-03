@@ -395,6 +395,8 @@ class Flight:
     # Its squadron's airframes (``Airframe.n``), in seat order: held when its jets go in the session
     # mission, taken when it takes off; the ones still with it after that (``aircraft`` of them).
     airframes: list[int] = field(default_factory=list)
+    # A tanker flight (campaign/support.py) of its kind on its way out, the one it can refuel from.
+    tanker: str = ""
 
 
 @dataclass

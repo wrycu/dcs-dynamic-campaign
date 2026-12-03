@@ -155,7 +155,7 @@ From Python: `await bridge.call("mission", "despawn_group", {"group": "gu:2f9a"}
 | `remove_static` | `name` | `{removed}` |
 | `set_route` | `group`, `points` (DCS route points) | – |
 | `set_task` | `group`, `task`, `push?` | – |
-| `set_command` | `group`, `command` (a DCS command table, e.g. `{"id": "Start", "params": {}}` to start an uncontrolled flight) | – |
+| `set_command` | `group`, `command` (a DCS command table, e.g. `{"id": "Start", "params": {}}` to start an uncontrolled flight), `unit` (optional: that unit's DCS id goes in `command.params.unitId`, e.g. for a tanker's `ActivateBeacon`) | – |
 | `draw` | `id` (number, owned by the engine), `audience`, `shape`, plus the shape's fields (see below) | – |
 | `draw_batch` | `items`: a list of `draw` data | `{drawn, ms}` (ms of real time DCS took) |
 | `undraw` | `id`, or `ids` | – |

@@ -1840,3 +1840,56 @@ level. `python3 -m campaign.server --scenario southern_syria`, commit a Hornet f
 - the waypoints' elevations: the target's at ground level, the others at the planned altitude;
 - the DTC window (RShift+RCtrl+K): ROUTE SEQ 1 lists every waypoint;
 - a cold start (`[server] player_start = "cold"`): is it there without a MUMI transfer?
+
+## Run 66: what keeps F7 from the Humvee? (`tools.ride_probe`), backlog items 14 and 49
+
+In Run 65 (build/saves/support_test.json), the ride's F7 search never reached the Humvee: all 40
+presses circled Prince Hassan's airbase reference point, 1.4 km out, and the client script fell back
+to placing the camera after 20 s. In the nine rides before, F7 found it at the first press. New in
+Run 65: the squadron parked as uncontrolled AI aircraft (whose route point is the airbase
+reference point), and an AWACS, two tankers and an A-50 airborne. This tries each alone.
+
+1. `python3 -m tools.ride_probe 2>&1 | tee run66.log`, host `campaign-dev/campaign-p20.miz` (or a
+   p22 mission from before: it builds and loads one at Khalkhalah). Client script version 26.
+2. **Baseline:** pick blue, stay in spectators, `-ride`. Expect `RIDE ... focus: watching the
+   Humvee after 1 F7`. Get in the jet, then go back to spectators.
+3. **Parked as the campaign parks them:** `-parked` (8 uncontrolled Hornets on the free spots
+   nearest the jets, `PARKED` lines), then `-ride`. Note what the RIDE focus line says and where
+   your view goes on each F7. Then `-clear`.
+4. **Parked, route point on the spot:** `-parked spot`, `-ride`, note it, `-clear`.
+5. **AWACS:** `-awacs` (an E-3A 30 nm west, as the campaign spawns one), `-ride`, note it, `-clear`.
+6. Send `run66.log` and what you saw. If one of these breaks F7, that's the one to change (or the
+   ride stops relying on F7); if none does, it's something else in Run 65 (the 47 crew statics,
+   the garrison), and the next probe tries those.
+
+**What Run 66 found (2026-12-03):** parked AI jets don't break F7 (with 8 of them, the first press
+found the Humvee). Every ride after a fresh mission load worked; every ride after the player had
+watched a unit picked on the F10 map (a tanker; in Run 65 likely the AWACS) failed: F7 left the
+camera where it was. (The -awacs runs failed to spawn: the probe was older than the code.)
+
+**Run 66b: client script version 27.** When F7 doesn't move the camera (2 presses in a row) or
+hasn't reached the Humvee in 10, it presses F11 (free camera), then F2, then F3, each followed by
+F7 again; placing the camera is the last resort.
+
+1. `cp lua/client/campaign_client.lua ~/Games/dcs-world/drive_c/users/tim/"Saved Games"/DCS/Scripts/Hooks/`
+   and restart DCS (the client script loads at start). Restart the probe too:
+   `python3 -m tools.ride_probe 2>&1 | tee run66b.log`.
+2. Load the mission, `-ride` (expect `watching the Humvee after 1 F7`), get in the jet, back to
+   spectators.
+3. On the F10 map, pick a unit and watch it (as you did with the tanker), then `-ride`. Expect
+   `F7 isn't moving the camera`, a view key, then `watching the Humvee after N F7 after F11` (or F2,
+   F3). If it says `placing the camera instead`, none of them worked: send the log.
+4. `-awacs`, then `-ride` from a fresh mission load, to rule the AWACS out.
+
+**Run 66b/c results:** with version 27, after a jet, F7 stayed put through F11, F2 and F3 (only F11
+moved the camera at all). But the player's own F7, after a jet, reached a Humvee (`-humvee`): the
+script differs only in pressing "friends only" first. **Version 28** tries all units (still newest
+first) before the view keys. Test as in Run 66b step 3: expect `watching the Humvee after N F7 after
+all units`.
+
+**Run 66d (version 28): fixed.** After a jet, F7 stuck twice, then `pressed all units ... watching
+the Humvee after 1 F7 after all units`. So: once a player has been in a slot, DCS's "friends only"
+view mode matches nothing; all units, newest first, still reaches the Humvee at once. Friends only
+stays first (fresh spectators, busy bases); the stuck check costs about a second after a slot.
+With an E-3A up (`-awacs`, from a fresh load), the ride found the Humvee too: the AWACS doesn't
+affect F7.

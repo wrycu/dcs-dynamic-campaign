@@ -33,7 +33,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import combat, replacements, routing
+from . import combat, replacements, routing, support
 from .air_war import AirWar, seg_dist
 from .bubble import strength
 from .catalog import combat_radius_m, cruise_ms
@@ -143,6 +143,7 @@ class Planner:
         self.planned_until: dict[Side, float] = {}
         self.carry: dict[Side, float] = defaultdict(float)
         self.counter = 0
+        self.support = support.Support(self)
 
     # ---------- System ----------
 
@@ -202,12 +203,14 @@ class Planner:
         return max(0, sq.aircraft_ready - reserved[sq.id] - keep)
 
     def squadron_for(self, side: Side, mission: str, target: Pos, n: int, reserved: dict[str, int],
-                     ing: "Ingress | None" = None) -> Squadron | None:
+                     ing: "Ingress | None" = None, when: float | None = None) -> Squadron | None:
         """The best squadron for the mission with ``n`` aircraft free that can fly the whole sortie
         on its fuel (``sortie_m`` within twice its type's combat radius). With ``ing`` (the
         package's way in), only one whose own way to the RV is clear enough (``ROUTE_MAX``): the
         best fit first, then the cheapest way to the RV; so the best aircraft for the job goes
-        when it can join the package, and a closer one when it can't. Without, the nearest."""
+        when it can join the package, and a closer one when it can't. Without, the nearest.
+        With ``when`` (its takeoff), a tanker of its kind on its way out (campaign/support.py)
+        gives it ``support.TANKER_FACTOR`` times the range."""
         role = ROLE[mission]
 
         def fit(sq: Squadron) -> float:
@@ -220,7 +223,8 @@ class Planner:
         if ing is not None:
             th = ing.rv_field.threats
             options = [sq for sq in options if th.exposure(ing.rv_field.path(self.base_pos(sq))) <= ROUTE_MAX]
-        reach = [sq for sq in options if self.sortie_m(sq, target, ing) <= 2 * combat_radius_m(sq.aircraft_type)]
+        reach = [sq for sq in options if self.sortie_m(sq, target, ing) <= 2 * combat_radius_m(sq.aircraft_type)
+                 * self.support.range_factor(sq, self.way_out(sq, target, ing), when)]
         if not reach:
             return None
         if ing is not None:
@@ -244,6 +248,11 @@ class Planner:
         return (2 * to_rv + routing.length(ing.shared) + _d(ing.ip, target) + _d(target, ing.egress)
                 + routing.length(ing.out))
 
+    def way_out(self, sq: Squadron, target: Pos, ing: "Ingress | None" = None) -> list[Pos]:
+        """A flight's way from its base towards the target: to the RV, or straight there."""
+        base = self.base_pos(sq)
+        return ing.rv_field.path(base) if ing is not None else [base, target]
+
     def threats(self, side: Side) -> routing.Threats:
         """The enemy's SAM sites that can fire, as rings (campaign/routing.py)."""
         return routing.Threats(routing.Ring(u.pos, combat.SAM_TYPES[cls].range_m, combat.SAM_TYPES[cls].pk, u.id)
@@ -254,18 +263,22 @@ class Planner:
     def plan_slot(self, side: Side, s0: float, s1: float) -> None:
         posture = self.postures[side]
         rate = SORTIES_PER_DAY.get(posture, 2.0)
-        squadrons = [sq for sq in self.state.squadrons.values() if sq.side is side]
+        reserved = self.reserved()
+        manned = self.support.plan(side, s0, s1, reserved)   # support first, outside the budget
+        if manned:
+            log.info("PLAN %s T+%dh support: %s", side.name.lower(), int(s0 // 3600), ", ".join(manned))
+        squadrons = [sq for sq in self.state.squadrons.values() if sq.side is side and not support.is_support(sq)]
         if not squadrons:
             return
         factor = 1.0 if posture == "offensive" else self.air.attrition_ok(side)
         budget = self.carry[side] + factor * sum(self.size(sq) * rate / 24 * self.runway(sq) for sq in squadrons)
         tasks = self.offensive_tasks(side) if posture == "offensive" else self.defensive_tasks(side)
+        tasks += self.support.cover_tasks(side, s0)
         sites = [(u, cls) for u, cls in self.air.sam_sites(_enemy(side))]
         for t in tasks:
             r = self.risk(side, t, sites)
             t.score = -1 if r > MAX_RISK else t.score / (1 + RISK_WEIGHT * r)
         tasks = [t for t in tasks if t.score > 0]
-        reserved = self.reserved()
         flown: list[str] = []
         k = 0
         for task in sorted(tasks, key=lambda t: (-t.score, t.mission, t.target_id)):
@@ -420,7 +433,8 @@ class Planner:
         return p
 
     def enemy_air(self, side: Side) -> bool:
-        return any(self.size(sq) > 0 for sq in self.state.squadrons.values() if sq.side is _enemy(side))
+        return any(self.size(sq) > 0 for sq in self.state.squadrons.values() if sq.side is _enemy(side)
+                   and not support.is_support(sq))
 
     def covered(self, side: Side, pos: Pos) -> bool:
         """Is there a ``side`` CAP planned or flying within reach of pos?"""
@@ -497,7 +511,8 @@ class Planner:
         role = ROLE[task.mission]
         bases = [self.base_pos(sq) for sq in self.state.squadrons.values() if sq.side is side and role in sq.roles
                  and self.available(sq, reserved) >= task.n and self.runway(sq) > 0.2
-                 and _d(self.base_pos(sq), task.target) <= combat_radius_m(sq.aircraft_type)]   # within reach
+                 and _d(self.base_pos(sq), task.target) <= combat_radius_m(sq.aircraft_type)
+                 * self.support.range_factor(sq, [self.base_pos(sq), task.target], takeoff)]   # within reach
         if not bases:
             return 0
         ing = self.ingress(side, task.target, bases, th) if task.mission != "CAP" else None
@@ -505,7 +520,7 @@ class Planner:
             log.info("PLAN %s %s %s: no way in clear of the air defence: not flown", side.name.lower(), task.mission,
                      self._name(task))
             return 0
-        main_sq = self.squadron_for(side, task.mission, task.target, task.n, reserved, ing)
+        main_sq = self.squadron_for(side, task.mission, task.target, task.n, reserved, ing, takeoff)
         if main_sq is None:
             log.info("PLAN %s %s %s: no squadron in range with a clear way to the RV: not flown", side.name.lower(),
                      task.mission, self._name(task))
@@ -525,10 +540,10 @@ class Planner:
         sead_short = sead_site is not None and task.n + 2 > budget + BORROW
         reserved_try = defaultdict(int, reserved)
         reserved_try[main_sq.id] += task.n
-        sead_sq = self.squadron_for(side, "SEAD", sead_site.pos, 2, reserved_try, ing) if sead_site else None
+        sead_sq = self.squadron_for(side, "SEAD", sead_site.pos, 2, reserved_try, ing, takeoff) if sead_site else None
         if sead_sq:
             reserved_try[sead_sq.id] += 2
-        esc_sq = self.squadron_for(side, "ESCORT", task.target, 2, reserved_try, ing) if escort else None
+        esc_sq = self.squadron_for(side, "ESCORT", task.target, 2, reserved_try, ing, takeoff) if escort else None
         if esc_sq:
             reserved_try[esc_sq.id] += 2
         if sead_site is not None and (sead_sq is None or sead_short):
@@ -557,6 +572,9 @@ class Planner:
         for f in flights:
             f.takeoff_time += shift
             reserved[f.squadron_id] += f.aircraft
+            sq = self.state.squadrons[f.squadron_id]
+            tk = self.support.tanker_for(sq, self.way_out(sq, task.target, ing), f.takeoff_time)
+            f.tanker = tk.id if tk else ""
         pkg.tot = tot + shift
         return sum(f.aircraft for f in flights)
 

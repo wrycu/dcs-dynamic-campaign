@@ -42,7 +42,7 @@ network (DCS can't send RPC to itself).
 Lua 5.1 (DCS).
 ]]
 
-local VERSION = 26
+local VERSION = 28
 
 local function log_info(msg) log.write("CAMPAIGN-CLIENT", log.INFO, msg) end
 local function log_error(msg) log.write("CAMPAIGN-CLIENT", log.ERROR, msg) end
@@ -1255,8 +1255,32 @@ end
 
 restore_cycle = cycle_normal
 
+-- Version 27 (Run 66): once the player has watched a unit picked on the F10 map (or come back to
+-- spectators from a jet), F7 stops moving the camera: every press leaves it where it was (or, Run 65,
+-- hops round the same few places). Then a view key gets it out of that state, F11 (free camera),
+-- F2 or F3 in turn, each followed by F7 again, so the ride still ends in DCS's own camera on the
+-- Humvee (look around as usual). Placing the camera is the last resort.
+local F7_STILL = 2         -- this many F7 presses in a row without the camera moving: stuck
+local F7_PER_TRY = 10      -- F7 presses before the next view key
+-- Version 28 (Run 66c): back in spectators from a jet, the player's own F7 reached a Humvee while
+-- the script's didn't, F11, F2 and F3 or not: the difference is "friends only", which then seems
+-- to match nothing. So first all units (still newest first), then the view keys with it.
+local F7_RESETS = { { nil, "all units" }, { "iCommandViewFree", "F11" }, { "iCommandViewAir", "F2" },
+                    { "iCommandViewTower", "F3" } }
+
+local function cycle_newest_all()
+  return press("iCommandViewAll", "all units") .. "; " .. press("iCommandViewSwitchReverse", "cycle reversed")
+end
+
+local function cam_pos()
+  local get = export_fn("LoGetCameraPosition")
+  local ok, c = pcall(get or error)
+  if ok and type(c) == "table" and type(c.p) == "table" then return c.p end
+  return nil
+end
+
 local function focus_start(why)
-  ride.focus = { stage = "f7", at = now_s(), presses = 1 }
+  ride.focus = { stage = "f7", at = now_s(), presses = 1, total = 1, try = 0, still = 0, last = cam_pos() }
   ride_event("focus: " .. why .. "; " .. cycle_newest_friends() .. "; " .. press("iCommandViewGround", "F7"))
 end
 
@@ -1290,13 +1314,28 @@ local function focus_frame()
     local _, _, _, d = cam_from_vehicle()
     if d and d <= FOCUS_M then
       f.stage, f.at = "f4", t
-      ride_event(string.format("focus: watching the Humvee after %d F7 (%.0f m); %s; %s", f.presses, d,
-                               cycle_normal(), press_f4()))
-    elseif f.presses >= FOCUS_PRESSES then
-      focus_fail(string.format("F7 didn't reach the Humvee in %d presses (%s)", f.presses, rel_text()))
+      ride_event(string.format("focus: watching the Humvee after %d F7%s (%.0f m); %s; %s", f.presses,
+                               f.try > 0 and (" after " .. F7_RESETS[f.try][2]) or "", d, cycle_normal(), press_f4()))
     else
-      f.presses, f.at = f.presses + 1, t
-      ride_event("focus: F7 landed " .. rel_text() .. "; " .. press("iCommandViewGround", "F7"))
+      local p = cam_pos()
+      local moved = not (p and f.last) or math.abs(p.x - f.last.x) + math.abs(p.y - f.last.y)
+                                           + math.abs(p.z - f.last.z) > 1
+      f.still, f.last = moved and 0 or f.still + 1, p
+      if f.still >= F7_STILL or f.presses >= F7_PER_TRY then
+        local why = f.still >= F7_STILL and string.format("F7 isn't moving the camera (%s)", rel_text())
+                    or string.format("F7 didn't reach the Humvee in %d presses (%s)", f.presses, rel_text())
+        f.try = f.try + 1
+        local key = F7_RESETS[f.try]
+        if not key or f.total >= FOCUS_PRESSES then
+          return focus_fail(why .. string.format("; %d view keys tried", f.try - 1))
+        end
+        f.presses, f.total, f.still, f.at = 1, f.total + 1, 0, t
+        ride_event("focus: " .. why .. "; " .. (key[1] and (press(key[1], key[2]) .. "; ") or "")
+                   .. cycle_newest_all() .. "; " .. press("iCommandViewGround", "F7"))
+      else
+        f.presses, f.total, f.at = f.presses + 1, f.total + 1, t
+        ride_event("focus: F7 landed " .. rel_text() .. "; " .. press("iCommandViewGround", "F7"))
+      end
     end
   elseif f.stage == "f4" then
     ride_event("focus: F4 on the Humvee: " .. rel_text())

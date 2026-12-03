@@ -714,7 +714,14 @@ function commands.set_route(d)
 end
 
 function commands.set_command(d)
-  controller_of(d.group):setCommand(d.command)
+  local cmd = d.command
+  if d.unit and type(cmd.params) == "table" then
+    -- e.g. ActivateBeacon (a tanker's TACAN): the unit's id, which only DCS knows.
+    local u = Unit.getByName(d.unit)
+    if not u or not u:isExist() then error("no such unit " .. tostring(d.unit)) end
+    cmd.params.unitId = u:getID()
+  end
+  controller_of(d.group):setCommand(cmd)
 end
 
 function commands.set_task(d)

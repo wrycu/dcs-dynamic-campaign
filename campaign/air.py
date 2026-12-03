@@ -138,6 +138,11 @@ class AirSpawner:
                                   speed_ms=flight_cruise_ms(self.state, flight),
                                   tails=[sq.tail(n) for n in frames] or None)
         await self.call(Op.SPAWN_GROUP, spec.data)
+        for cmd in spec.after:   # e.g. a tanker's TACAN: an extra, the flight is in DCS without it
+            try:
+                await self.call(Op.SET_COMMAND, cmd)
+            except Exception as e:  # noqa: BLE001
+                log.warning("%s: %s failed: %s", flight.id, cmd["command"].get("id"), e)
         now = self.clock()
         if first_launch:
             flight.airframes = sq.take(flight.aircraft, self.state.held(sq.id, flight.id), frames)

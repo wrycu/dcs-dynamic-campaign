@@ -231,6 +231,10 @@ AIR_TYPES: dict[str, AirType] = {
     "Su-17M4": AirType(1, 0.5),      # DCS's Su-22 (the export Su-17)
     "Su-24M": AirType(1, 0.6, ecm=0.9),
     "F-15ESE": AirType(8, 0.8, ecm=0.7),
+    # support: unarmed
+    "E-3A": AirType(0, 0), "A-50": AirType(0, 0), "E-2C": AirType(0, 0), "KJ-2000": AirType(0, 0),
+    "KC-135": AirType(0, 0), "KC135MPRS": AirType(0, 0), "KC130": AirType(0, 0), "IL-78M": AirType(0, 0),
+    "S-3B Tanker": AirType(0, 0),
 }
 LOADED_PENALTY = 3.0   # air-to-air quality lost while carrying bombs (until it jettisons)
 DEFAULT_AIR = AirType(3, 0.5)

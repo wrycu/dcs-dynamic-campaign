@@ -15,7 +15,10 @@ A flight in DCS fights in DCS. A flight that isn't is moved along its route by t
   flight fights it (``air_battle``). An escort or CAP near the flight that's jumped takes the fight
   instead. A strike flight that's jumped jettisons and goes home; fighters that lose half go home.
 - **Red's intercepts:** a defensive side scrambles fighters at enemy flights over or near its
-  ground that it can catch weak: no fighters with them (docs/planner.md, section 2).
+  ground that it can catch weak: no fighters with them (docs/planner.md, section 2); at enemy
+  AWACS and tankers (``HIGH_VALUE``) wherever its fighter bases reach, those first.
+- **AWACS** (the fight model's bonus): within radar range of the side's own AWACS while it's up
+  (campaign/support.py), or GCI over the side's own ground.
 
 Losses come off ``Flight.aircraft`` (the squadron already gave them up at launch) and off ground
 formations' compositions. Each roll uses the campaign's seed with the flight and waypoint, so a
@@ -31,6 +34,7 @@ from typing import Any, Callable
 
 from . import combat
 from .bubble import strength
+from .catalog import AWACS_RANGE_NM
 from .combat import AirSide
 from .flight_spawn import assign_number, callsign_of
 from .model import (MINOR_DAMAGE, WRITE_OFF, AirframeState, CampaignState, Flight, FlightState, GroundRole, GroundUnit, ObjectiveType, Pos, Side,
@@ -55,6 +59,8 @@ SCRAMBLE_STEP_S = 300
 
 AIRBORNE = (FlightState.ENROUTE, FlightState.ON_STATION, FlightState.EGRESS)
 FIGHTER_MISSIONS = {"CAP", "ESCORT", "INTERCEPT", "SWEEP"}
+HIGH_VALUE = {"AWACS", "TANKER"}   # worth an intercept anywhere a fighter base can reach
+HIGH_VALUE_GUARD_M = 40 * NM       # fighters this close to one of their side's AWACS or tankers guard it
 ATTACK_ACTIONS = {"CAS", "SEAD", "BOMB"}
 EVADE_CHANCE = 0.6          # a defensive side's fighters jumped by stronger ones get away this often
 
@@ -163,8 +169,14 @@ class AirWar:
         return who
 
     def awacs(self, side: Side, pos: Pos) -> bool:
-        """Blue has AWACS (a superpower, D2); a defender has GCI over its own ground."""
-        return side is Side.BLUE or self.owner_near(pos) is side
+        """Within radar range of one of the side's AWACS that's up (campaign/support.py), or GCI
+        over its own ground."""
+        for f in self.state.flights.values():
+            if f.mission == "AWACS" and f.state in AIRBORNE and f.aircraft > 0 and f.pos is not None \
+                    and self.side_of(f) is side \
+                    and _d(f.pos, pos) <= AWACS_RANGE_NM.get(self.state.squadrons[f.squadron_id].aircraft_type, 150) * NM:
+                return True
+        return self.owner_near(pos) is side
 
     def sam_sites(self, side: Side) -> list[tuple[GroundUnit, str]]:
         """A side's SAM sites that can fire, with their class."""
@@ -376,9 +388,10 @@ class AirWar:
                 continue
             prey = min(near, key=lambda f: (_d(f.pos, hunter.pos), f.id))
             # Its fighters (escort or CAP) close by take the fight instead.
+            reach = HIGH_VALUE_GUARD_M if prey.mission in HIGH_VALUE else ENGAGE_M
             guard = [g for g in flights if g.aircraft > 0 and self.side_of(g) is self.side_of(prey) and g is not prey
                      and self._is_fighter(g) and self.cooldown.get(g.id, -1) <= now
-                     and _d(g.pos, prey.pos) <= ENGAGE_M] if not self._is_fighter(prey) else []
+                     and _d(g.pos, prey.pos) <= reach] if not self._is_fighter(prey) else []
             if guard:
                 prey = min(guard, key=lambda g: (_d(g.pos, prey.pos), g.id))
                 if self.picks_fights(side) and self.quality(hunter) < self.quality(prey):
@@ -431,12 +444,13 @@ class AirWar:
         enemy = _enemy(side)
         flights = self._airborne()
         guards = [f for f in flights if self.side_of(f) is enemy and self._is_fighter(f)]
-        for prey in sorted(flights, key=lambda f: f.id):
+        for prey in sorted(flights, key=lambda f: (f.mission not in HIGH_VALUE, f.id)):
             if self.side_of(prey) is not enemy or prey.id in self.hunted or self._is_fighter(prey):
                 continue
-            if self.owner_near(prey.pos, 2 * OWN_SKY_M) is not side:
+            if self.owner_near(prey.pos, 2 * OWN_SKY_M) is not side and prey.mission not in HIGH_VALUE:
                 continue    # not over (or near) our ground
-            if any(_d(g.pos, prey.pos) <= 2 * ENGAGE_M for g in guards):
+            guarded = HIGH_VALUE_GUARD_M if prey.mission in HIGH_VALUE else 2 * ENGAGE_M
+            if any(_d(g.pos, prey.pos) <= guarded for g in guards):
                 continue    # covered: not worth it
             if self.rng("scramble", prey.id).random() > self.attrition_ok(side):
                 self.hunted.add(prey.id)

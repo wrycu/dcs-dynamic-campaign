@@ -45,6 +45,22 @@ In the mission, pick blue, stay in spectators, and type in chat:
 Printed: TAXI (the network), SCENERY and START (where the ride starts and why), JETS, DRIVE
 (each leg, and where the Humvee is), STOP (each jet), ARRIVE (into a jet), STATIC, and RIDE
 lines from the client scripts.
+
+Run 66 (F7 and the campaign's new aircraft): in Run 65, with the squadron parked as uncontrolled AI
+aircraft (campaign/dressing.py) and an AWACS and tankers airborne (campaign/support.py), F7 never
+reached the Humvee: all 40 presses circled the airbase's reference point. Before a -ride, set up
+one suspect at a time (each spawned before the Humvee, as in the campaign):
+
+    -parked [N] [spot]         N (default 8) uncontrolled AI Hornets on free spots nearest the jets,
+                               as the campaign parks them (route point at the airbase's reference
+                               point); with "spot", the route point on the jet's own spot instead
+    -awacs                     an E-3A as the campaign spawns one (AWACS task, EPLRS, radio),
+                               orbiting 30 nm west at 30,000 ft
+    -humvee                    a Humvee parked 30 m from jet 1, no ride and no camera control: press
+                               F7 yourself and see whether the view goes to it
+    -clear                     remove them
+
+Each ride's RIDE lines show the F7 search: "watching the Humvee after N F7" or "F7 didn't reach".
 """
 from __future__ import annotations
 
@@ -76,6 +92,9 @@ GROUP = "P22 Ride"
 JETS = 2
 CAR = "P22 Humvee"
 STATIC = "P22 Static"
+PARKED = "P22 Parked"            # Run 66's suspects (-parked, -awacs)
+AWACS = "P22 AWACS"
+TEST_CAR = "P22 Test Humvee"     # -humvee
 # Alternating, like the campaign's session missions: DCS won't reload the file that's loaded once it
 # has been rewritten under it ("Attempt to restart server with an invalid mission", Run 30).
 MISSION_FILES = ("campaign-p22a.miz", "campaign-p22b.miz")
@@ -149,6 +168,7 @@ class Probe:
         self.rebuild = args.rebuild
         self.slot_of: dict[int, str] = {}            # player id -> slot, from the Hooks
         self.loaded_file = ""                        # the mission DCS has loaded (Hooks mission_load)
+        self.extras: list[str] = []                  # groups -parked and -awacs spawned
 
     # ---------- bridge callbacks ----------
 
@@ -157,6 +177,7 @@ class Probe:
         if conn.src == Src.MISSION:
             self.mission = conn
             self.jets = []
+            self.extras = []    # a new mission: nothing of ours in it
             asyncio.create_task(self.mission_up())
         elif conn.src == Src.HOOKS:
             self.hooks = conn
@@ -410,7 +431,17 @@ class Probe:
         try:
             if cmd == "help":
                 await self.reply(pid, "-ride [N] [seat|chase] [place] [fixed] [KMH] | -eye/-nudge FWD RIGHT UP | "
-                                      "-car TYPE | -cars | -in [N] | -stop | -statics | -rebuild")
+                                      "-car TYPE | -cars | -in [N] | -stop | -statics | -rebuild | "
+                                      "-parked [N] [spot] | -awacs | -humvee | -clear")
+            elif cmd == "humvee":
+                await self.reply(pid, await self.spawn_test_car())
+            elif cmd == "parked":
+                n = next((int(w) for w in rest if w.isdigit()), 8)
+                await self.reply(pid, await self.spawn_parked(n, "spot" in rest))
+            elif cmd == "awacs":
+                await self.reply(pid, await self.spawn_awacs())
+            elif cmd == "clear":
+                await self.reply(pid, await self.clear_extras())
             elif cmd == "ride" and any(w.lstrip("-") == "stop" for w in rest):
                 await self.command({**d, "text": "stop"})
             elif cmd == "ride":
@@ -459,6 +490,96 @@ class Probe:
                 await self.build_and_load()
         except (BridgeError, asyncio.TimeoutError, ValueError) as e:
             await self.reply(pid, f"-{cmd} failed: {e}")
+
+    # ---------- Run 66's suspects ----------
+
+    async def spawn_parked(self, n: int, at_spot: bool) -> str:
+        """``n`` uncontrolled AI Hornets on the free spots nearest the probe's jets, with the
+        campaign's spawn table (campaign/dressing.py ``parked_aircraft``)."""
+        from campaign.payloads import UnknownPayload, dcs_payload
+        ab = await self.call(self.mission, "query", {"what": "airbase", "airbase": AIRBASE_NAME})
+        spots = (await self.call(self.mission, "query", {"what": "parking", "airbase": AIRBASE_NAME,
+                                                         "free_only": True})).get("spots") or []
+        stands = stands_from(await self.call(self.hooks, "stands", {"airdrome_id": int(ab["id"])}))
+        size = size_from(await self.call(self.mission, "query", {"what": "type_size", "type": HORNET}))
+        jets = [j.pos for j in self.jets]
+        fit = [s for s in usable_spots(spots, stands, size) if all(dist(pos_of(s["pos"]), p) > 5 for p in jets)]
+        fit.sort(key=lambda s: min((dist(pos_of(s["pos"]), p) for p in jets), default=0))
+        elev = float(ab.get("alt") or 0.0)
+        try:
+            payload = dcs_payload(HORNET, "", 1.0)
+        except UnknownPayload:
+            payload = {"pylons": {}, "fuel_fraction": 1.0, "flare": 0, "chaff": 0, "gun": 100}
+        made = 0
+        for s in fit[:n]:
+            p = pos_of(s["pos"])
+            name = f"{PARKED} {s['term']}"
+            u = {"name": name, "type": HORNET, "skill": "Average", "x": p.x, "y": p.y, "alt": elev, "alt_type": "BARO",
+                 "speed": 0, "heading": ridemod.parked_heading(self.net, p) or 0.0, "parking": int(s["term"]),
+                 "payload": payload, "onboard_num": f"{300 + made}"}
+            at = p if at_spot else pos_of(ab["pos"])
+            point = {"x": at.x, "y": at.y, "alt": elev, "alt_type": "BARO", "speed": 0, "type": "TakeOffParking",
+                     "action": "From Parking Area", "airdromeId": int(ab["id"])}
+            try:
+                await self.call(self.mission, "spawn_group", {
+                    "category": "airplane", "country": COUNTRY_FOR_SIDE[Side.BLUE],
+                    "group": {"name": name, "task": "Nothing", "uncontrolled": True, "start_time": 0,
+                              "route": {"points": [point]}, "units": [u]}})
+            except BridgeError as e:
+                print(f"PARKED  term {s['term']} failed: {e}", flush=True)
+                continue
+            self.extras.append(name)
+            made += 1
+            print(f"PARKED  {name}: x {p.x:.0f} y {p.y:.0f}, route point at "
+                  f"{'its spot' if at_spot else 'the airbase reference point'}", flush=True)
+        return (f"{made} uncontrolled Hornets parked near the jets, route point at "
+                f"{'their spots' if at_spot else 'the airbase reference point'}: now -ride")
+
+    async def spawn_awacs(self) -> str:
+        """An E-3A with the campaign's spawn table (campaign/flight_spawn.py), on a race-track 30 nm west."""
+        from campaign.flight_spawn import build_flight_spawn
+        from campaign.model import Flight, StartMode, Waypoint
+        ab = await self.call(self.mission, "query", {"what": "airbase", "airbase": AIRBASE_NAME})
+        c = pos_of(ab["pos"])
+        a, b = Pos(c.x - 15 * 1852, c.y - 30 * 1852), Pos(c.x + 15 * 1852, c.y - 30 * 1852)
+        orbit = Waypoint(a, 30_000 * FT, action="ORBIT", params={
+            "duration_s": 4 * 3600, "support": "AWACS", "race_to": {"x": b.x, "y": b.y}, "freq_mhz": 251.0})
+        f = Flight("p22_awacs", "p", "aw", "Overlord 1", "AWACS", 1, "", [orbit], 0.0, start=StartMode.AIR)
+        f.pos, f.alt_m, f.hdg = a, 30_000 * FT, 0.0
+        spec = build_flight_spawn(f, "E-3A", Side.BLUE, number=1)
+        spec.data["group"]["name"] = AWACS
+        await self.call(self.mission, "spawn_group", spec.data)
+        self.extras.append(AWACS)
+        print(f"AWACS   {AWACS} up, 30 nm west of {AIRBASE_NAME}", flush=True)
+        return "an E-3A (Overlord 1) up 30 nm west: now -ride"
+
+    async def spawn_test_car(self) -> str:
+        """A Humvee standing 30 m from jet 1, for pressing F7 by hand (nothing moves the camera)."""
+        if not self.jets:
+            return "no jets yet"
+        j = self.jets[0]
+        p = Pos(j.pos.x + 30 * math.cos(j.heading), j.pos.y + 30 * math.sin(j.heading))
+        await self.call(self.mission, "despawn_group", {"group": TEST_CAR})
+        await self.call(self.mission, "spawn_group", {"category": "ground", "country": COUNTRY_FOR_SIDE[Side.BLUE], "group": {
+            "name": TEST_CAR, "task": "Ground Nothing",
+            "units": [{"name": f"{TEST_CAR}-1", "type": HUMVEE, "x": p.x, "y": p.y, "heading": j.heading,
+                       "skill": "Average", "playerCanDrive": False}],
+            "route": {"points": ridemod.waypoints([p], 0.0)}}})
+        if TEST_CAR not in self.extras:
+            self.extras.append(TEST_CAR)
+        print(f"HUMVEE  {TEST_CAR} 30 m ahead of jet 1, x {p.x:.0f} y {p.y:.0f}", flush=True)
+        return "a Humvee 30 m ahead of jet 1: press F7 (and F7 again) and see where the view goes"
+
+    async def clear_extras(self) -> str:
+        n = 0
+        for g in self.extras:
+            try:
+                await self.call(self.mission, "despawn_group", {"group": g})
+                n += 1
+            except BridgeError as e:
+                print(f"CLEAR   {g}: {e}", flush=True)
+        self.extras = []
+        return f"removed {n} groups"
 
     def jet_arg(self, rest: list[str]) -> Jet | None:
         n = next((int(w) for w in rest if w.isdigit()), None)

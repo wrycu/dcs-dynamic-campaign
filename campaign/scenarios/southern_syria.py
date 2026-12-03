@@ -10,6 +10,7 @@ Players with the client script also get the war map (campaign/warmap.py).
 """
 from __future__ import annotations
 
+import copy
 import logging
 
 from campaign.air_war import AirWar
@@ -54,6 +55,19 @@ class SouthernSyria(Scenario):
         for q in self.sd.squadrons:
             if q["id"] in engine.state.squadrons:
                 engine.state.squadrons[q["id"]].strength = int(q["aircraft"])
+        # Squadrons added to the scenario since the save began (e.g. support, backlog item 14) join
+        # it, at full strength, if their side still holds their base.
+        added = []
+        for sid, sq in self.built.state.squadrons.items():
+            os_ = engine.state.objectives.get(sq.base_id)
+            if sid not in engine.state.squadrons and os_ is not None and os_.owner is sq.side:
+                new = copy.deepcopy(sq)
+                new.tail_prefix = ""
+                engine.state.squadrons[sid] = new
+                added.append(sid)
+        if added:
+            engine.state.number_squadrons()
+            log.info("New squadrons from the scenario: %s", ", ".join(added))
         sides = sides_from(self.sd)
         postures = {s: o.air_posture() for s, o in sides.items()}
         ground = GroundWar(engine.state, self.theater, sides, notify=news, call=engine.mission_call,
