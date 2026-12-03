@@ -14,7 +14,7 @@ from campaign.warmap import Viewer
 from tests.test_session import FakeEngine
 from tests.test_warmap import World
 
-FAST = dict(STUCK_GIVE_UP_S=0.05, STUCK_S=0.02, GATHER_S=0.05, DROP_S=0.01, POS_S=0.001, SPAWN_WAIT_S=0.0, PARK_S=0.0, ENTER_S=0.0)
+FAST = dict(STUCK_GIVE_UP_S=0.05, STUCK_S=0.02, GATHER_S=0.05, DROP_S=0.01, POS_S=0.001, SPAWN_WAIT_S=0.0, SETTLE_POLL_S=0.001, NEWEST_GAP_S=0.0, PARK_S=0.0, ENTER_S=0.0)
 
 
 class RideEngine(FakeEngine):
@@ -230,6 +230,30 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((what, road), ("AIRFIELDS_BUILDING_13", True))
         self.assertEqual((p.x, p.y), (100.0, 280.0))
 
+    async def test_the_humvee_waits_for_the_ground_bubble(self):
+        # Run 67: the base's garrison spawned in the same second as the Humvee, and F7 (newest
+        # first) walked its 44 soldiers instead. The Humvee comes after the bubble has caught up.
+        class Ground:
+            checks = 0
+            def settling(self):
+                self.checks += 1
+                return self.checks <= 3
+        self.e.ground = ground = Ground()
+        spawned_after = []
+        orig = self.e.mission_call
+        async def call(op, data):
+            if op == "spawn_group" and data["group"]["name"].startswith("Ride"):
+                spawned_after.append(ground.checks)
+            return await orig(op, data)
+        self.e.mission_call = call
+        await self.s.on_mission()
+        self.e.warmap.viewers[1] = Viewer(1, version=24)
+        self.w.state.clock = self.f.takeoff_time - FLY_OPEN_S
+        await self.s.fly(1, "abc", "bai2")
+        await self.settle()
+        self.assertEqual(len(spawned_after), 1)
+        self.assertGreaterEqual(spawned_after[0], 4)   # not while it was still settling
+
     async def test_the_way_off_is_along_the_road_beside(self):
         # Run 57: the way off went across the dirt and through things with a road beside it. With a
         # road 60 m off the last stop, it drives there and on along it "On Road" (DCS's driver).
@@ -298,6 +322,10 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
         await self.s.on_mission()
         soon = [d for d in self.e.hooks("client_rpc") if d["method"] == "campaignRideSoon"]
         self.assertEqual([(d["player_id"], d["args"]) for d in soon], [(1, [30 + rides.SOON_HOLD_S])])
+        # Run 68: told before the taxiways and stand-ins (they took 2 s; the map opened meanwhile)
+        order = [(o, d.get("method")) for src, o, d in self.e.calls if o in ("client_rpc", "spawn_static")]
+        self.assertEqual(order[0], ("client_rpc", "campaignRideSoon"))
+        self.assertIn(("spawn_static", None), order)
         # Run 43: 10 min before Fly, after the mission reload, the map opened all the same. Any ride
         # to come keeps it shut, until Fly opens and SOON_HOLD_S more.
         self.w.state.clock = self.f.takeoff_time - FLY_OPEN_S - 600
@@ -305,6 +333,17 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(*self.e.tasks)
         soon = [d for d in self.e.hooks("client_rpc") if d["method"] == "campaignRideSoon"]
         self.assertEqual(soon[-1]["args"], [600 + rides.SOON_HOLD_S])
+
+    async def test_told_at_hello_when_the_flight_has_its_slot_already(self):
+        # Run 68: the client's hello comes once the session mission is loaded, before the mission's
+        # own hello (which reads the jets); the map opens 1 s after the player joins blue.
+        self.e.warmap.ucids[1] = "abc"
+        self.f.slots = {1: "41"}
+        self.w.state.clock = self.f.takeoff_time - FLY_OPEN_S - 30
+        self.s.on_player({"kind": "client_hello", "player_id": 1, "version": 25})
+        await asyncio.gather(*self.e.tasks)
+        soon = [d for d in self.e.hooks("client_rpc") if d["method"] == "campaignRideSoon"]
+        self.assertEqual([d["player_id"] for d in soon], [1])
 
     async def test_the_road_leads_to_where_it_meets_the_tarmac(self):
         # Run 37: the road point nearest the jets was a dead end short of the paving. Here roads
@@ -449,6 +488,20 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
         self.f.spawn = SpawnState.SPAWNED
         await self.s.on_mission()
         self.assertEqual(self.mission("spawn_static"), [])
+
+
+class RideChatTests(unittest.TestCase):
+    def test_only_the_last_failed_try_is_told(self):
+        retry = ("focus: F7 didn't reach the Humvee in 10 presses (camera ...); pressed F11 (command 16); "
+                 "pressed all units (command 26); pressed F7 (command 10)")
+        last = ("focus: F7 didn't reach the Humvee in 10 presses (camera ...); 4 view keys tried; pressed cycle "
+                "forward (command 181); pressed all units (command 26); placing the camera instead; pressed F4 "
+                "(command 359)")
+        self.assertIsNone(rides.ride_chat(retry))
+        self.assertIn("Couldn't get the view onto the Humvee", rides.ride_chat(last))
+        self.assertIn("Can't see the Humvee", rides.ride_chat(
+            "native: the vehicle isn't in this PC's world objects; placing the camera instead; pressed F4"))
+        self.assertIn("look around", rides.ride_chat("focus: mounted at the seat: DCS follows the Humvee"))
 
 
 if __name__ == "__main__":

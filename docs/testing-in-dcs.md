@@ -1893,3 +1893,71 @@ view mode matches nothing; all units, newest first, still reaches the Humvee at 
 stays first (fresh spectators, busy bases); the stuck check costs about a second after a slot.
 With an E-3A up (`-awacs`, from a fresh load), the ride found the Humvee too: the AWACS doesn't
 affect F7.
+
+## Run 67: what is F7 showing in the campaign? (client script version 29)
+
+In the campaign (build/saves/support_test.json, version 28), both rides (Ford 2 at Muwaffaq Salti,
+Springfield 7 at Prince Hassan) failed differently from Run 66: F7 did move the camera, but every
+press swung it about 44° round one point near the airbase reference point, 1.5 km out, 2 m off the
+ground; "all units" and the view keys gave the same circle. So F7 sits on one object there and never
+reaches the Humvee; it isn't the friends-only filter. The spectator view started on the template
+mission's tanker (Aerial-2, Texaco11). Version 29 names the object nearest the camera's line of
+sight on each F7 line (`looking at <unit> (<type>, id, group) N m out`).
+
+1. `cp lua/client/campaign_client.lua ~/Games/dcs-world/drive_c/users/tim/"Saved Games"/DCS/Scripts/Hooks/`,
+   restart DCS (the server log says `client script (version 29)`).
+2. `python3 -m campaign.server --save build/saves/support_test.json`, commit a flight, wait for the ride.
+3. Send the `RIDE player 1: focus:` lines (build/logs/server.log): the `looking at` names what F7 orbits.
+
+**Run 67 found (2026-12-03):** F7 was on Prince Hassan's garrison (`gu:gar_ab_prince_hassan_1`, 44
+soldiers in a ring round the base), walking it one soldier a press from #44 down; the 40 presses
+ran out at #7. The garrison spawned in the same second as the Humvee (the waiting player brings the
+ground bubble round the base), so the Humvee wasn't first in F7's newest-first order. Earlier rides
+found it at once because nothing spawned with it.
+
+**Fix (server):** the ride waits for the ground bubble to catch up before it spawns the Humvee
+(`GroundSpawner.settling`: nothing being spawned or due; 30 s at most), then 2 s more. The server log
+says `RIDE Ride <callsign>: waited N s for the ground bubble`. Test as in Run 67: expect that line,
+then `watching the Humvee after 1 F7`.
+
+**Run 67b (ride_test.json): the server fix didn't do it.** The garrison was up 3 s (and in another
+ride, 12 s) before the Humvee, and F7's first press still landed on its soldier #44, the object
+whose id is just below the Humvee's, then went on down. A ride that worked (Enfield 6, same base,
+same garrison just before the Humvee) went to the Humvee at once, so it isn't only spawn order. The
+ride still waits for the ground bubble (harmless, kept).
+
+**Client script version 30:** newest first gets one press; then all units *forward* (from the unit
+just below the Humvee, one step up should be the Humvee); then all units newest first (Run 66);
+then F11, F2, F3. The camera counts as on the Humvee when the object on its line of sight is the
+Humvee, not only by distance. Only the last failed try tells the rider (each retry did, every 5 s).
+Test: copy the client script, restart DCS (`client script (version 30)`), `--save
+build/saves/ride_test.json`, ride. Expect `watching the Humvee after 1 F7 after all units, forward`
+(or `after 1 F7`).
+
+**Support comms confirmed (2026-12-03, ride_test.json):** Overlord 1 on 251.0 and its picture on
+the Hornet's datalink; Texaco 1 on 253.0, TACAN 42Y; Arco 1 on 252.0, TACAN 41Y. Backlog item 14,
+step 4 done in DCS.
+
+**Run 68 (2026-12-03): confirmed.** Client script version 30 found the Humvee (`after 1 F7 after all
+units, forward`) on two rides, and with "a ride is coming" sent at the client's hello the map no
+longer opens by itself before the ride.
+
+## Run 69: support on the kneeboard and the war map (backlog item 14, step 5)
+
+`python3 -m campaign.server --save build/saves/ride_test.json` (rebuild it first if it's moved on:
+Springfield 7 about 21 min out). No client script change. The server log says
+`SESSION Springfield 7: 7 kneeboard pages` (with the taxi page). Check:
+- **kneeboard, last page `SUPPORT`:** Overlord 1 (E-3A, 251.0), Texaco 1 (KC135MPRS, 253.0, TACAN
+  42Y, "Basket: fits your jets"), Arco 1 (KC-135, 252.0, TACAN 41Y, "Boom: not for your jets"),
+  each with its track (near what, bearing and range from Prince Hassan and from a steerpoint, flight
+  level) and time on station; that the bearings and ranges match the F10 map, and the times DCS's
+  clock;
+- **kneeboard `MAP`:** the tracks as grey dashed ovals with callsign and radio, where they are;
+- **war map (Ctrl+Shift+F8):** the tracks as dashed blue ovals with labels (hover: type, radio,
+  flight level, times), and a `SUPPORT` section in the panel;
+- **F10 > Other > Campaign > Status:** `Support on station, blue: Overlord 1 AWACS 251.0 FL300, ...`.
+A flight planned with a tanker (Flight.tanker, a long-range one) also shows `Your tanker:` on the
+SUPPORT page and `Tanker:` under its own flight on the PACKAGE page: Springfield 7 has none.
+
+**Run 69 (2026-12-03): confirmed.** The SUPPORT kneeboard page, the tracks on the kneeboard and war
+maps, the war map's SUPPORT panel section and the status lines, as described.

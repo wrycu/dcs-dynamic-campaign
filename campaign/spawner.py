@@ -163,6 +163,14 @@ class GroundSpawner:
             forced=spawn,
         )
 
+    def settling(self) -> bool:
+        """Formations being spawned or removed now, or due to be: the bubble hasn't caught up yet
+        (the ride waits for this, so its Humvee is the newest unit for F7: Run 67)."""
+        if self.busy or self._tick_lock.locked():
+            return True
+        plan = self.plan()
+        return bool(plan.spawn or plan.despawn)
+
     async def tick(self) -> SpawnPlan:
         """Plan once and carry it out. Overlapping calls are skipped, not queued."""
         if self._tick_lock.locked():

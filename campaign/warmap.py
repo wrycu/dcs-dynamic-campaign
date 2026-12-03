@@ -43,6 +43,7 @@ from .combat import SAM_LAUNCHERS, sam_class
 from .model import (CampaignState, Flight, FlightState, GroundOrder, GroundRole, GroundUnit, ObjectiveType, Pos,
                     Side, SpawnState, Theater, Waypoint)
 from .seats import FLY_OPEN_S, free_seats, seat_name, seat_of
+from .support import Station, racetrack, stations
 
 log = logging.getLogger("campaign")
 
@@ -61,6 +62,8 @@ SEAD_FIND_M = 5_000        # a SEAD flight's target: the enemy SAM site this clo
 ROUTE_MARGIN_M = 3 * NM    # a selected flight shows the enemy's air defence within its reach of the route, plus this
 PANEL_AHEAD_S = 3 * 3600   # the panel lists our players' flights taking off within this...
 PANEL_FLIGHTS = 6          # ...the first few, as buttons that select them
+SUPPORT_AHEAD_S = 3600     # our AWACS and tanker tracks manned now or within this
+TRACK_HALF_M = 2.5 * NM    # a track's oval, drawn: half its width
 TIMED_ACTIONS = ("ORBIT", "CAS", "SEAD", "BOMB")   # waypoint actions that hold the flight there a while
 WP_WORD = {"CAS": "TGT", "BOMB": "TGT", "SEAD": "TGT", "ORBIT": "STN", "LAND": "LAND"}
 NEWS_CHARS = 60
@@ -578,10 +581,11 @@ class Picture:
         self._air_defence(ours_ground)
         seen = self._formations(ours_ground)
         self._battles()
+        support = self._support()
         flights = self._flights()
         # A site only shown on a route that's on nobody's route isn't sent.
         self.objects = [o for o in self.objects if o.get("groups") != [] or o.get("detail")]
-        spec = {"title": self.title, "mode": "map", "panel": self._panel(seen, flights),
+        spec = {"title": self.title, "mode": "map", "panel": self._panel(seen, flights, support),
                 "objects": self.objects, "detail_scale": round(DETAIL_SCALE_M), "flights": self.flight_buttons,
                 "packages": self.packages, "joins": self.joins, "actions": self.actions,
                 "flights_none": f"none in the next {PANEL_AHEAD_S // 3600} h"}
@@ -838,6 +842,21 @@ class Picture:
                                              f"\nHeading {self.mag(hdg)}{alt}"})
         return coming
 
+    def _support(self) -> list[Station]:
+        """Our AWACS and tanker tracks manned now or soon: a dashed oval each, with its callsign and
+        radio; returned for the panel."""
+        now = self.st.clock
+        out = stations(self.st, self.side, now, now + SUPPORT_AHEAD_S)
+        for s in out:
+            info = (f"{s.flight.callsign}: {s.short}, {s.aircraft_type}\n{s.radio()}, {s.flight_level()}\n"
+                    f"On station {hhmm(s.t0 + self.off)} to {hhmm(s.t1 + self.off)}")
+            oval = racetrack(s.a, s.b, TRACK_HALF_M)
+            self.objects.append({"kind": "line", "points": [xy(p) for p in oval + oval[:1]],
+                                 "color": SIDE_COLOR[self.side], "style": "dash", "info": info})
+            self.objects.append({"kind": "text", **xy(Pos(s.center.x, s.center.y)), "color": SIDE_COLOR[self.side],
+                                 "size": 12, "text": f"{s.flight.callsign} {s.radio()}"})
+        return out
+
     def _plan(self, f: Flight) -> list[tuple[Pos, float, Waypoint | None]]:
         """The flight's plan: its airbase at take-off, then each waypoint with its time (its own time on
         target if it has one, else flown at the leg's speed; an orbit or attack holds it there)."""
@@ -921,7 +940,7 @@ class Picture:
                     "ok": False, "opens_in": round(opens), "ready": f"Fly {me}"}
         return {"label": f"Fly {me}", "key": f"fly:{gid}", "ok": True}
 
-    def _panel(self, seen: int, coming: list[Flight]) -> list[str]:
+    def _panel(self, seen: int, coming: list[Flight], support: list[Station] | None = None) -> list[str]:
         st = self.st
         # The campaign's day; the time of day as DCS has it.
         lines = [f"Day {int(st.clock) // 86400 + 1}  {hhmm(st.clock + self.off)}"]
@@ -940,6 +959,11 @@ class Picture:
             lines.append("  No battles")
         if seen:
             lines.append(f"  {seen} enemy formations in contact")
+        if support:
+            lines += ["", "SUPPORT"]
+            for s in support:
+                when = "" if s.t0 <= st.clock else f", from {hhmm(s.t0 + self.off)}"
+                lines.append(f"  {s.flight.callsign} {s.short}: {s.radio()}, {s.flight_level()}{when}")
         # Our players' flights are buttons below this text (spec "flights"); more than fit are counted here.
         if len(coming) > PANEL_FLIGHTS:
             lines += ["", f"UPCOMING FLIGHTS: {len(coming) - PANEL_FLIGHTS} more in the next "

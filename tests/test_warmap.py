@@ -301,6 +301,33 @@ class IntelTests(unittest.TestCase):
         self.assertEqual((spec["center"]["x"], spec["center"]["y"]), (round(town.x), round(town.y)))
 
 
+class SupportTests(unittest.TestCase):
+    """Backlog item 14, step 5: our AWACS and tanker tracks on the war map and its panel."""
+
+    def test_tracks_drawn_and_listed(self):
+        w = World()
+        st = w.state
+        st.squadrons["blue_tk"] = Squadron("blue_tk", Side.BLUE, "Tankers", "KC135MPRS", "blue_ab", {"TANKER"}, 3, 0, 3,
+                                           False)
+        params = {"duration_s": 4 * 3600, "support": "TANKER basket", "from": st.clock - 600,
+                  "until": st.clock + 4 * 3600, "race_to": {"x": 50_000, "y": -45_000}, "kind": "basket",
+                  "freq_mhz": 253.0, "tacan": [42, "Y"]}
+        tk = w.flight("tk", "blue_tk", FlightState.ON_STATION, Pos(0, -45_000), mission="TANKER", aircraft=1)
+        tk.callsign = "Texaco 1"
+        tk.waypoints = [Waypoint(Pos(0, -45_000), 6400, action="ORBIT", params=params),
+                        Waypoint(Pos(0, -60_000), 0, action="LAND", params={"base": "blue_ab"})]
+        spec = w.picture()
+        self.assertIn("Texaco 1 253.0, TACAN 42Y", [o.get("text") for o in spec["objects"]])
+        track = next(o for o in spec["objects"] if o["kind"] == "line" and o.get("info", "").startswith("Texaco 1"))
+        self.assertEqual(track["style"], "dash")
+        self.assertEqual(track["points"][0], track["points"][-1])   # closed
+        self.assertIn("  Texaco 1 tanker (basket): 253.0, TACAN 42Y, FL210", spec["panel"])
+        tk.state = FlightState.LOST     # gone: neither
+        spec = w.picture()
+        self.assertNotIn("SUPPORT", spec["panel"])
+        self.assertNotIn("Texaco 1 253.0, TACAN 42Y", [o.get("text") for o in spec["objects"]])
+
+
 class SymbolTests(unittest.TestCase):
     def test_the_client_knows_every_symbol(self):
         lua = CLIENT.read_text()

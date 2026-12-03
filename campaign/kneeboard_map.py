@@ -17,15 +17,18 @@ from PIL import Image, ImageDraw
 
 from .kneeboard import BAND, BAND_H, FAINT, H, INK, MARGIN, NM, W, Page, font, labels
 from .model import Flight, ObjectiveType, Pos
+from .support import racetrack
 
 if TYPE_CHECKING:
     from .kneeboard import Kneeboard
 
-TOP, BOTTOM = BAND_H + 12, H - 66  # the map's box on the page
+TOP, BOTTOM = BAND_H + 12, H - 84  # the map's box on the page (the legend below: 3 lines)
 LAND, SEA, LAKE, RIVER = (236, 230, 208), (176, 204, 226), (176, 204, 226), (110, 150, 200)
 BORDER, ROAD = (150, 140, 150), (200, 186, 160)
 ENEMY_FILL, FRONT = (220, 80, 70, 40), (190, 40, 40)
 SAM = (200, 40, 40)
+TRACK = (70, 70, 80)                # our AWACS and tanker tracks
+TRACK_HALF_M = 2.5 * NM             # a racetrack's half-width as drawn
 OWN = BAND
 OTHERS = [(30, 130, 60), (200, 110, 0), (130, 50, 160), (0, 130, 150), (160, 120, 0)]
 PAD = 0.10                          # around the routes
@@ -98,6 +101,9 @@ def map_page(kb: Kneeboard, f: Flight) -> bytes:
     own = kb.pic._plan(f)
     routes = [(o, kb.pic._plan(o)) for o in others]
     pts = [p for p, _, _ in own] + [p for _, plan in routes for p, _, _ in plan]
+    mine = kb.my_tanker(f)
+    if pts and mine is not None:    # the flight's tanker on the map, whatever else fits
+        pts += [mine.a, mine.b]
     pg = Page("MAP")
     if not pts:
         pg.line("No route", 24, FAINT)
@@ -183,6 +189,18 @@ def map_page(kb: Kneeboard, f: Flight) -> bytes:
             d.rectangle([x - 5, y - 5, x + 5, y + 5], outline=col, width=2)
             labels_.add(4, x, y, o.name, col, 14, True)
 
+    # Our AWACS and tanker tracks while the flight is out.
+    tracks = 0
+    for s_ in kb.support(f):
+        if not (fr.inside(s_.a) or fr.inside(s_.b)):
+            continue
+        tracks += 1
+        yours = mine is not None and s_.flight is mine.flight
+        oval = [fr.pt(p) for p in racetrack(s_.a, s_.b, TRACK_HALF_M)]
+        _dashed(d, oval + oval[:1], TRACK, 3 if yours else 2, 10, 6)
+        x, y = fr.pt(s_.center)
+        labels_.add(1 if yours else 7, x, y, f"{s_.flight.callsign} {s_.radio()}", TRACK, 14, yours)
+
     # The routes, leg by leg: a leg flown by one flight in its colour (the flight's own thick), one
     # shared by several dashed in each colour in turn.
     for seg in shared_legs([(OWN, [p for p, _, _ in own])] +
@@ -215,8 +233,9 @@ def map_page(kb: Kneeboard, f: Flight) -> bytes:
     pg.d = ImageDraw.Draw(pg.img)
     pg.d.rectangle(box, outline=INK, width=2)
     _north_and_scale(pg, fr)
-    _legend(pg, f, others)
+    _legend(pg, f, others, tracks > 0)
     return pg.png()
+
 
 
 def shared_legs(routes: list[tuple[tuple, list[Pos]]]) -> list[tuple[Pos, Pos, list[tuple]]]:
@@ -283,7 +302,7 @@ def _north_and_scale(pg: Page, fr: Frame) -> None:
     d.text((x0 + px + 6, y0 - 12), f"{bar} nm", fill=INK, font=font(16, True))
 
 
-def _legend(pg: Page, f: Flight, others: list[Flight]) -> None:
+def _legend(pg: Page, f: Flight, others: list[Flight], tracks: bool = False) -> None:
     d = pg.d
     y = BOTTOM + 12
     x = MARGIN
@@ -293,3 +312,5 @@ def _legend(pg: Page, f: Flight, others: list[Flight]) -> None:
         d.text((x + 32, y), name, fill=INK, font=font(17, col == OWN))
         x += 50 + d.textlength(name, font=font(17, col == OWN))
     d.text((MARGIN, y + 28), "Red: enemy ground, front (dashed), air defence rings", fill=FAINT, font=font(15))
+    if tracks:
+        d.text((MARGIN, y + 46), "Grey dashed ovals: AWACS and tanker tracks", fill=FAINT, font=font(15))

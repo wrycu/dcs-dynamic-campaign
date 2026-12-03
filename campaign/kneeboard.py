@@ -33,7 +33,9 @@ from PIL import Image, ImageDraw, ImageFont
 from . import geo, navaids, payloads
 from .geography import Geography, Ring
 from .model import CampaignState, Flight, FlightState, ObjectiveType, Pos, Side, Theater, Waypoint
+from .catalog import RECEIVER_KIND
 from .navaids import Airfield
+from .support import Station, station_of, stations, support_flights
 from .warmap import FIGHTER_MISSIONS, KT, Picture, Territory, _dist_to_route, about, hhmm, territory, weather_text
 
 W, H = 768, 1024
@@ -442,8 +444,60 @@ class Kneeboard:
             from .taxi_brief import page as taxi_page
             made.append(("taxi", taxi_page(*self.c.taxi)))
         made += [("map", map_page(self, f)), ("route", self.route(f)), ("target", self.target(f)),
-                 ("airfields", self.airfields(f))]
+                 ("airfields", self.airfields(f)), ("support", self.support_page(f))]
         return {f"{base}_{i}_{name}.png": data for i, (name, data) in enumerate(made, 1)}
+
+    def support(self, f: Flight) -> list[Station]:
+        """Our AWACS and tankers on station at some time while the flight is out (take-off to landing)."""
+        plan = self.pic._plan(f)
+        end = plan[-1][1] if plan else f.takeoff_time
+        return stations(self.c.state, self.c.side, f.takeoff_time, end)
+
+    def my_tanker(self, f: Flight) -> Station | None:
+        """The tanker the planner counted on for the flight's range (Flight.tanker), if still up."""
+        g = self.c.state.flights.get(f.tanker) if f.tanker else None
+        s = station_of(self.c.state, g) if g is not None else None
+        return s if s is not None and g in support_flights(self.c.state, self.c.side) else None
+
+    def support_page(self, f: Flight) -> bytes:
+        """AWACS and tankers: callsign, radio and TACAN, the track (from the base and the route, its
+        altitude) and the time on station; the tanker the flight was planned with first among them."""
+        st = self.c.state
+        sq = st.squadrons[f.squadron_id]
+        pg = Page("SUPPORT")
+        plan = self.pic._plan(f)
+        end = plan[-1][1] if plan else f.takeoff_time
+        pg.line(f"Your flight: {self.tod(f.takeoff_time)} to {self.tod(end)}", 24, FAINT)
+        mine = self.my_tanker(f)
+        if mine is not None:
+            pg.line(f"Your tanker: {mine.flight.callsign}, {mine.radio()}", 26, RED, bold=True)
+        shown = self.support(f)
+        if not shown:
+            pg.section("None")
+            pg.line("No AWACS or tankers on station while you're out.", 22)
+            return pg.png()
+        home = self.c.theater.objectives.get(sq.base_id)
+        want = RECEIVER_KIND.get(sq.aircraft_type)
+        steer = [(i, p) for i, (p, _, w) in enumerate(plan[1:], 1) if w is not None and w.action != "LAND"]
+        for s in shown:
+            g = s.flight
+            pg.section(f"{g.callsign}  {s.short}" + ("  (yours)" if mine is not None and g is mine.flight else ""))
+            pg.line(f"{short_type(s.aircraft_type)}  {s.radio()}", 26, bold=True)
+            if s.mission == "TANKER" and s.kind:
+                fits = s.kind == want
+                pg.line(f"{s.kind.capitalize()}: " + ("fits your jets" if fits else "not for your jets"), 22,
+                        INK if fits else FAINT)
+            where = f"Track near {self.place(s.center)}, {s.flight_level()}"
+            pg.line(where, 22)
+            if home is not None:
+                a, b = bearing_nm(home.pos, s.a, self.c.magvar), bearing_nm(home.pos, s.b, self.c.magvar)
+                pg.line(f"  {a.replace('/', 'M ')} nm to {b.replace('/', 'M ')} nm from {home.name}", 21, FAINT)
+            if steer:
+                i, p = min(steer, key=lambda ip: math.hypot(ip[1].x - s.center.x, ip[1].y - s.center.y))
+                pg.line(f"  {bearing_nm(p, s.center, self.c.magvar).replace('/', 'M ')} nm from your steerpoint {i}",
+                        21, FAINT)
+            pg.line(f"On station {self.tod(s.t0)} to {self.tod(s.t1)}", 22)
+        return pg.png()
 
     def others(self, f: Flight) -> list[Flight]:
         """The package's other flights."""
@@ -671,6 +725,10 @@ class Kneeboard:
             if own is not None and own[1]:
                 pg.line(own[1], 21, FAINT)
             if mine:
+                tk = self.my_tanker(g)
+                if tk is not None:
+                    pg.line(f"Tanker: {tk.flight.callsign} {tk.radio()}, {tk.flight_level()}, "
+                            f"near {self.place(tk.center)}", 22, bold=True, gap=2)
                 stores = payload_lines(g.loadout, aircraft_type=gsq.aircraft_type)
                 pg.line("Each jet: " + (stores[0] if stores else "clean"), 22, bold=True, gap=2)
                 for more in stores[1:]:

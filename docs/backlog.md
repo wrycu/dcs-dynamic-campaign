@@ -401,15 +401,24 @@ side intercepts AWACS and tankers anywhere its fighter bases reach, unless guard
 CAP 10 nm ahead of the tracks, first in every other hour's plan, guards out to 40 nm. Offline 72 h:
 blue lost no support jets, red's A-50s were damaged twice.
 
-**Step 4 built (2026-12-03; not yet tried in DCS):** in DCS, an AWACS is spawned whenever any player
+**Step 4 built (2026-12-03; confirmed in DCS: Overlord on 251.0 with its picture on the Hornet's datalink, Texaco 253.0 / 42Y and Arco 252.0 / 41Y on radio and TACAN, all at their orbit speeds):** in DCS, an AWACS is spawned whenever any player
 is in the mission, a tanker while a player is within 100 nm of it or its track (out beyond 120 nm);
 they're first under max_flights (campaign/air_bubble.py). Group task AWACS (AWACS task, EPLRS on)
 or Refueling (Tanker task), weapons hold, a race-track Orbit, the track's radio (group frequency and
 SetFrequency) and, on blue, DCS's own callsigns (Overlord, Magic...; Texaco, Arco, Shell). Comms
 plan per track (catalog.SUPPORT_COMMS): blue AWACS 251.0, boom tanker 252.0 / TACAN 41Y, basket
 253.0 / 42Y. A tanker's TACAN is an ActivateBeacon `set_command` after the spawn, the bridge filling
-in its lead's unit id. Test save: build/saves/support_test.json. Next: step 5 (kneeboard comms
-page, tanker on the package page, tracks on the maps). Not yet: ELINT, JTAC, a fuel model in the
+in its lead's unit id. Test save: build/saves/support_test.json.
+
+**Step 5 built (2026-12-03; confirmed in DCS):** a SUPPORT kneeboard page (campaign/kneeboard.py
+``support_page``): our AWACS and tankers on station while the flight is out, AWACS first, each with
+callsign, type, radio and TACAN, basket or boom and whether it fits the flight's jets, the track
+(near what, from the base, from the nearest steerpoint, its flight level) and its time on station;
+the tanker the planner counted on (``Flight.tanker``) on top and on the package page. The kneeboard
+map and the war map draw the tracks as dashed ovals labelled with callsign and radio (the
+kneeboard's own tanker always in the frame); the war map's panel has a SUPPORT section, and the
+server's status (F10 > Campaign > Status) lists each side's support on station. Shared:
+``support.stations`` / ``Station``. Not yet: ELINT, JTAC, a fuel model in the
 abstract air war.
 
 Today there are none. The planner only plans combat missions (campaign/planner.py's `ROLE`), and

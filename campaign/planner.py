@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import combat, replacements, routing, support
-from .air_war import AirWar, seg_dist
+from .air_war import AIRBORNE, AirWar, seg_dist
 from .bubble import strength
 from .catalog import combat_radius_m, cruise_ms
 from .flight_spawn import assign_number, callsign_of
@@ -649,4 +649,14 @@ class Planner:
         for f in self.state.flights.values():
             if f.state is FlightState.PLANNED:
                 planned[self.state.squadrons[f.squadron_id].side] += 1
-        return [f"Planned flights: blue {planned[Side.BLUE]}, red {planned[Side.RED]}"]
+        lines = [f"Planned flights: blue {planned[Side.BLUE]}, red {planned[Side.RED]}"]
+        now = self.state.clock
+        for side in (Side.BLUE, Side.RED):
+            up = [s for s in support.stations(self.state, side, now, now) if s.flight.state in AIRBORNE]
+            if up:
+                lines.append(f"Support on station, {side.name.lower()}: " + "; ".join(
+                    f"{s.flight.callsign} {s.short} {s.radio()} {s.flight_level()}, until "
+                    f"T+{int(s.t1) // 3600}:{int(s.t1) // 60 % 60:02d}" for s in up))
+            else:
+                lines.append(f"Support on station, {side.name.lower()}: none")
+        return lines

@@ -59,6 +59,15 @@ class SupportTests(unittest.TestCase):
         self.assertEqual(self.flights("AWACS")[0].callsign, "Overlord 1")
         self.assertEqual(self.flights("TANKER")[0].callsign, "Texaco 1")
 
+    def test_status_lists_whats_on_station(self):
+        self.planner.advance(0, 60)
+        self.assertIn("Support on station, blue: none", self.planner.status_lines())   # still on the way
+        aw = self.flights("AWACS")[0]
+        aw.state = FlightState.ON_STATION
+        self.planner.state.clock = self.sup.window(aw)[0] + 60
+        line = next(l for l in self.planner.status_lines() if l.startswith("Support on station, blue"))
+        self.assertIn("Overlord 1 AWACS 251.0 FL300, until T+", line)
+
     def test_one_shot_down_leaves_a_gap_until_the_next_plan(self):
         self.planner.advance(0, 60)
         first = self.flights("AWACS")[0]

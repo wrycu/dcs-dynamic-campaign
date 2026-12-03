@@ -74,6 +74,13 @@ class SpawnerTests(unittest.IsolatedAsyncioTestCase):
         self.sp.on_telemetry(self.dcs.telemetry(players))
         return await self.sp.tick()
 
+    async def test_settling_until_the_bubble_has_caught_up(self):
+        self.assertFalse(self.sp.settling())                       # nobody near: nothing due
+        self.sp.on_telemetry(self.dcs.telemetry([(0, 0)]))
+        self.assertTrue(self.sp.settling())                        # a player near "a": due to spawn
+        await self.sp.tick()
+        self.assertFalse(self.sp.settling())                       # spawned
+
     async def test_spawn_then_despawn_when_player_leaves(self):
         await self.step((0, 0))
         a = self.state.ground_units["a"]

@@ -34,7 +34,7 @@ from . import combat
 from .air_war import seg_dist
 from .catalog import RECEIVER_KIND, TANKER_KIND, combat_radius_m, cruise_ms, support_comms
 from .flight_spawn import assign_number, callsign_of
-from .model import Flight, FlightState, Package, Pos, Side, Squadron, StartMode, Waypoint
+from .model import CampaignState, Flight, FlightState, Package, Pos, Side, Squadron, StartMode, Waypoint
 
 if TYPE_CHECKING:
     from .planner import Planner, Task
@@ -101,6 +101,83 @@ def orbit_of(f: Flight) -> tuple[int, Waypoint] | None:
     return next(((i, w) for i, w in enumerate(f.waypoints) if w.action == "ORBIT" and "support" in w.params), None)
 
 
+def support_flights(state: CampaignState, side: Side, key: str | None = None) -> list[Flight]:
+    """The side's support flights still to fly their station or on it (not gone home, not lost)."""
+    out = []
+    for f in state.flights.values():
+        sq = state.squadrons.get(f.squadron_id)
+        o = orbit_of(f)
+        if (sq is None or sq.side is not side or o is None or f.aircraft <= 0
+                or f.state in (FlightState.LANDED, FlightState.LOST) or f.next_wp > o[0]):
+            continue
+        if key is None or o[1].params["support"] == key:
+            out.append(f)
+    return out
+
+
+@dataclass
+class Station:
+    """A support flight's station, as the pilots need it: who, where, when, and on what."""
+    flight: Flight
+    aircraft_type: str
+    mission: str               # AWACS, TANKER
+    kind: str | None           # tankers: boom or basket
+    a: Pos                     # the racetrack's ends
+    b: Pos
+    alt_m: float
+    t0: float                  # on station from, until
+    t1: float
+    freq_mhz: float | None
+    tacan: str | None          # "42Y"
+
+    @property
+    def center(self) -> Pos:
+        return Pos((self.a.x + self.b.x) / 2, (self.a.y + self.b.y) / 2)
+
+    @property
+    def short(self) -> str:
+        return "AWACS" if self.mission == "AWACS" else f"tanker ({self.kind})" if self.kind else "tanker"
+
+    def radio(self) -> str:
+        """"253.0, TACAN 42Y"; "251.0"."""
+        parts = ([f"{self.freq_mhz:.1f}"] if self.freq_mhz else []) + ([f"TACAN {self.tacan}"] if self.tacan else [])
+        return ", ".join(parts) or "no radio"
+
+    def flight_level(self) -> str:
+        return f"FL{round(self.alt_m / FT / 1000) * 10:03d}"
+
+
+def racetrack(a: Pos, b: Pos, half: float, n: int = 10) -> list[Pos]:
+    """An oval round the leg a-b, ``half`` wide each side, to draw: the two legs and the turns."""
+    ang = math.atan2(b.y - a.y, b.x - a.x)
+    out = []
+    for c, start in ((b, ang - math.pi / 2), (a, ang + math.pi / 2)):
+        for i in range(n + 1):
+            t = start + math.pi * i / n
+            out.append(Pos(c.x + half * math.cos(t), c.y + half * math.sin(t)))
+    return out
+
+
+def station_of(state: CampaignState, f: Flight) -> Station | None:
+    o = orbit_of(f)
+    sq = state.squadrons.get(f.squadron_id)
+    if o is None or sq is None:
+        return None
+    w = o[1]
+    rt = w.params.get("race_to") or {}
+    tacan = w.params.get("tacan")
+    return Station(f, sq.aircraft_type, f.mission, w.params.get("kind"), w.pos,
+                   Pos(float(rt.get("x", w.pos.x)), float(rt.get("y", w.pos.y))), w.alt_m,
+                   float(w.params.get("from", 0.0)), float(w.params.get("until", 0.0)),
+                   w.params.get("freq_mhz"), f"{tacan[0]}{tacan[1]}" if tacan else None)
+
+
+def stations(state: CampaignState, side: Side, t0: float, t1: float) -> list[Station]:
+    """The side's support stations manned at some time in [t0, t1]: AWACS first, then by time."""
+    out = [s for f in support_flights(state, side) if (s := station_of(state, f)) and s.t0 <= t1 and s.t1 >= t0]
+    return sorted(out, key=lambda s: (s.mission != "AWACS", s.kind or "", s.t0))
+
+
 class Support:
     """The support side of a ``Planner``."""
 
@@ -156,17 +233,7 @@ class Support:
     # ---------- who's on station ----------
 
     def flights(self, side: Side, key: str | None = None) -> list[Flight]:
-        """The side's support flights still to fly their station or on it (not gone home, not lost)."""
-        out = []
-        for f in self.state.flights.values():
-            sq = self.state.squadrons.get(f.squadron_id)
-            o = orbit_of(f)
-            if (sq is None or sq.side is not side or o is None or f.aircraft <= 0
-                    or f.state in (FlightState.LANDED, FlightState.LOST) or f.next_wp > o[0]):
-                continue
-            if key is None or o[1].params["support"] == key:
-                out.append(f)
-        return out
+        return support_flights(self.state, side, key)
 
     def window(self, f: Flight) -> tuple[float, float]:
         w = orbit_of(f)[1]

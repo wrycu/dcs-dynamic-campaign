@@ -42,7 +42,7 @@ network (DCS can't send RPC to itself).
 Lua 5.1 (DCS).
 ]]
 
-local VERSION = 28
+local VERSION = 30
 
 local function log_info(msg) log.write("CAMPAIGN-CLIENT", log.INFO, msg) end
 local function log_error(msg) log.write("CAMPAIGN-CLIENT", log.ERROR, msg) end
@@ -1206,6 +1206,39 @@ local function rel_text()
   return string.format("camera %.1f m ahead, %.1f m up, %.1f m right of it (%.0f m)", f, u, r, d)
 end
 
+-- The world object nearest the camera's line of sight: what F7 is showing (Run 67: in the campaign
+-- F7 orbited one thing 1.5 km out near the airbase reference point, never the Humvee).
+local function target()
+  local get, list_fn = export_fn("LoGetCameraPosition"), export_fn("LoGetWorldObjects")
+  if not (get and list_fn) then return nil, "target unreadable" end
+  local okc, c = pcall(get)
+  local oko, objs = pcall(list_fn)
+  if not (okc and type(c) == "table" and type(c.p) == "table" and type(c.x) == "table"
+          and oko and type(objs) == "table") then return nil, "target unreadable" end
+  local best, best_off, best_along
+  for id, o in pairs(objs) do
+    local p = type(o) == "table" and o.Position
+    if type(p) == "table" then
+      local dx, dy, dz = p.x - c.p.x, p.y - c.p.y, p.z - c.p.z
+      local along = dx * c.x.x + dy * c.x.y + dz * c.x.z
+      if along > 0 then
+        local off = math.sqrt(math.max(0, dx * dx + dy * dy + dz * dz - along * along))
+        if not best_off or off < best_off then best, best_off, best_along = { id, o }, off, along end
+      end
+    end
+  end
+  if not best then return nil, "nothing ahead of the camera" end
+  local o = best[2]
+  return best[1], string.format("looking at %s (%s, id %s, group %s) %.0f m out, %.0f m off the line of sight",
+                       tostring(o.UnitName), tostring(o.Name), tostring(best[1]), tostring(o.GroupName),
+                       best_along, best_off)
+end
+
+local function looking_at()
+  local _, text = target()
+  return text
+end
+
 local function at_seat()
   local f, u, r = cam_from_vehicle()
   local e = ride.eye
@@ -1265,11 +1298,23 @@ local F7_PER_TRY = 10      -- F7 presses before the next view key
 -- Version 28 (Run 66c): back in spectators from a jet, the player's own F7 reached a Humvee while
 -- the script's didn't, F11, F2 and F3 or not: the difference is "friends only", which then seems
 -- to match nothing. So first all units (still newest first), then the view keys with it.
-local F7_RESETS = { { nil, "all units" }, { "iCommandViewFree", "F11" }, { "iCommandViewAir", "F2" },
+-- Version 30 (Run 67): with the base's garrison spawned just before the Humvee, the first F7 (friends,
+-- newest first) landed on the garrison's last soldier, the unit just below the Humvee, and went on
+-- down through all 44. So newest first gets one press; then all units *forward*, a step up from
+-- there to the Humvee; then all units newest first (Run 66); then the view keys.
+-- Each entry: view key (or nil), label, cycle direction.
+local F7_FIRST_TRY = 1     -- presses for the first, newest-first try: it gets there at once or not at all
+local F7_RESETS = { { nil, "all units, forward", "iCommandViewSwitchForward" },
+                    { nil, "all units" }, { "iCommandViewFree", "F11" }, { "iCommandViewAir", "F2" },
                     { "iCommandViewTower", "F3" } }
 
 local function cycle_newest_all()
   return press("iCommandViewAll", "all units") .. "; " .. press("iCommandViewSwitchReverse", "cycle reversed")
+end
+
+local function cycle_for(key)
+  if key[3] then return press("iCommandViewAll", "all units") .. "; " .. press(key[3], "cycle forward") end
+  return cycle_newest_all()
 end
 
 local function cam_pos()
@@ -1312,18 +1357,19 @@ local function focus_frame()
   if t < f.at + SETTLE_S then return end
   if f.stage == "f7" then
     local _, _, _, d = cam_from_vehicle()
-    if d and d <= FOCUS_M then
+    local on = target()
+    if (d and d <= FOCUS_M) or (on ~= nil and ride.obj ~= nil and tostring(on) == tostring(ride.obj)) then
       f.stage, f.at = "f4", t
       ride_event(string.format("focus: watching the Humvee after %d F7%s (%.0f m); %s; %s", f.presses,
-                               f.try > 0 and (" after " .. F7_RESETS[f.try][2]) or "", d, cycle_normal(), press_f4()))
+                               f.try > 0 and (" after " .. F7_RESETS[f.try][2]) or "", d or -1, cycle_normal(), press_f4()))
     else
       local p = cam_pos()
       local moved = not (p and f.last) or math.abs(p.x - f.last.x) + math.abs(p.y - f.last.y)
                                            + math.abs(p.z - f.last.z) > 1
       f.still, f.last = moved and 0 or f.still + 1, p
-      if f.still >= F7_STILL or f.presses >= F7_PER_TRY then
-        local why = f.still >= F7_STILL and string.format("F7 isn't moving the camera (%s)", rel_text())
-                    or string.format("F7 didn't reach the Humvee in %d presses (%s)", f.presses, rel_text())
+      if f.still >= F7_STILL or f.presses >= (f.try == 0 and F7_FIRST_TRY or F7_PER_TRY) then
+        local why = f.still >= F7_STILL and string.format("F7 isn't moving the camera (%s, %s)", rel_text(), looking_at())
+                    or string.format("F7 didn't reach the Humvee in %d presses (%s, %s)", f.presses, rel_text(), looking_at())
         f.try = f.try + 1
         local key = F7_RESETS[f.try]
         if not key or f.total >= FOCUS_PRESSES then
@@ -1331,10 +1377,10 @@ local function focus_frame()
         end
         f.presses, f.total, f.still, f.at = 1, f.total + 1, 0, t
         ride_event("focus: " .. why .. "; " .. (key[1] and (press(key[1], key[2]) .. "; ") or "")
-                   .. cycle_newest_all() .. "; " .. press("iCommandViewGround", "F7"))
+                   .. cycle_for(key) .. "; " .. press("iCommandViewGround", "F7"))
       else
         f.presses, f.total, f.at = f.presses + 1, f.total + 1, t
-        ride_event("focus: F7 landed " .. rel_text() .. "; " .. press("iCommandViewGround", "F7"))
+        ride_event("focus: F7 landed " .. rel_text() .. ", " .. looking_at() .. "; " .. press("iCommandViewGround", "F7"))
       end
     end
   elseif f.stage == "f4" then

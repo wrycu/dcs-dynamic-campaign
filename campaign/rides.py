@@ -64,6 +64,10 @@ HALTED_S = 5.0             # for this long (and within a third of the leg)
 TRACK_S = 1.0              # the Humvee's position saved this often (RIDE_DEBUG_PATH's track)
 SHELTER_LOOK_M = 80.0      # scenery this close to a jet: is it in a shelter?
 SPAWN_WAIT_S = 1.0         # the Humvee has to exist before the cameras go to it
+SETTLE_MAX_S = 30.0        # the Humvee waits at most this long for the ground bubble round the base,
+SETTLE_POLL_S = 0.5        # checked this often,
+NEWEST_GAP_S = 2.0         # then this long after: F7 cycles newest first, and in Run 67 the base's 44-man
+                           # garrison spawned in the same second, so F7 walked its soldiers, never the Humvee
 PARK_S = 1.5               # parked this long at a jet before its rider goes in
 ENTER_S = 0.5              # in the slot this long before the client script enters the cockpit
 POS_S = 0.25               # the Humvee's position to the riders' client scripts this often
@@ -85,10 +89,18 @@ RIDE_CHAT = [
     ("native: in the seat", "You're in the Humvee: look around as you like."),
     ("focus: DCS doesn't keep", "You're in the Humvee (the script holds the camera there)."),
     ("focus: chase view", "Behind the Humvee: look around as you like."),
-    ("focus: F7 didn't reach", "Couldn't get the view onto the Humvee: placing the camera in it instead."),
     ("native: the vehicle isn't", "Can't see the Humvee from your PC: placing the camera instead."),
+    # only the last try's line (focus_fail), not each retry's (they chatted every 5 s)
+    ("; placing the camera instead;", "Couldn't get the view onto the Humvee: placing the camera in it instead."),
     ("let go:", "Your view changed, so the ride let go of the camera. You'll still be put in your jet."),
 ]
+
+
+def ride_chat(detail: str) -> str | None:
+    """What to tell the rider for a line of the client script's ride progress: a RIDE_CHAT key
+    starting with ";" may be anywhere in the line, the others start it."""
+    return next((t for key, t in RIDE_CHAT if detail.startswith(key) or (key.startswith(";") and key in detail)),
+                None)
 
 
 def eye_for(chair: int) -> list[float]:
@@ -572,6 +584,14 @@ class Rides:
                                     Pos(float(u["x"]), float(u["y"])), float(u.get("heading") or 0.0),
                                     term=int(term) if isinstance(term, (int, float)) else None,
                                     payload=self.payload_of(f, str(u.get("type") or ""))))
+            if jets:
+                self.jets[f.id] = jets
+        # Their hello came before the mission's jets were known: tell them now, before the taxiways
+        # and stand-ins below (Run 68: those took 2 s, and the map had opened by itself meanwhile).
+        for pid in list(self.hellos):
+            await self.ride_soon(pid, flights)
+        for f in flights:
+            jets = self.jets.get(f.id)
             if not jets:
                 continue
             base = await self.base(f, jets)
@@ -579,14 +599,11 @@ class Rides:
                 h = plan_ride.parked_heading(base.net, j.pos)
                 if h is not None:
                     j.heading = h
-            self.jets[f.id] = jets
             if f.spawn is not SpawnState.SPAWNED:
                 for j in jets:
                     if j.slot is None or j.slot not in self.slot_of.values():
                         await self.stand_in(j)
             log.info("RIDE %s: %d jets at %s, stand-ins up", f.callsign, len(jets), self.airbase(f) or "?")
-        for pid in list(self.hellos):   # their hello came before the mission's jets were known
-            await self.ride_soon(pid, flights)
 
     def airbase(self, f: Flight) -> str:
         sq = self.st.squadrons.get(f.squadron_id)
@@ -823,7 +840,7 @@ class Rides:
         elif kind == "client_web" and data.get("stage") == "ride":
             detail = str(data.get("detail") or "")
             log.info("RIDE player %s: %s", pid, detail)
-            text = next((t for prefix, t in RIDE_CHAT if detail.startswith(prefix)), None)
+            text = ride_chat(detail)
             if text and any(pid in r.riders and not r.riders[pid].dropped for r in self.rides.values()):
                 self.e.background(self.reply(pid, text))
         elif kind == "player_slot":
@@ -870,7 +887,10 @@ class Rides:
         if not ucid:
             return
         for f in flights:
-            if (f.id in self.jets and f.state is FlightState.PLANNED and f.spawn is not SpawnState.SPAWNED
+            # its jets read from the mission, or (Run 68: the client's hello comes first, the map opens
+            # 1 s after the player joins blue) slots in the session mission already
+            if ((f.id in self.jets or f.slots) and f.state is FlightState.PLANNED
+                    and f.spawn is not SpawnState.SPAWNED
                     and ucid in f.player_seats.values() and (f.id, ucid) not in self.boarded):
                 hold = max(0.0, f.takeoff_time - FLY_OPEN_S - self.st.clock) + SOON_HOLD_S
                 log.info("RIDE player %s: a ride is coming (%s): the map stays shut (%.0f s at most)", pid,
@@ -983,6 +1003,23 @@ class Rides:
             if self.rides.get(r.flight_id) is r:
                 del self.rides[r.flight_id]
 
+    async def settle(self, r: Ride) -> None:
+        """Wait till the ground bubble has spawned what it will round the base, so the Humvee comes
+        after it (the client's F7 search finds the newest unit first)."""
+        settling = getattr(getattr(self.e, "ground", None), "settling", None)
+        if not callable(settling):
+            return
+        loop = asyncio.get_running_loop()
+        t0 = loop.time()
+        waited = False
+        while settling() and loop.time() - t0 < SETTLE_MAX_S:
+            waited = True
+            await asyncio.sleep(SETTLE_POLL_S)
+        if waited:
+            log.info("RIDE %s: waited %.1f s for the ground bubble%s", r.group, loop.time() - t0,
+                     " (gave up)" if settling() else "")
+            await asyncio.sleep(NEWEST_GAP_S)
+
     async def _end(self, r: Ride, why: str) -> None:
         for rider in r.riders.values():
             if not rider.dropped:
@@ -1006,6 +1043,7 @@ class Rides:
         hdg = math.atan2(first[1].y - first[0].y, first[1].x - first[0].x) if len(first) > 1 else 0.0
         sq = self.st.squadrons.get(f.squadron_id)
         side = sq.side if sq is not None else Side.BLUE
+        await self.settle(r)
         await self.e.mission_call("despawn_group", {"group": r.group})
         await self.e.mission_call("spawn_group", {"category": "ground", "country": COUNTRY_FOR_SIDE[side], "group": {
             "name": r.group, "task": "Ground Nothing",

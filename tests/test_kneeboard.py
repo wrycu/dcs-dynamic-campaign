@@ -6,7 +6,7 @@ from unittest import mock
 from PIL import Image
 
 from campaign import geo, kneeboard, navaids
-from campaign.model import FlightState, Pos, Waypoint
+from campaign.model import FlightState, Pos, Side, Waypoint
 from campaign.navaids import Airfield, Navaid
 from tests.test_session import SessionTests
 from tests.test_warmap import World
@@ -96,7 +96,7 @@ class PageTests(unittest.TestCase):
     def test_four_pages_for_the_type_named_for_the_flight(self):
         pages = kneeboard.Kneeboard(self.ctx).pages(self.f, "FA-18C_hornet")
         self.assertEqual(sorted(pages), [f"KNEEBOARD/FA-18C_hornet/IMAGES/campaign_uzi_4_{n}.png"
-                                         for n in ("1_package", "2_map", "3_route", "4_target", "5_airfields")])
+                                         for n in ("1_package", "2_map", "3_route", "4_target", "5_airfields", "6_support")])
         for data in pages.values():
             self.assertEqual(Image.open(io.BytesIO(data)).size, (768, 1024))
 
@@ -154,6 +154,92 @@ class PageTests(unittest.TestCase):
         self.assertTrue(expected[0].startswith("CAP 2x MiG-29A near East Town"))
         cap.takeoff_time = self.f.takeoff_time + 6 * 3600    # long after: not expected
         self.assertEqual(kb.air_threats(plan, Pos(0, 10_000))[0], [])
+
+
+class SupportPageTests(unittest.TestCase):
+    """Backlog item 14, step 5: our AWACS and tankers on the kneeboard."""
+
+    def setUp(self):
+        from campaign.model import Squadron
+        self.w = World()
+        st = self.w.state
+        self.f = self.w.flight("bai2", "blue_sq", FlightState.PLANNED, mission="BAI", takeoff=st.clock + 1800)
+        self.f.callsign = "Uzi 4"
+        self.f.waypoints = [Waypoint(Pos(0, -40_000), 6000), Waypoint(Pos(0, 10_000), 6000, action="CAS"),
+                            Waypoint(Pos(0, -60_000), 0, action="LAND", params={"base": "blue_ab"})]
+        st.squadrons["blue_tk"] = Squadron("blue_tk", Side.BLUE, "Tankers", "KC135MPRS", "blue_ab", {"TANKER"}, 3, 0, 3,
+                                           False)
+        st.squadrons["blue_boom"] = Squadron("blue_boom", Side.BLUE, "Booms", "KC-135", "blue_ab", {"TANKER"}, 3, 0, 3,
+                                             False)
+        st.squadrons["blue_aw"] = Squadron("blue_aw", Side.BLUE, "Sentries", "E-3A", "blue_ab", {"AWACS"}, 3, 0, 3,
+                                           False)
+        self.basket = self.station("tk", "blue_tk", "Texaco 1", "TANKER", "TANKER basket", "basket", 253.0, [42, "Y"])
+        self.station("boom", "blue_boom", "Arco 1", "TANKER", "TANKER boom", "boom", 252.0, [41, "Y"], y=-80_000)
+        self.station("aw", "blue_aw", "Overlord 1", "AWACS", "AWACS", None, 251.0, None, y=-110_000)
+        self.ctx = kneeboard.Context(st, self.w.theater, "Syria", magvar=5.0)
+
+    def station(self, fid, sq, callsign, mission, key, kind, mhz, tacan, y=-45_000):
+        st = self.w.state
+        params = {"duration_s": 4 * 3600, "support": key, "from": st.clock, "until": st.clock + 4 * 3600,
+                  "race_to": {"x": 50_000, "y": y}, "freq_mhz": mhz, **({"kind": kind} if kind else {}),
+                  **({"tacan": tacan} if tacan else {})}
+        g = self.w.flight(fid, sq, FlightState.ENROUTE, Pos(0, y), mission=mission, aircraft=1)
+        g.callsign = callsign
+        g.waypoints = [Waypoint(Pos(0, y), 6400, action="ORBIT", params=params),
+                       Waypoint(Pos(0, -60_000), 0, action="LAND", params={"base": "blue_ab"})]
+        return g
+
+    def text(self, page):
+        said = []
+        orig = kneeboard.Page.line
+
+        def line(pg, text, *a, **kw):
+            said.append(text)
+            return orig(pg, text, *a, **kw)
+        with mock.patch.object(kneeboard.Page, "line", line):
+            getattr(kneeboard.Kneeboard(self.ctx), page)(self.f)
+        return said
+
+    def test_support_page_radios_tacan_and_whether_it_fits(self):
+        self.f.tanker = "tk"
+        said = self.text("support_page")
+        self.assertIn("Your tanker: Texaco 1, 253.0, TACAN 42Y", said)
+        self.assertIn("E-3A  251.0", said)                       # AWACS first
+        self.assertLess(said.index("E-3A  251.0"), said.index("KC135MPRS  253.0, TACAN 42Y"))
+        self.assertIn("Basket: fits your jets", said)            # a Hornet
+        self.assertIn("Boom: not for your jets", said)
+        self.assertTrue(any(t.startswith("Track near") and t.endswith("FL210") for t in said))
+        self.assertTrue(any("from your steerpoint" in t for t in said))
+
+    def test_none_on_station(self):
+        for fid in ("tk", "boom", "aw"):
+            self.w.state.flights[fid].state = FlightState.LANDED
+        self.assertIn("No AWACS or tankers on station while you're out.", self.text("support_page"))
+
+    def test_the_package_page_names_the_flights_tanker(self):
+        self.assertFalse(any(t.startswith("Tanker:") for t in self.text("package")))
+        self.f.tanker = "tk"
+        self.assertTrue(any(t.startswith("Tanker: Texaco 1 253.0, TACAN 42Y, FL210") for t in self.text("package")))
+
+    def test_tracks_on_the_map(self):
+        from campaign import kneeboard_map
+        self.f.tanker = "tk"
+        drawn = []
+        orig = kneeboard_map.Labels.add
+
+        def add(lb, rank, x, y, text, *a, **kw):
+            drawn.append(text)
+            return orig(lb, rank, x, y, text, *a, **kw)
+        with mock.patch.object(kneeboard_map.Labels, "add", add):
+            kneeboard_map.map_page(kneeboard.Kneeboard(self.ctx), self.f)
+        self.assertIn("Texaco 1 253.0, TACAN 42Y", drawn)
+
+    def test_racetrack_round_the_leg(self):
+        from campaign.support import racetrack
+        pts = racetrack(Pos(0, 0), Pos(10_000, 0), 1000)
+        self.assertAlmostEqual(min(p.x for p in pts), -1000, places=3)
+        self.assertAlmostEqual(max(p.x for p in pts), 11_000, places=3)
+        self.assertAlmostEqual(max(abs(p.y) for p in pts), 1000, places=3)
 
 
 class StoresTests(unittest.TestCase):
@@ -220,7 +306,7 @@ class SessionKneeboardTests(unittest.IsolatedAsyncioTestCase):
         files = build.call_args.args[10]
         self.assertEqual(sorted(k for k in files if k.startswith("KNEEBOARD/")),
                          [f"KNEEBOARD/FA-18C_hornet/IMAGES/campaign_uzi_4_{n}.png"
-                          for n in ("1_package", "2_map", "3_route", "4_target", "5_airfields")])
+                          for n in ("1_package", "2_map", "3_route", "4_target", "5_airfields", "6_support")])
 
 
 if __name__ == "__main__":
