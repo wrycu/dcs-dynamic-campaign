@@ -497,6 +497,12 @@ class Kneeboard:
                 pg.line(f"  {bearing_nm(p, s.center, self.c.magvar).replace('/', 'M ')} nm from your steerpoint {i}",
                         21, FAINT)
             pg.line(f"On station {self.tod(s.t0)} to {self.tod(s.t1)}", 22)
+            if s.mission == "AWACS":
+                esc = s.escorts_between(f.takeoff_time, end)
+                text = "Escort: " + (", ".join(f"{e.text()} {self.tod(e.t0)}-{self.tod(e.t1)}" for e in esc)
+                                     if esc else "none planned")
+                for chunk in wrap(text, 56):
+                    pg.line(chunk, 21, INK if esc else FAINT, gap=3)
         return pg.png()
 
     def others(self, f: Flight) -> list[Flight]:

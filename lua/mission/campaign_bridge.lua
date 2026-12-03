@@ -599,6 +599,31 @@ end
 
 local commands = {}
 
+-- A route task naming a group (``params.groupName``, e.g. an AWACS's escort's Escort task) gets that
+-- group's DCS id; if the group isn't there, a ControlledTask's ``fallback`` task (its orbit) instead.
+local function resolve_tasks(gt)
+  for _, pt in ipairs((gt.route or {}).points or {}) do
+    local tasks = pt.task and pt.task.params and pt.task.params.tasks
+    for _, t in ipairs(tasks or {}) do
+      local p = t.params
+      local inner = p and p.task
+      if inner and inner.params and inner.params.groupName then
+        local name = inner.params.groupName
+        local eg = Group.getByName(name)
+        if eg and eg:isExist() then
+          inner.params.groupId = eg:getID()
+          inner.params.groupName = nil
+          log(gt.name .. ": " .. inner.id .. " on " .. name .. " (group " .. tostring(inner.params.groupId) .. ")")
+        elseif p.fallback then
+          p.task = p.fallback
+          log(gt.name .. ": " .. name .. " isn't in DCS: " .. tostring(p.fallback.id) .. " instead")
+        end
+      end
+      if p then p.fallback = nil end
+    end
+  end
+end
+
 function commands.spawn_group(d)
   local cat = GROUP_CATEGORY[d.category]
   if not cat then error("unknown group category " .. tostring(d.category)) end
@@ -627,6 +652,7 @@ function commands.spawn_group(d)
       end
     end
   end
+  resolve_tasks(gt)
   local g = coalition.addGroup(country_id(d.country), cat, gt)
   if not g then error("addGroup failed for " .. gt.name) end
   local units = {}

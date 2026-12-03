@@ -326,6 +326,20 @@ class SupportTests(unittest.TestCase):
         spec = w.picture()
         self.assertNotIn("SUPPORT", spec["panel"])
         self.assertNotIn("Texaco 1 253.0, TACAN 42Y", [o.get("text") for o in spec["objects"]])
+        # An AWACS says who's escorting it.
+        st.squadrons["blue_aw"] = Squadron("blue_aw", Side.BLUE, "Sentries", "E-3A", "blue_ab", {"AWACS"}, 3, 0, 3,
+                                           False)
+        aw = w.flight("aw", "blue_aw", FlightState.ON_STATION, Pos(0, -80_000), mission="AWACS", aircraft=1)
+        aw.callsign = "Overlord 1"
+        aw.waypoints = [Waypoint(Pos(0, -80_000), 9100, action="ORBIT", params={
+            **params, "support": "AWACS", "kind": None, "freq_mhz": 251.0, "tacan": None,
+            "race_to": {"x": 50_000, "y": -80_000}})]
+        self.assertIn("  Overlord 1 AWACS: 251.0, FL300, no escort", w.picture()["panel"])
+        e = w.flight("esc", "blue_sq", FlightState.ON_STATION, Pos(0, -80_000), mission="ESCORT")
+        e.callsign = "Colt 3"
+        e.waypoints = [Waypoint(Pos(0, -80_000), 8500, action="ORBIT", params={"duration_s": 7200, "escort_of": "aw"})]
+        st.packages[e.package_id].tot = st.clock - 60
+        self.assertIn("  Overlord 1 AWACS: 251.0, FL300, escort Colt 3", w.picture()["panel"])
 
 
 class SymbolTests(unittest.TestCase):

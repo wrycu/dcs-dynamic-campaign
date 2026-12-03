@@ -418,7 +418,20 @@ the tanker the planner counted on (``Flight.tanker``) on top and on the package 
 map and the war map draw the tracks as dashed ovals labelled with callsign and radio (the
 kneeboard's own tanker always in the frame); the war map's panel has a SUPPORT section, and the
 server's status (F10 > Campaign > Status) lists each side's support on station. Shared:
-``support.stations`` / ``Station``. Not yet: ELINT, JTAC, a fuel model in the
+``support.stations`` / ``Station``.
+
+**AWACS escorts (2026-12-03; not yet seen in DCS):** each side's AWACS that enemy fighters can reach
+gets a two-ship escort on its track, ``ESCORT_S`` (2 h) at a time, the next timed to arrive
+``ESCORT_OVERLAP_S`` before the last leaves (``Support.escort_tasks``). Escorts come out of the
+fighter budget and compete at ``ESCORT_SCORE`` (8): after battles, the front CAP and counterattacks,
+before interdiction, strikes and most SEAD, so a slot short of jets skips them (`PLAN ...: Overlord
+1's escort skipped`). The tankers keep the cover CAP. In DCS the escort gets DCS's Escort task on the
+AWACS's group (the bridge fills in its id at the spawn), or orbits the track if the AWACS isn't
+there. The SUPPORT kneeboard page, the war map and the status say who's escorting. Offline, 72 h:
+blue flew 86 escort sorties (about 14 two-ships a day) and about 70 fewer attack sorties (CAS, BAI,
+strike, SEAD: 242 to 172); red, defensive and short of jets, skipped nearly all its A-50 escorts.
+Without escorts, red scrambled once at Overlord and blue's package escorts damaged two A-50s; with
+them, neither AWACS was touched. Not yet: ELINT, JTAC, a fuel model in the
 abstract air war.
 
 Today there are none. The planner only plans combat missions (campaign/planner.py's `ROLE`), and

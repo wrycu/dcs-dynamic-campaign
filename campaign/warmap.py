@@ -850,6 +850,10 @@ class Picture:
         for s in out:
             info = (f"{s.flight.callsign}: {s.short}, {s.aircraft_type}\n{s.radio()}, {s.flight_level()}\n"
                     f"On station {hhmm(s.t0 + self.off)} to {hhmm(s.t1 + self.off)}")
+            if s.mission == "AWACS":
+                esc = s.escorts_between(now, s.t1)
+                info += "\nEscort: " + (", ".join(f"{e.text()} {hhmm(e.t0 + self.off)}-{hhmm(e.t1 + self.off)}"
+                                                   for e in esc) if esc else "none planned")
             oval = racetrack(s.a, s.b, TRACK_HALF_M)
             self.objects.append({"kind": "line", "points": [xy(p) for p in oval + oval[:1]],
                                  "color": SIDE_COLOR[self.side], "style": "dash", "info": info})
@@ -963,7 +967,11 @@ class Picture:
             lines += ["", "SUPPORT"]
             for s in support:
                 when = "" if s.t0 <= st.clock else f", from {hhmm(s.t0 + self.off)}"
-                lines.append(f"  {s.flight.callsign} {s.short}: {s.radio()}, {s.flight_level()}{when}")
+                esc = ""
+                if s.mission == "AWACS":
+                    now_esc = s.escorts_between(st.clock, st.clock)
+                    esc = f", escort {now_esc[0].flight.callsign}" if now_esc else ", no escort"
+                lines.append(f"  {s.flight.callsign} {s.short}: {s.radio()}, {s.flight_level()}{when}{esc}")
         # Our players' flights are buttons below this text (spec "flights"); more than fit are counted here.
         if len(coming) > PANEL_FLIGHTS:
             lines += ["", f"UPCOMING FLIGHTS: {len(coming) - PANEL_FLIGHTS} more in the next "

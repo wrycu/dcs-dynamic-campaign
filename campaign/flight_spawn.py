@@ -7,7 +7,9 @@ flight's waypoints from ``next_wp`` on. Waypoint actions:
 
 - ``None``    fly through
 - ``ORBIT``   circle the point for ``params.duration_s`` (default 1200) at the waypoint's altitude;
-              with ``params.race_to`` ({x, y}), a racetrack from the point to that one
+              with ``params.race_to`` ({x, y}), a racetrack from the point to that one; with
+              ``params.escort_of`` (an AWACS's flight id, campaign/support.py), escort that AWACS
+              for the duration instead (DCS's Escort task; the orbit if the AWACS isn't in DCS)
 - ``CAS``     engage ground units within ``params.radius_m`` (default 9 km) of the point
 - ``SEAD``    engage air defences within ``params.radius_m`` (default 30 km) of the point
 - ``BOMB``    bomb the point
@@ -41,6 +43,8 @@ AIR_ENGAGE_M = 60_000      # fighters engage air targets this far from their rou
 CRUISE_MS = DEFAULT_CRUISE_KT * KT   # route speed for types without one in catalog.CRUISE_KT
 ORBIT_SPEED = 0.8          # orbits are flown at this fraction of the cruise speed
 ORBIT_DEFAULT_S = 1200
+ESCORT_POS = {"x": -1500, "y": -600, "z": 1500}   # an AWACS's escort: behind, below and to the right of it
+ESCORT_ENGAGE_M = 55_000   # ...going for enemy aircraft this close to it (30 nm)
 # Waypoint actions that attack the ground, and their default zone radius in metres (BOMB: the point).
 ATTACK_RADIUS_M = {"CAS": 9_000, "SEAD": 30_000, "BOMB": 2_000}
 FORMATION_M = 150          # spacing between aircraft at an air start
@@ -150,10 +154,15 @@ def _wp_tasks(wp: Waypoint, cruise: float, orbit_s: float | None = None) -> list
                                            "speed": p.get("speed_ms", cruise * ORBIT_SPEED)}}
         if p.get("race_to"):
             orbit["params"].update(pattern="Race-Track", point2={"x": p["race_to"]["x"], "y": p["race_to"]["y"]})
-        return [_task(1, "ControlledTask", {"task": orbit,
-                                            "stopCondition": {"duration": round(
-                                                orbit_s if orbit_s is not None
-                                                else p.get("duration_s", ORBIT_DEFAULT_S))}})]
+        stop = {"duration": round(orbit_s if orbit_s is not None else p.get("duration_s", ORBIT_DEFAULT_S))}
+        if p.get("escort_of"):
+            # An AWACS's escort: DCS's Escort task on the AWACS's group, whose id the bridge fills in at
+            # the spawn from ``groupName``; the orbit on its track if the AWACS isn't in DCS.
+            escort = {"id": "Escort", "params": {
+                "groupName": group_name(PREFIX_FLIGHT, p["escort_of"]), "pos": dict(ESCORT_POS),
+                "lastWptIndexFlag": False, "engagementDistMax": ESCORT_ENGAGE_M, "targetTypes": ["Planes"]}}
+            return [_task(1, "ControlledTask", {"task": escort, "fallback": orbit, "stopCondition": stop})]
+        return [_task(1, "ControlledTask", {"task": orbit, "stopCondition": stop})]
     if wp.action == "CAS":
         return [_task(1, "EngageTargetsInZone", {
             "point": pt, "zoneRadius": p.get("radius_m", ATTACK_RADIUS_M["CAS"]), "priority": 0,

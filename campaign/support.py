@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import logging
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from . import combat
@@ -58,6 +58,12 @@ TANKER_DETOUR_M = 40 * NM
 COVER_AHEAD_M = 10 * NM      # the tracks' CAP: this far ahead of their middle, towards the enemy
 COVER_SCORE = 20.0           # before anything else
 COVER_S = 2 * 3600           # each of its CAPs stays this long: one every other hour
+ESCORT_SCORE = 8.0           # an AWACS's escort: after battles, the front CAP and counterattacks (10+, 9),
+                             # before interdiction, strikes and most SEAD: skipped when those need the jets
+ESCORT_S = 2 * 3600          # each escort stays this long with the AWACS
+ESCORT_OVERLAP_S = 600       # the next arrives this long before the last leaves
+ESCORT_AHEAD_S = 1800        # an escort is planned when the last one leaves within this of the slot's end
+ESCORT_BELOW_M = 2000 * FT   # escorts fly this far below the AWACS
 CALLSIGNS = {"AWACS": ("Overlord", "Magic", "Wizard", "Focus", "Darkstar"), "TANKER": ("Texaco", "Arco", "Shell")}
 
 
@@ -115,6 +121,34 @@ def support_flights(state: CampaignState, side: Side, key: str | None = None) ->
     return out
 
 
+def escorts_of(state: CampaignState, awacs: Flight) -> list[Flight]:
+    """The escorts planned or flying for an AWACS flight (their ORBIT's ``escort_of``), by time."""
+    out = [f for f in state.flights.values() if f.state not in (FlightState.LANDED, FlightState.LOST)
+           and f.aircraft > 0 and any(w.action == "ORBIT" and w.params.get("escort_of") == awacs.id
+                                      for w in f.waypoints[f.next_wp:])]
+    return sorted(out, key=lambda f: escort_window(state, f)[0])
+
+
+def escort_window(state: CampaignState, f: Flight) -> tuple[float, float]:
+    """When an escort is with its AWACS: from its package's time on station, for its ORBIT's duration."""
+    pkg = state.packages.get(f.package_id)
+    w = next(w for w in f.waypoints if w.action == "ORBIT" and "escort_of" in w.params)
+    t0 = pkg.tot if pkg is not None else f.takeoff_time
+    return t0, t0 + float(w.params.get("duration_s", ESCORT_S))
+
+
+@dataclass
+class Escort:
+    flight: Flight
+    aircraft_type: str
+    t0: float
+    t1: float
+
+    def text(self) -> str:
+        """"Colt 3 (2x F-15C)"."""
+        return f"{self.flight.callsign} ({self.flight.aircraft}x {self.aircraft_type.split('_')[0]})"
+
+
 @dataclass
 class Station:
     """A support flight's station, as the pilots need it: who, where, when, and on what."""
@@ -129,6 +163,10 @@ class Station:
     t1: float
     freq_mhz: float | None
     tacan: str | None          # "42Y"
+    escorts: list[Escort] = field(default_factory=list)   # an AWACS's, by time
+
+    def escorts_between(self, t0: float, t1: float) -> list[Escort]:
+        return [e for e in self.escorts if e.t0 <= t1 and e.t1 >= t0]
 
     @property
     def center(self) -> Pos:
@@ -166,10 +204,12 @@ def station_of(state: CampaignState, f: Flight) -> Station | None:
     w = o[1]
     rt = w.params.get("race_to") or {}
     tacan = w.params.get("tacan")
+    escorts = [Escort(e, state.squadrons[e.squadron_id].aircraft_type, *escort_window(state, e))
+               for e in escorts_of(state, f) if e.squadron_id in state.squadrons]
     return Station(f, sq.aircraft_type, f.mission, w.params.get("kind"), w.pos,
                    Pos(float(rt.get("x", w.pos.x)), float(rt.get("y", w.pos.y))), w.alt_m,
                    float(w.params.get("from", 0.0)), float(w.params.get("until", 0.0)),
-                   w.params.get("freq_mhz"), f"{tacan[0]}{tacan[1]}" if tacan else None)
+                   w.params.get("freq_mhz"), f"{tacan[0]}{tacan[1]}" if tacan else None, escorts)
 
 
 def stations(state: CampaignState, side: Side, t0: float, t1: float) -> list[Station]:
@@ -338,6 +378,38 @@ class Support:
     def range_factor(self, sq: Squadron, path: list[Pos], t: float | None) -> float:
         return TANKER_FACTOR if t is not None and self.tanker_for(sq, path, t) else 1.0
 
+    def escorts(self, awacs: Flight) -> list[Flight]:
+        return escorts_of(self.state, awacs)
+
+    def escort_window(self, f: Flight) -> tuple[float, float]:
+        return escort_window(self.state, f)
+
+    def escort_tasks(self, side: Side, s0: float, s1: float) -> list["Task"]:
+        """An escort for each of the side's AWACS on station (or due) near the slot that enemy fighters
+        can reach, when its last escort leaves before ``s1 + ESCORT_AHEAD_S``: a CAP on the AWACS's
+        track, timed to arrive ``ESCORT_OVERLAP_S`` before the last escort leaves (or with the
+        AWACS). Scored ``ESCORT_SCORE``, so a slot short of jets flies its higher tasks instead."""
+        from .planner import Task
+        out = []
+        for f in self.flights(side, "AWACS"):
+            t0, t1 = self.window(f)
+            if t0 > s1 + ESCORT_AHEAD_S or t1 <= s0:
+                continue
+            w = orbit_of(f)[1]
+            centre = Pos((w.pos.x + w.params["race_to"]["x"]) / 2, (w.pos.y + w.params["race_to"]["y"]) / 2) \
+                if w.params.get("race_to") else w.pos
+            if not any(_d(self.p.base_pos(sq), centre) <= combat_radius_m(sq.aircraft_type)
+                       for sq in self.p.enemy_fighters(side)):
+                continue
+            end = max((self.escort_window(e)[1] for e in self.escorts(f)), default=None)
+            if end is not None and end >= min(t1, s1 + ESCORT_AHEAD_S):
+                continue
+            arrive = max(t0, s0) if end is None or end < s0 else end - ESCORT_OVERLAP_S
+            out.append(Task(ESCORT_SCORE, "CAP", w.pos, f"escort_{f.id}", params={
+                "duration_s": min(ESCORT_S, t1 - arrive), "escort_of": f.id, "arrive_at": arrive,
+                "alt_m": w.alt_m - ESCORT_BELOW_M, **({"race_to": dict(w.params["race_to"])} if "race_to" in w.params else {})}))
+        return out
+
     def cover_tasks(self, side: Side, s0: float) -> list["Task"]:
         """A CAP just ahead of the side's manned tracks, towards the enemy fighters that can reach
         them; none if the last slot's (from ``s0``, the slot's start) is still there."""
@@ -346,7 +418,8 @@ class Support:
                 for f in (self.state.flights.get(i) for i in p.flight_ids) if f is not None]
         if any(f.takeoff_time >= s0 - SLOT_S and f.state is not FlightState.LOST for f in last):
             return []
-        tracks = [t for t in self.tracks(side).values() if self.flights(side, t.key)]
+        # The tankers' tracks: an AWACS has its own escort (escort_tasks).
+        tracks = [t for t in self.tracks(side).values() if t.mission != "AWACS" and self.flights(side, t.key)]
         if not tracks:
             return []
         c = _mean([t.center for t in tracks])

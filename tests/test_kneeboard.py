@@ -211,6 +211,18 @@ class SupportPageTests(unittest.TestCase):
         self.assertTrue(any(t.startswith("Track near") and t.endswith("FL210") for t in said))
         self.assertTrue(any("from your steerpoint" in t for t in said))
 
+    def test_the_awacs_escort(self):
+        self.assertIn("Escort: none planned", self.text("support_page"))
+        from campaign.model import Package
+        st = self.w.state
+        e = self.w.flight("esc", "blue_sq", FlightState.ON_STATION, Pos(0, -110_000), mission="ESCORT")
+        e.callsign = "Colt 3"
+        e.waypoints = [Waypoint(Pos(0, -110_000), 6000, action="ORBIT",
+                                params={"duration_s": 7200, "escort_of": "aw"})]
+        st.packages[e.package_id] = Package(e.package_id, Side.BLUE, "escort_aw", st.clock, ["esc"])
+        said = self.text("support_page")
+        self.assertTrue(any(t.startswith("Escort: Colt 3 (2x FA-18C)") for t in said), said)
+
     def test_none_on_station(self):
         for fid in ("tk", "boom", "aw"):
             self.w.state.flights[fid].state = FlightState.LANDED

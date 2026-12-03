@@ -274,27 +274,37 @@ class Planner:
         budget = self.carry[side] + factor * sum(self.size(sq) * rate / 24 * self.runway(sq) for sq in squadrons)
         tasks = self.offensive_tasks(side) if posture == "offensive" else self.defensive_tasks(side)
         tasks += self.support.cover_tasks(side, s0)
+        tasks += self.support.escort_tasks(side, s0, s1)
         sites = [(u, cls) for u, cls in self.air.sam_sites(_enemy(side))]
         for t in tasks:
             r = self.risk(side, t, sites)
             t.score = -1 if r > MAX_RISK else t.score / (1 + RISK_WEIGHT * r)
         tasks = [t for t in tasks if t.score > 0]
         flown: list[str] = []
+        skipped: list[str] = []
         k = 0
         for task in sorted(tasks, key=lambda t: (-t.score, t.mission, t.target_id)):
-            if budget < 2:
-                break
-            takeoff = s0 + (k * SPACING_S) % SLOT_S
-            used = self._package(side, task, takeoff, reserved, budget)
+            used = 0
+            if budget >= 2:
+                takeoff = s0 + (k * SPACING_S) % SLOT_S
+                used = self._package(side, task, takeoff, reserved, budget)
             if used:
                 budget -= used
                 k += 1
-                flown.append(f"{task.mission} {self._name(task)}")
+                flown.append(f"{'ESCORT' if 'escort_of' in task.params else task.mission} {self._name(task)}")
+            elif "escort_of" in task.params:
+                skipped.append(self._name(task))
         self.carry[side] = max(-BORROW, min(budget, 4.0))
         if flown:
             log.info("PLAN %s T+%dh: %s", side.name.lower(), int(s0 // 3600), ", ".join(flown))
+        if skipped:
+            log.info("PLAN %s T+%dh: %s skipped (the fighters went to higher tasks, or none could go)",
+                     side.name.lower(), int(s0 // 3600), ", ".join(skipped))
 
     def _name(self, task: Task) -> str:
+        if "escort_of" in task.params:
+            aw = self.state.flights.get(task.params["escort_of"])
+            return f"{aw.callsign if aw else task.params['escort_of']}'s escort"
         o = self.objs.get(task.target_id)
         if o is not None:
             return o.name
@@ -555,7 +565,8 @@ class Planner:
         pid = f"pkg_{side.name.lower()}_{self.counter}"
         pkg = Package(pid, side, task.target_id, 0.0, [])
         self.state.packages[pid] = pkg
-        flights = [self._flight(pkg, main_sq, task.mission, task.target, task.n, task.params, ing)]
+        mission = "ESCORT" if "escort_of" in task.params else task.mission
+        flights = [self._flight(pkg, main_sq, mission, task.target, task.n, task.params, ing)]
         if sead_sq:
             flights.append(self._flight(pkg, sead_sq, "SEAD", sead_site.pos, 2, {"radius_m": 15_000}, ing))
         if esc_sq:
@@ -563,6 +574,8 @@ class Planner:
         # Times: the slowest flight sets the package's speed; SEAD arrives 2 minutes early.
         speed = min(cruise_ms(self.state.squadrons[f.squadron_id].aircraft_type) for f in flights)
         tot = takeoff + self._to_target(flights[0], speed)
+        if task.params.get("arrive_at") is not None:   # an AWACS's escort: there as the last one leaves
+            tot = float(task.params["arrive_at"])
         for f in flights:
             early = 120 if f.mission == "SEAD" else 0
             f.takeoff_time = tot - early - self._to_target(f, speed)
@@ -604,14 +617,20 @@ class Planner:
         land = Waypoint(base, 0, action="LAND", params={"base": sq.base_id})
         action = {"CAS": "CAS", "BAI": "CAS", "STRIKE": "BOMB", "SEAD": "SEAD"}.get(mission)
         p = {k: v for k, v in params.items() if k != "moving"}
-        if mission == "ESCORT":
+        escorting = "escort_of" in params    # an AWACS's escort (support.escort_tasks): on its track
+        if mission == "ESCORT" and not escorting:
             p["target"] = True
-        if mission == "CAP" or ing is None:
+        if mission == "CAP" or escorting or ing is None:
             dx, dy = target.x - base.x, target.y - base.y
             d = math.hypot(dx, dy) or 1.0
             ux, uy = dx / d, dy / d
             climb = Pos(base.x + ux * min(20_000, d * 0.3), base.y + uy * min(20_000, d * 0.3))
-            if mission == "CAP":
+            if escorting:
+                alt = float(params.get("alt_m", alt))
+                wps = [Waypoint(climb, alt), Waypoint(target, alt, action="ORBIT", params={
+                    "duration_s": params.get("duration_s", 3600), "escort_of": params["escort_of"],
+                    **({"race_to": params["race_to"]} if "race_to" in params else {})}), land]
+            elif mission == "CAP":
                 wps = [Waypoint(climb, alt), Waypoint(target, alt, action="ORBIT",
                                                        params={"duration_s": params.get("duration_s", 3600)}), land]
             else:
@@ -656,7 +675,9 @@ class Planner:
             if up:
                 lines.append(f"Support on station, {side.name.lower()}: " + "; ".join(
                     f"{s.flight.callsign} {s.short} {s.radio()} {s.flight_level()}, until "
-                    f"T+{int(s.t1) // 3600}:{int(s.t1) // 60 % 60:02d}" for s in up))
+                    f"T+{int(s.t1) // 3600}:{int(s.t1) // 60 % 60:02d}"
+                    + ((", escort " + (", ".join(e.text() for e in s.escorts_between(now, now)) or "none"))
+                       if s.mission == "AWACS" else "") for s in up))
             else:
                 lines.append(f"Support on station, {side.name.lower()}: none")
         return lines

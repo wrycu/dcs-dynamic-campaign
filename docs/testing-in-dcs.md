@@ -1961,3 +1961,15 @@ SUPPORT page and `Tanker:` under its own flight on the PACKAGE page: Springfield
 
 **Run 69 (2026-12-03): confirmed.** The SUPPORT kneeboard page, the tracks on the kneeboard and war
 maps, the war map's SUPPORT panel section and the status lines, as described.
+
+## Run 70: an escort with the AWACS (backlog item 14)
+
+Rebuild the save so the planner plans escorts (`build/saves/ride_test.json`, see below), then
+`python3 -m campaign.server --save build/saves/ride_test.json` and fly. Check:
+- the server log's `PLAN blue ...: ESCORT Overlord 1's escort` (or `... escort skipped`), and the
+  status: `Support on station, blue: Overlord 1 AWACS 251.0 FL300, until ..., escort Colt 3 (2x F-15C)`;
+- the mission's log (dcs.log): `[campaign] fl:blue_escort_N: Escort on fl:blue_awacs_M (group ...)`
+  when the escort spawns (or `... isn't in DCS: Orbit instead`);
+- on the F10 map: the escort near Overlord, following it round its track, a little below and behind;
+  it should go for red fighters that come within 30 nm, then come back;
+- the SUPPORT kneeboard page's `Escort:` line, and the war map's panel (`escort Colt 3`).

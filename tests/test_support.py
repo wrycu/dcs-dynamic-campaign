@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 from campaign import support
 from campaign.model import FlightState, ObjectiveState, Pos, Side, SpawnState, Squadron, Waypoint
@@ -67,6 +68,7 @@ class SupportTests(unittest.TestCase):
         self.planner.state.clock = self.sup.window(aw)[0] + 60
         line = next(l for l in self.planner.status_lines() if l.startswith("Support on station, blue"))
         self.assertIn("Overlord 1 AWACS 251.0 FL300, until T+", line)
+        self.assertTrue(line.endswith("escort none"), line)
 
     def test_one_shot_down_leaves_a_gap_until_the_next_plan(self):
         self.planner.advance(0, 60)
@@ -125,6 +127,19 @@ class SupportTests(unittest.TestCase):
         self.s.air._scramble(Side.RED, 0.0)
         self.assertFalse([f for f in self.s.state.flights.values() if f.mission == "INTERCEPT"])
 
+    def test_its_escort_takes_the_fight(self):
+        aw = self.s.flight("aw", "sentries", "AWACS", [Waypoint(Pos(-20 * KM, 0), 9000)], n=1)
+        self.s.flight("esc", "eagles", "ESCORT", [Waypoint(Pos(-20 * KM, 0), 8400)], pos=Pos(-20 * KM, 0))
+        self.s.flight("int", "fulcrums", "INTERCEPT", [Waypoint(Pos(-20 * KM, 0), 7000)], pos=Pos(-15 * KM, 0))
+        self.s.air._engagements(0.0)
+        self.assertNotIn(aw.id, self.s.air.cooldown)                # the escort was jumped, not the AWACS
+
+    def test_no_intercept_sent_at_an_escorted_awacs(self):
+        self.s.flight("aw", "sentries", "AWACS", [Waypoint(Pos(-20 * KM, 0), 9000)], n=1)
+        self.s.flight("esc", "eagles", "ESCORT", [Waypoint(Pos(-20 * KM, 0), 8400)], pos=Pos(-20 * KM, 0))
+        self.s.air._scramble(Side.RED, 0.0)
+        self.assertFalse([f for f in self.s.state.flights.values() if f.mission == "INTERCEPT"])
+
     def test_its_cap_guards_it(self):
         aw = self.s.flight("aw", "sentries", "AWACS", [Waypoint(Pos(-20 * KM, 0), 9000)], n=1)
         self.s.flight("int", "fulcrums", "INTERCEPT", [Waypoint(Pos(-20 * KM, 0), 7000)], pos=Pos(-5 * KM, 0))
@@ -146,6 +161,51 @@ class SupportTests(unittest.TestCase):
         self.assertEqual(orbit.params["duration_s"], support.COVER_S)
         self.assertEqual(self.sup.cover_tasks(Side.BLUE, SLOT_S), [])          # still there next hour
         self.assertTrue(self.sup.cover_tasks(Side.BLUE, 2 * SLOT_S))            # the hour after, another
+
+    def awacs(self):
+        return next(f for f in self.flights("AWACS"))
+
+    def test_the_awacs_is_escorted_in_turns(self):
+        from campaign import planner as planner_mod
+        # Nothing flies here, so every jet planned stays reserved: a big squadron for seven hours of it.
+        self.s.state.squadrons["many"] = Squadron("many", Side.BLUE, "Many", "F-15C", "bab", {"CAP"}, 60, 0, 60, False)
+        with mock.patch.dict(planner_mod.SORTIES_PER_DAY, {"offensive": 20.0}):
+            for h in range(7):
+                self.planner.plan_slot(Side.BLUE, h * SLOT_S, (h + 1) * SLOT_S)
+        aw = self.awacs()
+        t0, t1 = self.sup.window(aw)
+        escorts = sorted(self.sup.escorts(aw), key=lambda e: self.sup.escort_window(e)[0])
+        self.assertGreaterEqual(len(escorts), 3)
+        wins = [self.sup.escort_window(e) for e in escorts]
+        self.assertLessEqual(wins[0][0], t0 + 1800)                        # there about when it is
+        for (a0, a1), (b0, b1) in zip(wins, wins[1:]):
+            self.assertLessEqual(b0, a1)                                   # relieved before it leaves
+        self.assertGreaterEqual(wins[-1][1], min(t1, 6 * SLOT_S))
+        e = escorts[0]
+        orbit, mine = next(w for w in e.waypoints if w.action == "ORBIT"), support.orbit_of(aw)[1]
+        self.assertEqual((e.mission, e.aircraft, orbit.params["escort_of"]), ("ESCORT", 2, aw.id))
+        self.assertEqual((orbit.pos, orbit.params["race_to"]), (mine.pos, mine.params["race_to"]))
+        self.assertAlmostEqual(orbit.alt_m, mine.alt_m - support.ESCORT_BELOW_M)
+
+    def test_the_escort_is_skipped_when_the_jets_are_needed_first(self):
+        from campaign import planner as planner_mod
+        with mock.patch.dict(planner_mod.SORTIES_PER_DAY, {"offensive": 1.0}), \
+                self.assertLogs("campaign.planner", "INFO") as logs:
+            self.planner.plan_slot(Side.BLUE, 0.0, SLOT_S)
+        self.assertEqual(self.sup.escorts(self.awacs()), [])
+        self.assertTrue(any("Overlord 1's escort skipped" in m for m in logs.output))
+
+    def test_no_escort_where_no_enemy_fighter_reaches(self):
+        del self.s.state.squadrons["fulcrums"]
+        self.planner.plan_slot(Side.BLUE, 0.0, SLOT_S)
+        self.assertEqual(self.sup.escort_tasks(Side.BLUE, 0.0, SLOT_S), [])
+
+    def test_the_cover_cap_is_for_the_tankers(self):
+        for q in ("kc135", "mprs"):
+            del self.s.state.squadrons[q]
+        self.planner.plan_slot(Side.BLUE, 0.0, SLOT_S)
+        self.assertTrue(self.flights("AWACS"))
+        self.assertEqual(self.sup.cover_tasks(Side.BLUE, 2 * SLOT_S), [])   # the AWACS has its escort
 
     def test_support_squadrons_dont_count_as_enemy_air(self):
         for q in ("fulcrums",):
@@ -198,6 +258,21 @@ class SpawnTests(unittest.TestCase):
         self.assertEqual(roe, {"name": 0, "value": 4})                     # weapons hold
         self.assertEqual(g["units"][0]["callsign"]["name"], "Overlord11")
         self.assertEqual(spec.after, [])
+
+    def test_an_awacs_escort_in_dcs(self):
+        from campaign.flight_spawn import build_flight_spawn
+        from campaign.model import Flight, StartMode
+        orbit = Waypoint(Pos(0, 0), 8500, action="ORBIT",
+                         params={"duration_s": 7200, "escort_of": "blue_awacs_3", "race_to": {"x": 0, "y": 55_000}})
+        f = Flight("blue_escort_9", "p", "eagles", "Colt 3", "ESCORT", 2, "", [orbit], 0.0, start=StartMode.AIR)
+        g = build_flight_spawn(f, "F-15C", Side.BLUE, number=3).data["group"]
+        self.assertEqual(g["task"], "Escort")
+        task = next(t["params"] for t in g["route"]["points"][-1]["task"]["params"]["tasks"]
+                    if t["id"] == "ControlledTask")
+        self.assertEqual(task["task"]["id"], "Escort")
+        self.assertEqual(task["task"]["params"]["groupName"], "fl:blue_awacs_3")    # the bridge makes it an id
+        self.assertEqual(task["fallback"]["params"]["pattern"], "Race-Track")       # if the AWACS isn't in DCS
+        self.assertEqual(task["stopCondition"], {"duration": 7200})
 
     def test_tacan_frequencies(self):
         from campaign.catalog import tacan_hz
