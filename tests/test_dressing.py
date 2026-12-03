@@ -21,7 +21,6 @@ class DressEngine(RideEngine):
         super().__init__(w)
         self.spots = [spot(t, 1000.0 + 30 * (t - 10), 100.0) for t in range(10, 20)]
         self.spots.append(spot(31, 1000.0, 0.0))   # Uzi 4-1's own spot: never dressed
-        self.hangars = []                          # footprints: buildings with boxes
 
     async def stands_at(self, airdrome_id):
         return [Stand(Pos(s["pos"]["x"], s["pos"]["y"]), s["type"] == 68, True, 30.0, 30.0) for s in self.spots]
@@ -33,8 +32,6 @@ class DressEngine(RideEngine):
         if op == "query" and data.get("what") == "parking":
             self.calls.append(("mission", op, data))
             return {"spots": self.spots}
-        if op == "query" and data.get("what") == "footprints":
-            return {"found": self.hangars}
         if op == "query" and data.get("what") == "clear_spots":
             self.calls.append(("mission", op, data))
             return {"spots": [{"x": 1500.0, "y": 500.0}]}
@@ -48,13 +45,6 @@ class DressEngine(RideEngine):
             self.calls.append(("mission", op, data))
             return {"group": data["group"]["name"], "units": [data["group"]["name"]]}
         return await super().mission_call(op, data)
-
-
-def hangar(x, y, length, width, kind="OPEN_HANGAR_BIG"):
-    """A hangar's footprint as the bridge gives it: its box's corners, length along x (north)."""
-    l, w = length / 2, width / 2
-    return {"type": kind, "pos": {"x": x, "y": y},
-            "box": [{"x": x - l, "y": y - w}, {"x": x + l, "y": y - w}, {"x": x + l, "y": y + w}, {"x": x - l, "y": y + w}]}
 
 
 class DressingTests(unittest.IsolatedAsyncioTestCase):
@@ -96,9 +86,17 @@ class DressingTests(unittest.IsolatedAsyncioTestCase):
         await self.s.on_mission()
         # 10 ready - the flight's 2 = 8, capped at 6; nearest the jets first, never their spot.
         self.assertEqual(self.parked(), [10, 11, 12, 13, 14, 15])
-        statics = [d["static"] for d in self.mission("spawn_static") if d["static"]["name"].startswith("st:blue_sq#")]
-        self.assertEqual(len(statics), 6)
-        self.assertEqual({s["type"] for s in statics}, {"FA-18C_hornet"})
+        # Each an uncontrolled aircraft, engines off, on its parking spot (not a static: its tail shows).
+        parked = [d["group"] for d in self.mission("spawn_group") if d["group"]["name"].startswith("st:blue_sq_parked")]
+        self.assertEqual(len(parked), 6)
+        for g in parked:
+            self.assertTrue(g["uncontrolled"])
+            self.assertEqual(g["route"]["points"][0]["type"], "TakeOffParking")
+            self.assertEqual(g["route"]["points"][0]["airdromeId"], 7)
+            (u,) = g["units"]
+            self.assertEqual(u["type"], "FA-18C_hornet")
+            self.assertIn(u["parking"], range(10, 16))
+        self.assertFalse([d for d in self.mission("spawn_static") if d["static"]["name"].startswith("st:blue_sq#")])
 
     async def test_shelters_first(self):
         # Shelters 600 m off come before the ramp beside the jets; one 3 km off doesn't.
@@ -196,15 +194,21 @@ class DressingTests(unittest.IsolatedAsyncioTestCase):
         self.f.spawn = SpawnState.SPAWNED      # adopted: ready already less its 2
         self.assertEqual(self.s.dressing.wanted("blue_sq"), 8)
 
-    async def test_each_static_is_an_airframe_with_its_tail(self):
+    async def test_each_parked_jet_is_an_airframe_with_its_tail(self):
         await self.s.on_mission()
         line = self.s.dressing.lines["blue_sq"]
-        statics = {d["static"]["name"]: d["static"] for d in self.mission("spawn_static")
-                   if d["static"]["name"].startswith("st:blue_sq#")}
+        units = {d["group"]["units"][0]["name"]: d["group"]["units"][0] for d in self.mission("spawn_group")
+                 if d["group"]["name"].startswith("st:blue_sq_parked")}
         for s in line.spots:
             if s.static:
-                self.assertEqual(statics[s.static]["onboard_num"], self.sq.tail(s.airframe))
+                self.assertEqual(units[s.static]["onboard_num"], self.sq.tail(s.airframe))
                 self.assertEqual(self.sq.airframe(s.airframe).stand, ("Base", s.term))
+        # Gone (a flight takes the spot): the aircraft is despawned, not a static removed.
+        spot = next(s for s in line.spots if s.static)
+        group = spot.group
+        await self.s.dressing.unpark(spot)
+        self.assertIn({"group": group}, self.mission("despawn_group"))
+        await self.s.dressing.sync("blue_sq")
         # Destroyed: that airframe is lost, not another.
         spot = next(s for s in line.spots if s.static)
         self.s.on_event({"kind": "unit_killed", "unit": {"name": spot.static, "category": "static"}})
@@ -261,26 +265,38 @@ class DressingTests(unittest.IsolatedAsyncioTestCase):
         t = await Engine.takeoff_for(self.e, ai)
         self.assertEqual(ai.airframes, [by_term[term] for term, _ in t.parking])
 
-    async def test_the_damaged_go_in_a_hangar_and_come_out_repaired(self):
+    async def test_the_damaged_go_in_a_shelter_else_out_on_the_tarmac(self):
+        # As aircraft, on parking spots (their tails show): a shelter if one's free; if not, the
+        # open spot farthest out of the way.
         from campaign.model import AirframeState
-        self.e.hangars = [hangar(1300.0, 400.0, 58.7, 63.3), hangar(1100.0, 600.0, 30.2, 38.3, "HANGARCOVERED3")]
         out = self.sq.take(2)
         self.sq.hurt(out[0], 0.5)
         self.sq.home(out, self.w.state.clock)
         n = out[0]
         await self.s.on_mission()
         line = self.s.dressing.lines["blue_sq"]
-        bay = next(s for s in line.spots if s.airframe == n)
-        self.assertTrue(bay.bay and bay.bay.startswith("open_hangar_big@"))   # not the hardened shelter
-        self.assertEqual(sum(1 for s in line.spots if s.bay), 3)               # three side by side
-        self.assertTrue(all(s.airframe is None for s in line.spots if s.bay and s is not bay))   # the rest stay out
-        self.assertNotIn(bay.term, [s["term"] for s in self.s.dressing.parked("Base", "blue_sq")])
-        # Repaired: out of the hangar, onto the line.
-        self.sq.turned(self.sq.airframe(n).ready_at)
-        self.assertIs(self.sq.airframe(n).state, AirframeState.READY)
-        await self.s.dressing.tick()
-        now = next(s for s in line.spots if s.airframe == n and s.static)
-        self.assertIsNone(now.bay)
+        spot = next(s for s in line.spots if s.airframe == n)
+        self.assertIs(self.sq.airframe(n).state, AirframeState.DAMAGED)
+        self.assertIsNotNone(spot.group)                                 # an aircraft
+        free = [s.term for s in line.spots if not s.static and not s.wreck]
+        self.assertTrue(all(line.spots.index(spot) > line.spots.index(next(x for x in line.spots if x.term == t))
+                            for t in free))                              # no shelter here: the farthest open spot
+        self.assertNotIn(spot.term, [s["term"] for s in self.s.dressing.parked("Base", "blue_sq")])   # not flown
+
+    async def test_a_static_where_dcs_wont_make_the_aircraft(self):
+        from campaign.bridge import BridgeError
+        real = self.e.mission_call
+
+        async def call(op, data):
+            if op == "spawn_group" and data["group"]["name"].startswith("st:blue_sq_parked"):
+                raise BridgeError("no Hornets in the warehouse")
+            return await real(op, data)
+        self.e.mission_call = call
+        await self.s.on_mission()
+        self.assertEqual(len(self.parked()), 6)
+        line = self.s.dressing.lines["blue_sq"]
+        self.assertTrue(all(s.group is None for s in line.spots if s.static))
+        self.assertEqual(len([d for d in self.mission("spawn_static") if d["static"]["name"].startswith("st:blue_sq#")]), 6)
 
     async def test_off_without_the_cap(self):
         self.e.settings.server.squadron_statics = 0

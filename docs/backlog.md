@@ -324,6 +324,14 @@ if squadron A's tail 1 is damaged, that aircraft sits at its base being repaired
   closed buildings, and couldn't be seen; only open hangars are used now (open hangars, hangar
   covers, HANGAR_TYPE_1: about 25 bays at Prince Hassan). Run 63: the crews' soldiers stood on the hangars' roofs
   (DCS stands a static soldier on whatever is above its spot): no soldiers inside buildings now.
+  **Parked jets as aircraft (2026-12-02):** so their tails show, each parked jet on a parking spot is
+  now an uncontrolled AI aircraft, engines off, clean (a one-aircraft group `st:<squadron>_parked<n>`,
+  its unit `st:<squadron>#<n>` as the static was, so a kill is still that airframe lost); a damaged
+  one in a hangar bay (not a parking spot) stays a static, and so does any DCS won't make (the
+  warehouse, say). Taken by a flight or gone home: despawned. Run 64: they work (tails show).
+  Damaged ones in hangar bays were still statics (a bay isn't a parking spot); the user: put them on
+  parking spots instead, so they're aircraft too. Hangar bays are gone (campaign/bays.py removed):
+  the damaged go in a free shelter first, else the open tarmac's farthest spot.
 - **d. Replacements. Built (2026-12-01).** campaign/replacements.py: each side's
   `replacements_per_day` (scenario; Southern Syria: blue 4, red 1), built up hour by hour, each a
   new airframe (new number, new tail) to the squadron furthest below its starting strength

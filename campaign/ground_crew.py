@@ -7,7 +7,7 @@ of cones, more crew, sometimes a crash truck), or just parked (a tug at the nose
 is named (a squadron's parked jets by their airframe's state, campaign/dressing.py) or picked at
 random (weighted, by what the jet is doing); mirrored left/right at random, optional items come and
 go, and every item moves and turns a little. Seeded, so the same jet gets the same scene. Inside a
-building (a hardened shelter, or a hangar the damaged are put in, campaign/bays.py) a set's
+building (a hardened shelter, or a hangar) a set's
 "shelter" version, kept inside its walls.
 
 The types are the ones Run 50's gallery made in DCS (the item 49 probe, in git history): the Massun92

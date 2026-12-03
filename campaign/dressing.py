@@ -18,15 +18,15 @@ It follows the squadron through the mission:
 - a static destroyed costs the squadron that aircraft. Its wreck stays, and its spot stays taken,
   so losses show as empty spots.
 
-Each static is one of the squadron's airframes (campaign/model.py ``Airframe``, backlog item 9):
-its tail on it as its board number, which DCS ignores on a static (Run 60). Parking is kept, not owned: one that stays on the ground
-keeps its spot from mission to mission (``Airframe.stand``), but once it leaves the spot is free, and
-whatever lands next may get it. The damaged go first, in the shelters (or, without one, on the
-farthest spots);
-a flight starting from parked spots takes those spots' airframes (``airframes_at``, ``take``).
-Damaged aircraft go in the airfield's maintenance hangars first (campaign/bays.py: bays inside
-them, nose to the taxiway), then shelters, then the farthest spots; once repaired one leaves its bay
-for the line. Each parked jet's crew is its airframe's state (``crew_for``): a turnaround's fuelling,
+Each parked jet is one of the squadron's airframes (campaign/model.py ``Airframe``, backlog item 9),
+an uncontrolled AI aircraft, engines off, on its parking spot (``park``): so its tail shows as its
+board number, which DCS ignores on a static (Run 60). One DCS won't make is a static. Parking is
+kept, not owned: one that stays on the ground keeps its spot from mission to mission
+(``Airframe.stand``), but once it leaves the spot is free, and whatever lands next may get it. The
+damaged are parked first, in a shelter, or, with none free, on the open tarmac (the farthest spot);
+a flight starting from parked spots takes those spots' airframes (``airframes_at``, ``take``). (Run
+64 put them in hangars, on the ground there; the user: on parking spots instead, as aircraft.)
+Each parked jet's crew is its airframe's state (``crew_for``): a turnaround's fuelling,
 then arming, then checks; a repair crew, light or heavy by its damage; and about CREW_PARKED of the
 ready ones a "parked" set. The crew changes as the state does (``tick``).
 
@@ -55,7 +55,6 @@ import zlib
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from . import bays as bays_mod
 from . import ground_crew as gc
 from . import model_boxes
 from . import ride as plan_ride
@@ -63,7 +62,8 @@ from .bridge import BridgeError
 from .catalog import COUNTRY_FOR_SIDE
 from .model import ON_BASE, TURNAROUND_S, AirframeState, FlightState, Pos, SpawnState
 from .parking import MATCH_M, SHELTER, stand_name, usable_spots
-from .protocol import PREFIX_STATIC, as_list, parse_dcs_name, unit_name
+from .payloads import UnknownPayload, dcs_payload
+from .protocol import PREFIX_STATIC, as_list, group_name, parse_dcs_name, unit_name
 from .seats import seat_name
 
 if TYPE_CHECKING:
@@ -73,13 +73,11 @@ if TYPE_CHECKING:
 log = logging.getLogger("campaign")
 
 SHELTER_NEAR_M = 1000.0   # shelters this close to the jets come before the ramp
-BAY_LOOK_M = 3000.0       # hangars for the damaged this close to the squadron's line (the airfield, near enough)
-BAY_CLEAR_M = 15.0        # not a bay this close to a parking spot or a flight's jet (a hangar with spots inside)
 TURN_FUEL_S = 40 * 60     # a turnaround: fuelled for this long after it lands...
 TURN_ARM_S = 60 * 60      # ...then armed for this long, then checked until it's ready
 HEAVY_DAMAGE = 0.25       # from this much damage, a heavy repair crew
 CREW_PARKED = 0.6         # this share of the squadron's ready parked jets have crew round them
-BAY_TYPE = -1             # a Spot's type for a hangar bay (not one of DCS's Term_Types)
+OLD_PARKED = 4            # after an engine restart, parked aircraft up to this times the cap are looked for
 MOVED_M = 3.0             # a jet this far from its spot is taxiing: its crew goes
 TAXI_LOOK_M = 80.0        # taxiways this close to a jet are kept clear by its crew
 LOOK_M = 60.0             # buildings this close to a jet are kept clear of (or it's in one: a shelter)
@@ -109,12 +107,12 @@ class Spot:
     type: int
     pos: Pos
     dist_rw: float = 0.0
-    static: str | None = None     # its static's name while one stands there
+    static: str | None = None     # its jet's unit name while one stands there (a static's, or a parked aircraft's)
+    group: str | None = None      # its parked aircraft's group (an uncontrolled AI aircraft), not a static
     wreck: bool = False           # its static was destroyed: the spot stays taken
     crew: str | None = None       # its ground crew's key (Dressing.crews) while it has one
     airframe: int | None = None   # the squadron's airframe its static is (Airframe.n)
-    heading: float | None = None  # the way its jet faces (radians from north): a bay's, or as parked
-    bay: str | None = None        # a hangar bay for the damaged (campaign/bays.py), not a DCS parking spot
+    heading: float | None = None  # the way its jet faces (radians from north), as parked
     crew_set: str | None = None   # the crew set round it now (by its airframe's state: ``crew_for``)
     name: str | None = None       # its stand's name as DCS shows it ("HS03"), if known
 
@@ -242,10 +240,6 @@ class Dressing:
             spots.sort(key=lambda s: (not (s.type == SHELTER and _d(s.pos, c) <= SHELTER_NEAR_M), _d(s.pos, c)))
             spots = spots[:2 * self.cap]   # room for wrecks and spots taken by flights
             taken.update(s.term for s in spots)
-            bays = await self.bays_for(airbase, c, sq.aircraft_type, base.net if base is not None else None,
-                                       [s.pos for s in spots] + every_jet, taken)
-            spots += bays
-            taken.update(s.term for s in bays)
             self.lines[sq_id] = Line(sq_id, airbase, sq.aircraft_type, jets[0].heading, spots,
                                      base.net if base is not None else None)
             await self.clear_old(sq_id)
@@ -253,36 +247,6 @@ class Dressing:
             log.info("DRESS %s at %s: %d of %d aircraft parked (%d spots, %d shelters)", sq.name, airbase,
                      self.lines[sq_id].shown, sq.on_base(), len(spots),
                      sum(1 for s in spots if s.type == SHELTER))
-
-    async def bays_for(self, airbase: str, centre: Pos, aircraft_type: str, net: Any, clear_of: list[Pos],
-                       taken: set[int]) -> list[Spot]:
-        """Bays for the damaged in the maintenance hangars near the line (campaign/bays.py), as spots
-        (a stable negative ``term`` each, from the bay's key), nearest first."""
-        try:
-            res = await self.e.mission_call("query", {"what": "footprints", "center": {"x": centre.x, "y": centre.y},
-                                                      "radius": BAY_LOOK_M, "scenery_only": True,
-                                                      "match": list(bays_mod.HANGAR_WORDS)})   # just those: not cut off
-        except (BridgeError, asyncio.TimeoutError) as e:
-            log.warning("DRESS hangars at %s unknown: %s", airbase, e)
-            return []
-        if self.boxes is None:
-            theatre = self.rides.theatre
-            self.boxes = model_boxes.load(model_boxes.path_for(theatre)) if theatre else {}
-        fps = plan_ride.footprints((o for o in as_list((res or {}).get("found")) if isinstance(o, dict)), self.boxes)
-        size = await self.e.type_size(aircraft_type) if hasattr(self.e, "type_size") else None
-        length, span = (size.length, size.span) if size is not None else (gc.HORNET_LENGTH, gc.HORNET_SPAN)
-        toward = (lambda p: net.nearest(p)[2]) if net is not None and getattr(net, "edges", None) else (lambda p: None)
-        out = []
-        for b in bays_mod.bays(fps, length, span, toward):
-            term = -(zlib.crc32(b.key.encode()) % 1_000_000_000 + 1)
-            if term in taken or any(_d(b.pos, q) < BAY_CLEAR_M for q in clear_of):
-                continue
-            out.append(Spot(term, BAY_TYPE, b.pos, heading=b.heading, bay=b.key))
-        out.sort(key=lambda s: _d(s.pos, centre))
-        if out:
-            log.info("DRESS %s: %d bays for the damaged in %s", airbase, len(out),
-                     ", ".join(sorted({s.bay.split("@")[0] for s in out if s.bay})))
-        return out
 
     async def spots_for(self, airbase: str, aircraft_type: str, jets: list[Pos], taken: set[int]) -> list[Spot]:
         """The airbase's free spots the type fits (as for ramp starts), away from the players' jets."""
@@ -303,10 +267,13 @@ class Dressing:
         return out
 
     async def clear_old(self, sq_id: str) -> None:
-        """Statics of this squadron left from before the engine restarted (same mission)."""
-        for n in range(1, self.cap + 1):
+        """Parked jets of this squadron left from before the engine restarted (same mission):
+        statics, and aircraft (spots are re-parked during a mission, so their numbers run on)."""
+        for n in range(1, OLD_PARKED * self.cap + 1):
             try:
-                await self.e.mission_call("remove_static", {"name": unit_name(PREFIX_STATIC, sq_id, n)})
+                if n <= self.cap:
+                    await self.e.mission_call("remove_static", {"name": unit_name(PREFIX_STATIC, sq_id, n)})
+                await self.e.mission_call("despawn_group", {"group": group_name(PREFIX_STATIC, f"{sq_id}_parked{n}")})
             except (BridgeError, asyncio.TimeoutError):
                 return
 
@@ -322,42 +289,29 @@ class Dressing:
         want = self.wanted_frames(sq_id)
         keep = {a.n for a in want}
         sq = self.st.squadrons[sq_id]
-        for spot in [s for s in line.spots if s.static and not s.wreck and (
-                s.airframe not in keep or (s.bay and not self._damaged(sq, s.airframe)))]:   # repaired: out of the hangar
+        for spot in [s for s in line.spots if s.static and not s.wreck and s.airframe not in keep]:
             await self.unpark(spot)
         shown = {s.airframe for s in line.spots if s.static and not s.wreck}
         todo = [a for a in want if a.n not in shown]
         if not todo:
             return
-        free = await self.free_terms(line.airbase) if any(not s.bay for s in line.spots) else set()
-        open_ = [s for s in line.spots if not s.static and not s.wreck and (s.bay or s.term in free)]
+        free = await self.free_terms(line.airbase)
+        open_ = [s for s in line.spots if not s.static and not s.wreck and s.term in free]
         todo.sort(key=lambda a: (a.state is not AirframeState.DAMAGED, a.n))   # the damaged into the shelters first
         for a in todo:
             if not open_:
                 break
-            damaged = a.state is AirframeState.DAMAGED
-            fits = [s for s in open_ if damaged or not s.bay]   # bays are for the damaged
-            if not fits:
-                continue
-            spot = next((s for s in fits if a.stand == (line.airbase, s.term)), None)
+            spot = next((s for s in open_ if a.stand == (line.airbase, s.term)), None)
             # Not another's own spot, while there's another.
             others = {b.stand[1] for b in todo if b is not a and b.stand and b.stand[0] == line.airbase}
-            mine = [s for s in fits if s.term not in others] or fits
-            if damaged and spot is not None and not spot.bay:   # a bay before its spot from last time
-                spot = next((s for s in mine if s.bay), spot)
-            if spot is None and damaged:   # a hangar, a shelter, or out of the way
-                spot = next((s for s in mine if s.bay), None) or next((s for s in mine if s.type == SHELTER), None) \
-                    or [s for s in mine if not s.bay][-1]
+            mine = [s for s in open_ if s.term not in others] or open_
+            if spot is None and a.state is AirframeState.DAMAGED:   # a shelter, or out of the way on the tarmac
+                spot = next((s for s in mine if s.type == SHELTER), mine[-1])
             spot = spot or mine[0]
             if not await self.park(line, spot, a.n):
                 break
             open_.remove(spot)
 
-
-    @staticmethod
-    def _damaged(sq: Any, n: int | None) -> bool:
-        a = sq.airframe(n) if n is not None else None
-        return a is not None and a.state is AirframeState.DAMAGED
 
     def crew_for(self, sq_id: str, spot: Spot) -> str | None:
         """The crew set round a parked jet, by its airframe's state: turning round, its step
@@ -385,19 +339,28 @@ class Dressing:
 
     async def park(self, line: Line, spot: Spot, airframe: int | None = None) -> bool:
         sq = self.st.squadrons[line.squadron_id]
-        name = unit_name(PREFIX_STATIC, line.squadron_id, line.next_n)
+        n = line.next_n
+        name = unit_name(PREFIX_STATIC, line.squadron_id, n)
         line.next_n += 1
-        h = spot.heading if spot.bay else plan_ride.parked_heading(line.net, spot.pos)
-        static = {"name": name, "type": line.type, "category": "Planes", "x": spot.pos.x, "y": spot.pos.y,
-                  "heading": line.heading if h is None else h, "livery_id": ""}
-        if airframe is not None:   # DCS ignores it on a static (Run 60: the livery's own numbers show)
-            static["onboard_num"] = sq.tail(airframe)
+        h = plan_ride.parked_heading(line.net, spot.pos)
+        heading = line.heading if h is None else h
+        tail = sq.tail(airframe) if airframe is not None else None
+        group: str | None = group_name(PREFIX_STATIC, f"{line.squadron_id}_parked{n}")   # an aircraft: its tail shows
         try:
-            await self.e.mission_call("spawn_static", {"country": COUNTRY_FOR_SIDE[sq.side], "static": static})
-        except (BridgeError, asyncio.TimeoutError) as e:
-            log.warning("DRESS parking a %s at %s spot %d: %s", line.type, line.airbase, spot.term, e)
-            return False
-        spot.static, spot.airframe = name, airframe
+            await self.e.mission_call("spawn_group", self.parked_aircraft(line, spot, group, name, heading, tail))
+        except (BridgeError, asyncio.TimeoutError, KeyError, ValueError) as e:
+            log.warning("DRESS a parked %s at %s spot %d as an aircraft: %s; a static instead", line.type,
+                        line.airbase, spot.term, e)
+            group = None
+        if group is None:
+            static = {"name": name, "type": line.type, "category": "Planes", "x": spot.pos.x, "y": spot.pos.y,
+                      "heading": heading, "livery_id": ""}
+            try:
+                await self.e.mission_call("spawn_static", {"country": COUNTRY_FOR_SIDE[sq.side], "static": static})
+            except (BridgeError, asyncio.TimeoutError) as e:
+                log.warning("DRESS parking a %s at %s spot %d: %s", line.type, line.airbase, spot.term, e)
+                return False
+        spot.static, spot.group, spot.airframe = name, group, airframe
         a = sq.airframe(airframe) if airframe is not None else None
         if a is not None:
             a.stand = (line.airbase, spot.term)
@@ -409,9 +372,30 @@ class Dressing:
         await self.recrew(line, spot)
         a = sq.airframe(airframe) if airframe is not None else None
         log.info("DRESS %s %s: %s, at %s (spot %d)%s", sq.name, sq.tail(airframe) if airframe is not None else "?",
-                 self.state_text(a), f"a bay in {spot.bay.split('@')[0]}" if spot.bay else f"stand {spot.name or '?'}",
+                 self.state_text(a), f"stand {spot.name or '?'}" + (" (a shelter)" if spot.type == SHELTER else ""),
                  spot.term, f", {spot.crew_set} crew" if spot.crew_set else "")
         return True
+
+    def parked_aircraft(self, line: Line, spot: Spot, group: str, unit: str, heading: float,
+                        tail: str | None) -> dict[str, Any]:
+        """The ``spawn_group`` for a parked jet: one uncontrolled aircraft, engines off, clean, on
+        its parking spot (DCS faces it as the spot does)."""
+        sq = self.st.squadrons[line.squadron_id]
+        ab = (getattr(self.e, "airbases", None) or {})[line.airbase]
+        elev = float(ab.get("alt") or 0.0)
+        try:
+            payload = dcs_payload(line.type, "", 1.0)
+        except UnknownPayload:
+            payload = {"pylons": {}, "fuel_fraction": 1.0, "flare": 0, "chaff": 0, "gun": 100}
+        u = {"name": unit, "type": line.type, "skill": "Average", "x": spot.pos.x, "y": spot.pos.y, "alt": elev,
+             "alt_type": "BARO", "speed": 0, "heading": heading, "parking": spot.term, "payload": payload}
+        if tail:
+            u["onboard_num"] = tail
+        point = {"x": ab["pos"]["x"], "y": ab["pos"]["y"], "alt": elev, "alt_type": "BARO", "speed": 0,
+                 "type": "TakeOffParking", "action": "From Parking Area", "airdromeId": int(ab["id"])}
+        return {"category": "airplane", "country": COUNTRY_FOR_SIDE[sq.side],
+                "group": {"name": group, "task": "Nothing", "uncontrolled": True, "start_time": 0,
+                          "route": {"points": [point]}, "units": [u]}}
 
     def state_text(self, a: Any) -> str:
         """An airframe's state for the log: "turning round, ready in 47 min", "damaged 50%, ready in 25 h"."""
@@ -442,11 +426,15 @@ class Dressing:
             await self.undress(spot.crew)
             self.outlines.pop(spot.crew, None)
             spot.crew = None
-        name, spot.static, spot.airframe, spot.crew_set = spot.static, None, None, None
+        name, group = spot.static, spot.group
+        spot.static, spot.group, spot.airframe, spot.crew_set = None, None, None, None
         if name is None:
             return
         try:
-            await self.e.mission_call("remove_static", {"name": name})
+            if group is not None:
+                await self.e.mission_call("despawn_group", {"group": group})
+            else:
+                await self.e.mission_call("remove_static", {"name": name})
         except (BridgeError, asyncio.TimeoutError) as e:
             log.warning("DRESS removing %s: %s", name, e)
 
@@ -651,8 +639,8 @@ class Dressing:
         spot = next((s for s in line.spots if s.static == name and not s.wreck), None)
         if spot is None:
             return
-        spot.wreck = True
         sq = self.st.squadrons[line.squadron_id]
+        spot.wreck = True
         a = sq.airframe(spot.airframe) if spot.airframe is not None else None
         if a is not None and a.state in ON_BASE:
             sq.lose([a.n])
@@ -672,7 +660,7 @@ class Dressing:
     def flyable(self, squadron_id: str, spot: Spot) -> bool:
         """A static of the squadron's that a flight could fly: not a wreck, and its airframe ready
         (not being turned round or repaired)."""
-        if not spot.static or spot.wreck or spot.bay:
+        if not spot.static or spot.wreck:
             return False
         sq = self.st.squadrons.get(squadron_id)
         a = sq.airframe(spot.airframe) if sq is not None and spot.airframe is not None else None
