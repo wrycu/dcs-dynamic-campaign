@@ -56,6 +56,8 @@ one suspect at a time (each spawned before the Humvee, as in the campaign):
                                point); with "spot", the route point on the jet's own spot instead
     -awacs                     an E-3A as the campaign spawns one (AWACS task, EPLRS, radio),
                                orbiting 30 nm west at 30,000 ft
+    -speed                     the AWACS's speed (true, and roughly indicated) and altitude now; also
+                               logged every 10 s for 3 min after -awacs (SPEED lines)
     -humvee                    a Humvee parked 30 m from jet 1, no ride and no camera control: press
                                F7 yourself and see whether the view goes to it
     -clear                     remove them
@@ -432,7 +434,9 @@ class Probe:
             if cmd == "help":
                 await self.reply(pid, "-ride [N] [seat|chase] [place] [fixed] [KMH] | -eye/-nudge FWD RIGHT UP | "
                                       "-car TYPE | -cars | -in [N] | -stop | -statics | -rebuild | "
-                                      "-parked [N] [spot] | -awacs | -humvee | -clear")
+                                      "-parked [N] [spot] | -awacs | -speed | -humvee | -clear")
+            elif cmd == "speed":
+                await self.reply(pid, await self.awacs_speed())
             elif cmd == "humvee":
                 await self.reply(pid, await self.spawn_test_car())
             elif cmd == "parked":
@@ -537,6 +541,7 @@ class Probe:
 
     async def spawn_awacs(self) -> str:
         """An E-3A with the campaign's spawn table (campaign/flight_spawn.py), on a race-track 30 nm west."""
+        from campaign.catalog import ORBIT_KT
         from campaign.flight_spawn import build_flight_spawn
         from campaign.model import Flight, StartMode, Waypoint
         ab = await self.call(self.mission, "query", {"what": "airbase", "airbase": AIRBASE_NAME})
@@ -550,8 +555,29 @@ class Probe:
         spec.data["group"]["name"] = AWACS
         await self.call(self.mission, "spawn_group", spec.data)
         self.extras.append(AWACS)
-        print(f"AWACS   {AWACS} up, 30 nm west of {AIRBASE_NAME}", flush=True)
+        print(f"AWACS   {AWACS} up, 30 nm west of {AIRBASE_NAME}: spawned at {spec.data['group']['units'][0]['speed'] / 0.5144:.0f} "
+              f"kt true, to orbit at {ORBIT_KT['E-3A']:.0f} kt true", flush=True)
+        asyncio.create_task(self.watch_speed())
         return "an E-3A (Overlord 1) up 30 nm west: now -ride"
+
+    async def awacs_speed(self) -> str:
+        """The AWACS as DCS has it: speed (true; indicated roughly, from the standard atmosphere) and altitude."""
+        res = await self.call(self.mission, "query", {"what": "group", "group": AWACS})
+        if not res.get("exists") or not res.get("units"):
+            return "no AWACS up"
+        u = res["units"][0]
+        tas, alt = float(u.get("spd") or 0) / 0.5144, float(u.get("alt") or 0)
+        rho = (1 - 2.25577e-5 * alt) ** 4.2559 if alt < 11_000 else 0.297 * math.exp(-(alt - 11_000) / 6341.6)
+        ias = tas * math.sqrt(rho)
+        return f"AWACS {tas:.0f} kt true (about {ias:.0f} KIAS), {alt / FT:,.0f} ft, heading {float(u.get('hdg') or 0):.0f}"
+
+    async def watch_speed(self) -> None:
+        for _ in range(18):
+            try:
+                print(f"SPEED   {await self.awacs_speed()}", flush=True)
+            except (BridgeError, asyncio.TimeoutError):
+                return
+            await asyncio.sleep(10)
 
     async def spawn_test_car(self) -> str:
         """A Humvee standing 30 m from jet 1, for pressing F7 by hand (nothing moves the camera)."""

@@ -260,3 +260,18 @@ class SpeedTests(unittest.TestCase):
             g = build_flight_spawn(f, t, Side.BLUE, number=1).data["group"]
             task = next(x for x in g["route"]["points"][0]["task"]["params"]["tasks"] if x["id"] == "ControlledTask")
             self.assertAlmostEqual(task["params"]["task"]["params"]["speed"], ORBIT_KT[t] * KT)
+
+
+class RespawnTests(unittest.TestCase):
+    def test_a_flight_already_on_its_orbit_starts_at_its_orbit_speed(self):
+        from campaign.catalog import KT, ORBIT_KT
+        from campaign.flight_spawn import ORBIT_SPEED, build_flight_spawn
+        from campaign.model import Flight, StartMode
+        for t, mission, expect in (("E-3A", "AWACS", ORBIT_KT["E-3A"] * KT), ("F-16C_50", "CAP", None)):
+            orbit = Waypoint(Pos(0, 0), 9000, action="ORBIT", params={"duration_s": 3600, "support": mission}
+                             if mission == "AWACS" else {"duration_s": 3600})
+            f = Flight("f", "p", "s", "Overlord 1", mission, 1, "", [orbit], 0.0, start=StartMode.AIR)
+            f.pos, f.alt_m, f.hdg, f.speed_ms, f.hold_until = Pos(0, 0), 9000, 90.0, 185.0, 5000.0   # its transit speed
+            g = build_flight_spawn(f, t, Side.BLUE, number=1, speed_ms=240.0).data["group"]
+            self.assertAlmostEqual(g["units"][0]["speed"], expect or 240.0 * ORBIT_SPEED)
+            self.assertAlmostEqual(g["route"]["points"][0]["speed"], expect or 240.0 * ORBIT_SPEED)

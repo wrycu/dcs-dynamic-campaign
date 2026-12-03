@@ -270,6 +270,10 @@ def build_flight_spawn(flight: Flight, aircraft_type: str, side: Side, *,
         alt = flight.alt_m if flight.alt_m is not None else route[0].alt_m
         hdg = math.radians(flight.hdg) if flight.hdg is not None else _heading(start, route[0].pos)
         spd = flight.speed_ms or speed_ms
+        if flight.hold_until is not None and route[0].action == "ORBIT":
+            # Already on its orbit (Run 65: an E-3 respawned there at its transit speed, 177 KIAS):
+            # its orbit speed, as the orbit task will fly it.
+            spd = route[0].params.get("speed_ms") or speed_ms * ORBIT_SPEED
         if flight.pos is not None:  # resuming: a start point where it is, then the rest of the route
             points.append({"x": start.x, "y": start.y, "alt": alt, "alt_type": "BARO", "speed": spd,
                            "speed_locked": True, "type": "Turning Point", "action": "Turning Point"})
