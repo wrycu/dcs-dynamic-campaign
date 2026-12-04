@@ -42,7 +42,7 @@ from .geography import Geography, load_geography
 from .theater import theater_dir
 from .dressing import Dressing
 from .rides import Rides
-from .seats import FLY_OPEN_S, LATE_S, group_label, seat_name, seat_of
+from .seats import FLY_OPEN_S, LATE_S, group_label, leave_seat, seat_name, seat_of, shrink
 
 if TYPE_CHECKING:
     from .server import Engine
@@ -406,6 +406,7 @@ class Session:
         self.rides.done_with(f)
         f.committed, f.slots, f.client_group = False, {}, None
         f.player_seats = {}
+        shrink(f)    # the AI flies it as planned
         log.info("SESSION %s goes to the AI: %s", f.id, why)
         self.e.news(f"{f.callsign} {f.mission} goes to the AI: {why}")
 
@@ -466,7 +467,7 @@ class Session:
             for other in self.st.flights.values():   # one flight at a time
                 s_ = seat_of(other, ucid)
                 if s_ is not None:
-                    other.player_seats[s_] = None
+                    leave_seat(other, s_)
             f.player_seats[seat] = ucid
             if self.e.warmap is not None and data.get("name"):
                 self.e.warmap.pilots[ucid] = str(data["name"])

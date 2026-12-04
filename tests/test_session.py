@@ -96,6 +96,22 @@ class ClientGroupTests(unittest.TestCase):
         cold, _ = client_group(f, "FA-18C_hornet", w.state.squadrons["blue_sq"].side, TAKEOFF, cold=True)
         self.assertEqual((cold["start"], cold["points"][0]["type"]), ("cold", "TakeOffParking"))
 
+    def test_a_flight_grown_to_four(self):
+        # Three players grew it to a 4-ship (campaign/seats.py); seat 3 left: the AI's.
+        w = World()
+        f = w.flight("bai2", "blue_sq", FlightState.PLANNED, mission="BAI", takeoff=w.state.clock + 1800, player=True)
+        f.callsign, f.number, f.loadout, f.aircraft, f.planned_size = "Uzi 4", 22, "", 4, 2
+        f.player_seats = {1: "a", 2: "b", 3: None, 4: "d"}
+        four = Takeoff(airdrome_id=12, pos=Pos(0, -60_000), elev_m=400,
+                       parking=[(30 + i, Pos(10 * i, -60_000 - 10 * i)) for i in range(1, 5)])
+        group, files = client_group(f, "FA-18C_hornet", w.state.squadrons["blue_sq"].side, four,
+                                    tails=["101", "102", "103", "104"])
+        self.assertEqual([(u["name"], u["skill"], u["parking"], u["onboard_num"]) for u in group["units"]], [
+            ("Uzi 4-1", "Client", 31, "101"), ("Uzi 4-2", "Client", 32, "102"),
+            ("Uzi 4-3", "High", 33, "103"), ("Uzi 4-4", "Client", 34, "104")])
+        self.assertEqual(sorted(files), ["DTC/uzi_4_1.dtc", "DTC/uzi_4_2.dtc", "DTC/uzi_4_4.dtc"])
+        self.assertEqual([u.get("dtc") for u in group["units"]], ["uzi_4_1", "uzi_4_2", None, "uzi_4_4"])
+
     def test_the_cartridge_has_the_route_as_sequence_1(self):
         # The flight's waypoints in the jet as sequence 1, at their planned altitudes and speed; an
         # attack steerpoint at ground level.
@@ -302,6 +318,19 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.f.committed)
         self.assertEqual(self.e.hooks("slot_rules")[-1]["slots"], {"41": {"reason": "Uzi 4 has gone to the AI"}})
         self.assertIn("nobody got in by 02:45", self.e.newsl[0])
+
+    async def test_a_grown_flight_the_ai_flies_goes_back_to_its_planned_size(self):
+        self.f.aircraft, self.f.planned_size = 3, 2
+        self.f.player_seats[3] = "xyz"
+        three = Takeoff(airdrome_id=12, pos=Pos(0, -60_000), elev_m=400,
+                        parking=TAKEOFF.parking + [(33, Pos(30, -60_030))])
+        with mock.patch.object(self.e, "takeoff_for", mock.AsyncMock(return_value=three)):
+            await self.loaded()
+        self.assertTrue(self.f.committed)
+        self.assertEqual(len(self.f.airframes), 3)
+        self.w.state.clock = self.f.takeoff_time + LATE_S + 1
+        await self.s.tick()
+        self.assertEqual((self.f.aircraft, self.f.planned_size, len(self.f.airframes)), (2, 0, 2))
 
     async def test_a_free_seat_taken_from_the_slot_list_is_theirs(self):
         self.f.player_seats = {1: "abc"}

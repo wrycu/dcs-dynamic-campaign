@@ -26,6 +26,9 @@ ground_crew = true
 # The jets the ride drives to are uncontrolled AI jets with the flight's loadout (you see your
 # weapons), removed as you get in. false: statics, which show no weapons.
 armed_stand_ins = true
+# A player flight that's full grows by a jet for each player who joins it, up to this many jets
+# (from its squadron's spare ones); it shrinks back as they leave, until it's committed.
+max_flight_size = 4
 
 [bubble]
 # Ordinary ground formations exist in DCS while a player is within these distances.

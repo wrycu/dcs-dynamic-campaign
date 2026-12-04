@@ -33,19 +33,22 @@ class RideEngine(FakeEngine):
         return await super().hooks_call(op, data)
 
     async def mission_call(self, op, data):
+        cars = self.__dict__.setdefault("cars", {})   # by group: a flight can have two Humvees
         if op == "spawn_group":
             u = data["group"]["units"][0]
-            self.car = (u["x"], u["y"])
+            self.car = cars[data["group"]["name"]] = (u["x"], u["y"])
         elif op == "set_route" and not self.stuck:
             p = data["points"][-1]
-            self.car = (p["x"], p["y"])
+            self.car = cars[data["group"]] = (p["x"], p["y"])
         elif op == "despawn_group":
+            cars.pop(data["group"], None)
             self.car = None
         elif op == "query" and data.get("what") == "group":
             self.calls.append(("mission", op, data))
-            if self.car is None:
+            car = cars.get(data["group"])
+            if car is None:
                 return {"exists": False}
-            return {"exists": True, "units": [{"pos": {"x": self.car[0], "y": self.car[1]}, "hdg": 0, "spd": 5}]}
+            return {"exists": True, "units": [{"pos": {"x": car[0], "y": car[1]}, "hdg": 0, "spd": 5}]}
         return await super().mission_call(op, data)
 
 
@@ -127,6 +130,45 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
             "> Uzi 4's ride: en route to Uzi 4-2 (AI). The last stop.",
             "> Uzi 4's ride: at Uzi 4-2, dropping off the AI pilot.",
             "> Uzi 4's ride: all pilots dropped off; the Humvee heads off."])
+
+    async def test_four_players_ride_in_two_humvees(self):
+        self.f.aircraft = 4
+        self.f.player_seats = {1: "a", 2: "b", 3: "c", 4: "d"}
+        self.e.client_groups[0]["units"] = [
+            {"name": f"Uzi 4-{i}", "id": f"4{i}", "skill": "Client", "type": "FA-18C_hornet", "x": 1000.0,
+             "y": 40.0 * (i - 1), "heading": 0.0} for i in range(1, 5)]
+        await self.s.on_mission()
+        self.assertEqual(sorted(self.f.slots), [1, 2, 3, 4])
+        self.w.state.clock = self.f.takeoff_time - FLY_OPEN_S
+        replies = {}
+        for pid, ucid in ((1, "a"), (2, "b"), (3, "c"), (4, "d")):
+            self.e.warmap.viewers[pid] = Viewer(pid, version=24)
+            self.e.warmap.pilots[ucid] = ucid.upper()
+            replies[pid] = await self.s.fly(pid, ucid, "bai2")
+        self.assertIn("Uzi 4's first ride (for Uzi 4-1 and Uzi 4-2)", replies[1])
+        self.assertIn("To Uzi 4-4 by Humvee: back seat, right, Uzi 4's second ride (for Uzi 4-3 and Uzi 4-4)",
+                      replies[4])
+        self.assertIn("after the first has left", replies[3])
+        with mock.patch.object(rides, "CLEAR_S", 0.0):
+            await self.settle()
+        spawned = [d["group"]["name"] for d in self.mission("spawn_group")]
+        self.assertEqual(spawned, ["Ride Uzi 4", "Ride Uzi 4 #2"])
+        self.assertEqual(sorted(d["slot"] for d in self.e.hooks("force_slot")), ["41", "42", "43", "44"])
+        shared = [d["text"] for d in self.e.hooks("chat_to") if "player_id" not in d]
+        self.assertIn("> Uzi 4's first ride: ferrying 2 pilots, stopping at Uzi 4-1 (A), then Uzi 4-2 (B)",
+                      [t.split(". ")[0] for t in shared])
+        self.assertIn("> Uzi 4's second ride: ferrying 2 pilots, stopping at Uzi 4-3 (C), then Uzi 4-4 (D)",
+                      [t.split(". ")[0] for t in shared])
+        # Each rider's camera went to their own Humvee.
+        views = {d["player_id"]: d["args"][0]["unit"] for d in self.e.hooks("client_rpc") if d["method"] == "campaignRide"}
+        self.assertEqual(views, {1: "Ride Uzi 4-1", 2: "Ride Uzi 4-1", 3: "Ride Uzi 4 #2-1", 4: "Ride Uzi 4 #2-1"})
+
+    def test_three_players_share_one_humvee(self):
+        self.f.aircraft, self.f.slots = 4, {1: "41", 2: "42", 3: "43"}
+        self.assertEqual(rides.ride_for(self.f, 3), ("bai2", "Ride Uzi 4", None, "Uzi 4's ride"))
+        self.f.slots[4] = "44"
+        self.assertEqual(rides.ride_for(self.f, 2)[:3], ("bai2#1", "Ride Uzi 4", frozenset({1, 2})))
+        self.assertEqual(rides.ride_for(self.f, 3)[:3], ("bai2#2", "Ride Uzi 4 #2", frozenset({3, 4})))
 
     async def test_waiting_blue_spectators_ride_by_themselves_once_fly_opens(self):
         await self.s.on_mission()

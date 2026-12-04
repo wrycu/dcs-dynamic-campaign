@@ -397,6 +397,9 @@ class Flight:
     airframes: list[int] = field(default_factory=list)
     # A tanker flight (campaign/support.py) of its kind on its way out, the one it can refuel from.
     tanker: str = ""
+    # A player flight grown past its planned size for its players (campaign/seats.py): that size,
+    # what it shrinks back to as they leave. 0: not grown.
+    planned_size: int = 0
 
 
 @dataclass

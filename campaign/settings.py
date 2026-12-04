@@ -102,6 +102,8 @@ class ServerConfig:
     # The players' jets' stand-ins as uncontrolled AI jets with the flight's loadout (campaign/rides.py);
     # off: statics, which show no weapons.
     armed_stand_ins: bool = True
+    # A player flight grows by a jet for each player past its planned size, up to this many (campaign/seats.py).
+    max_flight_size: int = 4
 
     def __post_init__(self) -> None:
         if not 0 < self.port < 65536:
@@ -116,6 +118,8 @@ class ServerConfig:
             raise ValueError("ride_kmh must be 5-80")
         if not 0 <= self.squadron_statics <= 40:
             raise ValueError("squadron_statics must be 0-40")
+        if not 1 <= self.max_flight_size <= 4:
+            raise ValueError("max_flight_size must be 1-4")
         if self.player_start not in PLAYER_STARTS:
             raise ValueError(f"player_start must be one of {', '.join(PLAYER_STARTS)}")
 
@@ -124,6 +128,7 @@ SERVER_TYPES: dict[str, type | tuple[type, ...]] = {
     "host": str, "port": int, "save": str, "autosave_s": (int, float), "status_s": (int, float), "slot_sides": list,
     "player_start": str, "map_refresh_s": (int, float), "mission_template": str, "missions_dir": str,
     "ride_to_jet": bool, "ride_kmh": (int, float), "squadron_statics": int, "ground_crew": bool, "armed_stand_ins": bool,
+    "max_flight_size": int,
 }
 
 

@@ -64,6 +64,7 @@ HALTED_S = 5.0             # for this long (and within a third of the leg)
 TRACK_S = 1.0              # the Humvee's position saved this often (RIDE_DEBUG_PATH's track)
 SHELTER_LOOK_M = 80.0      # scenery this close to a jet: is it in a shelter?
 SPAWN_WAIT_S = 1.0         # the Humvee has to exist before the cameras go to it
+CLEAR_S = 15.0             # a flight's second Humvee spawns this long after its first has left the start
 SETTLE_MAX_S = 30.0        # the Humvee waits at most this long for the ground bubble round the base,
 SETTLE_POLL_S = 0.5        # checked this often,
 NEWEST_GAP_S = 2.0         # then this long after: F7 cycles newest first, and in Run 67 the base's 44-man
@@ -146,10 +147,30 @@ class Ride:
     spawned: bool = False
     task: asyncio.Task | None = None
     debug: dict[str, Any] | None = None    # the route as planned and the Humvee's track: RIDE_DEBUG_PATH
+    key: str = ""                          # in Rides.rides: the flight id, or for an element's Humvee ride_for's
+    seats: frozenset[int] | None = None    # the seats whose jets it stops at; None: all the flight's
+    label: str = ""                        # in the chat: "Colt 4's ride"
+
+    def __post_init__(self) -> None:
+        self.key = self.key or self.flight_id
+        self.label = self.label or f"{self.group.removeprefix('Ride ')}'s ride"
 
     @property
     def unit(self) -> str:
         return f"{self.group}-1"
+
+
+def ride_for(f: Flight, seat: int) -> tuple[str, str, frozenset[int] | None, str]:
+    """Which Humvee takes seat ``seat`` to its jet: (key, group, seats, label). One for the flight,
+    unless more of its seats are players' jets than it has chairs (a 4-ship of players): then one
+    per element, seats 1-2 and 3-4 (asked 2026-12-03)."""
+    if len(f.slots) <= len(CHAIRS):
+        return f.id, f"Ride {f.callsign}", None, f"{f.callsign}'s ride"
+    e = (seat - 1) // 2
+    seats = frozenset((2 * e + 1, 2 * e + 2))
+    if e == 0:
+        return f"{f.id}#1", f"Ride {f.callsign}", seats, f"{f.callsign}'s first ride"
+    return f"{f.id}#{e + 1}", f"Ride {f.callsign} #{e + 1}", seats, f"{f.callsign}'s second ride"
 
 
 @dataclass
@@ -816,9 +837,9 @@ class Rides:
         jets = self.jets.pop(f.id, None)
         if jets:
             self.e.background(self.take_down(jets))
-        r = self.rides.get(f.id)
-        if r is not None and r.task is not None and not r.task.done():
-            r.task.cancel()
+        for r in [r for r in self.rides.values() if r.flight_id == f.id]:
+            if r.task is not None and not r.task.done():
+                r.task.cancel()
 
     def tick(self) -> None:
         for fid in list(self.jets):
@@ -961,12 +982,13 @@ class Rides:
         """Fly with the ride. The reply, or None if this player can't ride now (Fly goes straight in)."""
         if f.id not in self.jets or self.in_a_jet(pid):
             return None
-        r = self.rides.get(f.id)
+        key, group, seats, label = ride_for(f, seat)
+        r = self.rides.get(key)
         if r is not None and not r.boarding:
             return None    # it has left: straight in
         if r is None:
-            r = Ride(f.id, f"Ride {f.callsign}")
-            self.rides[f.id] = r
+            r = Ride(f.id, group, key=key, seats=seats, label=label)
+            self.rides[key] = r
             r.task = asyncio.ensure_future(self.run(r, f))
         mine = next((x for x in r.riders.values() if x.seat == seat), None)
         if mine is not None and mine.pid != pid:
@@ -979,8 +1001,13 @@ class Rides:
         r.riders[pid] = rider
         if r.spawned:
             self.e.background(self.view(r, rider))
-        return (f"To {seat_name(f, seat)} by Humvee: {CHAIRS[rider.chair]}. It leaves {GATHER_S:.0f} s after "
-                f"the first of {f.callsign} boards, and stops at each of its jets. Your view goes into it now.")
+        if r.seats is None:
+            return (f"To {seat_name(f, seat)} by Humvee: {CHAIRS[rider.chair]}. It leaves {GATHER_S:.0f} s after "
+                    f"the first of {f.callsign} boards, and stops at each of its jets. Your view goes into it now.")
+        mates = " and ".join(seat_name(f, s_) for s_ in sorted(r.seats))
+        return (f"To {seat_name(f, seat)} by Humvee: {CHAIRS[rider.chair]}, {label} (for {mates}). It leaves "
+                f"{GATHER_S:.0f} s after it comes" + (", after the first has left" if min(r.seats) > 1 else "")
+                + ". Your view goes into it then.")
 
     async def view(self, r: Ride, rider: Rider) -> None:
         rider.viewing = True
@@ -1005,8 +1032,8 @@ class Rides:
                 await self.into_jet(f, rider)
         finally:
             r.boarding = False
-            if self.rides.get(r.flight_id) is r:
-                del self.rides[r.flight_id]
+            if self.rides.get(r.key) is r:
+                del self.rides[r.key]
 
     async def settle(self, r: Ride) -> None:
         """Wait till the ground bubble has spawned what it will round the base, so the Humvee comes
@@ -1025,6 +1052,18 @@ class Rides:
                      " (gave up)" if settling() else "")
             await asyncio.sleep(NEWEST_GAP_S)
 
+    async def after_first(self, r: Ride) -> None:
+        """An element's second Humvee: not till the first has left where they both start, so they
+        don't spawn on top of each other."""
+        firsts = [o for o in self.rides.values() if o is not r and o.flight_id == r.flight_id
+                  and o.seats is not None and r.seats is not None and min(o.seats) < min(r.seats)]
+        if not firsts:
+            return
+        while any(o.boarding for o in firsts):
+            await asyncio.sleep(POS_S)
+        log.info("RIDE %s: the first ride has left; spawning in %.0f s", r.group, CLEAR_S)
+        await asyncio.sleep(CLEAR_S)
+
     async def _end(self, r: Ride, why: str) -> None:
         for rider in r.riders.values():
             if not rider.dropped:
@@ -1035,7 +1074,8 @@ class Rides:
             pass
 
     async def _run(self, r: Ride, f: Flight) -> None:
-        jets = self.jets[f.id]
+        jets = [j for j in self.jets[f.id] if r.seats is None or j.seat in r.seats]
+        await self.after_first(r)
         base = await self.base(f)
         start, beside, way, road = await self.start_for(f, base, jets)
         stop_m = [await self.stop_distance(j) for j in jets]
@@ -1070,7 +1110,7 @@ class Rides:
         log.info("RIDE %s at %s: %d legs, %.0f m: %s", r.group, beside, len(legs), total,
                  ", ".join(f"{jets[leg.jet].unit if leg.jet is not None else 'off'} {leg.length:.0f} m" for leg in legs))
         loop = asyncio.get_running_loop()
-        await self.announce(f"{f.callsign}'s ride: waiting for pilots to embark ({GATHER_S:.0f} s).")
+        await self.announce(f"{r.label}: waiting for pilots to embark ({GATHER_S:.0f} s).")
         await asyncio.sleep(SPAWN_WAIT_S)
         until = loop.time() + GATHER_S
         while loop.time() < until:
@@ -1082,7 +1122,7 @@ class Rides:
         r.boarding = False
         order = [jets[leg.jet] for leg in legs if leg.jet is not None]
         names = [self.stop_name(r, f, j) for j in order]
-        await self.announce(f"{f.callsign}'s ride: ferrying {len(order)} pilot{'s' if len(order) != 1 else ''}, "
+        await self.announce(f"{r.label}: ferrying {len(order)} pilot{'s' if len(order) != 1 else ''}, "
                             f"stopping at " + ", then ".join(names) + f". {total * FT:.0f} ft, about "
                             f"{max(1, round(total / speed / 60))} min.")
         stop_no = 0
@@ -1090,11 +1130,11 @@ class Rides:
             what = jets[leg.jet].unit if leg.jet is not None else "away"
             if leg.jet is not None:
                 after = names[stop_no + 1] if stop_no + 1 < len(names) else None
-                await self.announce(f"{f.callsign}'s ride: en route to {names[stop_no]}. "
+                await self.announce(f"{r.label}: en route to {names[stop_no]}. "
                                     + (f"Next: {after}." if after else "The last stop."))
                 stop_no += 1
             else:
-                await self.announce(f"{f.callsign}'s ride: all pilots dropped off; the Humvee heads off.")
+                await self.announce(f"{r.label}: all pilots dropped off; the Humvee heads off.")
             await self.retry("set_route", {"group": r.group,
                                            "points": plan_ride.waypoints(leg.points, speed, leg.road_end, leg.road_from)})
             if not await self.drive_leg(r, leg, what, speed):
@@ -1221,11 +1261,11 @@ class Rides:
         loop = asyncio.get_running_loop()
         until = loop.time() + DROP_S
         if mine:
-            await self.announce(f"{f.callsign}'s ride: at {jet.unit}, waiting for "
+            await self.announce(f"{r.label}: at {jet.unit}, waiting for "
                                 + " and ".join(self.name_of(x.ucid) for x in mine) + " to disembark.")
         else:
             who = self.stop_name(r, f, jet).split(" (", 1)[1].rstrip(")")
-            await self.announce(f"{f.callsign}'s ride: at {jet.unit}, dropping off "
+            await self.announce(f"{r.label}: at {jet.unit}, dropping off "
                                 + ("the AI pilot." if who == "AI" else f"its pilot ({who})."))
         await asyncio.sleep(PARK_S)
         for rider in mine:

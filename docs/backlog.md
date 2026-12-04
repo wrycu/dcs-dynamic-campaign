@@ -1178,6 +1178,26 @@ squadron's aircraft at home, including the AWACS and tankers (item 14), aren't a
 - Watch the cost: object counts and the ride's camera (Run 65: with the support jets in, F7 never
   reached the Humvee).
 
+## 54. Flights that grow to fit their players (asked for 2026-12-03)
+
+Every flight was a 2-ship: a third player had nowhere to go but another flight.
+
+**Built (2026-12-03, first DCS run is Run 73):**
+- Joining a full player flight that isn't committed adds a jet for the new player ("Join Colt 4 as
+  Colt 4-3 (adds a jet)"), up to `[server] max_flight_size` (4), from its squadron's ready jets
+  that no planned flight has (campaign/seats.py). Leaving gives back the empty jets at its end,
+  down to the size it was planned at; a seat in the middle stays, the AI's. A grown flight that
+  goes to the AI goes back to its planned size.
+- The session mission, kneeboards, taxi page and Hornet cartridges were per seat already.
+- The ride: one Humvee (three chairs) for up to three players' jets, stopping at all the
+  flight's jets; with four, one per element (seats 1-2, 3-4), the second spawning 15 s after
+  the first has left the start.
+
+**Later:** late joiners (a player joining a committed flight: needs a rebuild and restart while
+others may be riding or waiting), and a commit refused while anyone's riding or waiting for their
+jets (a second flight's commit restarts the mission under them). Growing and the two Humvees need
+three or four players in DCS: unit tests only so far.
+
 ## Minor improvements
 
 Small additions that make the campaign easier to use; each can be done once the parts it

@@ -478,12 +478,56 @@ class WarMapTests(unittest.IsolatedAsyncioTestCase):
         f = w.flight("bai2", "blue_sq", FlightState.PLANNED, mission="BAI", takeoff=w.state.clock + 1800, player=True)
         self.assertEqual(self.map.join(3, "join", "bai2"), "Can't tell who you are yet: try again in a moment")
         self.map.on_player({"kind": "player_connect", "player_id": 3, "ucid": "abc", "name": "Viper"}, self.bg)
-        f.player_seats = {1: "x", 2: "y"}
-        self.assertEqual(self.map.join(3, "join", "bai2"), "BAI2 is full")
-        f.player_seats, f.state = {}, FlightState.ENROUTE
+        f.player_seats, f.committed = {1: "x", 2: "y"}, True
+        self.assertEqual(self.map.join(3, "join", "bai2"), "BAI2 is committed: its other seats are AI")
+        f.player_seats, f.committed, f.state = {}, False, FlightState.ENROUTE
         self.assertEqual(self.map.join(3, "join", "bai2"), "BAI2 has taken off")
         f.player_preferred = False
         self.assertEqual(self.map.join(3, "join", "bai2"), "That flight isn't one players can fly")
+
+    def test_a_full_flight_grows_for_its_players(self):
+        w = self.w
+        f = w.flight("bai2", "blue_sq", FlightState.PLANNED, mission="BAI", takeoff=w.state.clock + 1800, player=True)
+        for pid, ucid in ((1, "a"), (2, "b"), (3, "c"), (4, "d"), (5, "e")):
+            self.map.on_player({"kind": "player_connect", "player_id": pid, "ucid": ucid, "name": ucid.upper()}, self.bg)
+        self.map.join(1, "join", "bai2")
+        self.map.join(2, "join", "bai2")
+        me = Picture(w.state, w.theater, me="c")
+        self.assertEqual(me.join_button(f), {"label": "Join BAI2 as BAI2-3 (adds a jet)", "key": "join:f:bai2",
+                                             "ok": True})
+        self.assertIn("You're BAI2-3", self.map.join(3, "join", "bai2"))
+        self.assertIn("a 4-ship now", self.map.join(4, "join", "bai2"))
+        self.assertEqual((f.aircraft, f.planned_size), (4, 2))
+        self.assertEqual(self.map.join(5, "join", "bai2"), "BAI2 is full (4 jets, the most a flight can have)")
+        self.assertEqual(Picture(w.state, w.theater, me="e").join_button(f)["label"],
+                         "BAI2 is full (4 jets, the most a flight can have)")
+        # Seat 3 leaves: its jet stays (seat 4's behind it), the AI's if nobody takes it.
+        self.map.join(3, "leave", "bai2")
+        self.assertEqual(f.aircraft, 4)
+        self.assertEqual(self.map.join(5, "join", "bai2")[:13], "You're BAI2-3")
+        # The last two leave: back to the planned two.
+        self.assertEqual(self.map.join(4, "leave", "bai2"), "You've left BAI2: it's back to 3 jets")
+        self.assertEqual(self.map.join(5, "leave", "bai2"), "You've left BAI2: it's back to 2 jets")
+        self.assertEqual((f.aircraft, f.planned_size, f.player_seats), (2, 0, {1: "a", 2: "b"}))
+        # Only from the squadron's spare jets: 10 ready, 2 in this flight, 7 in another.
+        w.flight("other", "blue_sq", FlightState.PLANNED, takeoff=w.state.clock + 3600, aircraft=7)
+        self.assertIn("You're BAI2-3", self.map.join(3, "join", "bai2"))
+        self.assertEqual(self.map.join(4, "join", "bai2"), "BAI2 is full, and VFA-1 has no more jets ready")
+        # Moving to another flight gives the jet back.
+        w.flight("cas3", "blue_sq", FlightState.PLANNED, mission="CAS", takeoff=w.state.clock + 3600, player=True)
+        self.assertIn("You've left BAI2", self.map.join(3, "join", "cas3"))
+        self.assertEqual(f.aircraft, 2)
+
+    def test_max_flight_size_setting(self):
+        self.assertEqual(server_config({}).max_flight_size, 4)
+        self.assertEqual(server_config({"max_flight_size": 2}).max_flight_size, 2)
+        with self.assertRaises(SettingsError):
+            server_config({"max_flight_size": 5})
+        w = self.w
+        f = w.flight("bai2", "blue_sq", FlightState.PLANNED, mission="BAI", takeoff=w.state.clock + 1800, player=True)
+        f.player_seats = {1: "x", 2: "y"}
+        self.assertEqual(Picture(w.state, w.theater, me="c", max_flight=2).join_button(f)["label"],
+                         "BAI2 is full (2 jets, the most a flight can have)")
 
     def test_news_and_territory_cache(self):
         self.map.add_news("coalition takes East Town")

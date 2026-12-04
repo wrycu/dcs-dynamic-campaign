@@ -42,7 +42,7 @@ from .catalog import THREAT_RANGE_M, flight_cruise_ms, flyable_types, module_for
 from .combat import SAM_LAUNCHERS, sam_class
 from .model import (CampaignState, Flight, FlightState, GroundOrder, GroundRole, GroundUnit, ObjectiveType, Pos,
                     Side, SpawnState, Theater, Waypoint)
-from .seats import FLY_OPEN_S, free_seats, seat_name, seat_of
+from .seats import FLY_OPEN_S, MAX_FLIGHT, free_seats, grow, grow_block, leave_seat, seat_name, seat_of
 from .support import Station, racetrack, stations
 
 log = logging.getLogger("campaign")
@@ -475,8 +475,9 @@ class Picture:
                  title: str = "Campaign", news: Iterable[str] = (), side_names: dict[Side, str] | None = None,
                  terrain: Territory | None = None, tod_offset: float = 0.0, weather: str = "",
                  me: str | None = None, pilots: dict[str, str] | None = None,
-                 flyable: set[str] | None = None) -> None:
+                 flyable: set[str] | None = None, max_flight: int = MAX_FLIGHT) -> None:
         self.st, self.th, self.side, self.magvar = state, theater, side, magvar
+        self.max_flight = max_flight  # player flights grow to this many jets for their players
         self.enemy = enemy_of(side)
         self.title = title
         self.news = list(news)
@@ -927,7 +928,11 @@ class Picture:
             return {"label": f"{f.callsign} has taken off", "key": "", "ok": False}
         free = len(free_seats(f))
         if free <= 0:
-            return {"label": f"{f.callsign} is full", "key": "", "ok": False}
+            why = grow_block(self.st, f, self.max_flight)
+            if why:
+                return {"label": why, "key": "", "ok": False}
+            return {"label": f"Join {f.callsign} as {seat_name(f, f.aircraft + 1)} (adds a jet)", "key": f"join:{gid}",
+                    "ok": True}
         return {"label": f"Join {f.callsign} ({free} of {f.aircraft} seats free)", "key": f"join:{gid}", "ok": True}
 
     def action_button(self, f: Flight) -> dict[str, Any] | None:
@@ -1015,8 +1020,10 @@ class WarMap:
 
     def __init__(self, state: CampaignState, theater: Theater, hooks_call: HookCall, *, side: Side = Side.BLUE,
                  magvar: float = 0.0, title: str = "Campaign", side_names: dict[Side, str] | None = None,
-                 refresh_s: float = 30.0, clock: Callable[[], float] = time.monotonic) -> None:
+                 refresh_s: float = 30.0, clock: Callable[[], float] = time.monotonic,
+                 max_flight: int = MAX_FLIGHT) -> None:
         self.st, self.th, self.hooks_call = state, theater, hooks_call
+        self.max_flight = max_flight   # player flights grow to this many jets for their players
         self.side, self.magvar, self.title = side, magvar, title
         self.side_names = side_names or {}
         self.refresh_s = refresh_s
@@ -1061,7 +1068,7 @@ class WarMap:
         spec = Picture(self.st, self.th, self.side, magvar=self.magvar, title=self.title, news=self.news,
                        side_names=self.side_names, terrain=self.terrain(), tod_offset=self.tod_offset,
                        weather=self.weather, me=self.ucids.get(player_id) if player_id is not None else None,
-                       pilots=self.pilots, flyable=self.flyable(player_id)).build()
+                       pilots=self.pilots, flyable=self.flyable(player_id), max_flight=self.max_flight).build()
         spec["show"] = show
         spec["keep_view"] = keep_view
         self.last_build_ms = (time.perf_counter() - t0) * 1000
@@ -1155,9 +1162,11 @@ class WarMap:
                 return f"You aren't in {f.callsign}"
             if f.spawn is SpawnState.SPAWNED and f.committed:
                 return f"{f.callsign} is in DCS: leave your jet instead"
-            f.player_seats[seat] = None
-            log.info("MAP player %s (%s) leaves %s-%d", player_id, self.pilots.get(ucid, ucid), f.callsign, seat)
-            return f"You've left {f.callsign}"
+            size = f.aircraft
+            leave_seat(f, seat)
+            log.info("MAP player %s (%s) leaves %s-%d%s", player_id, self.pilots.get(ucid, ucid), f.callsign, seat,
+                     f" (back to {f.aircraft} jets)" if f.aircraft < size else "")
+            return f"You've left {f.callsign}" + (f": it's back to {f.aircraft} jets" if f.aircraft < size else "")
         if seat_of(f, ucid) is not None:
             return f"You're already {f.callsign}-{seat_of(f, ucid)}"
         can = self.flyable(player_id)
@@ -1167,16 +1176,21 @@ class WarMap:
             return f"{f.callsign} has taken off"
         free = free_seats(f)
         if not free:
-            return f"{f.callsign} is full" + (" (committed: its other seats are AI)" if f.committed else "")
+            why = grow_block(self.st, f, self.max_flight)
+            if why:
+                return why
         left = []
         for other in self.st.flights.values():   # one flight at a time
             s_ = seat_of(other, ucid)
             if s_ is not None:
-                other.player_seats[s_] = None
+                leave_seat(other, s_)
                 left.append(other.callsign)
+        added = not free
+        if added:
+            free = [grow(f)]
         f.player_seats[free[0]] = ucid
-        log.info("MAP player %s (%s) joins %s-%d%s", player_id, self.pilots.get(ucid, ucid), f.callsign, free[0],
-                 f" (left {', '.join(left)})" if left else "")
+        log.info("MAP player %s (%s) joins %s-%d%s%s", player_id, self.pilots.get(ucid, ucid), f.callsign, free[0],
+                 f" (a jet added: {f.aircraft} now)" if added else "", f" (left {', '.join(left)})" if left else "")
         if f.committed:
             nxt = f"Fly opens at {hhmm(f.takeoff_time - FLY_OPEN_S + self.tod_offset)}"
         elif free[0] == 1:
@@ -1184,7 +1198,8 @@ class WarMap:
         else:
             nxt = f"{seat_name(f, 1)} commits once everyone's in"
         return (f"You're {seat_name(f, free[0])}: {f.mission}, take-off {hhmm(f.takeoff_time + self.tod_offset)} "
-                f"({t_minus(f.takeoff_time - self.st.clock)})" + (f". You've left {', '.join(left)}" if left else "") +
+                f"({t_minus(f.takeoff_time - self.st.clock)})" + (f", a {f.aircraft}-ship now" if added else "") +
+                (f". You've left {', '.join(left)}" if left else "") +
                 f". {nxt}")
 
     async def _join(self, player_id: int, what: str, flight_id: str) -> None:

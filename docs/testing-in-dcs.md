@@ -2042,3 +2042,19 @@ with a red A-50 60 nm off.
 
 **Run 70, third try (2026-12-03): confirmed.** In the campaign (escort_test2.json), the escort
 spawned beside Overlord and stayed with it, red's A-50 up.
+
+## Run 73: a 4-ship (backlog item 54)
+
+`python3 -m campaign.server --save build/saves/four_ship_test.json` (stop the old server first;
+rebuild it with the scratchpad's four_save.py if it's moved on). Springfield 7 (SEAD, Hornets) is
+an uncommitted 4-ship taking off 25 min after the server starts, you in seat 1, seats 2-4 empty.
+1. On the war map, Springfield 7 shows 1/4 seats; press Commit: "1 player, 3 AI".
+2. After the restart: four Hornets parked together, the stand-ins on all four, the taxi page
+   listing Springfield 7-1 to 7-4 (7-2 to 7-4 AI).
+3. Fly at T-20: one Humvee stopping at your jet, then at 7-2, 7-3 and 7-4 ("dropping off the AI
+   pilot").
+4. In the jet: the kneeboard and cartridge as before; the three AI wingmen start and follow you.
+
+Not testable alone: growing (a third player joining a full 2-ship) and the two Humvees (four
+players): unit tests only.
+

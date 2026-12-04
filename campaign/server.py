@@ -187,7 +187,8 @@ class Engine:
         # The players' war map, for those with the client script: needs the scenario's map layer.
         self.warmap = WarMap(self.state, scenario.theater, self.hooks_call, magvar=scenario.magvar,
                              title=scenario.title or scenario.name, side_names=dict(scenario.side_names),
-                             refresh_s=settings.server.map_refresh_s) if scenario.theater else None
+                             refresh_s=settings.server.map_refresh_s,
+                             max_flight=settings.server.max_flight_size) if scenario.theater else None
         # Players into their jets (Commit and Fly on the war map): the session mission.
         self.session = Session(self) if self.warmap is not None else None
         if self.warmap is not None:
