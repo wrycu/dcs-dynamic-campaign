@@ -401,8 +401,8 @@ end
 
 if has_rpc then
   -- The client script says hello on each mission load.
-  function RPC.method.campaignClientHello(sender_id, version)
-    emit("client_hello", { player_id = sender_id, version = version })
+  function RPC.method.campaignClientHello(sender_id, version, modules)
+    emit("client_hello", { player_id = sender_id, version = version, modules = modules })
   end
   -- A button in the client script's window or web page. Live only, like chat commands: a click
   -- must never be replayed after a reconnect.

@@ -420,7 +420,7 @@ kneeboard's own tanker always in the frame); the war map's panel has a SUPPORT s
 server's status (F10 > Campaign > Status) lists each side's support on station. Shared:
 ``support.stations`` / ``Station``.
 
-**AWACS escorts (2026-12-03; not yet seen in DCS):** each side's AWACS that enemy fighters can reach
+**AWACS escorts (2026-12-03; confirmed in DCS, Runs 70-72):** each side's AWACS that enemy fighters can reach
 gets a two-ship escort on its track, ``ESCORT_S`` (2 h) at a time, the next timed to arrive
 ``ESCORT_OVERLAP_S`` before the last leaves (``Support.escort_tasks``). Escorts come out of the
 fighter budget and compete at ``ESCORT_SCORE`` (8): after battles, the front CAP and counterattacks,

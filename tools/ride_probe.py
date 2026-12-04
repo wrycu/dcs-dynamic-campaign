@@ -58,6 +58,11 @@ one suspect at a time (each spawned before the Humvee, as in the campaign):
                                orbiting 30 nm west at 30,000 ft
     -speed                     the AWACS's speed (true, and roughly indicated) and altitude now; also
                                logged every 10 s for 3 min after -awacs (SPEED lines)
+    -escort [beside|far] [red]
+                               (Runs 70-72: the campaign's AWACS escort) two F-15Cs escorting the
+                               -awacs E-3A with the campaign's spawn table, beside it (as the campaign
+                               spawns them) or 10 nm off; with red, a red A-50 60 nm east too;
+                               ESCORT lines: their distance from the AWACS every 10 s
     -humvee                    a Humvee parked 30 m from jet 1, no ride and no camera control: press
                                F7 yourself and see whether the view goes to it
     -clear                     remove them
@@ -97,6 +102,8 @@ STATIC = "P22 Static"
 PARKED = "P22 Parked"            # Run 66's suspects (-parked, -awacs)
 AWACS = "P22 AWACS"
 TEST_CAR = "P22 Test Humvee"     # -humvee
+ESCORT = "P22 Escort"            # -escort
+RED_AWACS = "P22 Red A-50"       # -escort red
 # Alternating, like the campaign's session missions: DCS won't reload the file that's loaded once it
 # has been rewritten under it ("Attempt to restart server with an invalid mission", Run 30).
 MISSION_FILES = ("campaign-p22a.miz", "campaign-p22b.miz")
@@ -434,7 +441,7 @@ class Probe:
             if cmd == "help":
                 await self.reply(pid, "-ride [N] [seat|chase] [place] [fixed] [KMH] | -eye/-nudge FWD RIGHT UP | "
                                       "-car TYPE | -cars | -in [N] | -stop | -statics | -rebuild | "
-                                      "-parked [N] [spot] | -awacs | -speed | -humvee | -clear")
+                                      "-parked [N] [spot] | -awacs | -speed | -humvee | -escort [beside|far] [red] | -clear")
             elif cmd == "speed":
                 await self.reply(pid, await self.awacs_speed())
             elif cmd == "humvee":
@@ -442,6 +449,8 @@ class Probe:
             elif cmd == "parked":
                 n = next((int(w) for w in rest if w.isdigit()), 8)
                 await self.reply(pid, await self.spawn_parked(n, "spot" in rest))
+            elif cmd == "escort":
+                await self.reply(pid, await self.spawn_escort(rest))
             elif cmd == "awacs":
                 await self.reply(pid, await self.spawn_awacs())
             elif cmd == "clear":
@@ -559,6 +568,88 @@ class Probe:
               f"kt true, to orbit at {ORBIT_KT['E-3A']:.0f} kt true", flush=True)
         asyncio.create_task(self.watch_speed())
         return "an E-3A (Overlord 1) up 30 nm west: now -ride"
+
+    async def spawn_escort(self, rest: list[str]) -> str:
+        """Two F-15Cs escorting the -awacs E-3A with the campaign's spawn table (campaign/flight_spawn.py:
+        the Escort task from the first point, open fire, no EngageTargets). ``beside``: where the
+        campaign now spawns them (campaign/air.py ``_beside_awacs``); ``far``: 10 nm east of it, to
+        see them join. With ``red``, a red A-50 60 nm east too (Run 70: the escort went after one).
+        Logs ESCORT lines (distance from the AWACS) every 10 s for 4 min."""
+        from campaign.flight_spawn import ESCORT_POS, build_flight_spawn
+        from campaign.model import Flight, StartMode, Waypoint
+        where = "far" if "far" in rest else "beside"
+        res = await self.call(self.mission, "query", {"what": "group", "group": AWACS})
+        if not res.get("exists") or not res.get("units"):
+            return "no AWACS up: -awacs first"
+        u = res["units"][0]
+        ap, ah, aalt = pos_of(u["pos"]), math.radians(float(u.get("hdg") or 0)), float(u.get("alt") or 9144)
+        ab = await self.call(self.mission, "query", {"what": "airbase", "airbase": AIRBASE_NAME})
+        c = pos_of(ab["pos"])
+        a, b = Pos(c.x - 15 * 1852, c.y - 30 * 1852), Pos(c.x + 15 * 1852, c.y - 30 * 1852)   # the AWACS's track
+        if where == "far":
+            start, alt, hdg = Pos(ap.x, ap.y + 10 * 1852), 28_000 * FT, 270.0
+        else:
+            fwd, right = (math.cos(ah), math.sin(ah)), (-math.sin(ah), math.cos(ah))
+            start = Pos(ap.x + fwd[0] * ESCORT_POS["x"] + right[0] * ESCORT_POS["z"],
+                        ap.y + fwd[1] * ESCORT_POS["x"] + right[1] * ESCORT_POS["z"])
+            alt, hdg = aalt + ESCORT_POS["y"], math.degrees(ah)
+        orbit = Waypoint(a, 28_000 * FT, action="ORBIT", params={
+            "duration_s": 2 * 3600, "escort_of": "probe", "race_to": {"x": b.x, "y": b.y}})
+        land = Waypoint(c, 0, action="LAND", params={"airdrome_id": int(ab["id"])})
+        f = Flight("p22_escort", "p", "ea", "Dodge 3", "ESCORT", 2, "", [orbit, land], 0.0, start=StartMode.AIR)
+        f.pos, f.alt_m, f.hdg, f.speed_ms = start, alt, hdg, float(u.get("spd") or 230)
+        spec = build_flight_spawn(f, "F-15C", Side.BLUE, number=3)
+        g = spec.data["group"]
+        g["name"] = ESCORT
+        for i, unit in enumerate(g["units"], 1):
+            unit["name"] = f"{ESCORT}-{i}"
+        for pt in g["route"]["points"]:
+            for t in (pt.get("task") or {}).get("params", {}).get("tasks", []):
+                inner = t.get("params", {}).get("task")
+                if t["id"] == "ControlledTask" and inner and inner["id"] == "Escort":
+                    inner["params"]["groupName"] = AWACS
+        await self.call(self.mission, "despawn_group", {"group": ESCORT})
+        await self.call(self.mission, "spawn_group", spec.data)
+        if ESCORT not in self.extras:
+            self.extras.append(ESCORT)
+        if "red" in rest:
+            rp = Pos(ap.x, ap.y + 60 * 1852)
+            await self.call(self.mission, "despawn_group", {"group": RED_AWACS})
+            await self.call(self.mission, "spawn_group", {"category": "airplane", "country": COUNTRY_FOR_SIDE[Side.RED],
+                "group": {"name": RED_AWACS, "task": "AWACS", "units": [{
+                    "name": f"{RED_AWACS}-1", "type": "A-50", "skill": "High", "x": rp.x, "y": rp.y, "alt": 9144,
+                    "alt_type": "BARO", "speed": 220, "heading": 0}],
+                    "route": {"points": [{"x": rp.x, "y": rp.y, "alt": 9144, "alt_type": "BARO", "speed": 220,
+                                          "type": "Turning Point", "action": "Turning Point", "task": {
+                        "id": "ComboTask", "params": {"tasks": [{"number": 1, "auto": False, "enabled": True,
+                            "id": "Orbit", "params": {"pattern": "Race-Track", "point": {"x": rp.x, "y": rp.y},
+                                                      "point2": {"x": rp.x + 30 * 1852, "y": rp.y},
+                                                      "altitude": 9144, "speed": 220}}]}}}]}}})
+            if RED_AWACS not in self.extras:
+                self.extras.append(RED_AWACS)
+        ids = [t["id"] if t["id"] != "WrappedAction" else t["params"]["action"]["id"]
+               for pt in g["route"]["points"] for t in (pt.get("task") or {}).get("params", {}).get("tasks", [])]
+        how = where + (" + red A-50" if "red" in rest else "")
+        print(f"ESCORT  {how}: 2 F-15Cs; tasks {ids}", flush=True)
+        asyncio.create_task(self.watch_escort(how))
+        return f"escort ({how}) up: watch the ESCORT lines, or the F10 map"
+
+    async def watch_escort(self, how: str) -> None:
+        for _ in range(24):
+            try:
+                ra = await self.call(self.mission, "query", {"what": "group", "group": AWACS})
+                re_ = await self.call(self.mission, "query", {"what": "group", "group": ESCORT})
+            except (BridgeError, asyncio.TimeoutError):
+                return
+            if not (ra.get("exists") and re_.get("exists") and ra.get("units") and re_.get("units")):
+                print("ESCORT  gone", flush=True)
+                return
+            a_, e_ = ra["units"][0], re_["units"][0]
+            pa, pe = pos_of(a_["pos"]), pos_of(e_["pos"])
+            print(f"ESCORT  {how}: {dist(pa, pe) / 1852:.1f} nm from the AWACS; escort heading "
+                  f"{float(e_.get('hdg') or 0):.0f}, {float(e_.get('spd') or 0) / 0.5144:.0f} kt, "
+                  f"{float(e_.get('alt') or 0) / FT:,.0f} ft; AWACS heading {float(a_.get('hdg') or 0):.0f}", flush=True)
+            await asyncio.sleep(10)
 
     async def awacs_speed(self) -> str:
         """The AWACS as DCS has it: speed (true; indicated roughly, from the standard atmosphere) and altitude."""

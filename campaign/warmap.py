@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Iterable
 
 from .bubble import strength
-from .catalog import THREAT_RANGE_M, flight_cruise_ms, threat_range
+from .catalog import THREAT_RANGE_M, flight_cruise_ms, flyable_types, module_for, threat_range
 from .combat import SAM_LAUNCHERS, sam_class
 from .model import (CampaignState, Flight, FlightState, GroundOrder, GroundRole, GroundUnit, ObjectiveType, Pos,
                     Side, SpawnState, Theater, Waypoint)
@@ -474,7 +474,8 @@ class Picture:
     def __init__(self, state: CampaignState, theater: Theater, side: Side = Side.BLUE, *, magvar: float = 0.0,
                  title: str = "Campaign", news: Iterable[str] = (), side_names: dict[Side, str] | None = None,
                  terrain: Territory | None = None, tod_offset: float = 0.0, weather: str = "",
-                 me: str | None = None, pilots: dict[str, str] | None = None) -> None:
+                 me: str | None = None, pilots: dict[str, str] | None = None,
+                 flyable: set[str] | None = None) -> None:
         self.st, self.th, self.side, self.magvar = state, theater, side, magvar
         self.enemy = enemy_of(side)
         self.title = title
@@ -485,6 +486,7 @@ class Picture:
         self.weather = weather
         self.me = me                  # the viewer's ucid, if known: their seat in a flight
         self.pilots = pilots or {}    # ucid -> name, for the seats
+        self.flyable = flyable        # the unit types the viewer's DCS can fly (None: not known)
         self.objects: list[dict[str, Any]] = []
         self.enemy_ad: list[tuple[GroundUnit, str, float, dict[str, Any]]] = []
         self.flight_buttons: list[dict[str, Any]] = []
@@ -903,12 +905,22 @@ class Picture:
                     lines.append(f"  AI: {', '.join(ai)}")
         return "\n".join(lines)
 
+    def type_of(self, f: Flight) -> str:
+        sq = self.st.squadrons.get(f.squadron_id)
+        return sq.aircraft_type if sq else ""
+
+    def can_fly(self, f: Flight) -> bool:
+        """The viewer's DCS has the module for the flight's jets (or we don't know what it has)."""
+        return self.flyable is None or self.type_of(f) in self.flyable
+
     def join_button(self, f: Flight) -> dict[str, Any] | None:
         """The panel's join button for a selected flight: {label, key, ok}; None if players can't fly it."""
         if not f.player_preferred:
             return None
         gid = f"f:{f.id}"
         seat = seat_of(f, self.me) if self.me else None
+        if seat is None and not self.can_fly(f):
+            return {"label": f"{f.callsign}: needs the {module_for(self.type_of(f))} module", "key": "", "ok": False}
         if seat is not None:
             return {"label": f"Leave {f.callsign} (you're {f.callsign}-{seat})", "key": f"leave:{gid}", "ok": True}
         if f.state is not FlightState.PLANNED:
@@ -936,6 +948,8 @@ class Picture:
             if seat == 1:
                 return {"label": f"Commit {f.callsign} (restarts the mission)", "key": f"commit:{gid}", "ok": True}
             return {"label": f"Waiting for {seat_name(f, 1)} to commit", "key": "", "ok": False}
+        if not self.can_fly(f):
+            return {"label": f"{me}: needs the {module_for(self.type_of(f))} module (leave it)", "key": "", "ok": False}
         if seat not in f.slots:
             return {"label": f"{me} has no jet in this mission", "key": "", "ok": False}
         opens = f.takeoff_time - FLY_OPEN_S - self.st.clock
@@ -993,6 +1007,7 @@ class Viewer:
     version: int | None = None
     sent: float = 0.0          # real time of the last map sent
     ucid: str | None = None    # from player_connect or a click: their seat in a flight
+    modules: list[str] | None = None   # their DCS's Mods/aircraft folders (client script 31), if said
 
 
 class WarMap:
@@ -1046,11 +1061,16 @@ class WarMap:
         spec = Picture(self.st, self.th, self.side, magvar=self.magvar, title=self.title, news=self.news,
                        side_names=self.side_names, terrain=self.terrain(), tod_offset=self.tod_offset,
                        weather=self.weather, me=self.ucids.get(player_id) if player_id is not None else None,
-                       pilots=self.pilots).build()
+                       pilots=self.pilots, flyable=self.flyable(player_id)).build()
         spec["show"] = show
         spec["keep_view"] = keep_view
         self.last_build_ms = (time.perf_counter() - t0) * 1000
         return spec
+
+    def flyable(self, player_id: int | None) -> set[str] | None:
+        """The unit types a player's DCS can fly, from their client script's hello (None: not known)."""
+        v = self.viewers.get(player_id) if player_id is not None else None
+        return flyable_types(v.modules) if v is not None and v.modules is not None else None
 
     async def send(self, player_id: int, *, show: bool, keep_view: bool) -> None:
         spec = self.spec(show=show, keep_view=keep_view, player_id=player_id)
@@ -1073,8 +1093,11 @@ class WarMap:
         if not isinstance(pid, int):
             return False
         if kind == "client_hello":
-            self.viewers[pid] = Viewer(pid, version=data.get("version"))
-            log.info("MAP player %s has the client script (version %s)", pid, data.get("version"))
+            mods = data.get("modules")
+            mods = [m for m in str(mods).split(",") if m] if isinstance(mods, str) else None
+            self.viewers[pid] = Viewer(pid, version=data.get("version"), modules=mods)
+            log.info("MAP player %s has the client script (version %s)%s", pid, data.get("version"),
+                     f"; modules: {', '.join(mods) or 'none'}" if mods is not None else "")
             background(self._safe(self._hello(pid)))
             return True
         if kind == "client_web" and str(data.get("stage", "")).startswith("map"):
@@ -1137,6 +1160,9 @@ class WarMap:
             return f"You've left {f.callsign}"
         if seat_of(f, ucid) is not None:
             return f"You're already {f.callsign}-{seat_of(f, ucid)}"
+        can = self.flyable(player_id)
+        if can is not None and sq.aircraft_type not in can:
+            return f"{f.callsign} flies the {sq.aircraft_type}: your DCS doesn't have the {module_for(sq.aircraft_type)} module"
         if f.state is not FlightState.PLANNED:
             return f"{f.callsign} has taken off"
         free = free_seats(f)
@@ -1162,6 +1188,14 @@ class WarMap:
                 f". {nxt}")
 
     async def _join(self, player_id: int, what: str, flight_id: str) -> None:
+        f = self.st.flights.get(flight_id)
+        sq = self.st.squadrons.get(f.squadron_id) if f else None
+        can = self.flyable(player_id)
+        if what in ("commit", "fly") and sq is not None and can is not None and sq.aircraft_type not in can:
+            await self.reply(player_id, f"{f.callsign} flies the {sq.aircraft_type}: your DCS doesn't have the "
+                                        f"{module_for(sq.aircraft_type)} module. Leave it and join another flight")
+            await self.send(player_id, show=True, keep_view=True)
+            return
         if what in ("commit", "fly"):
             if self.session is None:
                 text = "Getting into the jet isn't available on this server"

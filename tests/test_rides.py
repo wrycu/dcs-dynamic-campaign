@@ -438,7 +438,7 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_waiting_players_count_as_at_their_jets(self):
         # Backlog item 48: a player waiting for their ride (or riding it) is an observer at their jet
-        # for the bubbles, until they're in a jet, leave, or the flight goes into DCS.
+        # for the bubbles, until their jet is in telemetry, they leave, or the flight takes off.
         await self.s.on_mission()
         self.assertEqual(self.s.rides.waiting_players(), [])          # not connected
         self.e.warmap.ucids[1] = "abc"
@@ -446,12 +446,17 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
                          [{"name": "WAITING Uzi 4-1", "waiting": True, "pos": {"x": 1000.0, "y": 0.0}}])
         data = self.s.rides.inject({"players": [{"name": "someone", "pos": {"x": 5.0, "y": 5.0}}], "groups": []})
         self.assertEqual([p["name"] for p in data["players"]], ["someone", "WAITING Uzi 4-1"])
-        self.s.rides.slot_of[1] = "41"                                  # in a jet: its telemetry counts
+        # Run 70: in its slot, the flight in DCS, but not (yet) in its jet's telemetry: still counted,
+        # whatever's keeping them out of it (no module, the briefing screen, a slow load).
+        self.s.rides.slot_of[1] = "41"
+        self.f.spawn, self.f.state = SpawnState.SPAWNED, FlightState.TAXI
+        self.assertEqual(len(self.s.rides.waiting_players()), 1)
+        data = self.s.rides.inject({"players": [{"name": "Uzi 4-1", "pos": {"x": 1000.0, "y": 0.0}}], "groups": []})
+        self.assertEqual([p["name"] for p in data["players"]], ["Uzi 4-1"])   # in its jet: that counts instead
+        self.f.state = FlightState.ENROUTE                              # taken off
         self.assertEqual(self.s.rides.waiting_players(), [])
         self.s.rides.slot_of[1] = ""
-        self.f.spawn = SpawnState.SPAWNED                               # the flight is in DCS
-        self.assertEqual(self.s.rides.waiting_players(), [])
-        self.f.spawn = SpawnState.AGGREGATED
+        self.f.spawn, self.f.state = SpawnState.AGGREGATED, FlightState.PLANNED
         self.e.warmap.on_player({"kind": "player_disconnect", "player_id": 1}, lambda c: None)
         self.assertEqual(self.s.rides.waiting_players(), [])          # gone
 

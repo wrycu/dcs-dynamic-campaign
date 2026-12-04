@@ -231,7 +231,8 @@ class AirBubble:
                 sup = self.support_distance(f)
                 d = nearest(f.pos, self.observers) if sup is None else sup
                 if d <= (cfg.air_spawn if sup is None else SUPPORT_SPAWN_M):
-                    wanted.append((0, d if sup is None else -1.0, f.id))
+                    # Support first; an AWACS before its escort, which spawns beside it (campaign/air.py).
+                    wanted.append((0, d if sup is None else (-0.5 if f.mission == "ESCORT" else -1.0), f.id))
             elif f.spawn is SpawnState.SPAWNED and f.state in AIRBORNE and f.pos is not None:
                 live = self.air.live.get(f.id)
                 if live is None or not live.took_off:
@@ -253,7 +254,16 @@ class AirBubble:
 
     def support_distance(self, f: Flight) -> float | None:
         """For a support flight on its way to its station or on it: 0 for an AWACS while any player is
-        in, else the nearest player's distance from it or its track; None for any other flight."""
+        in, else the nearest player's distance from it or its track; None for any other flight. An
+        AWACS's escort (its ORBIT's ``escort_of``, campaign/support.py) is in DCS whenever its AWACS
+        is: else the AWACS would be there alone, and a fighter spawned near it would find it unguarded."""
+        if f.mission == "ESCORT":
+            i, w = next(((i, w) for i, w in enumerate(f.waypoints) if w.action == "ORBIT" and "escort_of" in w.params),
+                        (None, None))
+            aw = self.state.flights.get(w.params["escort_of"]) if w is not None else None
+            if aw is None or f.next_wp > i or aw.state in (FlightState.LANDED, FlightState.LOST):
+                return None
+            return self.support_distance(aw)
         if f.mission not in ("AWACS", "TANKER"):
             return None
         i, w = next(((i, w) for i, w in enumerate(f.waypoints) if w.action == "ORBIT" and "support" in w.params),

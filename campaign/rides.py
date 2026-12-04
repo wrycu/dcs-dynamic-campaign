@@ -520,12 +520,14 @@ class Rides:
 
     # ----- waiting players as observers (backlog item 48) -----
 
-    def waiting_players(self) -> list[dict[str, Any]]:
-        """Players waiting for their ride or riding it, as telemetry ``players`` entries at their own
-        jet's spot (stationary), so the bubbles bring the war round their base into DCS before they
-        get in (asked for after Run 45). A player counts while they're connected with a seat in a
-        flight whose jets are in this mission, the flight isn't in DCS yet (taken by a player, or
-        gone to the AI) and they aren't in a jet themselves (then their unit's telemetry counts)."""
+    def waiting_players(self, seen: set[str] | frozenset[str] = frozenset()) -> list[dict[str, Any]]:
+        """Players waiting for their ride, riding it or getting in, as telemetry ``players`` entries
+        at their own jet's spot (stationary), so the bubbles bring the war round their base into DCS
+        before they get in (asked for after Run 45). A player counts while they're connected with a
+        seat in a flight whose jets are in this mission and that hasn't taken off, until their own
+        jet is in the mission's telemetry (``seen``: the players' unit names there), which then
+        counts instead. Not before: in Run 70 the player's slot was a jet DCS never put them in (no
+        module), and from the moment the ride let go nobody counted, and the bubbles emptied DCS."""
         wm = self.e.warmap
         if wm is None or not self.jets:
             return []
@@ -533,20 +535,23 @@ class Rides:
         out = []
         for fid, jets in self.jets.items():
             f = self.st.flights.get(fid)
-            if f is None or f.state is not FlightState.PLANNED or f.spawn is SpawnState.SPAWNED:
+            if f is None or f.state not in (FlightState.PLANNED, FlightState.TAXI):
                 continue
             by_seat = {j.seat: j for j in jets}
             for seat, ucid in sorted(f.player_seats.items()):
                 pid = online.get(ucid) if ucid else None
                 j = by_seat.get(seat)
-                if pid is None or j is None or self.in_a_jet(pid):
+                if pid is None or j is None or j.unit in seen:
                     continue
                 out.append({"name": f"WAITING {j.unit}", "waiting": True, "pos": {"x": j.pos.x, "y": j.pos.y}})
         return out
 
     def inject(self, data: dict[str, Any]) -> dict[str, Any]:
         """Telemetry with the waiting players (waiting_players) appended to ``players``."""
-        extra = self.waiting_players()
+        players = data.get("players")
+        seen = {str(p.get("name")) for p in (players if isinstance(players, list) else [])
+                if isinstance(p, dict) and p.get("name")}
+        extra = self.waiting_players(seen)
         names = [p["name"].removeprefix("WAITING ") for p in extra]
         if names != getattr(self, "_observing", []):
             log.info("RIDE waiting at their jets, for the bubbles: %s", ", ".join(names) or "nobody now")

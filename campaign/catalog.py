@@ -5,7 +5,7 @@ to be good enough to decide how early a site must exist in DCS before a player r
 """
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import Iterable, TYPE_CHECKING
 
 from .model import Side
 
@@ -150,6 +150,33 @@ SUPPORT_COMMS: dict[tuple[Side, str], dict] = {
     (Side.RED, "TANKER boom"): {"freq_mhz": 125.0, "tacan": [43, "Y"]},
     (Side.RED, "TANKER basket"): {"freq_mhz": 126.0, "tacan": [44, "Y"]},
 }
+
+
+# A module's folder in DCS's Mods/aircraft (what the client script reports: what this PC can fly)
+# -> the unit types it flies. A folder not listed flies the type of its own name, if there is one.
+MODULE_TYPES: dict[str, tuple[str, ...]] = {
+    "FA-18C": ("FA-18C_hornet",), "F-16C": ("F-16C_50",), "F-15E": ("F-15ESE",), "F-14": ("F-14A-135-GR", "F-14B"),
+    "A-10C": ("A-10C",), "A-10C_2": ("A-10C_2",), "AV8BNA": ("AV8BNA",), "M-2000C": ("M-2000C",),
+    "F-5E": ("F-5E-3",), "MiG-21bis": ("MiG-21Bis",), "Mirage-F1": ("Mirage-F1CE", "Mirage-F1EE", "Mirage-F1BE"),
+    "F-4E": ("F-4E-45MC",), "AH-64D": ("AH-64D_BLK_II",), "Ka-50": ("Ka-50", "Ka-50_3"),
+    "SA342": ("SA342M", "SA342L", "SA342Mistral", "SA342Minigun"), "UH-1H": ("UH-1H",), "Mi-8MTV2": ("Mi-8MT",),
+    # Flaming Cliffs: one folder, several jets
+    "Flaming Cliffs": ("F-15C", "Su-27", "Su-33", "MiG-29A", "MiG-29S", "MiG-29G", "A-10A", "Su-25", "J-11A"),
+    "F-15C": ("F-15C",), "MiG-29 Fulcrum": ("MiG-29A", "MiG-29S", "MiG-29G"), "Su-27": ("Su-27",),
+}
+
+
+def flyable_types(modules: Iterable[str]) -> set[str]:
+    """The unit types the module folders (Mods/aircraft) fly."""
+    out: set[str] = set()
+    for m in modules:
+        out.update(MODULE_TYPES.get(m, (m,)))
+    return out
+
+
+def module_for(aircraft_type: str) -> str:
+    """The module a type needs, for a message: "F-16C"; the type itself if not known."""
+    return next((m for m, types in MODULE_TYPES.items() if aircraft_type in types), aircraft_type)
 
 
 def support_comms(side: Side, key: str) -> dict:

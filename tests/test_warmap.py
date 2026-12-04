@@ -446,6 +446,33 @@ class WarMapTests(unittest.IsolatedAsyncioTestCase):
         await self.settle()
         self.assertEqual(w.state.flights["cas3"].player_seats, {1: None})
 
+    async def test_only_flights_the_players_dcs_can_fly(self):
+        # The host joined an F-16 flight without the F-16 installed: DCS never put them in (Run 70).
+        w = self.w
+        w.flight("bai2", "blue_sq", FlightState.PLANNED, mission="BAI", takeoff=w.state.clock + 1800, player=True)
+        w.state.squadrons["vipers"] = Squadron("vipers", Side.BLUE, "Vipers", "F-16C_50", "blue_ab", {"SEAD"}, 8, 0, 8,
+                                               True)
+        w.flight("sead5", "vipers", FlightState.PLANNED, mission="SEAD", takeoff=w.state.clock + 1800, player=True)
+        self.map.on_player({"kind": "client_hello", "player_id": 3, "version": 31,
+                            "modules": "A-10C_2,FA-18C,JF-17,Su-25T,TF-51D"}, self.bg)
+        await self.settle()
+        joins = self.hooks.calls[0][1]["args"][0]["joins"]
+        self.assertTrue(joins["f:bai2"]["ok"])                                   # a Hornet: yes
+        self.assertEqual(joins["f:sead5"], {"label": "SEAD5: needs the F-16C module", "key": "", "ok": False})
+        self.map.on_player({"kind": "client_click", "player_id": 3, "ucid": "abc", "name": "Viper",
+                            "key": "join:f:sead5"}, self.bg)
+        await self.settle()
+        self.assertNotIn("abc", w.state.flights["sead5"].player_seats.values())
+        self.assertIn("your DCS doesn't have the F-16C module", self.hooks.calls[-2][1]["text"])
+        # A seat taken before (or an old client script, which doesn't say): Fly says what's wrong.
+        w.state.flights["sead5"].player_seats = {1: "abc"}
+        w.state.flights["sead5"].committed = True
+        self.map.on_player({"kind": "client_click", "player_id": 3, "ucid": "abc", "key": "fly:f:sead5"}, self.bg)
+        await self.settle()
+        self.assertIn("Leave it and join another flight", self.hooks.calls[-2][1]["text"])
+        self.map.on_player({"kind": "client_hello", "player_id": 3, "version": 30}, self.bg)   # says nothing
+        self.assertIsNone(self.map.flyable(3))
+
     def test_who_cant_join(self):
         w = self.w
         f = w.flight("bai2", "blue_sq", FlightState.PLANNED, mission="BAI", takeoff=w.state.clock + 1800, player=True)

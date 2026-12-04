@@ -1,3 +1,4 @@
+import math
 import unittest
 from unittest import mock
 
@@ -267,8 +268,14 @@ class SpawnTests(unittest.TestCase):
         f = Flight("blue_escort_9", "p", "eagles", "Colt 3", "ESCORT", 2, "", [orbit], 0.0, start=StartMode.AIR)
         g = build_flight_spawn(f, "F-15C", Side.BLUE, number=3).data["group"]
         self.assertEqual(g["task"], "Escort")
-        task = next(t["params"] for t in g["route"]["points"][-1]["task"]["params"]["tasks"]
-                    if t["id"] == "ControlledTask")
+        self.assertEqual(len(g["route"]["points"]), 1)                 # the station isn't a waypoint
+        tasks = g["route"]["points"][0]["task"]["params"]["tasks"]
+        ids = [t["id"] if t["id"] != "WrappedAction" else t["params"]["action"]["id"] for t in tasks]
+        self.assertNotIn("EngageTargets", ids)                         # Run 70: not after any red it sees
+        roe = next(t["params"]["action"]["params"] for t in tasks if t["id"] == "WrappedAction"
+                   and t["params"]["action"]["params"].get("name") == 0)
+        self.assertEqual(roe["value"], 2)                              # open fire: what its task names
+        task = next(t["params"] for t in tasks if t["id"] == "ControlledTask")
         self.assertEqual(task["task"]["id"], "Escort")
         self.assertEqual(task["task"]["params"]["groupName"], "fl:blue_awacs_3")    # the bridge makes it an id
         self.assertEqual(task["fallback"]["params"]["pattern"], "Race-Track")       # if the AWACS isn't in DCS
@@ -311,6 +318,48 @@ class BubbleTests(unittest.IsolatedAsyncioTestCase):
 
     def players(self, *pos, t=None):
         self.bubble.on_telemetry(t, {"players": [{"pos": {"x": x, "y": y}} for x, y in pos], "groups": []})
+
+    async def test_an_awacs_escort_is_in_dcs_with_its_awacs(self):
+        from campaign.model import Flight, StartMode
+        self.state.squadrons["ea"] = Squadron("ea", Side.BLUE, "ea", "F-15C", "b", {"CAP"}, 4, 0, 4, False)
+        aw = self.support_flight("aw1", "aw", "AWACS", "AWACS", Pos(0, 0))
+        esc = Flight("esc1", "p", "ea", "Uzi 4", "ESCORT", 2, "",
+                     [Waypoint(Pos(0, 0), 7000, action="ORBIT", params={"duration_s": 7200, "escort_of": "aw1"}),
+                      Waypoint(Pos(0, 0), 0, action="LAND", params={"airdrome_id": 1})], 0.0, start=StartMode.AIR)
+        self.state.flights["esc1"] = esc
+        self.players(t=0)
+        await self.bubble.tick()                                  # nobody in: they take off without DCS
+        self.players((300 * support.NM, 0), t=10)                 # far beyond air_spawn
+        plan = await self.bubble.tick()
+        self.assertEqual(sorted(plan.spawn), ["aw1", "esc1"])
+        self.assertEqual(self.bubble.support_distance(esc), 0.0)
+        aw.state = FlightState.LOST                               # its AWACS gone: an ordinary flight
+        self.assertIsNone(self.bubble.support_distance(esc))
+
+    async def test_an_airborne_escort_spawns_beside_its_awacs(self):
+        from campaign.model import Flight, StartMode
+        self.state.squadrons["ea"] = Squadron("ea", Side.BLUE, "ea", "F-15C", "b", {"CAP"}, 4, 0, 4, False)
+        aw = self.support_flight("aw1", "aw", "AWACS", "AWACS", Pos(0, 0))
+        esc = Flight("esc1", "p", "ea", "Uzi 4", "ESCORT", 2, "",
+                     [Waypoint(Pos(0, 0), 7000, action="ORBIT", params={"duration_s": 7200, "escort_of": "aw1"}),
+                      Waypoint(Pos(0, 0), 0, action="LAND", params={"airdrome_id": 1})], 0.0, start=StartMode.AIR)
+        self.state.flights["esc1"] = esc
+        self.players(t=0)
+        await self.bubble.tick()
+        aw.pos, aw.hdg, aw.alt_m, aw.speed_ms = Pos(50_000, 20_000), 90.0, 9144.0, 230.0   # heading east
+        esc.pos = Pos(0, 0)                                       # the abstract war had it on the track
+        self.players((300 * support.NM, 0), t=10)
+        await self.bubble.tick()
+        spawns = [d for op, d in self.dcs.calls if op == "spawn_group"]
+        self.assertEqual([d["group"]["name"] for d in spawns], ["fl:aw1", "fl:esc1"])   # the AWACS first
+        a, u = spawns[0]["group"]["units"][0], spawns[1]["group"]["units"][0]
+        h = a["heading"]
+        dx, dy = u["x"] - a["x"], u["y"] - a["y"]
+        along, right = dx * math.cos(h) + dy * math.sin(h), -dx * math.sin(h) + dy * math.cos(h)
+        self.assertAlmostEqual(along, -1500, delta=1)              # behind it...
+        self.assertAlmostEqual(right, 1500, delta=1)               # ...to its right...
+        self.assertAlmostEqual(u["alt"], a["alt"] - 600, delta=1)  # ...below
+        self.assertAlmostEqual(u["heading"], h, delta=0.01)
 
     async def test_awacs_whenever_players_are_in_tankers_when_near(self):
         aw = self.support_flight("aw1", "aw", "AWACS", "AWACS", Pos(0, 0))

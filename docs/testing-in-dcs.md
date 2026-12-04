@@ -1964,8 +1964,9 @@ maps, the war map's SUPPORT panel section and the status lines, as described.
 
 ## Run 70: an escort with the AWACS (backlog item 14)
 
-Rebuild the save so the planner plans escorts (`build/saves/ride_test.json`, see below), then
-`python3 -m campaign.server --save build/saves/ride_test.json` and fly. Check:
+`python3 -m campaign.server --save build/saves/escort_test.json` (Pontiac 7, two F-15Cs, already with
+Overlord 1; Springfield 7 21 min out), stop any server still running first. The escort is in DCS
+whenever Overlord is (from the start, wherever you are). Check:
 - the server log's `PLAN blue ...: ESCORT Overlord 1's escort` (or `... escort skipped`), and the
   status: `Support on station, blue: Overlord 1 AWACS 251.0 FL300, until ..., escort Colt 3 (2x F-15C)`;
 - the mission's log (dcs.log): `[campaign] fl:blue_escort_N: Escort on fl:blue_awacs_M (group ...)`
@@ -1973,3 +1974,71 @@ Rebuild the save so the planner plans escorts (`build/saves/ride_test.json`, see
 - on the F10 map: the escort near Overlord, following it round its track, a little below and behind;
   it should go for red fighters that come within 30 nm, then come back;
 - the SUPPORT kneeboard page's `Escort:` line, and the war map's panel (`escort Colt 3`).
+
+**Run 70 (2026-12-03), first try:** the escort worked (`fl:blue_escort_33: Escort on fl:blue_awacs_28`),
+but the player had joined and committed an F-16 flight (Ford 2) without the F-16 installed: DCS
+never put them in its cockpit (its birth came as AI). The real fault was the campaign's: a waiting
+player stopped counting for the bubbles as soon as their slot was a jet or their flight was in DCS,
+not when their own jet showed up in telemetry; it never did, so nobody counted and the bubbles
+emptied DCS, the AWACS and its escort too. Now a seated player counts at their jet until their own
+unit is in telemetry (or the flight takes off), whatever keeps them out of it. Also found: the escort only came into DCS
+within 60 nm of a player; now it's in DCS whenever its AWACS is.
+
+**Client script version 31:** the client script reports its DCS's aircraft modules (its
+`Mods/aircraft` folders) in its hello; the war map's Join for a flight the player can't fly says
+`<callsign>: needs the F-16C module`, and Join, Commit and Fly are refused for it.
+
+**Run 70 again:** copy both scripts and restart DCS:
+```
+cp lua/client/campaign_client.lua lua/hooks/campaign_hooks.lua ~/Games/dcs-world/drive_c/users/tim/"Saved Games"/DCS/Scripts/Hooks/
+```
+Then `python3 -m campaign.server --save build/saves/escort_test2.json` (stop the old server first):
+Springfield 7 (Hornets, yours, committed, 21 min out) and Dodge 3 (two F-15Cs) escorting Overlord 1.
+Check the server log's `MAP player 1 has the client script (version 31); modules: A-10C_2, FA-18C,
+JF-17, Su-25T, TF-51D`, the war map's F-16 and F-15 flights saying `needs the ... module`, and the
+escort as above, then fly Springfield 7.
+
+**Run 70 again (escort_test2.json):** the counting fix held (Overlord and the escort in DCS from the
+start), and the Escort task resolved (`fl:blue_escort_33: Escort on fl:blue_awacs_28 (group
+1000108)`), but Dodge 3 didn't join Overlord: from 12 nm off it flew away, heading 036-050 true,
+climbing to 36,000 ft and accelerating to 628 kt, 33 nm off two minutes later (not towards red's
+A-50, 89 nm at 001, nor its orbit point or base).
+
+## Run 71: why doesn't the escort join? (`tools.ride_probe -escort`)
+
+Stop the campaign server, then `python3 -m tools.ride_probe 2>&1 | tee run71.log` and host
+`campaign-dev/campaign-p22a.miz` (or let it build one). Pick blue, stay a spectator, then for each
+variant: `-awacs`, wait 30 s, `-escort <variant>`, watch the F10 map and the ESCORT lines for 2-3
+min, `-clear`:
+1. `-escort campaign`: the campaign's spawn table (Escort in a ControlledTask, EngageTargets Air on
+   the first point);
+2. `-escort noengage`: without EngageTargets;
+3. `-escort plain`: the Escort task alone, not in a ControlledTask.
+Expect the ESCORT lines' distance to fall to about 1 nm and stay there. No red aircraft here: if all
+three join, the campaign's escort was going after something red.
+
+**Run 71 found (2026-12-03):** in all three variants the escort flew to its own waypoint (the
+AWACS's track) at route speed first; its Escort task only started there, the AWACS 12 nm on by
+then, so it chased in afterburner (up to 839 kt, closing about 390 kt) and was 7 nm behind when
+cleared. In the campaign (Run 70), it wasn't chasing Overlord at all: its heading (038 at 734 kt)
+was the lead-pursuit course to red's A-50 60 nm away (heading 078, 440 kt): weapons free, AI
+fighters go for any enemy they see, and Overlord's datalink showed it.
+
+**Fixed:** an AWACS's escort is "open fire" (only what its task names: the Escort task's 30 nm
+round the AWACS) with no EngageTargets; its Escort task runs from its first point (the station
+isn't a waypoint in DCS, so it goes home when its time's up); in the air with its AWACS in DCS it
+spawns beside it (behind, below, to its right, on its heading), and the AWACS spawns first.
+
+## Run 72: the escort beside the AWACS (`tools.ride_probe -escort`)
+
+As Run 71 (probe, blue spectator), each: `-awacs`, wait 30 s, then the variant, watch 2-3 min, `-clear`:
+1. `-escort beside`: the ESCORT lines should stay about 1 nm from the start;
+2. `-escort far`: from 10 nm, they should turn straight for the AWACS and join;
+3. `-escort beside red`: a red A-50 60 nm east as well: they should stay with the AWACS.
+
+**Run 72 (2026-12-03): confirmed.** `beside`: 1.1-1.2 nm from the AWACS throughout; `far`: from
+10 nm it turned for the AWACS and closed to 1.5 nm in two minutes; `beside red`: it stayed at 1.1 nm
+with a red A-50 60 nm off.
+
+**Run 70, third try (2026-12-03): confirmed.** In the campaign (escort_test2.json), the escort
+spawned beside Overlord and stayed with it, red's A-50 up.

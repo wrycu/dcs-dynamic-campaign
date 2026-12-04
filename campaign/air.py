@@ -29,7 +29,8 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
 from .catalog import flight_cruise_ms
-from .flight_spawn import ATTACK_RADIUS_M, ORBIT_DEFAULT_S, Takeoff, build_flight_spawn, flight_number_hint
+from .flight_spawn import (ATTACK_RADIUS_M, ESCORT_POS, ORBIT_DEFAULT_S, Takeoff, build_flight_spawn, escort_orbit,
+                           flight_number_hint)
 from .model import CampaignState, Flight, FlightState, Pos, Side, SpawnState, StartMode
 from .protocol import PREFIX_FLIGHT, Hello, Op, as_list, group_name, parse_dcs_name
 
@@ -128,6 +129,7 @@ class AirSpawner:
             raise ValueError(f"{sq.name} has {sq.aircraft_ready} aircraft ready, {flight.id} needs {flight.aircraft}")
         # Its own number (given when planned: its callsign); older saves' flights get a free one.
         number = flight.number or self._free_number(flight, sq.side)
+        self._beside_awacs(flight)
         orbit_left = None
         if flight.hold_until is not None and flight.start is StartMode.AIR:
             orbit_left = max(0.0, flight.hold_until - self.state.clock)
@@ -156,6 +158,23 @@ class AirSpawner:
                                      dead=set(), landed=set(), shutdown=set(), took_off=airborne,
                                      number=number, frames=list(frames))
         self._notify(flight, "held on the ramp" if uncontrolled else "spawned")
+
+    def _beside_awacs(self, flight: Flight) -> None:
+        """An AWACS's escort coming into DCS in the air while its AWACS is there starts beside it
+        (ESCORT_POS: behind, below, to its right), on its heading at its speed: Run 71's, started on
+        the AWACS's track, found it 12 nm on and took minutes to catch up."""
+        st = escort_orbit(flight)
+        aw = self.state.flights.get(st.params["escort_of"]) if st is not None else None
+        if (aw is None or flight.start is not StartMode.AIR or aw.spawn is not SpawnState.SPAWNED
+                or aw.pos is None or aw.hdg is None):
+            return
+        h = math.radians(aw.hdg)
+        fwd, right = (math.cos(h), math.sin(h)), (-math.sin(h), math.cos(h))
+        back, up, side = ESCORT_POS["x"], ESCORT_POS["y"], ESCORT_POS["z"]
+        flight.pos = Pos(aw.pos.x + fwd[0] * back + right[0] * side, aw.pos.y + fwd[1] * back + right[1] * side)
+        flight.alt_m = (aw.alt_m if aw.alt_m is not None else st.alt_m) + up
+        flight.hdg, flight.speed_ms = aw.hdg, aw.speed_ms or flight.speed_ms
+        log.info("%s spawns beside %s, its AWACS", flight.id, aw.id)
 
     def adopt(self, flight: Flight, group: str, unit_names: list[str]) -> None:
         """A players' flight is in DCS: its Client group ``group`` (units ``unit_names``, seat order)

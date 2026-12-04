@@ -263,7 +263,7 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         await self.connect(e)
         a = e.state.ground_units["armor1"].pos
         rides = Rides(e)   # the real inject; only who's waiting is made up
-        rides.waiting_players = lambda: [{"name": "WAITING Uzi 4-1", "waiting": True, "pos": {"x": a.x, "y": a.y}}]
+        rides.waiting_players = lambda seen=(): [{"name": "WAITING Uzi 4-1", "waiting": True, "pos": {"x": a.x, "y": a.y}}]
 
         class Session:   # this test scenario has no map layer, so no session of its own
             _rules_sent = None

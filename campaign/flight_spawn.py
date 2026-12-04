@@ -193,10 +193,13 @@ def _first_tasks(flight: Flight, side: Side | None = None) -> list[dict]:
     # Fighters are weapons free. Everything else fires only at what its tasks name (open fire):
     # weapons free, Run 15's CAS lead left its attack to go after an SA-6 32 nm off its route.
     mission = flight.mission.upper()
-    roe = (ROE_WEAPON_HOLD if mission in NON_COMBAT_MISSIONS else
+    escorting = escort_orbit(flight) is not None
+    # An AWACS's escort fights only for the AWACS (its Escort task's engagement range): weapons free,
+    # Run 70's left Overlord to go 60 nm after red's A-50, which Overlord's datalink showed it.
+    roe = (ROE_WEAPON_HOLD if mission in NON_COMBAT_MISSIONS else ROE_OPEN_FIRE if escorting else
            ROE_WEAPON_FREE if mission in FIGHTER_MISSIONS else ROE_OPEN_FIRE)
     tasks = [_option(1, OPT_ROE, roe), _option(2, OPT_RTB_ON_BINGO, True)]
-    if flight.mission.upper() in FIGHTER_MISSIONS:
+    if flight.mission.upper() in FIGHTER_MISSIONS and not escorting:
         tasks.append(_task(3, "EngageTargets", {"targetTypes": ["Air"], "priority": 0,
                                                 "maxDistEnabled": True, "maxDist": AIR_ENGAGE_M}))
     if mission == "AWACS":
@@ -209,6 +212,12 @@ def _first_tasks(flight: Flight, side: Side | None = None) -> list[dict]:
         tasks.append(_task(len(tasks) + 1, "WrappedAction", {"action": {"id": "SetFrequency", "params": {
             "frequency": round(freq * 1_000_000), "modulation": 0, "power": 10}}}))
     return tasks
+
+
+def escort_orbit(flight: Flight) -> Waypoint | None:
+    """An AWACS's escort's station (its ORBIT with ``escort_of``, campaign/support.py), still to come."""
+    return next((w for w in flight.waypoints[flight.next_wp:] if w.action == "ORBIT" and w.params.get("escort_of")),
+                None)
 
 
 def comms_of(flight: Flight, side: Side | None = None) -> dict:
@@ -315,8 +324,26 @@ def build_flight_spawn(flight: Flight, aircraft_type: str, side: Side, *,
                 u.update(x=spot.x, y=spot.y, parking=term)
             units.append(u)
 
+    escort = escort_orbit(flight)
+    if escort is not None:
+        # Escorting from the first point, not from the station (Run 71: flying to the track first,
+        # the escort found the AWACS gone 12 nm on); the station leaves the route, so the escort
+        # goes home when its time's up. Its time: what's left on station, plus the way there.
+        on_now = route[0] is escort
+        left = (orbit_left_s if on_now and orbit_left_s is not None
+                else float(escort.params.get("duration_s", ORBIT_DEFAULT_S)))
+        if not on_now:
+            frm = flight.pos if flight.start is StartMode.AIR and flight.pos else (takeoff.pos if takeoff else route[0].pos)
+            left += math.hypot(escort.pos.x - frm.x, escort.pos.y - frm.y) / speed_ms
+        route = [w for w in route if w is not escort]
+        if flight.start is StartMode.AIR and not points:   # it was to start at the station: start there
+            points.append({"x": start.x, "y": start.y, "alt": alt, "alt_type": "BARO", "speed": spd,
+                           "speed_locked": True, "type": "Turning Point", "action": "Turning Point"})
     points += [_point(wp, speed_ms, orbit_left_s if i == 0 else None) for i, wp in enumerate(route)]
     first = points[0]
+    if escort is not None:
+        first.setdefault("task", {"id": "ComboTask", "params": {"tasks": []}})["params"]["tasks"].insert(
+            0, _wp_tasks(escort, speed_ms, left)[0])
     first["task"] = {"id": "ComboTask", "params": {"tasks": _first_tasks(flight, side) + [
         dict(t, number=t["number"] + 3) for t in (first.get("task") or {}).get("params", {}).get("tasks", [])]}}
 

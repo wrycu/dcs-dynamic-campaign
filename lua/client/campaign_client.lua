@@ -30,7 +30,8 @@ RPC methods (server -> this client):
                         the server's symbols on it and a side panel. Ctrl+Shift+F8 shows or hides it. See
                         open_map for the spec.
 This client -> server:
-  campaignClientHello(version)   on each mission load, so the server knows the script is here.
+  campaignClientHello(version, modules)   on each mission load, so the server knows the script is here;
+                        modules (version 31): this PC's Mods/aircraft folders, comma separated.
   campaignClick(key)             a window button (or a page's edQuery "click") was pressed.
   campaignWebEvent(stage, detail)  how the window and web page got on (window, open, created,
                                    loaded, mount_failed), and the map (map, map_click).
@@ -42,7 +43,7 @@ network (DCS can't send RPC to itself).
 Lua 5.1 (DCS).
 ]]
 
-local VERSION = 30
+local VERSION = 31
 
 local function log_info(msg) log.write("CAMPAIGN-CLIENT", log.INFO, msg) end
 local function log_error(msg) log.write("CAMPAIGN-CLIENT", log.ERROR, msg) end
@@ -1718,10 +1719,32 @@ local function auto_open_map()
   end
 end
 
+-- The aircraft modules this PC has: its Mods/aircraft folders ("FA-18C,A-10C_2,..."), so the server
+-- offers only the flights it can fly (version 31: the host joined an F-16 flight without the F-16).
+local function installed_aircraft()
+  local base = tostring(lfs.currentdir() or ""):gsub("\\", "/")
+  if base ~= "" and base:sub(-1) ~= "/" then base = base .. "/" end
+  for _, dir in ipairs({ base .. "Mods/aircraft", base .. "../Mods/aircraft" }) do   -- the install, or its bin
+    local names = {}
+    local ok = pcall(function()
+      for name in lfs.dir(dir) do
+        if name ~= "." and name ~= ".." then names[#names + 1] = name end
+      end
+    end)
+    if ok and #names > 0 then
+      table.sort(names)
+      return table.concat(names, ",")
+    end
+  end
+  return nil   -- not found: the server doesn't limit the flights
+end
+
 function callbacks.onMissionLoadEnd()
   pending_join = false
   if Sim.isMultiplayer() then   -- a client, or the host of a server hosted from DCS
-    to_server("campaignClientHello", VERSION)
+    local mods = installed_aircraft()
+    log_info("aircraft modules: " .. tostring(mods))
+    to_server("campaignClientHello", VERSION, mods)
     local ok, err = pcall(make_hotkey_window)
     if not ok then log_error("hotkeys: " .. tostring(err)) end
   end
