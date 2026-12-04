@@ -1178,6 +1178,19 @@ squadron's aircraft at home, including the AWACS and tankers (item 14), aren't a
 - Watch the cost: object counts and the ride's camera (Run 65: with the support jets in, F7 never
   reached the Humvee).
 
+**Built (2026-12-04, first DCS run is Run 74):**
+- Every squadron with aircraft at home is parked at its airfield (uncontrolled AI aircraft, its
+  tails, up to `squadron_statics`, on spots its type fits) while a player or one waiting at their
+  jet is within `[server] parked_nm` (40) of it, and loads when one comes into range. Once
+  everyone's 10 nm further off its aircraft go; the line's wrecks and stands are kept for when a
+  player comes back. The players' own base never empties while their jets are there.
+  campaign/dressing.py ``near``.
+- Flights from those bases take their parked airframes' spots (the existing ``takeoff_for``).
+- Due off, an AWACS starts on its ramp in DCS whenever a player's in, a tanker with one within
+  ``SUPPORT_SPAWN_M`` of its base (campaign/air_bubble.py ``departs_in_dcs``). A flight DCS can't
+  start (no parking it fits) takes off without DCS instead of retrying forever.
+- Ground crew only at bases with the players' jets. Beyond `parked_nm`: nothing (not statics).
+
 ## 54. Flights that grow to fit their players (asked for 2026-12-03)
 
 Every flight was a 2-ship: a third player had nowhere to go but another flight.
@@ -1197,6 +1210,10 @@ Every flight was a 2-ship: a third player had nowhere to go but another flight.
 others may be riding or waiting), and a commit refused while anyone's riding or waiting for their
 jets (a second flight's commit restarts the mission under them). Growing and the two Humvees need
 three or four players in DCS: unit tests only so far.
+
+**To test (deferred 2026-12-04):** Run 73 in [testing in DCS](testing-in-dcs.md) (the solo 4-ship
+from build/saves/four_ship_test.json), then growing and the two Humvees with three or four players.
+The save's builder script was lost with its scratchpad: write one in tools/ if the save goes stale.
 
 ## Minor improvements
 

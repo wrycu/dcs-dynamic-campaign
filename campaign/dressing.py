@@ -31,8 +31,17 @@ then arming, then checks; a repair crew, light or heavy by its damage; and about
 ready ones a "parked" set. The crew changes as the state does (``tick``).
 
 The statics stay for the whole mission (cheap), so the line is still there when the flight comes
-home. Statics are named ``st:<squadron id>#<n>``. Needs the ride's jets (``Rides.jets``): only with
-``ride_to_jet``.
+home. Statics are named ``st:<squadron id>#<n>``.
+
+**Every airfield near players** (backlog item 53): every other squadron with aircraft at home
+is parked the same way at its airfield while a player (or one waiting at their jet) is within
+``[server] parked_nm`` of it (``near``), on the spots its type fits (an E-3 or a KC-135 only
+on big ones), grouped round the best free one. The aircraft go once every player is
+``PARKED_OUT_M`` further off (never at a base with the players' jets on it); the line stays
+(its wrecks, and the stands kept), and the aircraft come back when a player does. Flights from there take their parked airframes' spots as
+the players' squadron's do. Ground crew only where the players' own jets are (the object count).
+
+The players' squadrons' lines need the ride's jets (``Rides.jets``): only with ``ride_to_jet``.
 
 **Ground crew** (campaign/ground_crew.py; the sets were tried in Runs 51 and 52 with
 tools/crew_mockup.py): round each of the committed flights' jets a set for a jet getting ready
@@ -59,9 +68,10 @@ from . import ground_crew as gc
 from . import model_boxes
 from . import ride as plan_ride
 from .bridge import BridgeError
+from .bubble import nearest
 from .catalog import COUNTRY_FOR_SIDE
 from .model import ON_BASE, TURNAROUND_S, AirframeState, FlightState, Pos, SpawnState
-from .parking import MATCH_M, SHELTER, stand_name, usable_spots
+from .parking import FIGHTER_SPOTS, MATCH_M, SHELTER, stand_name, usable_spots
 from .payloads import UnknownPayload, dcs_payload
 from .protocol import PREFIX_STATIC, as_list, group_name, parse_dcs_name, unit_name
 from .seats import seat_name
@@ -87,6 +97,9 @@ LOOK_M = 60.0             # buildings this close to a jet are kept clear of (or 
 # but every crew keeps off the taxiways the others use (taxinet ``through``).
 SWEEP = tuple((f, gc.HORNET_SPAN / 2 + 0.8) for f in (2.0, 6.0, 10.0, 14.0, 18.0, 22.0))
 NIGHT = (6.5, 18.5)       # hours of day: the night variants outside these
+NM = 1852.0
+PARKED_OUT_M = 10 * NM    # a base's parked aircraft go once every player is this much beyond parked_nm
+RETRY_S = 300.0           # a line DCS couldn't give parking for is tried again after this (campaign clock)
 
 
 @dataclass
@@ -131,6 +144,8 @@ class Line:
     spots: list[Spot] = field(default_factory=list)   # the spots it may use, best first
     net: Any = None                                   # the base's taxiways (headings)
     next_n: int = 1
+    crew: bool = True                                 # ground crew round them (the players' bases only)
+    active: bool = True                               # parked now (a player near); else its aircraft are gone
 
     @property
     def shown(self) -> int:
@@ -154,6 +169,7 @@ class Dressing:
         self.night = False
         self.boxes: dict[str, list[float]] | None = None
         self.landed: dict[str, tuple[str, int]] = {}   # players' jets shut down after landing: unit -> (flight, seat)
+        self.retry_at: dict[str, float] = {}   # squadron id -> when to try its line again (no parking known)
 
     @property
     def st(self):
@@ -195,15 +211,17 @@ class Dressing:
     async def on_mission(self) -> None:
         """The session mission is loaded and the rides know its jets: each committed flight's
         squadron's line."""
-        self.lines, self.crews, self.outlines = {}, {}, {}
-        if not self.rides.jets:
-            return
+        self.lines, self.crews, self.outlines, self.retry_at = {}, {}, {}, {}
         await self.time_of_day()
+        if not self.rides.jets:
+            await self.near()
+            return
         for fid, jets in self.rides.jets.items():   # the flights' jets first: they're there anyway
             for j in jets:
                 self.outlines[self.jet_key(fid, j.seat)] = self.jet_outline(j.type, j.pos, j.heading, taxis=True)
         if self.cap > 0:
             await self.park_lines()
+            await self.near()
         for fid, jets in self.rides.jets.items():
             f = self.st.flights.get(fid)
             if f is None or f.spawn is SpawnState.SPAWNED:
@@ -220,33 +238,112 @@ class Dressing:
             f = self.st.flights.get(fid)
             if f is not None:
                 jets_by_sq.setdefault(f.squadron_id, []).extend(jets)
-        every_jet = [j.pos for jets in self.rides.jets.values() for j in jets]
-        taken: set[int] = set()
         for sq_id, jets in jets_by_sq.items():
-            sq = self.st.squadrons.get(sq_id)
-            if sq is None:
+            if sq_id not in self.st.squadrons:
                 continue
             f = next(f for fid in self.rides.jets if (f := self.st.flights.get(fid)) and f.squadron_id == sq_id)
             airbase = self.rides.airbase(f)
             if not airbase:
                 continue
-            try:
-                spots = await self.spots_for(airbase, sq.aircraft_type, every_jet, taken)
-            except (BridgeError, asyncio.TimeoutError, KeyError, TypeError, ValueError) as e:
-                log.warning("DRESS no parking for %s at %s: %s", sq.name, airbase, e)
-                continue
-            base = self.rides.bases.get(airbase)
             c = Pos(sum(j.pos.x for j in jets) / len(jets), sum(j.pos.y for j in jets) / len(jets))
+            await self.add_line(sq_id, airbase, c, jets[0].heading, crew=True)
+
+    def ride_bases(self) -> set[str]:
+        """The airbases with the players' jets on them."""
+        return {self.rides.airbase(f) for fid in self.rides.jets if (f := self.st.flights.get(fid)) is not None}
+
+    async def add_line(self, sq_id: str, airbase: str, around: Pos | None, heading: float, crew: bool) -> Line | None:
+        """The squadron's line at ``airbase``: the free spots its type fits, shelters within
+        SHELTER_NEAR_M of ``around`` first, then nearest it (without ``around``: round the base's
+        best free spot), not those of other lines there or the players' jets; and its aircraft
+        parked."""
+        sq = self.st.squadrons[sq_id]
+        every_jet = [j.pos for jets in self.rides.jets.values() for j in jets]
+        taken = {s.term for line in self.lines.values() if line.airbase == airbase for s in line.spots}
+        try:
+            spots = await self.spots_for(airbase, sq.aircraft_type, every_jet, taken)
+        except (BridgeError, asyncio.TimeoutError, KeyError, TypeError, ValueError) as e:
+            log.warning("DRESS no parking for %s at %s: %s", sq.name, airbase, e)
+            self.retry_at[sq_id] = self.st.clock + RETRY_S
+            return None
+        if around is None and spots:
+            best = min(spots, key=lambda s: (FIGHTER_SPOTS.index(s.type) if s.type in FIGHTER_SPOTS else 9,
+                                             s.dist_rw))
+            around = best.pos
+        if around is not None:
+            c = around
             spots.sort(key=lambda s: (not (s.type == SHELTER and _d(s.pos, c) <= SHELTER_NEAR_M), _d(s.pos, c)))
-            spots = spots[:2 * self.cap]   # room for wrecks and spots taken by flights
-            taken.update(s.term for s in spots)
-            self.lines[sq_id] = Line(sq_id, airbase, sq.aircraft_type, jets[0].heading, spots,
-                                     base.net if base is not None else None)
-            await self.clear_old(sq_id)
-            await self.sync(sq_id)
-            log.info("DRESS %s at %s: %d of %d aircraft parked (%d spots, %d shelters)", sq.name, airbase,
-                     self.lines[sq_id].shown, sq.on_base(), len(spots),
-                     sum(1 for s in spots if s.type == SHELTER))
+        spots = spots[:2 * self.cap]   # room for wrecks and spots taken by flights
+        base = self.rides.bases.get(airbase)
+        line = self.lines[sq_id] = Line(sq_id, airbase, sq.aircraft_type, heading, spots,
+                                        base.net if base is not None else None, crew=crew)
+        await self.clear_old(sq_id)
+        await self.sync(sq_id)
+        log.info("DRESS %s at %s: %d of %d aircraft parked (%d spots, %d shelters)", sq.name, airbase,
+                 line.shown, sq.on_base(), len(spots), sum(1 for s in spots if s.type == SHELTER))
+        return line
+
+    def players_near(self) -> list[Any]:
+        """Where the players are (and those waiting at their jets): the air bubble's observers."""
+        bubble = getattr(self.e, "air_bubble", None)
+        return list(getattr(bubble, "observers", None) or [])
+
+    async def near(self) -> None:
+        """Every squadron's line at its airfield while a player is within ``parked_nm`` of it, its
+        aircraft gone once they're all ``PARKED_OUT_M`` further off (see the module docstring)."""
+        reach = float(getattr(self.e.settings.server, "parked_nm", 0) or 0) * NM
+        if self.cap <= 0 or reach <= 0:
+            return
+        players = self.players_near()
+        crew_at = self.ride_bases()
+        for sq in list(self.st.squadrons.values()):
+            airbase = self.e.dcs_airbase(sq.base_id) if hasattr(self.e, "dcs_airbase") else sq.base_id
+            pos = self.e.airbase_pos(airbase) if hasattr(self.e, "airbase_pos") else None
+            if pos is None:
+                continue   # off the map, or not a DCS airbase
+            d = nearest(pos, players)
+            line = self.lines.get(sq.id)
+            if line is not None and line.airbase != airbase:
+                continue   # the players' line, elsewhere (it moved base): leave it
+            if d <= reach:
+                if line is None:
+                    if sq.on_base() and self.retry_at.get(sq.id, -math.inf) <= self.st.clock:
+                        await self.add_line(sq.id, airbase, None, 0.0, crew=airbase in crew_at)
+                elif not line.active:
+                    await self.wake(line)
+            elif (line is not None and line.active and d > reach + PARKED_OUT_M
+                  and airbase not in crew_at):   # the players' jets are there: they'll be back
+                await self.sleep(line)
+
+    async def sleep(self, line: Line) -> None:
+        """Nobody near: the line's aircraft and crew go (its spots, wrecks and stands are kept)."""
+        for spot in [s for s in line.spots if s.static and not s.wreck]:
+            await self.unpark(spot)
+        line.active = False
+        log.info("DRESS %s at %s: nobody near, its parked aircraft go", self.st.squadrons[line.squadron_id].name,
+                 line.airbase)
+
+    async def wake(self, line: Line) -> None:
+        """A player near again: the line's free spots looked for again (flights may have taken some),
+        its aircraft parked."""
+        sq = self.st.squadrons[line.squadron_id]
+        every_jet = [j.pos for jets in self.rides.jets.values() for j in jets]
+        taken = {s.term for other in self.lines.values() if other is not line and other.airbase == line.airbase
+                 for s in other.spots}
+        have = {s.term for s in line.spots}
+        try:
+            fresh = await self.spots_for(line.airbase, sq.aircraft_type, every_jet, taken | have)
+        except (BridgeError, asyncio.TimeoutError, KeyError, TypeError, ValueError) as e:
+            log.warning("DRESS no parking for %s at %s: %s", sq.name, line.airbase, e)
+            fresh = []
+        if line.spots and fresh:
+            c = line.spots[0].pos
+            fresh.sort(key=lambda s: _d(s.pos, c))
+        line.spots += fresh[:max(0, 2 * self.cap - sum(1 for s in line.spots if not s.wreck))]
+        line.active = True
+        await self.sync(line.squadron_id)
+        log.info("DRESS %s at %s: a player near, %d of %d aircraft parked", sq.name, line.airbase, line.shown,
+                 sq.on_base())
 
     async def spots_for(self, airbase: str, aircraft_type: str, jets: list[Pos], taken: set[int]) -> list[Spot]:
         """The airbase's free spots the type fits (as for ramp starts), away from the players' jets."""
@@ -284,7 +381,7 @@ class Dressing:
         spot from last time if that's free; a damaged one in a shelter (or on the farthest spot),
         the others on the best free spots."""
         line = self.lines.get(sq_id)
-        if line is None:
+        if line is None or not line.active:
             return
         want = self.wanted_frames(sq_id)
         keep = {a.n for a in want}
@@ -410,7 +507,7 @@ class Dressing:
 
     async def recrew(self, line: Line, spot: Spot) -> None:
         """The crew round a parked jet its airframe's state calls for now (``crew_for``)."""
-        want = self.crew_for(line.squadron_id, spot)
+        want = self.crew_for(line.squadron_id, spot) if line.crew else None
         if spot.crew is None or want == spot.crew_set:
             return
         sq = self.st.squadrons[line.squadron_id]
@@ -439,6 +536,7 @@ class Dressing:
             log.warning("DRESS removing %s: %s", name, e)
 
     async def tick(self) -> None:
+        await self.near()
         for sq_id in list(self.lines):
             await self.sync(sq_id)
             line = self.lines[sq_id]

@@ -5,8 +5,10 @@ Rules:
   and taken back out of DCS once every player is beyond ``air_despawn``, it has been in DCS for
   ``air_min_dwell`` and it hasn't been in a fight for ``PIN_S``.
 - A flight due to take off (``takeoff_time`` reached on the campaign clock) starts in DCS on the
-  ramp or runway if a player is within ``air_spawn`` of its base; otherwise it takes off without
-  DCS. Flights with an AIR start, or no base, begin at their first waypoint.
+  ramp or runway if a player is within ``air_spawn`` of its base (an AWACS: any player in the
+  mission; a tanker: within ``SUPPORT_SPAWN_M``; see ``departs_in_dcs``); otherwise, or if DCS can't
+  start it there (no parking it fits), it takes off without DCS. Flights with an AIR start, or no
+  base, begin at their first waypoint.
 - Flights that aren't in DCS fly their route at their cruise speed (``catalog.flight_cruise_ms``), orbit for the ORBIT waypoint's
   duration, and are home when they reach LAND or EXIT.
 - Support flights (campaign/support.py) are wanted further out: an AWACS whenever any player is in
@@ -218,7 +220,7 @@ class AirBubble:
                 continue
             if f.spawn is SpawnState.AGGREGATED and f.state is FlightState.PLANNED and f.takeoff_time <= now:
                 base = self.base_pos(self.state.squadrons[f.squadron_id])
-                if f.start is not StartMode.AIR and base is not None and nearest(base, self.observers) <= cfg.air_spawn:
+                if f.start is not StartMode.AIR and base is not None and self.departs_in_dcs(f, base):
                     wanted.append((0, nearest(base, self.observers), f.id))
                 else:
                     plan.launch_virtual.append(f.id)
@@ -251,6 +253,15 @@ class AirBubble:
             if not early and self.state.flights[fid].state is FlightState.PLANNED:
                 plan.launch_virtual.append(fid)
         return plan
+
+    def departs_in_dcs(self, f: Flight, base: Pos) -> bool:
+        """A flight due off starts in DCS at its base: an AWACS whenever a player is in (it'd be
+        wanted in DCS on station anyway), a tanker with a player within ``SUPPORT_SPAWN_M`` of its
+        base, any other with one within ``air_spawn`` (backlog item 53)."""
+        d = nearest(base, self.observers)
+        if f.mission == "AWACS":
+            return bool(self.observers)
+        return d <= (SUPPORT_SPAWN_M if f.mission == "TANKER" else self.cfg.air_spawn)
 
     def support_distance(self, f: Flight) -> float | None:
         """For a support flight on its way to its station or on it: 0 for an AWACS while any player is
@@ -287,7 +298,17 @@ class AirBubble:
                 self.backoff_until[fid] = self.state.clock + FAIL_BACKOFF_S
         for fid in plan.aggregate:
             await self._run(fid, self._aggregate)
-        for fid in plan.launch_dcs + plan.spawn:
+        for fid in plan.launch_dcs:   # due off: one that can't start in DCS (no parking it fits) goes without
+            if not await self._run(fid, self._spawn):
+                f = self.state.flights[fid]
+                if f.spawn is SpawnState.AGGREGATED and f.state is FlightState.PLANNED:
+                    try:
+                        self.air.launch_aggregated(f, self.base_pos(self.state.squadrons[f.squadron_id]))
+                        self.backoff_until.pop(fid, None)
+                        log.info("%s takes off without DCS instead", fid)
+                    except ValueError as e:
+                        log.warning("%s can't launch: %s", fid, e)
+        for fid in plan.spawn:
             await self._run(fid, self._spawn)
         for fid in plan.hold:
             await self._run(fid, self._hold)
@@ -295,14 +316,16 @@ class AirBubble:
             await self._run(fid, self.air.start)
         return plan
 
-    async def _run(self, fid: str, op: Callable[[Flight], Awaitable[None]]) -> None:
+    async def _run(self, fid: str, op: Callable[[Flight], Awaitable[None]]) -> bool:
         f = self.state.flights[fid]
         self.busy.add(fid)
         try:
             await op(f)
+            return True
         except Exception as e:  # noqa: BLE001 - back off and try again later
             log.warning("%s: %s failed: %s", fid, op.__name__.strip("_"), e)
             self.backoff_until[fid] = self.state.clock + FAIL_BACKOFF_S
+            return False
         finally:
             self.busy.discard(fid)
 

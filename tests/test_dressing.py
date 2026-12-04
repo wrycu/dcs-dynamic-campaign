@@ -304,6 +304,86 @@ class DressingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.s.dressing.lines, {})
 
 
+class NearTests(DressingTests):
+    """Every squadron parked at its airfield while a player is near (backlog item 53)."""
+
+    def setUp(self):
+        super().setUp()
+        from types import SimpleNamespace
+        self.e.settings.server.parked_nm = 40
+        self.e.airbases["Red"] = {"name": "Red", "id": 9, "pos": {"x": 200_000.0, "y": 0.0}, "category": 0}
+        self.e.dcs_airbase = lambda base_id: {"red_ab": "Red"}.get(base_id, "Base")
+        self.e.airbase_pos = lambda name: Pos(**self.e.airbases[name]["pos"]) if name in self.e.airbases else None
+        self.red_spots = [spot(t, 200_000.0 + 30 * t, 100.0) for t in range(1, 9)]
+        base_call = self.e.mission_call
+
+        async def call(op, data):
+            if op == "query" and data.get("what") == "parking" and data.get("airbase") == "Red":
+                return {"spots": self.red_spots}
+            return await base_call(op, data)
+        self.e.mission_call = call
+
+        async def stands_at(airdrome_id):
+            return [Stand(Pos(s["pos"]["x"], s["pos"]["y"]), s["type"] == 68, True, 30.0, 30.0)
+                    for s in (self.red_spots if airdrome_id == 9 else self.e.spots)]
+        self.e.stands_at = stands_at
+        self.e.air_bubble = SimpleNamespace(observers=[])
+
+    def player_at(self, x):
+        from campaign.bubble import Observer
+        self.e.air_bubble.observers = [Observer(Pos(x, 0.0))]
+
+    def red_parked(self):
+        line = self.s.dressing.lines.get("red_sq")
+        return sorted(s.term for s in line.spots if s.static and not s.wreck) if line else []
+
+    async def test_another_base_is_parked_while_a_player_is_near(self):
+        self.player_at(1000.0)                       # at the players' base, 108 nm from Red
+        await self.s.on_mission()
+        self.assertNotIn("red_sq", self.s.dressing.lines)
+        self.player_at(200_000.0 - 35 * 1852)        # 35 nm from Red
+        await self.s.dressing.tick()
+        self.assertEqual(self.red_parked(), [1, 2, 3, 4, 5, 6])   # 8 at home, capped at 6
+        groups = [d for d in self.mission("spawn_group") if d["group"]["name"].startswith("st:red_sq_parked")]
+        self.assertEqual(len(groups), 6)
+        self.assertEqual({g["group"]["route"]["points"][0]["airdromeId"] for g in groups}, {9})
+        self.assertEqual({g["group"]["units"][0]["type"] for g in groups}, {"MiG-29A"})
+        self.assertFalse([k for k in self.s.dressing.crews if "red_sq" in k])   # no crew away from the players' jets
+        self.player_at(200_000.0 - 45 * 1852)        # 45 nm: inside the margin, they stay
+        await self.s.dressing.tick()
+        self.assertEqual(len(self.red_parked()), 6)
+        self.player_at(200_000.0 - 55 * 1852)        # 55 nm: they go
+        await self.s.dressing.tick()
+        self.assertEqual(self.red_parked(), [])
+        self.assertFalse(self.s.dressing.lines["red_sq"].active)
+        gone = {d["group"] for d in self.mission("despawn_group")}
+        self.assertTrue({g["group"]["name"] for g in groups} <= gone)
+        self.player_at(200_000.0)                    # back: parked again, on their own stands
+        await self.s.dressing.tick()
+        self.assertEqual(self.red_parked(), [1, 2, 3, 4, 5, 6])
+        self.assertEqual(self.s.dressing.parked("Red", "red_sq")[0]["term"], 1)
+
+    async def test_the_players_base_stays_with_nobody_seen(self):
+        await self.s.on_mission()                    # no telemetry yet: nobody seen
+        await self.s.dressing.tick()
+        self.assertEqual(self.parked(), [10, 11, 12, 13, 14, 15])
+        self.assertNotIn("red_sq", self.s.dressing.lines)
+
+    async def test_off_at_zero(self):
+        self.e.settings.server.parked_nm = 0
+        self.player_at(200_000.0)
+        await self.s.on_mission()
+        await self.s.dressing.tick()
+        self.assertNotIn("red_sq", self.s.dressing.lines)
+
+    async def test_without_the_ride_too(self):
+        self.e.settings.server.ride_to_jet = False
+        self.player_at(200_000.0)
+        await self.s.on_mission()
+        self.assertEqual(self.red_parked(), [1, 2, 3, 4, 5, 6])
+        self.assertNotIn("blue_sq", self.s.dressing.lines)   # Base is 108 nm off
+
+
 class CrewTests(DressingTests):
     """Ground crew round the flight's jets and the parked line (the tests above, with crew on)."""
 

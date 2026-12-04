@@ -2058,3 +2058,21 @@ an uncommitted 4-ship taking off 25 min after the server starts, you in seat 1, 
 Not testable alone: growing (a third player joining a full 2-ship) and the two Humvees (four
 players): unit tests only.
 
+
+## Run 74: parked aircraft at every airfield near players (backlog item 53)
+
+Any save with a committed Hornet flight at Prince Hassan; `[server] parked_nm = 40`.
+1. Mission loads: the server log has `DRESS VFA-... at Prince Hassan` as before, and a `DRESS ... at`
+   line for every other squadron whose base is within 40 nm of the players' jets (King Hussein
+   Air College's A-10s, if it's that close), none for bases further off.
+2. Fly towards Muwaffaq Salti: about 40 nm out, `DRESS ... a player near` for the Vipers, the
+   KC-135s and the MPRS. Over the base: F-16s on the fighter spots with their tails, the tankers
+   only on spots big enough, no ground crew round them.
+3. Fly away: once you're 50 nm off, `nobody near, its parked aircraft go`, and they're gone from
+   the F10 map. Fly back: they're back on the same stands.
+4. An AI flight from Muwaffaq Salti due off while you're near starts from its squadron's parked
+   jets (their spots, their tails).
+5. The AWACS's next slot: it starts on the ramp at Marka in DCS (on the F10 map there), wherever
+   you are; a tanker only with you within 100 nm of Muwaffaq Salti. If a base has no spot that
+   fits it: `takes off without DCS instead`.
+6. Watch the frame rate and the object count as the bases fill (and the Humvee's camera, Run 65).

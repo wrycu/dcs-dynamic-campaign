@@ -361,6 +361,41 @@ class BubbleTests(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(u["alt"], a["alt"] - 600, delta=1)  # ...below
         self.assertAlmostEqual(u["heading"], h, delta=0.01)
 
+    def due(self, fid, sq, mission):
+        from campaign.model import Flight, StartMode
+        f = Flight(fid, "p", sq, "Overlord 1", mission, 1, "",
+                   [Waypoint(Pos(0, 0), 7600, action="ORBIT", params={"duration_s": 3600, "support": mission}),
+                    Waypoint(Pos(0, 0), 0, action="LAND", params={"airdrome_id": 1})], 0.0,
+                   start=StartMode.RAMP_HOT)
+        self.state.flights[fid] = f
+        return f
+
+    async def test_support_departs_from_its_base_in_dcs(self):
+        # Item 53: due off, an AWACS starts on its ramp in DCS with any player in, a tanker with one
+        # within 100 nm of its base; an ordinary flight only within air_spawn.
+        self.due("aw1", "aw", "AWACS")
+        self.due("kc1", "kc", "TANKER")
+        self.players((300 * support.NM, 0))
+        plan = self.bubble.plan()
+        self.assertEqual(plan.launch_dcs, ["aw1"])
+        self.assertEqual(plan.launch_virtual, ["kc1"])
+        self.players((90 * support.NM, 0))
+        self.assertEqual(sorted(self.bubble.plan().launch_dcs), ["aw1", "kc1"])
+        self.players()
+        self.assertEqual(sorted(self.bubble.plan().launch_virtual), ["aw1", "kc1"])   # nobody in
+
+    async def test_no_parking_it_fits_takes_off_without_dcs(self):
+        f = self.due("aw1", "aw", "AWACS")
+
+        async def no_parking(f):
+            raise ValueError("only 0 free parking spots at b that E-3A fits")
+        self.bubble.takeoff_for = no_parking
+        self.players((0, 0))
+        plan = await self.bubble.tick()
+        self.assertEqual(plan.launch_dcs, ["aw1"])
+        self.assertNotEqual(f.state, FlightState.PLANNED)
+        self.assertEqual(f.spawn, SpawnState.AGGREGATED)
+
     async def test_awacs_whenever_players_are_in_tankers_when_near(self):
         aw = self.support_flight("aw1", "aw", "AWACS", "AWACS", Pos(0, 0))
         kc = self.support_flight("kc1", "kc", "TANKER", "TANKER boom", Pos(0, 0))

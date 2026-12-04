@@ -21,6 +21,10 @@ ride_kmh = 50
 # The rest of the flight's squadron parked round its jets as statics (with the ride), at most
 # this many. 0: none.
 squadron_statics = 12
+# Every squadron's aircraft at home parked at its airfield (as aircraft, with their tails) while a
+# player is within this many nm of it; nothing there while nobody is. 0: only the committed flights'
+# squadrons.
+parked_nm = 40
 # Ground crew and equipment round the flight's jets and the squadron's parked ones (with the ride).
 ground_crew = true
 # The jets the ride drives to are uncontrolled AI jets with the flight's loadout (you see your
