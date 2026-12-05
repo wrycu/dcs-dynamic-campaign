@@ -70,6 +70,16 @@ class BuildTests(unittest.TestCase):
         self.assertEqual((land["type"], land["airdromeId"]), ("Land", 18))
         self.assertEqual(g["units"][0]["payload"]["pylons"], {})
 
+    def test_dead_attacks_the_sites_units(self):
+        # Item 51: a DEAD flight bombs the site's units (3 km), not SEAD's air defence in 30 km.
+        wps = [Waypoint(Pos(30_000, 0), 6_000, action="DEAD", params={"site": "sa6", "radius_m": 3_000})]
+        g = build_flight_spawn(flight(mission="DEAD", loadout="", wps=wps), "F-16C_50", Side.BLUE).data["group"]
+        self.assertEqual(g["task"], "Ground Attack")
+        (t,) = [t for pt in g["route"]["points"] for t in pt.get("task", {}).get("params", {}).get("tasks", [])
+                if t["id"] == "EngageTargetsInZone"]
+        self.assertEqual((t["id"], t["params"]["zoneRadius"], t["params"]["targetTypes"]),
+                         ("EngageTargetsInZone", 3_000, ["Air Defence"]))
+
     def test_ferry_holds_fire(self):
         g = build_flight_spawn(flight(mission="FERRY", loadout=""), "MiG-29A", Side.RED).data["group"]
         first = g["route"]["points"][0]["task"]["params"]["tasks"]

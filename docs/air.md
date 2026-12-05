@@ -19,6 +19,7 @@ How a campaign `Flight` becomes a DCS group and back. The code is in `campaign/f
   - `ORBIT`: circle the point for a set time.
   - `CAS`: engage ground units in a zone.
   - `SEAD`: engage air defences in a zone.
+  - `DEAD`: attack the air defence site at the point (its units within 3 km); group task Ground Attack.
   - `BOMB`: bomb a point.
   - `EXIT`: leave the map; reaching it counts as getting home.
   - `LAND`: land at an airbase; must be the last waypoint.

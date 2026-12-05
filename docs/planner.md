@@ -21,7 +21,7 @@ to shoot it down.
 - **Model:** `Package`, `Flight`, `Waypoint`, `ATO` and `Squadron` (`campaign/model.py`).
   `Flight.player_preferred` is there for flights offered to players first.
 - **Flights in DCS** ([air](air.md)): ramp, runway and air starts; the waypoint actions `ORBIT`,
-  `CAS`, `SEAD`, `BOMB`, `EXIT` and `LAND`; stock loadouts by name; squadron stock out and back;
+  `CAS`, `SEAD`, `DEAD`, `BOMB`, `EXIT` and `LAND`; stock loadouts by name; squadron stock out and back;
   watchdogs; taking an airborne flight out of DCS and back.
 - **Flights not in DCS:** the air bubble flies them along their waypoints and spawns them near
   players. But nothing happens at their target: an aggregated CAS flight orbits and goes home.
@@ -61,7 +61,8 @@ Scored as value × urgency ÷ risk, highest first, until the aircraft for the cy
 |---|---|---|---|
 | CAS | an objective under attack, by either side | battles blue is fighting; more when the odds are close | 2× A-10C, F-16C or F/A-18C, 30–40 min on station |
 | Interdiction | red formations marching to the front or massed next to it | their power and how soon they arrive | 2× F-16C, F/A-18C or F-15E |
-| SEAD | SAM sites whose envelope covers a package's route or target, or the front | the packages they threaten | 2× F-16C or F/A-18C, with the package |
+| SEAD | SAM sites whose envelope covers a package's route or target | the packages they threaten | 2× F-16C or F/A-18C (HARMs), only with a package |
+| DEAD | SAM sites covering the front, and those that stopped a package | the site's danger, or what it stopped | 2× F-15E, F-16C or F/A-18C (guided bombs), its own package with SEAD on the site |
 | Strike | airbases with red aircraft (runways), then depots and power plants | red sorties prevented; later supply (item 9) | 2–4× F-15E or F/A-18C |
 | CAP | the front, where red fighters can reach | red fighters within reach | 2× F-15C or F-16C, 45–60 min on station |
 | Escort | packages red fighters can reach | the package's value | 2× F-15C or F-16C |
@@ -123,6 +124,9 @@ It's built on `combat.py`, the same functions P7 balanced:
 - **SEAD at its target:** `sead_kills`. A hit takes the site's tracking radar out of its
   composition, the same loss a DCS kill would cause, so the site is down until it's repaired
   (item 9).
+- **DEAD at its target** (item 51): the site's and its guards' `shorad_losses`, then
+  `dead_kills`: about `AirType.dead` hits per aircraft, on the launchers and radars first. They're
+  destroyed: the site stays down until they're replaced.
 - **CAS, interdiction and strike** at their target: `shorad_losses` against the target's own
   air defence, then `cas_kills` against the formations in the zone. Losses come off their
   compositions, as in a ground fight. Strikes damage the objective's features (`feature_damage`).
@@ -247,8 +251,10 @@ ready, vehicles killed from the air) and writes `build/war/<scenario>-air-<hours
 - **The planner** (sections 1–3): each task is scored, then divided by its SAM risk (the summed
   shot-down chances on the way and at the target; SEAD counts), and tasks above 15% risk aren't
   flown. CAP stations are moved back out of known SAM envelopes. A package may borrow 2 aircraft
-  from the next hour so that SEAD and escorts fit. Standalone SEAD is limited to the 2 most
-  dangerous sites near the front per hour.
+  from the next hour so that SEAD and escorts fit. DEAD is limited to 2 packages per hour: first
+  sites that stopped a package (too dangerous without SEAD, over the risk limit, or no way in),
+  scored just above what they stopped, then the most dangerous near the front. SEAD only flies
+  with a package.
 - **Reproducible:** each roll uses the seed with the flight, waypoint or hour; the same seed gives
   the same war (a test checks it under different `PYTHONHASHSEED`s).
 

@@ -14,6 +14,8 @@ Air fights are per mission:
 - SAMs: each aircraft has a chance to be shot down per site whose range it enters, lower with
   SEAD in the package, with ECM, and for a site only passed rather than attacked;
 - SEAD: each aircraft with anti-radiation missiles has a chance to knock out a site's radar;
+- DEAD: each aircraft with guided bombs or missiles destroys a few of a site's launchers and
+  radars (``dead_kills``);
 - CAS: each aircraft that reaches the target kills vehicles at a per-type rate.
 
 The numbers are first guesses tuned to give believable results (see ``tools/war_sim.py
@@ -217,20 +219,21 @@ class AirType:
     cas_kills: float   # vehicles killed per sortie that reaches a CAS target
     sead: float = 0.0  # chance per sortie to knock out a SAM site's radar (anti-radiation missiles)
     ecm: float = 1.0   # multiplies SAM shot-down chances
+    dead: float = 0.0  # a SAM site's launchers and radars destroyed per sortie that reaches it (guided weapons)
 
 
 AIR_TYPES: dict[str, AirType] = {
-    "F-16C_50": AirType(9, 0.6, sead=0.35, ecm=0.7),
-    "FA-18C_hornet": AirType(9, 0.6, sead=0.3, ecm=0.7),
+    "F-16C_50": AirType(9, 0.6, sead=0.35, ecm=0.7, dead=0.8),
+    "FA-18C_hornet": AirType(9, 0.6, sead=0.3, ecm=0.7, dead=0.8),
     "F-15C": AirType(10, 0),
-    "A-10C_2": AirType(2, 1.0),
+    "A-10C_2": AirType(2, 1.0, dead=0.6),
     "MiG-29A": AirType(6, 0.3),
     "MiG-23MLD": AirType(4, 0.4),
     "MiG-21Bis": AirType(3, 0.3),
-    "Su-22M4": AirType(1, 0.5),
-    "Su-17M4": AirType(1, 0.5),      # DCS's Su-22 (the export Su-17)
-    "Su-24M": AirType(1, 0.6, ecm=0.9),
-    "F-15ESE": AirType(8, 0.8, ecm=0.7),
+    "Su-22M4": AirType(1, 0.5, dead=0.4),
+    "Su-17M4": AirType(1, 0.5, dead=0.4),      # DCS's Su-22 (the export Su-17)
+    "Su-24M": AirType(1, 0.6, ecm=0.9, dead=0.7),
+    "F-15ESE": AirType(8, 0.8, ecm=0.7, dead=1.2),
     # support: unarmed
     "E-3A": AirType(0, 0), "A-50": AirType(0, 0), "E-2C": AirType(0, 0), "KJ-2000": AirType(0, 0),
     "KC-135": AirType(0, 0), "KC135MPRS": AirType(0, 0), "KC130": AirType(0, 0), "IL-78M": AirType(0, 0),
@@ -363,6 +366,25 @@ def shorad_losses(aircraft: list[str], target: dict[str, int], rng: random.Rando
 def sead_kills(aircraft: list[str], rng: random.Random) -> bool:
     """Does the SEAD flight knock out the site it is sent against?"""
     return any(rng.random() < atype(t).sead for t in aircraft)
+
+
+def dead_kills(aircraft: list[str], site: dict[str, int], rng: random.Random) -> dict[str, int]:
+    """A SAM site's vehicles destroyed by a DEAD flight that reached it: each aircraft's hits
+    (``AirType.dead`` on average) go to the launchers and radars first, then the rest."""
+    cls = sam_class(site) or next((SAM_LAUNCHERS[t] for t in site if t in SAM_LAUNCHERS), None)
+    vital = {t for t in site if t in SAM_LAUNCHERS} | set(SAM_RADARS.get(cls or "", ()))
+    pool = {t: n for t, n in site.items() if n > 0}
+    killed: dict[str, int] = {}
+    for _ in range(sum(poisson(rng, atype(t).dead) for t in aircraft)):
+        first = sorted(t for t in pool if t in vital) or sorted(pool)
+        if not first:
+            break
+        t = rng.choices(first, weights=[pool[x] for x in first])[0]
+        killed[t] = killed.get(t, 0) + 1
+        pool[t] -= 1
+        if pool[t] == 0:
+            del pool[t]
+    return killed
 
 
 def cas_kills(aircraft: list[str], target: dict[str, int], rng: random.Random,

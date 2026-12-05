@@ -1,0 +1,79 @@
+{
+ "_doc": "Loadouts made for the campaign (not in DCS's stock UnitPayloads), merged over data/payloads.json by campaign/payloads.py. Each is a stock loadout ('from') with some pylons changed, only to stores the type's own station lists allow there (CoreMods/aircraft/<type>/*.lua).",
+ "F-16C_50": {
+  "AIM-120C*2, AIM-9X*2, AGM-154A*2, FUEL*2, ECM, TGP": {
+   "pylons": {
+    "1": "{40EF17B7-F508-45de-8566-6FFECC0C1AB8}",
+    "11": "{A111396E-D3E8-4b9c-8AC9-2432489304D5}",
+    "2": "{5CE2FF2A-645A-4197-B48D-8720AC69394F}",
+    "3": "{AGM-154A}",
+    "4": "{F376DBEE-4CAE-41BA-ADD9-B2910AC95DEC}",
+    "5": "ALQ_184_Long",
+    "6": "{F376DBEE-4CAE-41BA-ADD9-B2910AC95DEC}",
+    "7": "{AGM-154A}",
+    "8": "{5CE2FF2A-645A-4197-B48D-8720AC69394F}",
+    "9": "{40EF17B7-F508-45de-8566-6FFECC0C1AB8}"
+   },
+   "tasks": [
+    33
+   ],
+   "from": "AIM-120C*2, AIM-9X*2, GBU-31-1B*2, FUEL*2, ECM, TGP"
+  }
+ },
+ "FA-18C_hornet": {
+  "AIM-9X*2, AIM-120C-5*1, AGM-154A*4, ATFLIR, FUEL": {
+   "pylons": {
+    "1": "{5CE2FF2A-645A-4197-B48D-8720AC69394F}",
+    "2": "{AGM-154A}",
+    "3": "{AGM-154A}",
+    "4": "{AN_ASQ_228}",
+    "5": "{FPU_8A_FUEL_TANK}",
+    "6": "{40EF17B7-F508-45de-8566-6FFECC0C1AB8}",
+    "7": "{AGM-154A}",
+    "8": "{AGM-154A}",
+    "9": "{5CE2FF2A-645A-4197-B48D-8720AC69394F}"
+   },
+   "tasks": [
+    34
+   ],
+   "from": "AIM-9X*2, AIM-120C-5*1, GBU-31*4, ATFLIR, FUEL"
+  }
+ },
+ "F-15ESE": {
+  "AIM-120C x 2, AIM-9M x 2, GBU-12 x 4, CBU-103 x 3, TGP, NVP, Fuel Tank x 2": {
+   "pylons": {
+    "1": "{40EF17B7-F508-45de-8566-6FFECC0C1AB8}",
+    "12": "{CFT_R_CBU_103_x_3}",
+    "13": "{6CEB49FC-DED8-4DED-B053-E1F033FF72D3}",
+    "14": "{F15E_EXTTANK}",
+    "15": "{40EF17B7-F508-45de-8566-6FFECC0C1AB8}",
+    "2": "{F15E_EXTTANK}",
+    "3": "{6CEB49FC-DED8-4DED-B053-E1F033FF72D3}",
+    "4": "{CFT_L_GBU_12_x_4}",
+    "7": "{F-15E_AAQ-14_LANTIRN}",
+    "8": "<CLEAN>",
+    "9": "{F-15E_AAQ-13_LANTIRN}"
+   },
+   "tasks": [
+    32
+   ],
+   "from": "AIM-120C x 2, AIM-9M x 2, GBU-12 x 4, GBU-10 x 2, TGP, NVP, FUel Tank x 2"
+  }
+ },
+ "Su-24M": {
+  "Kh-29L*2,KAB-500L*2,R-60M*2": {
+   "pylons": {
+    "1": "{APU-60-1_R_60M}",
+    "2": "{3468C652-E830-4E73-AFA9-B5F260AB7C3D}",
+    "3": "{BA565F89-2373-4A84-9502-A0E017D3A44A}",
+    "6": "{BA565F89-2373-4A84-9502-A0E017D3A44A}",
+    "7": "{3468C652-E830-4E73-AFA9-B5F260AB7C3D}",
+    "8": "{APU-60-1_R_60M}"
+   },
+   "tasks": [
+    33
+   ],
+   "from": "KAB-500*4,R-60M*2"
+  }
+ }
+}

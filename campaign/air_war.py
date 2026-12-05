@@ -10,6 +10,10 @@ A flight in DCS fights in DCS. A flight that isn't is moved along its route by t
     (``shorad_losses``), then the flight kills vehicles (``cas_kills``).
   - ``SEAD``: the nearest enemy SAM site in the zone; a hit takes out one of its radars, and the
     package's other flights are safer for ``SUPPRESS_S``.
+  - ``DEAD``: the SAM site it was sent against (``params.site``, else the nearest in the zone):
+    the air defence round it fires first (``shorad_losses``), then the flight destroys its
+    launchers and radars (``dead_kills``). Destroyed, not knocked out: they're gone until
+    replaced.
   - ``BOMB`` on an airbase: runway damage (fewer sorties until repaired) and parked aircraft.
 - **Air to air:** a fighter flight (CAP, escort, intercept, sweep) within ``ENGAGE_M`` of an enemy
   flight fights it (``air_battle``). An escort or CAP near the flight that's jumped takes the fight
@@ -61,7 +65,7 @@ AIRBORNE = (FlightState.ENROUTE, FlightState.ON_STATION, FlightState.EGRESS)
 FIGHTER_MISSIONS = {"CAP", "ESCORT", "INTERCEPT", "SWEEP"}
 HIGH_VALUE = {"AWACS", "TANKER"}   # worth an intercept anywhere a fighter base can reach
 HIGH_VALUE_GUARD_M = 40 * NM       # fighters this close to one of their side's AWACS or tankers guard it
-ATTACK_ACTIONS = {"CAS", "SEAD", "BOMB"}
+ATTACK_ACTIONS = {"CAS", "SEAD", "DEAD", "BOMB"}
 EVADE_CHANCE = 0.6          # a defensive side's fighters jumped by stronger ones get away this often
 
 Notify = Callable[[str], None]
@@ -256,6 +260,8 @@ class AirWar:
             self._cas(f, wp, rng)
         elif wp.action == "SEAD":
             self._sead(f, wp, rng)
+        elif wp.action == "DEAD":
+            self._dead(f, wp, rng)
         elif wp.action == "BOMB":
             self._bomb(f, wp, rng)
 
@@ -309,6 +315,37 @@ class AirWar:
                     del u.composition[radar]
                 log.info("AIR %s SEAD knocks out a %s at %s", f.callsign, radar, u.name)
                 self.notify(f"{f.callsign} knocks out the radar of {u.name}")
+
+    def _dead(self, f: Flight, wp: Waypoint, rng: random.Random) -> None:
+        from .flight_spawn import ATTACK_RADIUS_M
+        side = self.side_of(f)
+        radius = float(wp.params.get("radius_m", ATTACK_RADIUS_M["DEAD"]))
+        near = self._targets(side, wp, radius)
+        site = next((u for u in near if u.id == wp.params.get("site")), None) \
+            or min((u for u in near if u.role is GroundRole.SAM), key=lambda u: (_d(u.pos, wp.pos), u.id), default=None)
+        if site is None:
+            log.info("AIR %s DEAD found no site to attack", f.callsign)
+            return
+        for u in near:   # the site's own guns and short-range missiles, and those guarding it
+            if u.role in (GroundRole.AAA, GroundRole.SAM):
+                self._lose(f, combat.shorad_losses(self.types(f), u.composition, rng), "SHORAD")
+        if f.aircraft <= 0:
+            return
+        killed = combat.dead_kills(self.types(f), site.composition, rng)
+        for t, k in killed.items():
+            site.composition[t] = site.composition.get(t, 0) - k
+            if site.composition[t] <= 0:
+                del site.composition[t]
+        n = sum(killed.values())
+        self.killed[side] += n
+        if not n:
+            log.info("AIR %s DEAD missed %s", f.callsign, site.name)
+            return
+        out = combat.sam_class(site.composition) is None
+        log.info("AIR %s DEAD destroys %s at %s%s", f.callsign,
+                 ", ".join(f"{k} {t}" for t, k in sorted(killed.items())), site.name, ": out of action" if out else "")
+        self.notify(f"{f.callsign} destroys {n} of {site.name}'s launchers and radars"
+                    + (": it can't fire" if out else ""))
 
     def _bomb(self, f: Flight, wp: Waypoint, rng: random.Random) -> None:
         side = self.side_of(f)

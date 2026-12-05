@@ -349,7 +349,7 @@ class Waypoint:
     alt_m: float
     tot: float | None = None   # campaign seconds
     # What the flight does here; see campaign/flight_spawn.py for the supported actions:
-    # None (fly through), "ORBIT", "CAS", "SEAD", "BOMB", "EXIT" (leave the map), "LAND".
+    # None (fly through), "ORBIT", "CAS", "SEAD", "DEAD", "BOMB", "EXIT" (leave the map), "LAND".
     action: str | None = None
     params: dict = field(default_factory=dict)  # per action, e.g. {"duration_s": 1200, "radius_m": 9000}
     # True airspeed on the leg to this point (m/s), e.g. slow for a CAS stack or fast for an ingress.

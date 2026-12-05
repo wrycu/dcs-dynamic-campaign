@@ -1129,6 +1129,29 @@ to DCS's SEAD task (campaign/flight_spawn.py), but nothing plans one. Separate t
 - **In DCS:** SEAD flights get DCS's SEAD task with HARMs; DEAD flights a ground attack task on the
   site's units. Both are shown so on the war map, the kneeboard and the package page.
 
+**Built (2026-12-04, first DCS run is Run 75):**
+- Planner: no standalone SEAD. Up to 2 DEAD packages an hour (``DEAD_PER_SLOT``): sites that
+  stopped a package first (``Planner.blocked``: too dangerous without SEAD, over ``MAX_RISK``, or
+  no way in; scored one above what they stopped), then the front's most dangerous. A DEAD package
+  has its own SEAD on its site (whose ring then doesn't count against its way in) and an escort.
+- Squadrons: DEAD flies from STRIKE squadrons whose type has ``AirType.dead`` > 0 (F-15E best,
+  F-16C, F/A-18C, A-10C, Su-24, Su-17); SEAD from SEAD squadrons with ``sead`` > 0, with
+  anti-radiation missiles. DEAD loads per type (planner ``DEAD_LOADOUT``, researched 2026-12-04):
+  F-16C 2 AGM-154A JSOW; F/A-18C 4 AGM-154A; F-15E 4 GBU-12 and 3 CBU-103; A-10C Mavericks and
+  cluster bombs; Su-24M 2 Kh-29L and 2 KAB-500L; Su-17M4 Kh-29L and Kh-25ML. DCS has no stock load
+  like these for the F-16C, F/A-18C, F-15E and Su-24M, so data/custom_payloads.json makes them from stock ones,
+  changing only pylons to stores the type's station lists allow there (tests/test_payloads.py).
+- Abstract air war: ``_dead``: the site's and its guards' SHORAD first, then ``combat.dead_kills``
+  destroys launchers and radars (lasting until replaced). SEAD unchanged.
+- DCS: a DEAD waypoint is EngageTargetsInZone (Air Defence, 3 km) with group task Ground Attack;
+  the war map and kneeboard show DEAD flights' site as their target.
+- campaign.war over 72 h of Southern Syria: the same sorties as before for two days (standalone
+  SEAD rarely won the budget either), then two DEAD packages on day 3 after an SA-11 stopped a
+  BAI; one put an SA-6 out of action.
+
+**Later:** "out of action for days" as lasting damage (item 15) rather than until replaced, and
+what each side knows of a site's position (item 10).
+
 ## 52. Campaign messages out of the chat (asked for 2026-12-01)
 
 The campaign tells players what's going on in DCS's chat (the Hooks' ``chat_to``), where it scrolls

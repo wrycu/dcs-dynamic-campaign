@@ -12,6 +12,8 @@ flight's waypoints from ``next_wp`` on. Waypoint actions:
               for the duration instead (DCS's Escort task; the orbit if the AWACS isn't in DCS)
 - ``CAS``     engage ground units within ``params.radius_m`` (default 9 km) of the point
 - ``SEAD``    engage air defences within ``params.radius_m`` (default 30 km) of the point
+- ``DEAD``    attack the air defence site at the point: its units within ``params.radius_m``
+              (default 3 km), with the flight's bombs and missiles
 - ``BOMB``    bomb the point
 - ``EXIT``    fly there; the air spawner despawns the flight on arrival (leaving the map)
 - ``LAND``    land at ``params.airdrome_id``; must be last
@@ -46,13 +48,13 @@ ORBIT_DEFAULT_S = 1200
 ESCORT_POS = {"x": -1500, "y": -600, "z": 1500}   # an AWACS's escort: behind, below and to the right of it
 ESCORT_ENGAGE_M = 55_000   # ...going for enemy aircraft this close to it (30 nm)
 # Waypoint actions that attack the ground, and their default zone radius in metres (BOMB: the point).
-ATTACK_RADIUS_M = {"CAS": 9_000, "SEAD": 30_000, "BOMB": 2_000}
+ATTACK_RADIUS_M = {"CAS": 9_000, "SEAD": 30_000, "DEAD": 3_000, "BOMB": 2_000}
 FORMATION_M = 150          # spacing between aircraft at an air start
 
 # Flight.mission -> DCS group task (determines which tasks and options DCS allows the group)
 GROUP_TASK = {
     "BARCAP": "CAP", "CAP": "CAP", "TARCAP": "CAP", "SWEEP": "Fighter Sweep", "ESCORT": "Escort",
-    "INTERCEPT": "Intercept", "SEAD": "SEAD", "DEAD": "SEAD", "CAS": "CAS", "BAI": "CAS",
+    "INTERCEPT": "Intercept", "SEAD": "SEAD", "DEAD": "Ground Attack", "CAS": "CAS", "BAI": "CAS",
     "STRIKE": "Ground Attack", "AWACS": "AWACS", "TANKER": "Refueling",
 }
 FIGHTER_MISSIONS = {"BARCAP", "CAP", "TARCAP", "SWEEP", "ESCORT", "INTERCEPT"}
@@ -167,9 +169,9 @@ def _wp_tasks(wp: Waypoint, cruise: float, orbit_s: float | None = None) -> list
         return [_task(1, "EngageTargetsInZone", {
             "point": pt, "zoneRadius": p.get("radius_m", ATTACK_RADIUS_M["CAS"]), "priority": 0,
             "targetTypes": ["Ground Units", "Helicopters", "Light armed ships"]})]
-    if wp.action == "SEAD":
+    if wp.action in ("SEAD", "DEAD"):
         return [_task(1, "EngageTargetsInZone", {
-            "point": pt, "zoneRadius": p.get("radius_m", ATTACK_RADIUS_M["SEAD"]), "priority": 0,
+            "point": pt, "zoneRadius": p.get("radius_m", ATTACK_RADIUS_M[wp.action]), "priority": 0,
             "targetTypes": ["Air Defence"]})]
     if wp.action == "BOMB":
         return [_task(1, "Bombing", {

@@ -64,8 +64,8 @@ PANEL_AHEAD_S = 3 * 3600   # the panel lists our players' flights taking off wit
 PANEL_FLIGHTS = 6          # ...the first few, as buttons that select them
 SUPPORT_AHEAD_S = 3600     # our AWACS and tanker tracks manned now or within this
 TRACK_HALF_M = 2.5 * NM    # a track's oval, drawn: half its width
-TIMED_ACTIONS = ("ORBIT", "CAS", "SEAD", "BOMB")   # waypoint actions that hold the flight there a while
-WP_WORD = {"CAS": "TGT", "BOMB": "TGT", "SEAD": "TGT", "ORBIT": "STN", "LAND": "LAND"}
+TIMED_ACTIONS = ("ORBIT", "CAS", "SEAD", "DEAD", "BOMB")   # waypoint actions that hold the flight there a while
+WP_WORD = {"CAS": "TGT", "BOMB": "TGT", "SEAD": "TGT", "DEAD": "TGT", "ORBIT": "STN", "LAND": "LAND"}
 NEWS_CHARS = 60
 NEWS_KEPT = 8
 
@@ -519,16 +519,18 @@ class Picture:
 
     def own_target(self, f: Flight, pkg) -> tuple[Pos, str] | None:
         """Where the flight attacks and what (Run 27: the package's target isn't each flight's): a SEAD
-        flight's SAM site, a moving target where it is now, else its attack waypoint. None for a flight
+        or DEAD flight's SAM site, a moving target where it is now, else its attack waypoint. None for a flight
         without one (a CAP on its station)."""
-        wp = next((w for w in f.waypoints if w.action in ("CAS", "BOMB", "SEAD")
+        wp = next((w for w in f.waypoints if w.action in ("CAS", "BOMB", "SEAD", "DEAD")
                    or (f.mission == "ESCORT" and w.params.get("target"))), None)
         if wp is None:
             return None
         main = self.target_name(pkg.target_id) if pkg else ""
-        if f.mission == "SEAD":
-            sites = [u for u in self.st.ground_units.values() if u.side is self.enemy and u.role is GroundRole.SAM
-                     and strength(u) > 0 and math.hypot(u.pos.x - wp.pos.x, u.pos.y - wp.pos.y) <= SEAD_FIND_M]
+        if f.mission in ("SEAD", "DEAD"):
+            mine = self.st.ground_units.get(str(wp.params.get("site", "")))
+            sites = [mine] if mine is not None and strength(mine) > 0 else [
+                u for u in self.st.ground_units.values() if u.side is self.enemy and u.role is GroundRole.SAM
+                and strength(u) > 0 and math.hypot(u.pos.x - wp.pos.x, u.pos.y - wp.pos.y) <= SEAD_FIND_M]
             if sites:
                 u = min(sites, key=lambda u: math.hypot(u.pos.x - wp.pos.x, u.pos.y - wp.pos.y))
                 return u.pos, f"{sam_name(u)} site" + (f" near {self.near(u.pos)}" if self.near(u.pos) else "")

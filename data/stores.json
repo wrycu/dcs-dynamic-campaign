@@ -1149,6 +1149,11 @@
   "name": "AGM-84E Harpoon/SLAM (Stand-Off Land-Attack Missile)",
   "source": "dcs"
  },
+ "{AGM-154A}": {
+  "count": 1,
+  "name": "AGM-154A - JSOW CEB (CBU-type)",
+  "source": "dcs-lua"
+ },
  "{AGM_122_SIDEARM}": {
   "count": 1,
   "name": "AGM-122 Sidearm",
@@ -1838,6 +1843,11 @@
   "count": 6,
   "name": "Mk-20 Rockeye * 6",
   "source": "dcs"
+ },
+ "{CFT_R_CBU_103_x_3}": {
+  "count": 3,
+  "name": "CBU-103 * 3",
+  "source": "dcs-lua"
  },
  "{CFT_R_CBU_87_x_3}": {
   "count": 3,

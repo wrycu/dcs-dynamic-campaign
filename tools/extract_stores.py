@@ -6,7 +6,7 @@ A pylon holds a store by its CLSID ("{B06DD79A-...}": a LAU-118 with an AGM-88C)
 of them is compiled into the game; lua/devtools/stores_probe.lua dumps it from the mission editor's
 database to Saved Games/DCS/Logs/campaign_stores.json, which this reads first. Ids it doesn't have
 are named from the comments the install's aircraft files put beside them ("-- LAU-118 + AGM-88"),
-which cover about two thirds. Only the ids data/payloads.json uses are kept:
+which cover about two thirds. Only the ids data/payloads.json and data/custom_payloads.json use are kept:
 {clsid: {"name": ..., "count": weapons on it (racks) or null, "source": "dcs" | "comment"}}.
 """
 from __future__ import annotations
@@ -48,7 +48,8 @@ def main() -> None:
     ap.add_argument("--saved", type=Path, default=DEFAULT_SAVED)
     ap.add_argument("--out", type=Path, default=ROOT / "data" / "stores.json")
     args = ap.parse_args()
-    used = {c for lo in json.loads((ROOT / "data" / "payloads.json").read_text()).values()
+    used = {c for f in ("payloads.json", "custom_payloads.json") if (ROOT / "data" / f).exists()
+            for t, lo in json.loads((ROOT / "data" / f).read_text()).items() if not t.startswith("_")
             for entry in lo.values() for c in entry["pylons"].values()} - {"<CLEAN>"}
     dump = args.saved / "Logs" / "campaign_stores.json"
     dcs = json.loads(dump.read_text()) if dump.exists() else {}

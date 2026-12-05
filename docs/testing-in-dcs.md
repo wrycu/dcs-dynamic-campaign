@@ -2076,3 +2076,28 @@ Any save with a committed Hornet flight at Prince Hassan; `[server] parked_nm = 
    you are; a tanker only with you within 100 nm of Muwaffaq Salti. If a base has no spot that
    fits it: `takes off without DCS instead`.
 6. Watch the frame rate and the object count as the bases fill (and the Humvee's camera, Run 65).
+
+## Run 75: DEAD apart from SEAD (backlog item 51)
+
+`python3 -m campaign.server --save build/saves/dead_test.json` (stop the old server first). Made
+with `python3 -m tools.dead_test --save build/saves/dead_test.json --site red_sa6_3` from a copy
+of campaign.json (rerun it on a fresh copy if the save has moved on): Ford 8, a Hornet DEAD 2-ship
+with 4 AGM-154A each, on the Tha'lah SA-6 (49 nm), off 25 min after the server starts, with Colt 1
+(Hornet SEAD, HARMs) and Pontiac 7 (Hornet escort, AIM-120s) in its package; all open to players.
+DEAD on day 1 of a normal war is rare: front DEAD scores below CAS, BAI and strikes.
+1. The war map: DEAD packages against SAM sites near the front, each with its own SEAD flight on
+   the same site (and an escort when red fighters reach it). No SEAD flight on its own.
+2. Join a DEAD flight: a Viper has 2 AGM-154A JSOWs (stations 3 and 7), a Hornet 4 (2, 3, 7,
+   8), not HARMs; the kneeboard lists them, and its TGT and the war map's target are the SAM site.
+   These two loadouts aren't DCS's stock ones (data/custom_payloads.json): check DCS accepts them
+   and the JSOWs release on the site (the Hornet: JSOW in TOO/PP on the TGT waypoint).
+   An AI F-15E DEAD flight carries 4 GBU-12 and 3 CBU-103, also custom: check it spawns armed.
+3. Watch an AI DEAD flight near you in DCS: does Ground Attack with EngageTargetsInZone (Air
+   Defence, 3 km) make it bomb the site's launchers and radars? (Not tried in DCS yet: if it
+   doesn't attack, try group task SEAD or an AttackGroup on the site's group.)
+4. The server log: `PLAN blue ... stopped by ...: its DEAD first` when a site stops a package,
+   and the DEAD planned in a later hour.
+
+**Run 75, first try (2026-12-05): the loadout's confirmed.** Ford 8 spawned with its custom load:
+the JSOWs, the AIM-9Xs, the ATFLIR and the tank. Not checked yet: the JSOWs released on the site,
+the kneeboard's list, and the AI flights' (SEAD, escort, an F-15E's CBU-103s) in DCS.

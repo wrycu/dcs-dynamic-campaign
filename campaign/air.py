@@ -368,7 +368,7 @@ class AirSpawner:
         waypoint can be skipped between reports). An ORBIT waypoint stays the next one until its
         time is up, measured on the campaign clock from when the flight first got there, so a
         flight taken out of DCS mid-orbit comes back for the rest of it. An attack waypoint (CAS,
-        SEAD, BOMB) is never skipped: it is passed only by reaching it. A LAND waypoint is never
+        SEAD, DEAD, BOMB) is never skipped: it is passed only by reaching it. A LAND waypoint is never
         passed by flying near it, only by landing: a flight overhead or in the pattern hasn't
         landed, and taken out of DCS there it must still fly to the field and land.
         """

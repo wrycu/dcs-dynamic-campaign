@@ -8,12 +8,16 @@
 - **What.** Missions are scored and the best flown while there are aircraft:
   - offensive (blue here): CAP over the front, CAS over battles and ahead of its own attacks,
     interdiction of enemy columns moving up and of formations massed at the front, strikes on
-    enemy airbases, and SEAD against air defences near the front;
+    enemy airbases, and DEAD against air defences near the front and those that stopped a
+    package (``blocked``: the DEAD that opens the way first, backlog items 45 and 51);
   - defensive (red here): CAP over its main bases and its capital, CAS and a forward CAP for its
     own counterattacks, and attacks on exposed enemy formations on its ground (no escort near).
     Its intercepts are launched as they happen (campaign/air_war.py), from fighters kept back.
 - **Packages.** A package is a target and a time on target: the main flight, SEAD (offensive side)
   if a SAM site covers its way in or its target, and an escort if enemy fighters can reach it.
+  SEAD (anti-radiation missiles) only flies with a package, to keep the sites' heads down while
+  it passes; a DEAD package (guided bombs) goes after one site to destroy it, with its own SEAD
+  against that site, which doesn't count against its way in (backlog item 51).
 - **Routes (backlog items 45, 46):** round the enemy's SAM rings (campaign/routing.py). The IP,
   ``IP_M`` from the target, is on the side the way in is least exposed from; the package meets at
   a rendezvous (RV) ``RV_BACK_M`` back along that way, clear of the rings, and its flights fly the
@@ -41,7 +45,7 @@ from .flight_spawn import assign_number, callsign_of
 from .ground_war import MANEUVER, GroundWar
 from .model import (CampaignState, Flight, FlightState, GroundRole, GroundUnit, Package, Pos, Side, SpawnState,
                     Squadron, StartMode, Theater, Waypoint)
-from .payloads import loadouts
+from .payloads import air_to_air_score, loadouts
 
 log = logging.getLogger(__name__)
 
@@ -55,7 +59,8 @@ IP_M = 30_000
 EGRESS_M = 15_000
 ALERT = 2                    # a defensive side keeps this many fighters per CAP squadron for intercepts
 BORROW = 2                   # aircraft a package may take from the next hour's share
-SEAD_PER_SLOT = 2            # SEAD missions of their own (not with a package) per hour
+DEAD_PER_SLOT = 2            # DEAD packages against the front's air defence per hour (and those in the way)
+DEAD_RADIUS_M = 3_000        # a DEAD flight attacks the site's units this close to it
 ESCORT_REACH_M = 250_000
 RV_BACK_M = 40_000          # the rendezvous: this far back from the IP along the way in, clear of the rings
 IP_DIRECTIONS = 8           # IPs tried round the target
@@ -64,8 +69,8 @@ RISK_WEIGHT = 8.0            # a task's score is divided by 1 + this x its SAM r
 MAX_RISK = 0.15              # tasks riskier than this (summed shot-down chances) aren't flown     # enemy fighters based this close to a target can reach it
 SORTIES_PER_DAY = {"offensive": 2.5, "defensive": 2.0, "cautious": 1.2}
 ALT_M = {"CAP": 26_000 * FT, "ESCORT": 24_000 * FT, "CAS": 16_000 * FT, "BAI": 16_000 * FT,
-         "STRIKE": 22_000 * FT, "SEAD": 20_000 * FT}
-ROLE = {"CAP": "CAP", "ESCORT": "CAP", "CAS": "CAS", "BAI": "CAS", "STRIKE": "STRIKE", "SEAD": "SEAD"}
+         "STRIKE": 22_000 * FT, "SEAD": 20_000 * FT, "DEAD": 20_000 * FT}
+ROLE = {"CAP": "CAP", "ESCORT": "CAP", "CAS": "CAS", "BAI": "CAS", "STRIKE": "STRIKE", "SEAD": "SEAD", "DEAD": "STRIKE"}
 ON_STATION_S = {"CAP": 3600}
 
 # Loadout names (data/payloads.json) are scored by these words; the best name is used.
@@ -73,17 +78,43 @@ AA_WORDS = ("AIM-120", "AIM-7", "AIM-9", "R-27", "R-24", "R-73", "R-60", "R-3", 
 AG_WORDS = ("AGM-65", "Mk-82", "MK-82", "MK82", "Mk82", "GBU-12", "GBU-38", "CBU", "B-8", "FAB-250", "FAB-100",
             "S-8", "S-24", "BetAB", "Hard targets", "CLUSTERS")
 STRIKE_WORDS = ("GBU-10", "GBU-31", "Mk-84", "MK-84", "FAB-500", "FAB-1500", "BetAB", "KAB", "BOMBS", "GBU-12")
-SEAD_WORDS = ("AGM-88", "HARM", "Kh-58", "Kh-25MP")
+SEAD_WORDS = ("AGM-88", "HARM", "Kh-58", "Kh58", "Kh-25MP", "Kh25MP", "Kh-31P", "Kh31P", "ALARM")
+# DEAD (item 51): what each type typically carries against a SAM site, from data/payloads.json or
+# data/custom_payloads.json; other types by DEAD_WORDS.
+# - F-16C: 2 AGM-154A JSOW. JSOW-A's bomblets are made for soft, spread-out targets such as SAM
+#   sites, from outside an SA-6's reach; USAF Vipers used JDAMs and WCMD cluster bombs the same way.
+# - F/A-18C: 4 AGM-154A: the Navy's DEAD weapon (its first combat use was by Hornets against
+#   Iraqi air defence sites, 1998-99).
+# - F-15E: 4 GBU-12 and 3 CBU-103 on its CFTs: lasers for the radars, wind-corrected cluster
+#   bombs for the launchers (Desert Storm's GBU-12 and CBU-87 load, with the later WCMD tail).
+# - A-10C: Mavericks for the radars and launchers, cluster bombs for the rest.
+# - Su-24M: 2 Kh-29L and 2 KAB-500L, laser-guided from its own Kaira designator, with R-60Ms.
+# - Su-17M4 (Su-22): 2 Kh-29L and 2 Kh-25ML (laser, its Klen-PS designator), with R-60s.
+DEAD_LOADOUT = {
+    "F-16C_50": "AIM-120C*2, AIM-9X*2, AGM-154A*2, FUEL*2, ECM, TGP",
+    "FA-18C_hornet": "AIM-9X*2, AIM-120C-5*1, AGM-154A*4, ATFLIR, FUEL",
+    "F-15ESE": "AIM-120C x 2, AIM-9M x 2, GBU-12 x 4, CBU-103 x 3, TGP, NVP, Fuel Tank x 2",
+    "A-10C_2": "AGM-65D*4, CBU-97*2, CBU-87*2, TGP, ECM, AIM-9*2",
+    "Su-24M": "Kh-29L*2,KAB-500L*2,R-60M*2",
+    "Su-17M4": "Kh-25ML*2,Kh-29L*2,R-60*2",
+}
+# DEAD for other types: guided bombs, stand-off and guided missiles, and a pod to aim them.
+DEAD_WORDS = ("GBU-38", "GBU-31", "GBU-12", "GBU-54", "AGM-154", "CBU-97", "CBU-105", "AGM-65", "Kh-29", "Kh-25ML",
+              "KAB-500", "TGP", "ATFLIR")
 
 
 def pick_loadout(aircraft_type: str, mission: str) -> str:
+    if mission == "DEAD" and DEAD_LOADOUT.get(aircraft_type) in loadouts(aircraft_type):
+        return DEAD_LOADOUT[aircraft_type]
     words = {"CAP": AA_WORDS, "ESCORT": AA_WORDS, "INTERCEPT": AA_WORDS, "CAS": AG_WORDS, "BAI": AG_WORDS,
-             "STRIKE": STRIKE_WORDS, "SEAD": SEAD_WORDS}.get(mission, AG_WORDS)
+             "STRIKE": STRIKE_WORDS, "SEAD": SEAD_WORDS, "DEAD": DEAD_WORDS}.get(mission, AG_WORDS)
+    if mission in ("CAP", "ESCORT", "INTERCEPT"):   # by what's on the pylons, not the name
+        return max(loadouts(aircraft_type), key=lambda n: air_to_air_score(aircraft_type, n), default="")
     best, best_score = "", -math.inf
     for name in loadouts(aircraft_type):
         score = sum(1 for w in words if w in name)
-        if mission in ("CAP", "ESCORT", "INTERCEPT"):
-            score -= 2 * sum(1 for w in AG_WORDS + STRIKE_WORDS if w in name)
+        if mission == "DEAD":   # not the SEAD jets' missiles
+            score -= 2 * sum(1 for w in SEAD_WORDS if w in name)
         if score > best_score:
             best, best_score = name, score
     return best
@@ -93,7 +124,7 @@ def pick_loadout(aircraft_type: str, mission: str) -> str:
 class Task:
     """A mission worth flying, before it has aircraft."""
     score: float
-    mission: str          # CAP, CAS, BAI, STRIKE, SEAD
+    mission: str          # CAP, CAS, BAI, STRIKE, DEAD
     target: Pos
     target_id: str
     n: int = 2
@@ -144,6 +175,9 @@ class Planner:
         self.carry: dict[Side, float] = defaultdict(float)
         self.counter = 0
         self.support = support.Support(self)
+        # Per side: enemy SAM sites that stopped a package (too dangerous, no way in), and the
+        # score of what they stopped: their DEAD comes first (offensive_tasks).
+        self.blocked: dict[Side, dict[str, float]] = defaultdict(dict)
 
     # ---------- System ----------
 
@@ -215,11 +249,12 @@ class Planner:
 
         def fit(sq: Squadron) -> float:
             t = combat.atype(sq.aircraft_type)
-            return {"CAP": t.a2a, "ESCORT": t.a2a, "SEAD": t.sead}.get(mission, t.cas_kills)
+            return {"CAP": t.a2a, "ESCORT": t.a2a, "SEAD": t.sead, "DEAD": t.dead}.get(mission, t.cas_kills)
 
         options = [sq for sq in self.state.squadrons.values() if sq.side is side and role in sq.roles
                    and self.available(sq, reserved) >= n and self.runway(sq) > 0.2
-                   and (mission != "SEAD" or combat.atype(sq.aircraft_type).sead > 0)]
+                   and (mission != "SEAD" or combat.atype(sq.aircraft_type).sead > 0)
+                   and (mission != "DEAD" or combat.atype(sq.aircraft_type).dead > 0)]
         if ing is not None:
             th = ing.rv_field.threats
             options = [sq for sq in options if th.exposure(ing.rv_field.path(self.base_pos(sq))) <= ROUTE_MAX]
@@ -278,6 +313,8 @@ class Planner:
         sites = [(u, cls) for u, cls in self.air.sam_sites(_enemy(side))]
         for t in tasks:
             r = self.risk(side, t, sites)
+            if r > MAX_RISK and t.mission != "DEAD":
+                self.block(side, t, sites)
             t.score = -1 if r > MAX_RISK else t.score / (1 + RISK_WEIGHT * r)
         tasks = [t for t in tasks if t.score > 0]
         flown: list[str] = []
@@ -363,13 +400,36 @@ class Planner:
         for b, n in by_base.items():
             tasks.append(Task(3 + min(3, n / 4), "STRIKE", self.objs[b].pos, b, n=2, sead=True,
                               escort=bool(self.enemy_fighters(side))))
-        # Air defences covering the front: the most dangerous few.
+        # DEAD: the air defences that stopped a package (worth what they stopped, and first), then
+        # those covering the front: the most dangerous few.
+        live = {u.id: (u, cls) for u, cls in self.air.sam_sites(enemy)}
+        blocked = self.blocked[side]
+        for sid in [k for k in blocked if k not in live]:
+            del blocked[sid]   # destroyed or out of action meanwhile
+        escort = bool(self.enemy_fighters(side))
+        dead = [(blocked[sid] + 1, u) for sid, (u, cls) in live.items() if sid in blocked]
         if front is not None:
-            sites = [(u, cls) for u, cls in self.air.sam_sites(enemy)
-                     if _d(u.pos, front) <= combat.SAM_TYPES[cls].range_m + 20_000]
-            for u, cls in sorted(sites, key=lambda p: (-combat.SAM_TYPES[p[1]].pk, p[0].id))[:SEAD_PER_SLOT]:
-                tasks.append(Task(4 + combat.SAM_TYPES[cls].pk * 20, "SEAD", u.pos, u.id, params={"radius_m": 15_000}))
+            dead += [(4 + combat.SAM_TYPES[cls].pk * 20, u) for u, cls in live.values()
+                     if u.id not in blocked and _d(u.pos, front) <= combat.SAM_TYPES[cls].range_m + 20_000]
+        for score, u in sorted(dead, key=lambda p: (-p[0], p[1].id))[:DEAD_PER_SLOT]:
+            tasks.append(Task(score, "DEAD", u.pos, u.id, sead=True, escort=escort,
+                              params={"site": u.id, "radius_m": DEAD_RADIUS_M}))
         return self._dedupe(tasks)
+
+    def block(self, side: Side, task: Task, sites: list, ring: "routing.Ring | None" = None) -> None:
+        """A package wasn't flown because of the enemy's air defence: the site to DEAD first
+        (``ring``'s, or the most dangerous covering the target), remembered with the task's score."""
+        if ring is not None:
+            sid = ring.id
+        else:
+            cover = [(u, cls) for u, cls in sites if _d(u.pos, task.target) <= combat.SAM_TYPES[cls].range_m]
+            if not cover:
+                return
+            sid = max(cover, key=lambda p: (combat.SAM_TYPES[p[1]].pk, p[0].id))[0].id
+        if task.score > self.blocked[side].get(sid, -math.inf):
+            self.blocked[side][sid] = task.score
+            log.info("PLAN %s %s %s stopped by %s: its DEAD first", side.name.lower(), task.mission, self._name(task),
+                     self.state.ground_units[sid].name if sid in self.state.ground_units else sid)
 
     def defensive_tasks(self, side: Side) -> list[Task]:
         enemy = _enemy(side)
@@ -517,7 +577,9 @@ class Planner:
         return ing
 
     def _package(self, side: Side, task: Task, takeoff: float, reserved: dict[str, int], budget: float) -> int:
-        th = self.threats(side)
+        th_all = self.threats(side)
+        # A DEAD package's own SEAD keeps its target's head down: its ring isn't in the way.
+        th = th_all.without([task.target_id]) if task.mission == "DEAD" else th_all
         role = ROLE[task.mission]
         bases = [self.base_pos(sq) for sq in self.state.squadrons.values() if sq.side is side and role in sq.roles
                  and self.available(sq, reserved) >= task.n and self.runway(sq) > 0.2
@@ -529,6 +591,11 @@ class Planner:
         if task.mission != "CAP" and ing is None:
             log.info("PLAN %s %s %s: no way in clear of the air defence: not flown", side.name.lower(), task.mission,
                      self._name(task))
+            if task.mission != "DEAD":
+                near = min(bases, key=lambda b: _d(b, task.target))
+                rings = th.covering([near, task.target])
+                if rings:
+                    self.block(side, task, [], max(rings, key=lambda r: (r.pk, r.id)))
             return 0
         main_sq = self.squadron_for(side, task.mission, task.target, task.n, reserved, ing, takeoff)
         if main_sq is None:
@@ -539,9 +606,12 @@ class Planner:
         sead_site = None
         if task.sead and task.mission != "SEAD" and ing is not None:
             ids = {r.id for r in th.covering([*ing.shared, task.target])}
+            if task.mission == "DEAD":
+                ids.add(task.target_id)
             sites = [(u, cls) for u, cls in self.air.sam_sites(_enemy(side)) if u.id in ids]
             if sites:
-                sead_site = max(sites, key=lambda p: (combat.SAM_TYPES[p[1]].pk, -_d(p[0].pos, task.target), p[0].id))[0]
+                sead_site = max(sites, key=lambda p: (p[0].id == task.target_id and task.mission == "DEAD",
+                                                      combat.SAM_TYPES[p[1]].pk, -_d(p[0].pos, task.target), p[0].id))[0]
         escort = task.escort
         # Short of aircraft this hour: the escort goes first, then SEAD (and then maybe the package).
         # A package may borrow up to BORROW aircraft from the next hour.
@@ -560,6 +630,8 @@ class Planner:
             sead_sq = None
             cls = combat.sam_class(sead_site.composition) or ""
             if combat.SAM_TYPES.get(cls, combat.SamType(0, 0)).pk >= 0.04:
+                if task.mission != "DEAD" and sead_site.id != task.target_id:
+                    self.block(side, task, [], routing.Ring(sead_site.pos, 0, 0, sead_site.id))
                 return 0   # too dangerous without SEAD
         self.counter += 1
         pid = f"pkg_{side.name.lower()}_{self.counter}"
@@ -606,7 +678,7 @@ class Planner:
         for w in f.waypoints:
             t += _d(here, w.pos) / speed
             here = w.pos
-            if w.action in ("CAS", "BOMB", "SEAD", "ORBIT") or (f.mission == "ESCORT" and w.params.get("target")):
+            if w.action in ("CAS", "BOMB", "SEAD", "DEAD", "ORBIT") or (f.mission == "ESCORT" and w.params.get("target")):
                 return t
         return t
 
@@ -615,7 +687,7 @@ class Planner:
         base = self.base_pos(sq)
         alt = ALT_M.get(mission, 20_000 * FT)
         land = Waypoint(base, 0, action="LAND", params={"base": sq.base_id})
-        action = {"CAS": "CAS", "BAI": "CAS", "STRIKE": "BOMB", "SEAD": "SEAD"}.get(mission)
+        action = {"CAS": "CAS", "BAI": "CAS", "STRIKE": "BOMB", "SEAD": "SEAD", "DEAD": "DEAD"}.get(mission)
         p = {k: v for k, v in params.items() if k != "moving"}
         escorting = "escort_of" in params    # an AWACS's escort (support.escort_tasks): on its track
         if mission == "ESCORT" and not escorting:

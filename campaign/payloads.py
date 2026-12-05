@@ -1,12 +1,16 @@
-"""Stock aircraft loadouts (data/payloads.json, made by tools/extract_payloads.py from the install)."""
+"""Aircraft loadouts: DCS's stock ones (data/payloads.json, made by tools/extract_payloads.py from the
+install) and the campaign's own (data/custom_payloads.json: stock ones with some pylons changed, e.g.
+the DEAD loads), which a re-extraction doesn't touch."""
 from __future__ import annotations
 
 import json
+import math
 import re
 from functools import lru_cache
 from pathlib import Path
 
 PAYLOADS_JSON = Path(__file__).resolve().parent.parent / "data" / "payloads.json"
+CUSTOM_JSON = PAYLOADS_JSON.parent / "custom_payloads.json"
 
 # Countermeasures loaded with every payload; DCS doesn't put them in UnitPayloads files.
 COUNTERMEASURES: dict[str, tuple[int, int]] = {  # type -> (chaff, flare)
@@ -21,8 +25,13 @@ class UnknownPayload(KeyError):
 
 
 @lru_cache(maxsize=1)
-def _catalog(path: Path = PAYLOADS_JSON) -> dict[str, dict[str, dict]]:
-    return json.loads(path.read_text())
+def _catalog(path: Path = PAYLOADS_JSON, custom: Path = CUSTOM_JSON) -> dict[str, dict[str, dict]]:
+    out = json.loads(path.read_text())
+    if custom.exists():
+        for t, los in json.loads(custom.read_text()).items():
+            if not t.startswith("_"):
+                out.setdefault(t, {}).update(los)
+    return out
 
 
 def loadouts(aircraft_type: str) -> list[str]:
@@ -42,6 +51,42 @@ def dcs_payload(aircraft_type: str, name: str | None, fuel: float = 1.0) -> dict
         pylons = {num: {"CLSID": clsid} for num, clsid in entry["pylons"].items()}
     chaff, flare = COUNTERMEASURES.get(aircraft_type, DEFAULT_COUNTERMEASURES)
     return {"pylons": pylons, "fuel_fraction": max(0.0, min(1.0, fuel)), "chaff": chaff, "flare": flare, "gun": 100}
+
+
+def air_to_air_score(aircraft_type: str, name: str) -> float:
+    """How good a loadout is for a fighter mission, from what's on its pylons (DCS's store names,
+    data/stores.json): air-to-air missiles count (radar-guided ones more), fuel tanks a little,
+    anything for the ground (bombs, rockets, air-to-surface missiles, pods for them) counts
+    against. Loadout names can't be trusted for this: the MiG-21's are descriptions ("Patrol,
+    medium range"), and the Hornet's AMRAAM-and-Harpoon one reads like an air-to-air one."""
+    entry = _catalog().get(aircraft_type, {}).get(name)
+    if entry is None:
+        return -math.inf
+    known = _stores()
+    score = 0.0
+    for clsid in entry["pylons"].values():
+        info = known.get(clsid) or {}
+        store = str(info.get("name") or "")
+        low = store.lower()
+        n = int(info.get("count") or 0) or max(1, rack_count(clsid), rack_count(store))
+        if not store or clsid == "<CLEAN>":
+            continue
+        if any(w in low for w in AG_STORE_WORDS):
+            score -= 3 * n
+        elif "aam" in low or "infra red" in low or AA_FAMILY.match(low):
+            score += n * (1.5 if any(w in low for w in AA_RADAR) else 0.7 if "r-60" in low else 1.0)
+        elif any(w in low for w in FUEL_WORDS):
+            score += 0.2
+    if any(w in name.lower() for w in ("aerobatic", "nuclear", "catm", "caim", "training", "clean")):
+        score -= 10
+    return score
+
+
+AA_FAMILY = re.compile(r"(?:.*\b)?(aim-\d|r-\d|pl-\d|magic|super 530|mica|sd-10|python|derby|aa-\d)")
+AA_RADAR = ("radar", "rdr", "amraam", "sarh", "active", "semi-act", "aim-7", "aim-54", "r-27r", "r-27er", "r-77",
+            "r-24r", "super 530", "mica-em", "sd-10")
+AG_STORE_WORDS = ("asm", "bomb", "rocket", "cbu", "cluster", "agm", "gbu", "kh-", "harpoon", "slam", "jsow",
+                  "targeting pod", "tgt pod", "illuminat", "smoke", "nuclear", "dispenser", "upk", "gun pod")
 
 
 # ----- what's on the pylons, as a pilot reads it (the kneeboard) -----

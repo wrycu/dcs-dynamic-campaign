@@ -64,8 +64,9 @@ LANDMARK_M = 2 * NM          # dams, bridges, power plants
 FRONT_M = 15 * NM            # "short of the front" this close to it on our side
 LANDMARKS = ("DAM", "BRIDGE", "POWER_PLANT", "REFINERY")
 COMPASS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
-ACTION_NAME = {"ORBIT": "CAP", "CAS": "TGT", "BOMB": "TGT", "SEAD": "TGT", "LAND": "LAND", "EXIT": "EXIT"}
-ATTACKS = ("CAS", "BOMB", "SEAD")
+ACTION_NAME = {"ORBIT": "CAP", "CAS": "TGT", "BOMB": "TGT", "SEAD": "TGT", "DEAD": "TGT", "LAND": "LAND",
+               "EXIT": "EXIT"}
+ATTACKS = ("CAS", "BOMB", "SEAD", "DEAD")
 
 
 @dataclass

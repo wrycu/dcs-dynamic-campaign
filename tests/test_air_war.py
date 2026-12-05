@@ -91,6 +91,33 @@ class AtTargetTests(unittest.TestCase):
         self.assertGreater(s.air.suppressed["pk"], s.state.clock)
         self.assertEqual(s.air.sam_sites(Side.RED), [])
 
+    def test_dead_destroys_the_sites_launchers_and_radars(self):
+        s = Sky()
+        site = s.unit("sa6", Side.RED, 40 * KM, {"Kub 2P25 ln": 4, "Kub 1S91 str": 1, "Ural-375": 3}, GroundRole.SAM)
+        other = s.unit("sa6b", Side.RED, 41 * KM, {"Kub 2P25 ln": 4, "Kub 1S91 str": 1}, GroundRole.SAM)
+        f = s.flight("dead1", "vipers", "DEAD", [Waypoint(Pos(40 * KM, 0), 6000, action="DEAD",
+                                                          params={"site": "sa6", "radius_m": 3000})], pkg="pk")
+        with mock.patch.object(combat, "sam_losses", return_value=[]), \
+                mock.patch.object(combat, "shorad_losses", return_value=[]), \
+                mock.patch.object(combat, "poisson", return_value=3):
+            s.air.on_waypoint(f, 0)
+        # Two aircraft, three hits each: the radar and the four launchers before the trucks.
+        self.assertEqual(site.composition, {"Ural-375": 2})
+        self.assertEqual(other.composition, {"Kub 2P25 ln": 4, "Kub 1S91 str": 1})   # the site it was sent at
+        self.assertEqual([u.id for u, _ in s.air.sam_sites(Side.RED)], ["sa6b"])
+        self.assertEqual(s.air.killed[Side.BLUE], 6)
+
+    def test_dead_faces_the_sites_short_range_defence_first(self):
+        s = Sky()
+        site = s.unit("sa6", Side.RED, 40 * KM, {"Kub 2P25 ln": 4, "Kub 1S91 str": 1}, GroundRole.SAM)
+        s.unit("aaa", Side.RED, 40.5 * KM, {"ZSU-23-4 Shilka": 2}, GroundRole.AAA)
+        f = s.flight("dead1", "vipers", "DEAD", [Waypoint(Pos(40 * KM, 0), 6000, action="DEAD")], pkg="pk")
+        with mock.patch.object(combat, "sam_losses", return_value=[]), \
+                mock.patch.object(combat, "shorad_losses", return_value=[0, 1]):
+            s.air.on_waypoint(f, 0)
+        self.assertEqual(f.aircraft, 0)
+        self.assertEqual(site.composition, {"Kub 2P25 ln": 4, "Kub 1S91 str": 1})
+
     def test_strike_on_an_airbase_closes_the_runway_for_a_while(self):
         s = Sky()
         f = s.flight("str1", "vipers", "STRIKE", [Waypoint(Pos(100 * KM, 0), 7000, action="BOMB")], n=4)
@@ -186,6 +213,45 @@ class PlannerTests(unittest.TestCase):
         p = next(p for p in pkgs if len(p.flight_ids) > 1)
         main, sead = (self.s.state.flights[i] for i in p.flight_ids[:2])
         self.assertLess(sead.takeoff_time, main.takeoff_time + 1)   # SEAD gets there first
+
+    def test_front_sams_get_a_dead_package_not_sead(self):
+        # Item 51: the front's dangerous sites get DEAD (with its own SEAD at the site); SEAD alone isn't planned.
+        self.s.unit("sa6", Side.RED, 45 * KM, {"Kub 2P25 ln": 4, "Kub 1S91 str": 1}, GroundRole.SAM)
+        tasks = self.planner.offensive_tasks(Side.BLUE)
+        self.assertNotIn("SEAD", {t.mission for t in tasks})
+        dead = next(t for t in tasks if t.mission == "DEAD")
+        self.assertEqual((dead.target_id, dead.sead, dead.params["site"]), ("sa6", True, "sa6"))
+        used = self.planner._package(Side.BLUE, dead, 1000.0, self.planner.reserved(), 20.0)
+        self.assertGreater(used, 0)
+        pkg = next(p for p in self.s.state.packages.values() if p.target_id == "sa6")
+        flights = {self.s.state.flights[i].mission: self.s.state.flights[i] for i in pkg.flight_ids}
+        self.assertEqual(set(flights) - {"ESCORT"}, {"DEAD", "SEAD"})
+        wp = next(w for w in flights["DEAD"].waypoints if w.action == "DEAD")
+        self.assertEqual((wp.pos, wp.params["site"]), (Pos(45 * KM, 0), "sa6"))
+        sead_wp = next(w for w in flights["SEAD"].waypoints if w.action == "SEAD")
+        self.assertEqual(sead_wp.pos, Pos(45 * KM, 0))                       # SEAD on the same site
+        self.assertNotIn("AGM-88", flights["DEAD"].loadout)                  # bombs, not HARMs
+        self.assertIn("AGM-88", flights["SEAD"].loadout)
+        self.assertLess(flights["SEAD"].takeoff_time, flights["DEAD"].takeoff_time + 1)
+
+    def test_dead_squadrons_need_guided_weapons(self):
+        self.s.state.squadrons["vipers"].roles = {"CAP"}   # only the Hogs and Eagles left: Eagles can't
+        self.s.state.squadrons["eagles"].roles = {"CAP", "STRIKE"}
+        self.assertIsNone(self.planner.squadron_for(Side.BLUE, "DEAD", Pos(45 * KM, 0), 2, self.planner.reserved()))
+
+    def test_a_site_that_stops_a_package_gets_its_dead_first(self):
+        # Item 45's "the DEAD that opens the way first": an SA-10 over the target and no SEAD jets.
+        from campaign.planner import Task
+        self.s.unit("sa10", Side.RED, 80 * KM, {"S-300PS 5P85C ln": 4, "S-300PS 40B6M tr": 1}, GroundRole.SAM)
+        self.s.state.squadrons["vipers"].roles = {"CAP", "CAS", "STRIKE"}
+        task = Task(5.0, "STRIKE", Pos(100 * KM, 0), "rab", sead=True)
+        self.assertEqual(self.planner._package(Side.BLUE, task, 1000.0, self.planner.reserved(), 20.0), 0)
+        self.assertEqual(self.planner.blocked[Side.BLUE], {"sa10": 5.0})
+        dead = next(t for t in self.planner.offensive_tasks(Side.BLUE) if t.mission == "DEAD")
+        self.assertEqual((dead.target_id, dead.score), ("sa10", 6.0))
+        self.s.state.ground_units["sa10"].composition.pop("S-300PS 40B6M tr")   # out of action: no more
+        self.assertFalse([t for t in self.planner.offensive_tasks(Side.BLUE) if t.mission == "DEAD"])
+        self.assertEqual(self.planner.blocked[Side.BLUE], {})
 
     def test_a_package_goes_round_the_sams_together(self):
         # Items 45, 46: an SA-10 on the straight line from the base to the target, with a way round:
