@@ -406,6 +406,34 @@ class WarMapTests(unittest.IsolatedAsyncioTestCase):
         # Never said hello (a restarted server, or no client script): say what it needs.
         self.assertIn("client script", self.hooks.calls[-1][1]["text"])
 
+    async def test_time_buttons(self):
+        class Time:   # the Engine's side (campaign/server.py: set_speed)
+            speed, why, asked = 1, "", []
+
+            def speeds(self):
+                return [1, 2, 4, 8, 16]
+
+            def speed_block(self):
+                return self.why
+
+            def set_speed(self, n, who=""):
+                self.asked.append((n, who))
+                self.speed = n
+                return f"War at {n}x"
+        tc = self.map.time_control = Time()
+        spec = self.map.spec(show=False, keep_view=True)
+        self.assertEqual(spec["speeds"], {"options": [1, 2, 4, 8, 16], "now": 1, "why": ""})
+        self.assertTrue(self.map.on_player({"kind": "client_click", "player_id": 3, "key": "speed:8",
+                                            "ucid": "u3", "name": "Tim"}, self.bg))
+        await self.settle()
+        self.assertEqual(tc.asked, [(8, "Tim")])
+        self.assertEqual(self.hooks.maps(), [(3, True, True)])       # the fresh map: its buttons
+        spec = self.map.spec(show=False, keep_view=True)
+        self.assertEqual((spec["speed"], spec["speeds"]["now"]), (8, 8))
+        self.assertIn("WAR 8x", spec["panel"][0])
+        tc.speed, tc.why = 1, "Tim is in DCS"
+        self.assertEqual(self.map.spec(show=False, keep_view=True)["panel"][1], "Real time: Tim is in DCS")
+
     async def test_a_failing_send_is_logged_not_raised(self):
         async def broken(op, data):
             raise RuntimeError("hooks gone")

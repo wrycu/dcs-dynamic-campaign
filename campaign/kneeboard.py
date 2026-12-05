@@ -14,6 +14,8 @@ so two flights of one type keep theirs together; the pages themselves only carry
    air defence along the route (what blue knows, as the war map shows a selected flight's:
    campaign/warmap.py), with where it is from the target and its range, and the enemy's fighters:
    those expected near the route while the flight flies it, and the squadrons that could come up.
+4a. **GPS weapons** (a player Hornet with JSOWs or JDAMs only): each station's pre-planned target
+   as the UFC takes it, for the pilot to type in (``gps_aims``: a mission can't preload them).
 5. **Airfields:** departure, landing and a divert: elevation, runways, tower, TACAN/VOR and ILS
    (campaign/navaids.py, from the terrain's files).
 
@@ -32,8 +34,10 @@ from PIL import Image, ImageDraw, ImageFont
 
 from . import geo, navaids, payloads
 from .geography import Geography, Ring
-from .model import CampaignState, Flight, FlightState, ObjectiveType, Pos, Side, Theater, Waypoint
+from .model import CampaignState, Flight, FlightState, GroundRole, ObjectiveType, Pos, Side, Theater, Waypoint
 from .catalog import RECEIVER_KIND
+from .combat import SAM_LAUNCHERS, SAM_RADARS, sam_class
+from .ground_spawn import build_ground_spawn
 from .navaids import Airfield
 from .support import Station, station_of, stations, support_flights
 from .warmap import FIGHTER_MISSIONS, KT, Picture, Territory, _dist_to_route, about, hhmm, territory, weather_text
@@ -153,6 +157,18 @@ def ddm(lat: float, lon: float) -> str:
             d, m = d + 1, 0.0
         return f"{h}{d:0{width}d} {m:06.3f}"
     return f"{one(lat, 'N', 'S', 2)} {one(lon, 'E', 'W', 3)}"
+
+
+def ufc_ll(lat: float, lon: float) -> tuple[str, str]:
+    """As the Hornet's UFC takes a PP target (POSN, LAT/LON): hemisphere, degrees, minutes, seconds
+    and hundredths, "N33 12 34.56", "E36 07 05.20"; longitude without its leading zero (lesson 23)."""
+    def one(v: float, pos: str, neg: str) -> str:
+        h = pos if v >= 0 else neg
+        cs = round(abs(v) * 360_000)        # hundredths of a second
+        d, cs = divmod(cs, 360_000)
+        m, cs = divmod(cs, 6_000)
+        return f"{h}{d:02d} {m:02d} {cs // 100:02d}.{cs % 100:02d}"
+    return one(lat, "N", "S"), one(lon, "E", "W")
 
 
 def bearing_nm(a: Pos, b: Pos, magvar: float) -> str:
@@ -444,8 +460,10 @@ class Kneeboard:
         if self.c.taxi is not None:
             from .taxi_brief import page as taxi_page
             made.append(("taxi", taxi_page(*self.c.taxi)))
-        made += [("map", map_page(self, f)), ("route", self.route(f)), ("target", self.target(f)),
-                 ("airfields", self.airfields(f)), ("support", self.support_page(f))]
+        made += [("map", map_page(self, f)), ("route", self.route(f)), ("target", self.target(f))]
+        if self.gps_aims(f):
+            made.append(("gps", self.gps(f)))
+        made += [("airfields", self.airfields(f)), ("support", self.support_page(f))]
         return {f"{base}_{i}_{name}.png": data for i, (name, data) in enumerate(made, 1)}
 
     def support(self, f: Flight) -> list[Station]:
@@ -520,7 +538,71 @@ class Kneeboard:
         """Where the pages want the terrain's elevation: the flight's attack steerpoints and target."""
         pts = [w.pos for w in f.waypoints if w.action in ATTACKS]
         tgt = self.pic.own_target(f, self.c.state.packages.get(f.package_id))
-        return pts + ([tgt[0]] if tgt else [])
+        return pts + ([tgt[0]] if tgt else []) + [p for *_, p in self.gps_aims(f)]
+
+    def gps_aims(self, f: Flight) -> list[tuple[int, int, str, Pos]]:
+        """A player Hornet's JSOWs and JDAMs: (jet, station, aim, where) for each station carrying one. A
+        mission can't preload their pre-planned targets (DCS 2.9.31: nothing fills the editor's
+        ``dataCartridge.PP``, the cartridge's GPS waypoints only go to the jet's waypoints), so the
+        pilot types them in from this page. A SEAD or DEAD flight's stations go one to each of the
+        site's radars and launchers where they stand in DCS (ground_spawn), the radars first; any
+        other attack's all go to its target. Jet 2 carries on down the list where jet 1 stops (an SA-6's
+        radar and 4 launchers take 5 of a pair's 8 JSOWs, then the radar and launchers again)."""
+        sq = self.c.state.squadrons.get(f.squadron_id)
+        if sq is None or sq.aircraft_type != "FA-18C_hornet":
+            return []
+        stations = payloads.gps_stations(sq.aircraft_type, f.loadout)
+        tgt = self.pic.own_target(f, self.c.state.packages.get(f.package_id)) if stations else None
+        if tgt is None:
+            return []
+        pos, what = tgt
+        aims: list[tuple[str, Pos]] = []
+        site = None
+        if f.mission in ("SEAD", "DEAD"):    # own_target's site: the waypoint's, else the SAM site there
+            units = self.c.state.ground_units
+            wp = next((w for w in f.waypoints if w.params.get("site")), None)
+            site = units.get(str(wp.params["site"])) if wp else None
+            if site is None or (site.pos.x, site.pos.y) != (pos.x, pos.y):
+                site = next((u for u in units.values() if u.role is GroundRole.SAM
+                             and (u.pos.x, u.pos.y) == (pos.x, pos.y)), None)
+        if site is not None:
+            radars = set(SAM_RADARS.get(sam_class(site.composition) or "", ()))
+            units = build_ground_spawn(site).data["group"]["units"]
+            for kind, word in ((radars, "radar"), (set(SAM_LAUNCHERS), "launcher")):
+                aims += [(word, Pos(u["x"], u["y"])) for u in units if u["type"] in kind]
+        if not aims:
+            aims = [(what or f.mission, pos)]
+        jets = max(1, f.aircraft) if len(aims) > len(stations) else 1
+        return [(j, st, *aims[(j * len(stations) + i) % len(aims)])
+                for j in range(jets) for i, st in enumerate(stations)]
+
+    def gps(self, f: Flight) -> bytes:
+        """The JSOW/JDAM page: each station's PP1 in the form the UFC takes it (see gps_aims)."""
+        pg = Page("GPS WEAPONS")
+        aims = self.gps_aims(f)
+        tgt = self.pic.own_target(f, self.c.state.packages.get(f.package_id))
+        pg.section("Pre-planned (PP1 on each station)")
+        if tgt:
+            pg.line(tgt[1] or f.mission, 24, bold=True)
+        each = all(j == 0 for j, *_ in aims)
+        for j, st, what, p in aims:
+            if (j, st) == (j, min(s for k, s, *_ in aims if k == j)):   # a jet's first station: its heading
+                pg.line(("Each jet" if each else ("Lead" if j == 0 else f"#{j + 1}")), 22, bold=True, gap=2)
+                pg.line(f"{'STA':<4}{'AIM':<10}{'LAT':<13}{'LON':<13}{'ELEV FT':>7}", 21, FAINT)
+            try:
+                lat, lon = ufc_ll(*geo.xy_to_ll(self.c.theatre, p))
+            except KeyError:
+                lat = lon = "?"
+            gnd = self.ground(p)
+            pg.line(f"{st:<4}{what[:9]:<10}{lat:<13}{lon:<13}{feet(gnd) if gnd is not None else '?':>7}", 21)
+        pg.line("On the stores page: MSN, PP1,", 21, FAINT, gap=2)
+        pg.line("TGT UFC: POSN LAT, LON; ELEV FEET. STEP to the next.", 21, FAINT, gap=2)
+        tgt_wp = next((i for i, w in enumerate(f.waypoints, 1) if w.action in ATTACKS), None)
+        if tgt_wp is not None:
+            pg.section("Or target of opportunity")
+            pg.line(f"TOO, WPDSG on waypoint {tgt_wp} (TGT): all on the", 21, FAINT, gap=2)
+            pg.line("site's middle.", 21, FAINT)
+        return pg.png()
 
     def route(self, f: Flight) -> bytes:
         plan = self.pic._plan(f)

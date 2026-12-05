@@ -43,7 +43,7 @@ network (DCS can't send RPC to itself).
 Lua 5.1 (DCS).
 ]]
 
-local VERSION = 31
+local VERSION = 32
 
 local function log_info(msg) log.write("CAMPAIGN-CLIENT", log.INFO, msg) end
 local function log_error(msg) log.write("CAMPAIGN-CLIENT", log.ERROR, msg) end
@@ -374,6 +374,12 @@ end
 --                         it for a player seated in that flight: Commit ("commit:f:1", the lead) or
 --                         Fly ("fly:f:1"). opens_in = seconds: greyed out until then (counted down
 --                         on DCS model time, like takeoff_in), then enabled as ready
+--   speeds = { options = { 1, 2, 4, ... }, now = 4, why = "..." }   (version 32) the time buttons,
+--                         a row above the map modes: pressing one sends campaignClick("speed:<n>");
+--                         now is the war's speed (its button shown [4x], not pressable); why, if
+--                         not "", is why it can't go faster (the faster buttons greyed out)
+--   speed = 4             (version 32) the war's speed: the countdowns (takeoff_in, opens_in) run
+--                         that many times faster than DCS model time
 --   objects = {           all positions in mission metres (x north, y east), colours {r, g, b, a} 0..1
 --     { kind = "icon", x, y, sym = SYMBOLS key, color, heading (deg), label, info }
 --     { kind = "text", x, y, text, color, fill, size, info }                   (drawing layer)
@@ -388,6 +394,8 @@ end
 local NM = 1852
 local MAP_PANEL_W = 340
 local MAP_FLIGHTS = 6      -- flight buttons in the panel
+local MAP_SPEEDS = 7       -- time buttons (1x to 64x)
+local map_speed_row = nil  -- { x, y, w } of the time buttons' row (map_window_table)
 local AUTO_OPEN_MAP = true -- open the map when this player takes a blue slot (Run 27 ask)
 local SCALE_NICE = { 1, 2, 5, 10, 20, 25, 50, 100, 200, 500 }   -- scale bar lengths, nm
 local SYMBOLS = {
@@ -568,10 +576,15 @@ local function mark(f)
   return "   "
 end
 
+-- Campaign seconds since the map's countdowns started: DCS model time times the war's speed.
+local function elapsed(now)
+  return (now - map_flights_t) * (tonumber(map_spec and map_spec.speed) or 1)
+end
+
 local function flight_label(f, now)
   local text
   if f.takeoff_in and f.name and map_flights_t and now then
-    text = tostring(f.name) .. "  " .. t_minus(tonumber(f.takeoff_in) - (now - map_flights_t)) .. "  " .. tostring(f.tail or "")
+    text = tostring(f.name) .. "  " .. t_minus(tonumber(f.takeoff_in) - elapsed(now)) .. "  " .. tostring(f.tail or "")
   else
     text = tostring(f.label or f.select)
   end
@@ -594,11 +607,33 @@ local function set_flights(spec)
 end
 
 -- Once a second while the map is open: count the take-offs down.
+-- The time buttons (spec.speeds): one per speed across the row, the war's own shown [4x].
+local function set_speeds(spec)
+  local sp = type(spec.speeds) == "table" and spec.speeds or {}
+  local opts = type(sp.options) == "table" and sp.options or {}
+  local n = math.min(#opts, MAP_SPEEDS)
+  local r = map_speed_row
+  for i = 1, MAP_SPEEDS do
+    local b = map_window["btnSpeed" .. i]
+    if i > n or not r then
+      b:setVisible(false)
+    else
+      local w = math.floor((r.w - (n - 1) * r.pad) / n)
+      local s = tonumber(opts[i]) or 1
+      pcall(function() b:setBounds(r.x + (i - 1) * (w + r.pad), r.y, w, 28) end)
+      local now = tonumber(sp.now) == s
+      b:setText(now and ("[" .. s .. "x]") or (s .. "x"))
+      b:setEnabled(not now and (s == 1 or not sp.why or sp.why == ""))
+      b:setVisible(true)
+    end
+  end
+end
+
 -- The join button (spec.joins) and the one under it (spec.actions: Commit or Fly), shown while a
 -- flight players can fly is selected. A Fly that isn't open yet opens here when its time comes.
 local function action_of(j, now)
   if type(j) ~= "table" then return nil, false end
-  if j.opens_in and map_flights_t and now and tonumber(j.opens_in) - (now - map_flights_t) <= 0 then
+  if j.opens_in and map_flights_t and now and tonumber(j.opens_in) - elapsed(now) <= 0 then
     return tostring(j.ready or j.label or ""), j.key ~= nil and j.key ~= ""
   end
   return tostring(j.label or ""), j.ok == true
@@ -778,8 +813,10 @@ local function map_window_table(W, H)
   local x0, pad, pw = W - MAP_PANEL_W + 10, 6, MAP_PANEL_W - 20
   local bw = math.floor((pw - 2 * pad) / 3)
   local info_h = math.max(200, math.floor(H * 0.25))
-  local buttons_y = H - 3 * 34 - 8
-  local info_y = buttons_y - info_h - 8
+  local speed_y = H - 4 * 34 - 8
+  local buttons_y = speed_y + 34
+  local info_y = speed_y - info_h - 8
+  map_speed_row = { x = x0, y = speed_y, w = pw, pad = pad }
   local act_y = info_y - 8 - 30
   local join_y = act_y - 34
   local flights_y = join_y - 8 - 24 - MAP_FLIGHTS * 32
@@ -802,6 +839,9 @@ local function map_window_table(W, H)
   }
   for i = 1, MAP_FLIGHTS do
     children["btnFlight" .. i] = button(x0, flights_y + 24 + (i - 1) * 32, pw, 28, "")
+  end
+  for i = 1, MAP_SPEEDS do   -- laid out by set_speeds, for as many as the server offers
+    children["btnSpeed" .. i] = button(x0, speed_y, 40, 28, "")
   end
   return { type = "Window",
     params = { bounds = { x = 0, y = 0, w = W, h = H }, text = "Campaign", enabled = true, draggable = false,
@@ -922,6 +962,19 @@ local function build_map()
       b:setEnabled(false)
     end)
   end
+  for i = 1, MAP_SPEEDS do
+    local b = map_window["btnSpeed" .. i]
+    b:setVisible(false)
+    b:addChangeCallback(function()
+      local sp = map_spec and type(map_spec.speeds) == "table" and map_spec.speeds or {}
+      local s = type(sp.options) == "table" and tonumber(sp.options[i])
+      if not s then return end
+      map_event("map_click", "speed " .. s)
+      to_server("campaignClick", "speed:" .. s)
+      b:setText("...")       -- the server answers with a fresh map
+      b:setEnabled(false)
+    end)
+  end
   map_window.btnCloseMap:addChangeCallback(function() map_window:setVisible(false) end)
   map_window.onClose = function() map_window:setVisible(false) end
 end
@@ -965,6 +1018,7 @@ local function open_map(spec)
   map_window.txtPanel:setText(table.concat(type(spec.panel) == "table" and spec.panel or {}, "\n"))
   map_flights_t = spec.flights_t
   set_flights(spec)
+  pcall(set_speeds, spec)
   local ok_mode, err_mode = pcall(function() map_view:setMapMode(spec.mode or "map") end)
   if not ok_mode then map_event("map", "mode failed: " .. tostring(err_mode)) end
   if fresh or not spec.keep_view then frame(spec) end

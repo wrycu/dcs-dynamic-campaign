@@ -74,6 +74,7 @@ PLANNED --spawn--> TAXI --takeoff--> ENROUTE --all landed--> LANDED --all shut d
   - Flights fly their route at their cruise speed and hold at an ORBIT for its duration. Cruise speeds are per aircraft type (`CRUISE_KT` in `campaign/catalog.py`, e.g. A-10C 300 kt, F-16C 480 kt; 430 kt for types not listed). A flight in a package flies at the package's slowest type, and a waypoint's `speed_ms` sets its own leg's speed. DCS routes use the same speeds, and orbits are flown at 80 % of cruise.
   - At LAND or EXIT they're home, and the aircraft return to the squadron.
 - **Campaign clock:** follows DCS model time from telemetry, so time acceleration speeds up the whole war and a paused mission stops it. A single jump is capped at 120 s. It is saved with the campaign.
+- **Fast time:** the war map's time buttons multiply that, up to `[server] max_speed` (16x), only while nothing of the war is in DCS (no player in a unit or waiting at a jet), and back to 1x when someone is or Fly opens for a flight with players in it ([server](server.md#fast-time)).
 - **Orbits:**
   - An ORBIT stays the flight's next waypoint until its time is up, counted on the campaign clock from when the flight first got there, whether in DCS or not.
   - A flight taken out of DCS mid-orbit comes back for the rest of the orbit only.

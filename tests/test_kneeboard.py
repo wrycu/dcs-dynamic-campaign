@@ -156,6 +156,51 @@ class PageTests(unittest.TestCase):
         self.assertEqual(kb.air_threats(plan, Pos(0, 10_000))[0], [])
 
 
+class GpsPageTests(unittest.TestCase):
+    """Backlog item 51: JSOW/JDAM pre-planned targets typed in from the kneeboard."""
+    setUp = PageTests.setUp
+    DEAD = "AIM-9X*2, AIM-120C-5*1, AGM-154A*4, ATFLIR, FUEL"
+
+    def dead(self):
+        from campaign.model import GroundRole
+        self.w.unit("sa6", Side.RED, 0, 10_000, {"Kub 2P25 ln": 4, "Kub 1S91 str": 1}, GroundRole.SAM)
+        self.f.mission, self.f.loadout = "DEAD", self.DEAD
+        self.f.waypoints[1] = Waypoint(Pos(0, 10_000), 6000, action="DEAD", params={"site": "sa6", "radius_m": 3000})
+        return kneeboard.Kneeboard(self.ctx)
+
+    def test_the_hornets_ufc_format(self):
+        self.assertEqual(kneeboard.ufc_ll(33.2095999, 36.1180555), ("N33 12 34.56", "E36 07 05.00"))
+        self.assertEqual(kneeboard.ufc_ll(-0.5, -1.0), ("S00 30 00.00", "W01 00 00.00"))
+
+    def test_a_dead_pair_puts_a_jsow_on_each_radar_and_launcher(self):
+        from campaign.ground_spawn import build_ground_spawn
+        kb = self.dead()
+        aims = kb.gps_aims(self.f)
+        self.assertEqual([(j, st) for j, st, *_ in aims], [(j, st) for j in (0, 1) for st in (2, 3, 7, 8)])
+        self.assertEqual([w for *_, w, _ in aims][:5], ["radar"] + ["launcher"] * 4)
+        where = {(u["x"], u["y"]) for u in build_ground_spawn(self.w.state.ground_units["sa6"]).data["group"]["units"]}
+        self.assertEqual({(p.x, p.y) for *_, p in aims}, where)     # every vehicle, where DCS has it
+        for *_, p in aims:
+            self.assertIn(p, kb.ground_points(self.f))               # with its elevation asked for
+        self.assertIn("5_gps", " ".join(kb.pages(self.f, "FA-18C_hornet")))
+
+    def test_a_strike_aims_every_station_at_its_target(self):
+        self.f.loadout = self.DEAD
+        kb = kneeboard.Kneeboard(self.ctx)
+        aims = kb.gps_aims(self.f)
+        self.assertEqual([st for _, st, *_ in aims], [2, 3, 7, 8])
+        self.assertEqual({p for *_, p in aims}, {kb.pic.own_target(self.f, self.w.state.packages[self.f.package_id])[0]})
+
+    def test_no_page_without_gps_weapons_or_for_other_types(self):
+        kb = self.dead()
+        self.f.loadout = "AIM-9X*2, AIM-120C-5*6, FUEL*3"
+        self.assertEqual(kb.gps_aims(self.f), [])
+        self.assertNotIn("gps", " ".join(kb.pages(self.f, "FA-18C_hornet")))
+        self.f.loadout = self.DEAD
+        self.w.state.squadrons["blue_sq"].aircraft_type = "F-16C_50"
+        self.assertEqual(kb.gps_aims(self.f), [])
+
+
 class SupportPageTests(unittest.TestCase):
     """Backlog item 14, step 5: our AWACS and tankers on the kneeboard."""
 

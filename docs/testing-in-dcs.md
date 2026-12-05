@@ -2090,7 +2090,13 @@ DEAD on day 1 of a normal war is rare: front DEAD scores below CAS, BAI and stri
 2. Join a DEAD flight: a Viper has 2 AGM-154A JSOWs (stations 3 and 7), a Hornet 4 (2, 3, 7,
    8), not HARMs; the kneeboard lists them, and its TGT and the war map's target are the SAM site.
    These two loadouts aren't DCS's stock ones (data/custom_payloads.json): check DCS accepts them
-   and the JSOWs release on the site (the Hornet: JSOW in TOO/PP on the TGT waypoint).
+   and the JSOWs release on the site.
+   The Hornet's PP targets: the kneeboard's **GPS WEAPONS** page (after TARGET & THREATS) lists
+   PP1 for each station, lead's and #2's: on the radar and the launchers. Type one in (stores
+   page, JSOW, MSN, PP1, TGT UFC: POSN LAT and LON, ELEV FEET) and check PP1 isn't X'd out and the
+   HSI shows it on the vehicle; release in PP and watch where it goes (F10, or the F6 weapon
+   view). Then one in TOO with WPDSG on the TGT waypoint. Note the elevations aren't "?" (DCS was
+   asked for them) and that the coordinates match the vehicles on the F10 map.
    An AI F-15E DEAD flight carries 4 GBU-12 and 3 CBU-103, also custom: check it spawns armed.
 3. Watch an AI DEAD flight near you in DCS: does Ground Attack with EngageTargetsInZone (Air
    Defence, 3 km) make it bomb the site's launchers and radars? (Not tried in DCS yet: if it
@@ -2101,3 +2107,24 @@ DEAD on day 1 of a normal war is rare: front DEAD scores below CAS, BAI and stri
 **Run 75, first try (2026-12-05): the loadout's confirmed.** Ford 8 spawned with its custom load:
 the JSOWs, the AIM-9Xs, the ATFLIR and the tank. Not checked yet: the JSOWs released on the site,
 the kneeboard's list, and the AI flights' (SEAD, escort, an F-15E's CBU-103s) in DCS.
+
+## Run 76: fast time on the war map (backlog item 42)
+
+Host from your DCS, any save (campaign.json). Copy the new client script first (version 32):
+`cp lua/client/campaign_client.lua ~/Games/dcs-world/drive_c/users/tim/"Saved Games"/DCS/Scripts/Hooks/`.
+1. As a spectator, open the war map (Ctrl+Shift+F8): a row of buttons **1x 2x 4x 8x 16x** above
+   Map/Terrain/Satellite, `[1x]` greyed. If the row is cut off or the labels don't fit, say so.
+2. Press **8x**: "War at 8x (you)" in DCS, the map refreshes with `WAR 8x` after the clock, and
+   the upcoming flights' T- countdowns run 8 times faster (8 s a second). The server log:
+   `TIME War at 8x`. Wait a few minutes: flights take off on the map, the clock line moves on.
+3. Join a flight due off in more than 20 min (don't commit): the war stays fast until Fly would
+   open, then "War at real time: Fly is open for <callsign>" and the buttons above 1x grey out
+   with "Real time: Fly is open for ..." in the panel.
+4. Leave it, press 16x again, then take a blue slot (or Commit and Fly a flight): back to 1x as
+   soon as you're in a unit ("War at real time: <you> is in DCS").
+5. Commit after fast time: the session mission's time of day is the campaign's (the map's clock
+   line before Commit), not DCS's old one: the sun is where the map says.
+
+**Run 76 (2026-12-05): confirmed in game.** The time buttons work as above: the row shows, the war
+runs at the speed pressed, it drops to real time for Fly and for a player in DCS, and the session
+mission starts at the campaign's time.

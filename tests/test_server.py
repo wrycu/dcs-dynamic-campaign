@@ -352,3 +352,65 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FastTimeTests(unittest.IsolatedAsyncioTestCase):
+    """The war map's time buttons (Engine.set_speed): fast only while nothing of the war is in DCS."""
+    make, connect, report = EngineTests.make, EngineTests.connect, EngineTests.report
+
+    async def said(self):
+        for _ in range(5):          # Engine.say sends from a background task
+            await asyncio.sleep(0)
+        return self.dcs.messages
+
+    async def fast(self, n=8):
+        e = self.make()
+        await self.connect(e)
+        await self.report(e, 100, players=())
+        self.assertEqual(e.set_speed(n, who="Tim"), f"War at {n}x (Tim)")
+        return e
+
+    async def test_the_war_runs_at_the_speed_asked_for(self):
+        e = await self.fast(8)
+        t0 = e.state.clock
+        await self.report(e, 103, players=())
+        self.assertEqual(e.state.clock - t0, 24)
+        self.assertEqual(e.ahead_s, 21)                       # the next session mission starts that much later
+        self.assertIn("War at 8x (Tim)", await self.said())
+        await self.report(e, 1000, players=())                # after a stall: not hours at once
+        self.assertEqual(e.state.clock - t0, 24 + 300)
+        again = self.make(snap=loads(dumps(e.snapshot())))    # a server restart mid-mission keeps it
+        self.assertEqual((again.ahead_s, again.speed), (e.ahead_s, 1))
+
+    async def test_speeds_up_to_the_servers_max(self):
+        e = self.make()
+        self.assertEqual(e.speeds(), [1, 2, 4, 8, 16])
+        self.assertIn("1x, 2x, 4x, 8x, 16x", e.set_speed(3))
+        e.settings.server.max_speed = 1
+        self.assertEqual(e.speeds(), [1])
+        self.assertEqual(e.speed_block(), "fast time is off on this server")
+
+    async def test_not_while_someone_is_in_dcs(self):
+        e = self.make()
+        await self.connect(e)
+        await self.report(e, 100)                             # a player at Khalkhalah
+        self.assertTrue(e.set_speed(4).startswith("The war stays at real time:"))
+        self.assertEqual(e.speed, 1)
+
+    async def test_back_to_real_time_when_someone_gets_in(self):
+        e = await self.fast(16)
+        await self.report(e, 103)
+        self.assertEqual(e.speed, 1)
+        self.assertIn("War at real time: players are at their jets", await self.said())
+
+    async def test_it_stops_for_the_players_flight(self):
+        from campaign.seats import FLY_OPEN_S
+        e = await self.fast(16)
+        f = next(iter(e.state.flights.values()))
+        f.state, f.player_seats = FlightState.PLANNED, {1: "ucid1"}
+        f.takeoff_time = e.state.clock + FLY_OPEN_S + 30      # Fly opens 30 s from now: 10 DCS seconds at 16x
+        await self.report(e, 103, players=())
+        self.assertEqual(e.speed, 16)
+        await self.report(e, 106, players=())
+        self.assertEqual(e.speed, 1)
+        self.assertIn(f"War at real time: Fly is open for {f.callsign}", await self.said())

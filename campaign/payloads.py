@@ -166,6 +166,24 @@ def rack_count(text: str) -> int:
     return 1
 
 
+GPS_WEAPON = re.compile(r"AGM-154|JSOW|GBU-3[128]|GBU-54|JDAM", re.IGNORECASE)
+
+
+def gps_stations(aircraft_type: str, loadout: str | None) -> list[int]:
+    """The stations with GPS-guided bombs (JSOW, JDAM) on one jet with the loadout, in order: each has
+    its own pre-planned (PP) missions in the jet."""
+    entry = _catalog().get(aircraft_type, {}).get(loadout or "")
+    if entry is None:
+        return []
+    known = _stores()
+    out = []
+    for st, clsid in entry["pylons"].items():
+        name = str((known.get(clsid) or {}).get("name") or "")
+        if GPS_WEAPON.search(name + clsid):
+            out.append(int(st))
+    return sorted(out)
+
+
 def stores(aircraft_type: str, loadout: str | None) -> list[tuple[str, int]] | None:
     """Each kind of store on one jet with the loadout and how many: [("AIM-9X", 2), ("AGM-88C", 4),
     ("fuel tank", 1)], counted from its pylons (the loadout's name can be wrong: Run 56's "AGM-88C*2"

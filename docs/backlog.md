@@ -841,6 +841,14 @@ commits to a flight, it drops to real time. Asked for 2026-11-20.
 - **Show the speed** in Status and on the war map, and announce changes ("War at 10x" / "Viper 1
   committed: real time").
 
+**Built as a button (2026-12-05, confirmed in DCS in Run 76):** asked for as "a button which speeds
+up the simulation in the map" rather than automatic. Time buttons on the war map (1x-16x,
+`[server] max_speed`); fast only while nothing of the war is in DCS (no bubble observer), back to
+1x when someone is or Fly opens for a flight with players in it. DCS's sun catches up at the next
+Commit (the session mission starts at the campaign's time: `Engine.ahead_s`). See
+[server](server.md#fast-time). Not done: automatic fast time while nobody's committed (the
+above, if the button isn't enough), and a cap per session.
+
 ## 43. Living airfields
 
 Now part of item 44 (a living battlefield, every airbase near players); the player's own airfield first, in item 49.
@@ -1151,6 +1159,27 @@ to DCS's SEAD task (campaign/flight_spawn.py), but nothing plans one. Separate t
 
 **Later:** "out of action for days" as lasting damage (item 15) rather than until replaced, and
 what each side knows of a site's position (item 10).
+
+**Built: pre-planned targets for the JSOWs (asked for 2026-12-05; DCS check in Run 75).** No
+mission can preload a Hornet's PP missions in DCS 2.9.31, as far as the install shows: the
+mission editor's per-unit `dataCartridge` has a `PP` group, but no code in the install fills it and
+no shipped mission uses it (the Hornet guide's "may be pre-programmed in the Mission Editor" seems
+to mean it); the cartridge's GPS WYPT partition (200 points) only transfers to the jet's
+waypoints 0-59 (HSI DATA>GPS), not to a weapon; and DCS's own JSOW/JDAM lessons (23-25) have the
+pilot type them in on the UFC. So the session mission carries what it can, and the pilot types
+the rest from a kneeboard page:
+- A **GPS WEAPONS** page, after the target page, for a player Hornet carrying JSOWs or JDAMs
+  (payloads `gps_stations`): each station's PP1 as the UFC takes it (`N32 41 53.36`,
+  `E36 24 09.11`: degrees, minutes, seconds and hundredths, no leading zero on longitude) with
+  its elevation in feet (asked of DCS like the TGT's). A DEAD or SEAD flight's go one to each of
+  the site's radars and launchers, where they stand in DCS (ground_spawn: its sited spots), the
+  radar first, and the wingman carries on down the list where lead stops (an SA-6 pair: radar
+  and 4 launchers, then radar and 3 launchers again). Any other attack's all go to its target.
+- TOO as the quick way: WPDSG on the TGT waypoint (the session mission's route has it on the
+  site at ground level), all JSOWs on the site's middle.
+- **Later:** if ED makes `dataCartridge.PP` (or a DTC weapons partition) work, the session mission
+  fills it from the same aim points and the page becomes a check. The Viper's JSOWs (stations 3
+  and 7) take a steerpoint as their target instead: its own page when someone flies one.
 
 ## 52. Campaign messages out of the chat (asked for 2026-12-01)
 

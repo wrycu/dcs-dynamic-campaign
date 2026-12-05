@@ -46,9 +46,10 @@ second Ctrl-C quits at once.
 Each telemetry report (every 3 s) runs one tick, in this order:
 
 1. **Inputs:** telemetry updates positions and players. Events are applied as they arrive.
-2. **Clock:** the campaign clock advances by the DCS model time since the last tick. A paused
-   mission stops the war; time acceleration speeds it up (D1). After a stall, at most 120 s is
-   applied at once.
+2. **Clock:** the campaign clock advances by the DCS model time since the last tick, times the
+   war map's speed (fast time, below). A paused mission stops the war; time acceleration speeds
+   it up (D1). After a stall, at most 120 s of DCS time is applied at once (and 300 s of campaign
+   time in fast time).
 3. **War:** each system's `advance(t0, t1)`. Flights that aren't in DCS fly their routes.
 4. **Planning:** each system's `tick()`.
 5. **Bubbles:** flights recovered or aborted, then flights and formations put into or taken out
@@ -86,13 +87,31 @@ bearing and range from the player to each. Use `build/campaign-smoke.miz`;
 
 ## The war map
 
-Players with the opt-in client script (`lua/client/campaign_client.lua`, version 16) get the war
+Players with the opt-in client script (`lua/client/campaign_client.lua`, version 16; 32 for the time buttons) get the war
 in a full-screen native DCS window with the Mission Editor's map (proof P21), built by `campaign/warmap.py`
 for scenarios with a map layer (`southern_syria`). On loading in, a player's script says hello
 and the server sends the map hidden: **Ctrl+Shift+F8** shows or hides it; `-map` in chat sends it
 and opens it. It's refreshed every `map_refresh_s` for everyone who has it: in place if it's
 open (the view stays where the player left it), and kept for the hotkey if it isn't. The `MAP`
 lines in the log say what was sent (objects, size, build time) and how each client got on.
+
+### Fast time
+
+A row of time buttons on the war map, above the map modes (client script version 32): **1x, 2x,
+4x, 8x, 16x** (up to `[server] max_speed`; 1 hides them). Anyone on the map can press one; it's
+one war, so it's announced to everyone ("War at 8x (Tim)") and every map refreshes. The panel's
+clock line shows `WAR 8x`, and the take-off and Fly countdowns run that much faster.
+- **Only while nothing of the war is in DCS:** no bubble observer, i.e. no player in a unit, none
+  waiting at a jet for the ride, no ghost. Then every flight and formation is the engine's, so
+  nothing in DCS has to keep up. Otherwise the faster buttons are greyed out and the panel says
+  why ("Real time: Tim is in DCS").
+- **Back to 1x by itself** when someone gets into DCS, or when Fly opens (20 min before take-off)
+  for a flight with players seated in it, joined or committed: "skip to my flight". Announced
+  ("War at real time: Fly is open for Ford 8").
+- **DCS's own clock stays at 1x**, so its sun falls behind. The engine counts how far the war ran
+  ahead (`ahead_s`, saved with the campaign) and the next session mission (Commit) starts that much
+  later, catching DCS up; the map's times of day are the campaign's meanwhile.
+- The speed itself isn't saved: a restarted server is at 1x.
 
 What blue sees ("plausible intel": what a real side would know, not all the engine knows):
 - **Ground:** each side's shaded, the front line where they meet. A point belongs to the side

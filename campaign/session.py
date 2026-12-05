@@ -117,11 +117,13 @@ def client_group(f: Flight, aircraft_type: str, side: Side, takeoff: Takeoff, *,
     return group, files
 
 
-def mission_now(info: dict[str, Any]) -> dict[str, Any]:
+def mission_now(info: dict[str, Any], ahead_s: float = 0.0) -> dict[str, Any]:
     """The patcher's ``date`` and ``start_time`` for a mission starting where the loaded one is now
-    (its date plus ``timer.getAbsTime()``)."""
+    (its date plus ``timer.getAbsTime()``), plus ``ahead_s``: how far fast time ran the campaign
+    ahead of DCS's clock (Engine.ahead_s), so the new mission's sun is the campaign's."""
     d = info["date"]
-    when = dt.datetime(int(d["Year"]), int(d["Month"]), int(d["Day"])) + dt.timedelta(seconds=float(info["abs"]))
+    when = (dt.datetime(int(d["Year"]), int(d["Month"]), int(d["Day"]))
+            + dt.timedelta(seconds=float(info["abs"]) + max(0.0, ahead_s)))
     return {"date": {"Year": when.year, "Month": when.month, "Day": when.day},
             "start_time": when.hour * 3600 + when.minute * 60 + when.second}
 
@@ -246,7 +248,7 @@ class Session:
             taxi = await self.taxi_plan(f, takeoff, str(info.get("theatre") or ""))
             files.update(await self.kneeboard_pages(f, sq.aircraft_type, str(info.get("theatre") or ""), taxi))
             f.client_group = group["name"]
-        extra = {"client_groups": groups, "drop_players": True, **mission_now(info)}
+        extra = {"client_groups": groups, "drop_players": True, **mission_now(info, float(getattr(self.e, "ahead_s", 0.0)))}
         path = await asyncio.to_thread(build, template, out, name, "lua/mission/campaign_bridge.lua", "",
                                        "Load campaign bridge", None, True, None, extra, files, None, False)
         self.st.session_mission = rel

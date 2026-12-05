@@ -101,6 +101,10 @@ class ServerConfig:
     # nm of it, gone again once they're all 10 nm further off (dressing.PARKED_OUT_M). 0: only the
     # committed flights' squadrons, round their jets.
     parked_nm: float = 40.0
+    # The war map's time buttons go up to this many times real time (1: no fast time). The war runs
+    # fast only while nobody's in DCS; it drops to real time when someone is, or when Fly opens for a
+    # flight with players in it (server.py: speed_block).
+    max_speed: int = 16
     # Ground crew round the committed flights' jets and the squadron's parked ones (campaign/ground_crew.py).
     ground_crew: bool = True
     # The players' jets' stand-ins as uncontrolled AI jets with the flight's loadout (campaign/rides.py);
@@ -124,6 +128,8 @@ class ServerConfig:
             raise ValueError("squadron_statics must be 0-40")
         if not 0 <= self.parked_nm <= 200:
             raise ValueError("parked_nm must be 0-200")
+        if not 1 <= self.max_speed <= 64:
+            raise ValueError("max_speed must be 1-64")
         if not 1 <= self.max_flight_size <= 4:
             raise ValueError("max_flight_size must be 1-4")
         if self.player_start not in PLAYER_STARTS:
@@ -134,7 +140,7 @@ SERVER_TYPES: dict[str, type | tuple[type, ...]] = {
     "host": str, "port": int, "save": str, "autosave_s": (int, float), "status_s": (int, float), "slot_sides": list,
     "player_start": str, "map_refresh_s": (int, float), "mission_template": str, "missions_dir": str,
     "ride_to_jet": bool, "ride_kmh": (int, float), "squadron_statics": int, "ground_crew": bool, "armed_stand_ins": bool,
-    "max_flight_size": int, "parked_nm": (int, float),
+    "max_flight_size": int, "parked_nm": (int, float), "max_speed": int,
 }
 
 

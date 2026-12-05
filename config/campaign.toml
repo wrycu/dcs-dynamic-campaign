@@ -25,6 +25,9 @@ squadron_statics = 12
 # player is within this many nm of it; nothing there while nobody is. 0: only the committed flights'
 # squadrons.
 parked_nm = 40
+# The war map's time buttons: the war runs up to this many times real time while nobody's in DCS
+# (it drops to real time when someone is, or when Fly opens for a flight with players). 1: no fast time.
+max_speed = 16
 # Ground crew and equipment round the flight's jets and the squadron's parked ones (with the ride).
 ground_crew = true
 # The jets the ride drives to are uncontrolled AI jets with the flight's loadout (you see your

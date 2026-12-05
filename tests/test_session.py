@@ -158,6 +158,9 @@ class ClientGroupTests(unittest.TestCase):
     def test_mission_starts_where_the_last_one_is_now(self):
         self.assertEqual(mission_now({"date": {"Year": 2024, "Month": 6, "Day": 1}, "abs": 26 * 3600 + 65}),
                          {"date": {"Year": 2024, "Month": 6, "Day": 2}, "start_time": 2 * 3600 + 65})
+        # Fast time ran the war 3 h ahead of DCS: the new mission starts at the campaign's time.
+        self.assertEqual(mission_now({"date": {"Year": 2024, "Month": 6, "Day": 1}, "abs": 26 * 3600 + 65}, 3 * 3600),
+                         {"date": {"Year": 2024, "Month": 6, "Day": 2}, "start_time": 5 * 3600 + 65})
 
 
 class SessionTests(unittest.IsolatedAsyncioTestCase):

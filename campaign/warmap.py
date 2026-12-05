@@ -1042,6 +1042,8 @@ class WarMap:
         self.pilots: dict[str, str] = {}    # ucid -> name
         # Commit and Fly (campaign/session.py); set by the server. Without it they answer "not here".
         self.session: Any = None
+        # Fast time (the server's Engine: speeds, speed, speed_block, set_speed); without it no time buttons.
+        self.time_control: Any = None
 
     def set_mission(self, info: dict[str, Any], clock_now: float) -> None:
         """The loaded mission's time and weather (the mission bridge's ``query mission``), on each
@@ -1073,6 +1075,19 @@ class WarMap:
                        pilots=self.pilots, flyable=self.flyable(player_id), max_flight=self.max_flight).build()
         spec["show"] = show
         spec["keep_view"] = keep_view
+        tc = self.time_control
+        if tc is not None and len(tc.speeds()) > 1:
+            # The time buttons (client version 32): the speeds, the one it's at, and why it can't go
+            # faster now. The client counts its countdowns down that many times faster.
+            why = tc.speed_block()
+            spec["speeds"] = {"options": tc.speeds(), "now": tc.speed, "why": why}
+            spec["speed"] = tc.speed
+            panel = spec.get("panel") or [""]
+            if tc.speed > 1:
+                panel[0] += f"   WAR {tc.speed}x"
+            elif why:
+                panel.insert(1, f"Real time: {why}")
+            spec["panel"] = panel
         self.last_build_ms = (time.perf_counter() - t0) * 1000
         return spec
 
@@ -1089,6 +1104,11 @@ class WarMap:
         v.sent = self.clock()
         log.info("MAP sent to player %s (%s, %d objects, %.0f kB, built in %.0f ms)", player_id,
                  "shown" if show else "refresh", len(spec["objects"]), self.last_bytes / 1000, self.last_build_ms)
+
+    def refresh_all(self) -> None:
+        """Every viewer's map on the next tick (the war's speed changed)."""
+        for v in self.viewers.values():
+            v.sent = -math.inf
 
     async def reply(self, player_id: int, text: str) -> None:
         await self.hooks_call("chat_to", {"player_id": player_id, "text": "> " + text})
@@ -1128,6 +1148,12 @@ class WarMap:
                     self.pilots[str(data["ucid"])] = str(data["name"])
             what, _, gid = str(data["key"]).partition(":")
             background(self._safe(self._join(pid, what, gid.removeprefix("f:"))))
+            return True
+        if kind == "client_click" and str(data.get("key", "")).startswith("speed:"):
+            if data.get("ucid") and data.get("name"):
+                self.ucids[pid] = str(data["ucid"])
+                self.pilots[str(data["ucid"])] = str(data["name"])
+            background(self._safe(self._speed(pid, str(data["key"]).partition(":")[2])))
             return True
         if kind == "chat_command":
             words = str(data.get("text") or "").lower().split()
@@ -1227,6 +1253,15 @@ class WarMap:
         await self.reply(player_id, text)
         # The buttons and seats as they are now; not opened over the cockpit after Fly.
         await self.send(player_id, show=what != "fly", keep_view=True)
+
+    async def _speed(self, player_id: int, n: str) -> None:
+        """A time button: the war at that speed (Engine.set_speed announces it to everyone)."""
+        if self.time_control is None or not n.isdigit():
+            return
+        text = self.time_control.set_speed(int(n), who=self.pilots.get(self.ucids.get(player_id, ""), ""))
+        if not text.startswith(("War at", "War back")):
+            await self.reply(player_id, text)
+        await self.send(player_id, show=True, keep_view=True)
 
     async def _safe(self, coro: Awaitable[Any]) -> None:
         try:

@@ -38,6 +38,7 @@ from typing import Any, Iterable
 
 from .air import AirSpawner
 from .air_bubble import AIRBORNE, MAX_STEP_S, AirBubble
+from .seats import FLY_OPEN_S
 from .bridge import Bridge, BridgeError, Connection
 from .bubble import NM, attack_targets, strength
 from .flight_spawn import Takeoff
@@ -125,6 +126,9 @@ def load_scenario(name: str) -> Scenario:
     return module.make()
 
 
+FAST_STEP_S = 300.0   # the most campaign time one tick moves in fast time (64x: about 3 s of DCS's)
+
+
 class WarClock:
     """Turns DCS model time (telemetry ``t``) into campaign time steps."""
 
@@ -136,6 +140,8 @@ class WarClock:
         self.last_t = None
 
     def step(self, t: float) -> float:
+        """DCS model time since the last step (at most MAX_STEP_S); the engine multiplies it by the
+        war map's speed."""
         if self.last_t is None or t < self.last_t:
             self.last_t = t
             return 0.0
@@ -181,6 +187,11 @@ class Engine:
         self.model_t: float | None = None       # DCS model time of the latest telemetry
         self.exits: dict[str, Flight] = {}      # flights that reached an EXIT waypoint, for the next tick
         self.tick_lock = asyncio.Lock()
+        # Fast time (the war map's time buttons): the speed asked for, and how far the campaign clock
+        # has run ahead of DCS's since this mission run started (the next session mission starts that
+        # much later, catching DCS's sun up: session.mission_now).
+        self.speed = 1
+        self.ahead_s = float((snap.extra if snap else {}).get("ahead_s") or 0.0)
         self.tasks: set[asyncio.Task[Any]] = set()
         self.autosave = Autosave(save_path, self.snapshot) if save_path else None
         self.last_save = time.monotonic()
@@ -193,6 +204,7 @@ class Engine:
         self.session = Session(self) if self.warmap is not None else None
         if self.warmap is not None:
             self.warmap.session = self.session
+            self.warmap.time_control = self
 
     def news(self, text: str) -> None:
         """War news (battles, captures): on the war map's panel."""
@@ -360,6 +372,7 @@ class Engine:
         if new_run:
             self.air_bubble.on_new_run()
             self.clock.reset()
+            self.ahead_s = 0.0   # a new mission: its clock starts where the campaign's is (session.mission_now)
         try:
             res = await self.mission_call("query", {"what": "airbases"})
             self.airbases = {ab["name"]: ab for ab in as_list(res.get("airbases")) if isinstance(ab, dict)
@@ -373,7 +386,7 @@ class Engine:
                 try:   # time of day and weather for the war map; an older mission bridge may not answer
                     info = await self.mission_call("query", {"what": "mission"})
                     if isinstance(info, dict):
-                        self.warmap.set_mission(info, self.state.clock)
+                        self.warmap.set_mission(info, self.state.clock - self.ahead_s)
                         self.weather = info.get("weather") if isinstance(info.get("weather"), dict) else None
                 except (BridgeError, asyncio.TimeoutError) as e:
                     log.warning("MAP no mission time and weather: %s", e)
@@ -461,7 +474,11 @@ class Engine:
             return
         async with self.tick_lock:
             # 2-3: clock and war
-            dt = self.clock.step(self.model_t) if self.model_t is not None else 0.0
+            raw = self.clock.step(self.model_t) if self.model_t is not None else 0.0
+            if self.speed > 1 and (why := self.speed_block()):
+                self.set_speed(1, why=why)
+            dt = min(raw * self.speed, max(raw, FAST_STEP_S))   # after a stall, not half an hour at once
+            self.ahead_s += dt - raw
             if dt > 0:
                 t0 = self.state.clock
                 self.air_bubble.advance(dt)  # the clock, and the flights that aren't in DCS
@@ -483,6 +500,49 @@ class Engine:
                 await self._guard(self.warmap.tick(), "war map")
             self.save_if_due()
 
+    # ---------- fast time ----------
+
+    def speeds(self) -> list[int]:
+        """The war map's time buttons: 1x and doublings up to ``[server] max_speed``."""
+        out, n = [1], 2
+        while n <= self.settings.server.max_speed:
+            out.append(n)
+            n *= 2
+        return out
+
+    def speed_block(self) -> str:
+        """Why the war can't run fast now ("" if it can). Only while nothing of the war is in DCS: no
+        observer for the bubbles (a player in a unit, one waiting at their jet, a ghost), so every
+        flight and formation is the engine's; and never past Fly opening for a flight with players in
+        it, so the war stops for them ("skip to my flight")."""
+        if len(self.speeds()) == 1:
+            return "fast time is off on this server"
+        if self.air_bubble.observers:
+            name = next((str(p["name"]) for p in self.players if p.get("name")), "")
+            return f"{name} is in DCS" if name else "players are at their jets"
+        for f in sorted(self.state.flights.values(), key=lambda f: f.takeoff_time):
+            if (f.state is FlightState.PLANNED and any(f.player_seats.values())
+                    and self.state.clock >= f.takeoff_time - FLY_OPEN_S):
+                return f"Fly is open for {f.callsign}"
+        return ""
+
+    def set_speed(self, n: int, who: str = "", why: str = "") -> str:
+        """The war at ``n`` times real time (a war map button), or back to 1 (``why``). The reply."""
+        if n not in self.speeds():
+            return f"The war runs at {', '.join(f'{s}x' for s in self.speeds())}"
+        if n > 1 and (block := self.speed_block()):
+            return f"The war stays at real time: {block}"
+        if n == self.speed:
+            return f"The war is at {n}x already"
+        self.speed = n
+        text = (f"War at {n}x" + (f" ({who})" if who else "") if n > 1 else
+                "War at real time" + (f": {why}" if why else f" ({who})" if who else ""))
+        log.info("TIME %s", text)
+        self.say(text, duration=10, log_it=False)
+        if self.warmap is not None:
+            self.warmap.refresh_all()
+        return text
+
     async def _guard(self, coro, what: str) -> None:
         """One part failing must not stop the rest of the tick."""
         try:
@@ -498,7 +558,7 @@ class Engine:
             runs.update({src: run for src in (Src.MISSION, Src.HOOKS) if (run := self.bridge.run_state(src))})
         extra = {"scenario": self.scenario.name, "scenario_ready": self.ready,
                  "ground": self.ground.export(), "air": self.air.export(), "air_bubble": self.air_bubble.export(),
-                 "systems": {s.name: s.export() for s in self.systems}}
+                 "systems": {s.name: s.export() for s in self.systems}, "ahead_s": self.ahead_s}
         return Snapshot(self.state, runs=runs, extra=extra)
 
     def save_if_due(self, force: bool = False) -> None:
