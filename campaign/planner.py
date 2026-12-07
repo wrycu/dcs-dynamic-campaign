@@ -20,9 +20,10 @@
   against that site, which doesn't count against its way in (backlog item 51).
 - **Routes (backlog items 45, 46):** round the enemy's SAM rings (campaign/routing.py). The IP,
   ``IP_M`` from the target, is on the side the way in is least exposed from; the package meets at
-  a rendezvous (RV) ``RV_BACK_M`` back along that way, clear of the rings, and its flights fly the
-  same way from there: RV, IP, the target, an egress point, back to the RV. Each flight's way
-  between its base and the RV is its own, round the rings; its squadron is the best for the job
+  a rendezvous (RV) ``RV_BACK_M`` back along that way, clear of the rings and over our ground
+  (``RV_DEPTH_M`` behind the front, backlog item 55), and its flights fly the same way from there:
+  RV, IP, the target, an egress point, back to the RV. Each flight's way between its base and the
+  RV is its own, round the rings and through our side where that's not much longer; its squadron is the best for the job
   whose way there is clear (``ROUTE_MAX``) and whose whole sortie is within twice its combat radius
   (catalog.COMBAT_RADIUS_NM), the cheapest way first among equals: a closer, lesser one only when
   the best can't make it. No clear way for the main flight, no squadron in range, or a target area
@@ -63,6 +64,7 @@ DEAD_PER_SLOT = 2            # DEAD packages against the front's air defence per
 DEAD_RADIUS_M = 3_000        # a DEAD flight attacks the site's units this close to it
 ESCORT_REACH_M = 250_000
 RV_BACK_M = 40_000          # the rendezvous: this far back from the IP along the way in, clear of the rings
+RV_DEPTH_M = 5 * NM         # ... and at least this far behind the front, on our side (item 55)
 IP_DIRECTIONS = 8           # IPs tried round the target
 ROUTE_MAX = 0.03            # a flight's way to the RV (or the package's to the IP) exposed more than this: not flown
 RISK_WEIGHT = 8.0            # a task's score is divided by 1 + this x its SAM risk
@@ -178,6 +180,7 @@ class Planner:
         # Per side: enemy SAM sites that stopped a package (too dangerous, no way in), and the
         # score of what they stopped: their DEAD comes first (offensive_tasks).
         self.blocked: dict[Side, dict[str, float]] = defaultdict(dict)
+        self._ground: dict[Side, tuple[tuple, routing.Ground]] = {}
 
     # ---------- System ----------
 
@@ -292,6 +295,19 @@ class Planner:
         """The enemy's SAM sites that can fire, as rings (campaign/routing.py)."""
         return routing.Threats(routing.Ring(u.pos, combat.SAM_TYPES[cls].range_m, combat.SAM_TYPES[cls].pk, u.id)
                                for u, cls in self.air.sam_sites(_enemy(side)))
+
+    def ground(self, side: Side) -> routing.Ground:
+        """Whose ground is where, for ``side`` (campaign/routing.py ``Ground``): worked out again only
+        when an objective changes hands."""
+        key = tuple(sorted((oid, o.owner.name) for oid, o in self.state.objectives.items()))
+        got = self._ground.get(side)
+        if got is None or got[0] != key:
+            held = defaultdict(list)
+            for oid, o in self.state.objectives.items():
+                if oid in self.objs:
+                    held[o.owner].append(self.objs[oid].pos)
+            got = self._ground[side] = (key, routing.Ground(held[side], held[_enemy(side)]))
+        return got[1]
 
     # ---------- the plan ----------
 
@@ -535,10 +551,15 @@ class Planner:
 
     # ---------- building a package ----------
 
-    def ingress(self, side: Side, target: Pos, bases: list[Pos], th: routing.Threats) -> "Ingress | None":
+    def ingress(self, side: Side, target: Pos, bases: list[Pos], th: routing.Threats,
+                ground: routing.Ground | None = None) -> "Ingress | None":
         """The package's way in (items 45, 46): the IP (of IP_DIRECTIONS round the target) whose way
         in from the best of ``bases`` is least exposed, then shortest; the RV ``RV_BACK_M`` back
-        along it, moved back clear of the rings. None if no way in is clear enough."""
+        along it, moved back clear of the rings and, with ``ground`` (item 55), to ``RV_DEPTH_M``
+        behind the front: the package meets on our side and crosses the front together. A way in
+        that never gets that deep (an enclave) keeps the first point clear of the rings. Each
+        flight's way to the RV and home goes through our side where that's not much longer
+        (routing.Field with ``ground``). None if no way in is clear enough."""
         best: tuple[tuple[float, float], Ingress] | None = None
         for k in range(IP_DIRECTIONS):
             a = 2 * math.pi * k / IP_DIRECTIONS
@@ -556,14 +577,9 @@ class Planner:
         if best is None:
             return None
         ing = best[1]
-        back = RV_BACK_M
-        rv = routing.back_along(ing.way, back)
-        while th.pk_at(rv) > 0 and back < routing.length(ing.way):
-            back += 5000.0
-            rv = routing.back_along(ing.way, back)
-        ing.rv = rv
+        ing.rv = rv = self._rv(ing.way, th, ground)
         ing.shared = routing.cut_at(ing.way, rv)[1]
-        ing.rv_field = routing.Field(rv, th, [*bases, target])
+        ing.rv_field = routing.Field(rv, th, [*bases, target], ground)
         # Egress: off to the side least exposed on the way back to the RV.
         options = []
         for k in range(IP_DIRECTIONS):
@@ -576,6 +592,25 @@ class Planner:
         _, ing.egress, ing.out = min(options, key=lambda t: t[0])
         return ing
 
+    @staticmethod
+    def _rv(way: list[Pos], th: routing.Threats, ground: routing.Ground | None) -> Pos:
+        """The RV on the way in (base ... IP): ``RV_BACK_M`` back from the IP, then on back in 5 km
+        steps to the first point clear of the rings and ``RV_DEPTH_M`` on our side; if none is that
+        deep, the first clear of the rings (today's rule before item 55)."""
+        total = routing.length(way)
+        first = None
+        back = RV_BACK_M
+        while True:
+            rv = routing.back_along(way, back)
+            if th.pk_at(rv) == 0:
+                if first is None:
+                    first = rv
+                if ground is None or ground.depth(rv) >= RV_DEPTH_M:
+                    return rv
+            if back >= total:
+                return first if first is not None else rv
+            back = min(total, back + 5000.0)
+
     def _package(self, side: Side, task: Task, takeoff: float, reserved: dict[str, int], budget: float) -> int:
         th_all = self.threats(side)
         # A DEAD package's own SEAD keeps its target's head down: its ring isn't in the way.
@@ -587,7 +622,7 @@ class Planner:
                  * self.support.range_factor(sq, [self.base_pos(sq), task.target], takeoff)]   # within reach
         if not bases:
             return 0
-        ing = self.ingress(side, task.target, bases, th) if task.mission != "CAP" else None
+        ing = self.ingress(side, task.target, bases, th, self.ground(side)) if task.mission != "CAP" else None
         if task.mission != "CAP" and ing is None:
             log.info("PLAN %s %s %s: no way in clear of the air defence: not flown", side.name.lower(), task.mission,
                      self._name(task))

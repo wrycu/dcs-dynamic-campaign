@@ -930,7 +930,8 @@ Needed:
 ## 46. Packages that fly together: escort, CAP and a rendezvous (asked for after Run 27)
 
 **Built in part (2026-12-01):** a package's flights meet at a rendezvous (RV, tagged on the
-kneeboard and in the jet) 40 km back from the IP, clear of the rings, and fly one way from there:
+kneeboard and in the jet) 40 km back from the IP, clear of the rings (and, since item 55, on our
+side of the front), and fly one way from there:
 RV, IP (whichever of 8 round the target has the least exposed way in), the target, an egress point,
 back to the RV; each flight's way between its base and the RV is its own, round the rings, from
 the squadron best for the job whose way there is clear and whose whole sortie is within twice its
@@ -1312,6 +1313,57 @@ major strikes over days, at a chosen speed. Built from saved snapshots or the ev
 Per pilot and per squadron: sorties, hours, kills by type, losses, mission success, and
 leaderboards. Built on squadron life (item 34) and the debriefs (item 16); shown in the overview
 UI, optionally on a public page.
+
+## 55. Join the package over friendly ground (asked for 2026-12-06)
+
+Seen on the war map: a SEAD flight from Ramat David (Springfield 1) to a package from Prince
+Hassan on a target near Al Qusayr flew north up the Lebanese coast and threaded a narrow gap
+between the Damascus rings, deep in enemy territory, to reach the RV north of Damascus; then
+the same way home. A pilot would fly south-east over Israel and Jordan, meet the package near
+Prince Hassan on our side of the front, and go in together (the user's sketch: along the front's
+friendly side, past King Hussein Air College, to where the package's line crosses the front).
+
+**Built (2026-12-07):** the RV is walked back along the package's way in (``Planner._rv``) to
+the first point clear of the rings and ``RV_DEPTH_M`` (5 nm) behind the front on our side; a way
+in that never gets that deep (an enclave) keeps the first point clear of the rings. Whose ground
+is where is ``routing.Ground``: the side holding the nearest objective, as the war map shades it
+(``Planner.ground``, worked out again when an objective changes hands). Each flight's way to the
+RV and home (the RV field, and the egress back to the RV) costs ``routing.ENEMY_COST`` (0.5) more
+per metre over the enemy's ground, so it goes round through our side when that's up to about
+1.5 times as long, and the straightening doesn't cut back across. The package's way in to the IP
+is chosen as before. Flights from far apart need nothing more: the RV is now just behind the
+front on the package's line, and each base's way there stays on our side.
+Southern Syria, the first 24 h planned with and without (seed 1): flying over enemy ground on the
+way to the RVs, 271 nm in all before, 3 nm after; RVs over enemy ground, 5 before, none after;
+SAM exposure of whole routes no higher (mean 0.028 before, 0.026 after); the cost is distance
+(the Ramat David strike on Shayrat, 379 nm before, 464 nm after, round through our side) and
+about 10% more planning time. A narrow enemy salient (about 40 km across) is still flown across:
+the route grid's 8 directions overcharge a gentle detour by up to 8%, which eats most of the
+penalty. Tests: tests/test_routing.py, tests/test_air_war.py (``test_the_package_meets_on_our_side``,
+``test_an_enclave_keeps_the_rv_clear_of_the_rings``). Confirmed in DCS on the war map (2026-12-07):
+RVs on our side, flights reaching them over our ground.
+
+Why it happened (planner.py ``ingress``, ``_flight``): the RV is ``RV_BACK_M`` (40 km) back from
+the IP along the package's way in, moved back only until it's clear of the SAM rings, so it can
+be far over enemy ground. Each flight's own way to the RV (``rv_field``, routing.py) costs only
+SAM exposure: enemy territory, the front and the length of the leg there count for nothing, so
+a gap between rings is as good as home airspace.
+
+To do:
+- **The RV on our side:** walk it back along the package's way in until it's over friendly
+  ground (the war map's territory: warmap.territory, or nearest objective's owner), a few nm
+  behind the front; only if the way in never crosses ours (a target behind our lines, an
+  enclave) keep today's rule.
+- **Flights' own legs prefer friendly ground:** a cost per km over enemy territory in the route
+  field (on top of the SAM exposure), so the way to the RV and home goes round through our side
+  when that's not much longer (a factor, e.g. up to 1.5x the distance). The package's shared leg
+  RV-IP-target-egress stays as now.
+- **Flights from far apart:** if the bases' ways to one RV differ a lot (Ramat David and Prince
+  Hassan), the RV is where their friendly-side ways meet the package's line, not the point on the
+  package's line nearest one base. Rendezvous times still worked out as now (items 45/46).
+- Show it: the RV on the war map and kneeboard is then over our ground; check Springfield 1's
+  case (``python3 -m campaign.war southern_syria`` or a save with that package) and that no
+  package gets a longer exposed leg than before (tests: routing and planner).
 
 ## Also queued
 - SAM emission control: radars on a schedule or in ambush mode ([bubble](bubble.md#not-done-yet)).

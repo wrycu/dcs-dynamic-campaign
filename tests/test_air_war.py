@@ -278,6 +278,34 @@ class PlannerTests(unittest.TestCase):
                for f in flights}
         self.assertEqual(len(ips), 1)                                         # one way in
 
+    def test_the_package_meets_on_our_side(self):
+        # Item 55: a strike deep in red's ground (front at x = 20 km): the RV isn't 40 km short of
+        # the IP over red's ground but behind the front, and the flights fly there over ours.
+        from campaign.planner import RV_DEPTH_M, Task
+        task = Task(5.0, "STRIKE", Pos(200 * KM, 0), "x", n=2, escort=True)
+        self.assertGreater(self.planner._package(Side.BLUE, task, 1000.0, self.planner.reserved(), 20.0), 0)
+        pkg = next(p for p in self.s.state.packages.values() if p.target_id == "x")
+        g = self.planner.ground(Side.BLUE)
+        for f in (self.s.state.flights[i] for i in pkg.flight_ids):
+            rvi = next(i for i, w in enumerate(f.waypoints) if w.params.get("tag") == "RV")
+            rv = f.waypoints[rvi].pos
+            self.assertLess(rv.x, 20 * KM - RV_DEPTH_M + 3 * KM)
+            self.assertGreaterEqual(g.depth(rv), RV_DEPTH_M)
+            to_rv = [self.planner.base_pos(self.s.state.squadrons[f.squadron_id]), *(w.pos for w in f.waypoints[:rvi + 1])]
+            self.assertEqual(g.enemy_m(to_rv), 0.0)
+
+    def test_an_enclave_keeps_the_rv_clear_of_the_rings(self):
+        # Item 55: a way in that never gets onto our ground: the first point clear of the rings.
+        from campaign import routing
+        from campaign.planner import RV_BACK_M
+        way = [Pos(0, 0), Pos(200 * KM, 0)]
+        th = routing.Threats([routing.Ring(Pos(200 * KM, 0), 50 * KM, 0.05, "a")])
+        ground = routing.Ground([], [Pos(0, 0)])
+        rv = Planner._rv(way, th, ground)
+        self.assertEqual(th.pk_at(rv), 0)
+        self.assertGreater(rv.x, 200 * KM - 50 * KM - 5 * KM - 1)
+        self.assertEqual(Planner._rv(way, routing.Threats([]), ground), Pos(200 * KM - RV_BACK_M, 0))
+
     def test_no_package_without_a_way_in(self):
         # SA-10s all round the target: no way in clear of them, so no package.
         import math

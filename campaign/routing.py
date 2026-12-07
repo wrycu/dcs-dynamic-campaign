@@ -25,6 +25,9 @@ MAX_CELLS = 160
 MARGIN_M = 80_000.0      # the box: round everything that matters, this much more (or 40% of its span)
 INSIDE_COST = 400.0      # a metre inside rings of summed pk p costs 1 + this x p (pk 0.05: 21 times)
 SAMPLE_M = 1000.0        # exposure is measured this often along a route
+ENEMY_COST = 0.5         # a metre over the enemy's ground costs this much more (Ground)
+GROUND_CELL_M = 5000.0   # Ground's depth is worked out once per cell this size
+ENEMY_SLACK_M = 2000.0   # straightening may add this much flying over the enemy's ground
 
 
 @dataclass(frozen=True)
@@ -75,6 +78,59 @@ class Threats:
         return total
 
 
+class Ground:
+    """Whose ground each point is, as the war map shades it (campaign/warmap.py ``territory``): the
+    side holding the nearest objective. ``depth`` is how far behind the front a point is: half the
+    difference of its distances to the enemy's nearest objective and ours (exact between two),
+    negative over the enemy's ground. Worked out once per ``GROUND_CELL_M`` cell, at its middle."""
+
+    BUCKET_M = 60_000.0
+
+    def __init__(self, ours: Iterable[Pos], theirs: Iterable[Pos]) -> None:
+        self.ours, self.theirs = list(ours), list(theirs)
+        self._b = [self._buckets(self.ours), self._buckets(self.theirs)]
+        self._cache: dict[tuple[int, int], float] = {}
+
+    def _buckets(self, pts: list[Pos]) -> dict[tuple[int, int], list[Pos]]:
+        out: dict[tuple[int, int], list[Pos]] = {}
+        for p in pts:
+            out.setdefault((int(p.x // self.BUCKET_M), int(p.y // self.BUCKET_M)), []).append(p)
+        return out
+
+    def _nearest(self, k: int, x: float, y: float) -> float:
+        pts, b = (self.ours, self.theirs)[k], self._b[k]
+        if not pts:
+            return math.inf
+        i, j = int(x // self.BUCKET_M), int(y // self.BUCKET_M)
+        best = min((math.hypot(p.x - x, p.y - y) for di in (-1, 0, 1) for dj in (-1, 0, 1)
+                    for p in b.get((i + di, j + dj), ())), default=math.inf)
+        if best > self.BUCKET_M:   # nothing near enough to be sure: all of them
+            best = min(math.hypot(p.x - x, p.y - y) for p in pts)
+        return best
+
+    def depth(self, p: Pos) -> float:
+        c = (int(math.floor(p.x / GROUND_CELL_M)), int(math.floor(p.y / GROUND_CELL_M)))
+        d = self._cache.get(c)
+        if d is None:
+            x, y = (c[0] + 0.5) * GROUND_CELL_M, (c[1] + 0.5) * GROUND_CELL_M
+            ours, theirs = self._nearest(0, x, y), self._nearest(1, x, y)
+            if math.isinf(ours) or math.isinf(theirs):   # one side holds nothing: all the other's
+                d = math.inf if math.isinf(theirs) else -math.inf
+            else:
+                d = (theirs - ours) / 2
+            self._cache[c] = d
+        return d
+
+    def enemy_m(self, path: list[Pos]) -> float:
+        """How far the path flies over the enemy's ground."""
+        total = 0.0
+        for a, b in zip(path, path[1:]):
+            seg = _d(a, b)
+            n = max(1, int(seg // SAMPLE_M))
+            total += seg / n * sum(1 for k in range(n) if self.depth(_at(a, b, (k + 0.5) / n)) < 0)
+        return total
+
+
 def _at(a: Pos, b: Pos, t: float) -> Pos:
     return Pos(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
 
@@ -87,10 +143,11 @@ def _seg_dist(p: Pos, a: Pos, b: Pos) -> float:
 
 
 class Field:
-    """The cheapest way from anywhere in the box round ``points`` to ``goal``, round ``threats``."""
+    """The cheapest way from anywhere in the box round ``points`` to ``goal``, round ``threats``
+    (and, with ``ground``, through our side where that's not much longer)."""
 
-    def __init__(self, goal: Pos, threats: Threats, points: Iterable[Pos]) -> None:
-        self.goal, self.threats = goal, threats
+    def __init__(self, goal: Pos, threats: Threats, points: Iterable[Pos], ground: Ground | None = None) -> None:
+        self.goal, self.threats, self.ground = goal, threats, ground
         pts = [goal, *points]
         span = max(max(p.x for p in pts) - min(p.x for p in pts), max(p.y for p in pts) - min(p.y for p in pts))
         m = max(MARGIN_M, 0.4 * span)   # room to go round
@@ -107,6 +164,11 @@ class Field:
                 for j in range(j0, j1 + 1):
                     if _d(self.pos((i, j)), ring.pos) <= ring.r:
                         weight[i][j] += INSIDE_COST * ring.pk
+        if ground is not None:
+            for i in range(self.nx):
+                for j in range(self.ny):
+                    if ground.depth(self.pos((i, j))) < 0:
+                        weight[i][j] += ENEMY_COST
         self.cost: dict[tuple[int, int], float] = {}
         self.next: dict[tuple[int, int], tuple[int, int] | None] = {}
         start = self.index(goal)
@@ -142,21 +204,29 @@ class Field:
         while c is not None:
             cells.append(self.pos(c))
             c = self.next.get(c)
-        return straighten([start, *cells[1:-1], self.goal], self.threats)
+        return straighten([start, *cells[1:-1], self.goal], self.threats, ground=self.ground)
 
     def route_cost(self, start: Pos) -> float:
         return self.cost.get(self.index(start), math.inf)
 
 
-def straighten(points: list[Pos], threats: Threats, slack: float = 0.002) -> list[Pos]:
+def straighten(points: list[Pos], threats: Threats, slack: float = 0.002, ground: Ground | None = None) -> list[Pos]:
     """From each point on to the farthest later one the straight line to which is no more exposed
-    than the way there (``slack`` more at most): the grid's staircase becomes a few turn points."""
+    than the way there (``slack`` more at most), and with ``ground`` flies no farther over the
+    enemy's ground (``ENEMY_SLACK_M``): the grid's staircase becomes a few turn points."""
     if len(points) < 3:
         return list(points)
+
+    def worse(i: int, j: int) -> bool:
+        if threats.exposure([points[i], points[j]]) > threats.exposure(points[i:j + 1]) + slack:
+            return True
+        return ground is not None and \
+            ground.enemy_m([points[i], points[j]]) > ground.enemy_m(points[i:j + 1]) + ENEMY_SLACK_M
+
     out, i = [points[0]], 0
     while i < len(points) - 1:
         j = len(points) - 1
-        while j > i + 1 and threats.exposure([points[i], points[j]]) > threats.exposure(points[i:j + 1]) + slack:
+        while j > i + 1 and worse(i, j):
             j -= 1
         out.append(points[j])
         i = j
