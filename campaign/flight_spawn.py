@@ -56,9 +56,10 @@ GROUP_TASK = {
     "BARCAP": "CAP", "CAP": "CAP", "TARCAP": "CAP", "SWEEP": "Fighter Sweep", "ESCORT": "Escort",
     "INTERCEPT": "Intercept", "SEAD": "SEAD", "DEAD": "Ground Attack", "CAS": "CAS", "BAI": "CAS",
     "STRIKE": "Ground Attack", "AWACS": "AWACS", "TANKER": "Refueling",
+    "RECON": "Reconnaissance",
 }
 FIGHTER_MISSIONS = {"BARCAP", "CAP", "TARCAP", "SWEEP", "ESCORT", "INTERCEPT"}
-NON_COMBAT_MISSIONS = {"FERRY", "TRANSPORT", "AWACS", "TANKER"}   # weapons hold
+NON_COMBAT_MISSIONS = {"FERRY", "TRANSPORT", "AWACS", "TANKER", "RECON"}   # weapons hold
 # DCS's callsign names for AWACS and tankers (index = DCS callsign number), as support.CALLSIGNS.
 SUPPORT_CALLSIGNS = {"AWACS": ("Overlord", "Magic", "Wizard", "Focus", "Darkstar"), "TANKER": ("Texaco", "Arco", "Shell")}
 SKILL = {Side.BLUE: "High", Side.RED: "Good"}

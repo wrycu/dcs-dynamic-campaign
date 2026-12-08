@@ -1,0 +1,409 @@
+"""What each side believes about the enemy targets it has struck (backlog item 28: BDA).
+
+A strike's result isn't known to its side until someone looks. From a strike on, the target is
+"struck, result unknown": the side believes what it last saw (``Belief.seen``, from before the
+first strike since then) until an assessment (a ``Look``) says what's there now:
+
+- a RECON flight over it (``overflown``), reported when the flight is back (it lands), as of the
+  overflight;
+- ground contact: one of the side's formations within ``CONTACT_M``, rough (``about``);
+- a SAM site that fires is alive and can fire (at once).
+
+The strike flights report what they think they hit when they're back (``Strike.claim``): rough
+and biased high, as pilots' claims are. A claim isn't an assessment; a flight that doesn't come
+back reports nothing.
+
+While a target's result is unknown the planner doesn't strike it again (``held``) but sends recon,
+for ``BDA_BLIND_H``; after that it strikes blind, on what it last knew.
+
+Only struck targets have a belief; for anything else the side knows what it knew before item 28.
+A belief goes ``INTEL_CATCHUP_H`` after its last strike or look: general intel catches up (a
+stand-in for item 10, what each side knows).
+
+Kinds and what's measured (``measure``):
+- ``sam``: launchers, radars, can it fire (``sam_class``);
+- ``airbase``: the runway (``ObjectiveState.function``), aircraft on the ground;
+- ``formation``: vehicles.
+"""
+from __future__ import annotations
+
+import logging
+import math
+import random
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+from . import combat
+from .bubble import strength
+from .protocol import PREFIX_FLIGHT, PREFIX_GROUND, parse_dcs_name
+from .model import CampaignState, FlightState, GroundRole, GroundUnit, Side, Theater
+
+log = logging.getLogger(__name__)
+
+NM = 1852.0
+CONTACT_M = 8 * NM         # our formations this close to an enemy one see it (as the war map)
+INTEL_CATCHUP_H = 12.0     # a belief goes this long after its last strike or look
+CLAIM_LOW, CLAIM_HIGH = 0.8, 1.8   # a claim is the truth times about this (pilots overclaim)
+PHANTOM_HITS = 0.3         # a strike that killed nothing: the chance its pilots claim hits all the same
+ABOUT_ROUND = 5            # ground contact counts to the nearest this
+BDA_BLIND_H = 10.0         # struck, unknown this long: the planner may strike it again without BDA (6 h: half went blind)
+
+SAM, AIRBASE, FORMATION = "sam", "airbase", "formation"
+
+
+@dataclass
+class Look:
+    """An assessment: what was there at ``t``."""
+    t: float
+    source: str                 # "recon", "contact", "fired"
+    values: dict[str, Any]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"t": self.t, "source": self.source, "values": self.values}
+
+    @staticmethod
+    def from_dict(d: dict[str, Any]) -> "Look":
+        return Look(float(d["t"]), str(d["source"]), dict(d.get("values") or {}))
+
+
+@dataclass
+class Strike:
+    """A flight's attack on the target; ``claim`` (what its pilots think they did) once it's back."""
+    t: float
+    flight_id: str
+    callsign: str
+    killed: int = 0                       # the truth: vehicles (or aircraft on the ground) destroyed
+    hits: bool = False                    # it hit something (a runway, a radar)
+    claim: dict[str, Any] | None = None   # reported: {"killed": n, "hits": bool}
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"t": self.t, "flight_id": self.flight_id, "callsign": self.callsign, "killed": self.killed,
+                "hits": self.hits, "claim": self.claim}
+
+    @staticmethod
+    def from_dict(d: dict[str, Any]) -> "Strike":
+        return Strike(float(d["t"]), str(d["flight_id"]), str(d.get("callsign") or ""), int(d.get("killed") or 0),
+                      bool(d.get("hits")), d.get("claim"))
+
+
+@dataclass
+class Belief:
+    """A side's picture of one struck target."""
+    side: Side
+    target_id: str
+    kind: str
+    name: str
+    seen: dict[str, Any]                 # what the side last knew (before the strikes, or the last look)
+    seen_t: float
+    look: Look | None = None             # the latest assessment
+    strikes: list[Strike] = field(default_factory=list)   # since the latest look
+
+    @property
+    def unknown(self) -> bool:
+        """Struck since the side last looked."""
+        return bool(self.strikes)
+
+    @property
+    def changed_t(self) -> float:
+        return max([self.seen_t] + [s.t for s in self.strikes] + ([self.look.t] if self.look else []))
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"side": self.side.name, "target_id": self.target_id, "kind": self.kind, "name": self.name,
+                "seen": self.seen, "seen_t": self.seen_t, "look": self.look.to_dict() if self.look else None,
+                "strikes": [s.to_dict() for s in self.strikes]}
+
+    @staticmethod
+    def from_dict(d: dict[str, Any]) -> "Belief":
+        return Belief(Side[d["side"]], str(d["target_id"]), str(d["kind"]), str(d.get("name") or d["target_id"]),
+                      dict(d.get("seen") or {}), float(d.get("seen_t") or 0.0),
+                      Look.from_dict(d["look"]) if d.get("look") else None,
+                      [Strike.from_dict(s) for s in d.get("strikes") or []])
+
+
+def about(n: int) -> int:
+    """A rough count, as ground contact gives it."""
+    return 0 if n <= 0 else max(ABOUT_ROUND, int(round(n / ABOUT_ROUND)) * ABOUT_ROUND)
+
+
+class Intel:
+    """Each side's beliefs about the enemy targets it struck. A ``server.System``; also in the
+    offline war (campaign/war.py). ``report(side, text)``: a claim to tell the side's players."""
+    name = "intel"
+
+    def __init__(self, state: CampaignState, theater: Theater, *, seed: int = 1,
+                 report: Callable[[Side, str, str], None] | None = None) -> None:
+        """``report(side, kind, text)``: news for the side's players, kind "claim" or "bda"."""
+        self.state = state
+        self.objs = theater.objectives
+        self.seed = seed
+        self.report = report or (lambda side, kind, text: None)
+        self.beliefs: dict[tuple[Side, str], Belief] = {}
+        # Strikes whose flights aren't back yet: (side, target id, kind, name, strike). Apart from the
+        # beliefs: a look or the belief going doesn't stop a flight reporting when it's back.
+        self.pending: list[tuple[Side, str, str, str, Strike]] = []
+        # Recon overflights whose flights aren't back yet: (side, target id, flight id, callsign, t, values).
+        self.films: list[tuple[Side, str, str, str, float, dict[str, Any]]] = []
+
+    # ---------- System ----------
+
+    def export(self) -> dict[str, Any]:
+        return {"beliefs": [b.to_dict() for b in self.beliefs.values()],
+                "pending": [[side.name, tid, kind, name, st.to_dict()] for side, tid, kind, name, st in self.pending],
+                "films": [[side.name, tid, fid, cs, t, v] for side, tid, fid, cs, t, v in self.films]}
+
+    def restore(self, data: dict[str, Any]) -> None:
+        self.beliefs = {}
+        for d in data.get("beliefs") or []:
+            b = Belief.from_dict(d)
+            self.beliefs[(b.side, b.target_id)] = b
+        self.pending = [(Side[sd], str(tid), str(kind), str(name), Strike.from_dict(st))
+                        for sd, tid, kind, name, st in data.get("pending") or []]
+        self.films = [(Side[sd], str(tid), str(fid), str(cs), float(t), dict(v))
+                      for sd, tid, fid, cs, t, v in data.get("films") or []]
+
+    def on_hello(self, hello, new_run: bool) -> None:
+        pass
+
+    def on_event(self, data: dict[str, Any]) -> None:
+        """A campaign flight in DCS killing a vehicle of a campaign formation: its strike (exact; the
+        flight claims it when it's back). What was there before is taken at its first kill."""
+        if data.get("kind") != "kill":
+            return
+        killer = parse_dcs_name((data.get("killer") or {}).get("name"))
+        victim = parse_dcs_name((data.get("victim") or {}).get("name"))
+        if not (killer and victim and killer.prefix == PREFIX_FLIGHT and victim.prefix == PREFIX_GROUND):
+            return
+        f = self.state.flights.get(killer.model_id)
+        sq = self.state.squadrons.get(f.squadron_id) if f is not None else None
+        u = self.state.ground_units.get(victim.model_id)
+        if sq is None or u is None or u.side is sq.side:
+            return
+        s = self.strike(sq.side, u.id, f.id, f.callsign or f.id)
+        if s is not None:
+            s.killed += 1
+
+    async def tick(self) -> None:
+        pass
+
+    def advance(self, t0: float, t1: float) -> None:
+        self._claims()
+        self._films()
+        self._contact(t1)
+        for k, b in list(self.beliefs.items()):
+            if t1 - b.changed_t > INTEL_CATCHUP_H * 3600:
+                del self.beliefs[k]
+                log.info("INTEL %s: %s %s forgotten (general intel has caught up)", b.side.name.lower(), b.kind,
+                         b.name)
+
+    # ---------- what's there (the truth) ----------
+
+    def kind_of(self, target_id: str) -> str | None:
+        if target_id in self.objs and target_id in self.state.objectives:
+            return AIRBASE
+        u = self.state.ground_units.get(target_id)
+        if u is None:
+            return None
+        return SAM if u.role is GroundRole.SAM else FORMATION
+
+    def measure(self, target_id: str) -> dict[str, Any]:
+        """The target as it is now."""
+        kind = self.kind_of(target_id)
+        if kind == AIRBASE:
+            os_ = self.state.objectives[target_id]
+            parked = sum(len(sq.parked()) for sq in self.state.squadrons.values()
+                         if sq.base_id == target_id and sq.side is os_.owner)
+            return {"runway": round(os_.function(self.objs[target_id]), 2), "aircraft": parked}
+        u = self.state.ground_units.get(target_id)
+        if u is None:
+            return {}
+        if kind == SAM:
+            launchers = sum(n for t, n in u.composition.items() if t in combat.SAM_LAUNCHERS)
+            radars = sum(n for t, n in u.composition.items() if any(t in r for r in combat.SAM_RADARS.values()))
+            cls = combat.sam_class(u.composition)
+            return {"launchers": launchers, "radars": radars, "can_fire": cls is not None, "cls": cls,
+                    "vehicles": strength(u)}
+        return {"vehicles": strength(u)}
+
+    def _name(self, target_id: str) -> str:
+        if target_id in self.objs:
+            return self.objs[target_id].name
+        u = self.state.ground_units.get(target_id)
+        return u.name if u else target_id
+
+    # ---------- strikes ----------
+
+    def strike(self, side: Side, target_id: str, flight_id: str, callsign: str = "") -> Strike | None:
+        """Call before the attack does its damage (what the side knew is taken then); set the
+        returned ``Strike``'s ``killed``/``hits`` after. None for a target that isn't one."""
+        kind = self.kind_of(target_id)
+        if kind is None:
+            return None
+        now = self.state.clock
+        b = self.beliefs.get((side, target_id))
+        if b is None:
+            b = Belief(side, target_id, kind, self._name(target_id), self.measure(target_id), now)
+            self.beliefs[(side, target_id)] = b
+        s = next((p[4] for p in self.pending if p[0] is side and p[1] == target_id and p[4].flight_id == flight_id),
+                 None)
+        if s is None:   # one strike per flight and target (a DCS flight's kills add up in it)
+            s = Strike(now, flight_id, callsign or flight_id)
+            self.pending.append((side, target_id, kind, b.name, s))
+            log.info("INTEL %s: %s struck by %s: result unknown", side.name.lower(), b.name, s.callsign)
+        if s not in b.strikes:
+            b.strikes.append(s)
+        return s
+
+    def _claims(self) -> None:
+        """Flights that are back report what they think they hit."""
+        kept = []
+        for side, tid, kind, name, s in self.pending:
+            f = self.state.flights.get(s.flight_id)
+            state = f.state if f is not None else FlightState.LANDED   # gone: long since back
+            if state is FlightState.LOST:
+                s.claim = {"lost": True}   # nobody back to say
+                continue
+            if state is not FlightState.LANDED:
+                kept.append((side, tid, kind, name, s))
+                continue
+            s.claim = self._claim(tid, kind, s)
+            b = self.beliefs.get((side, tid))
+            text = self.claim_text(kind, name, s, pending=b is not None and b.unknown)
+            log.info("INTEL %s: %s", side.name.lower(), text)
+            self.report(side, "claim", text)
+        self.pending = kept
+
+    def _claim(self, target_id: str, kind: str, s: Strike) -> dict[str, Any]:
+        rng = random.Random(f"{self.seed}:claim:{target_id}:{s.flight_id}:{round(s.t)}")
+        if s.killed > 0:
+            return {"killed": max(1, round(s.killed * rng.uniform(CLAIM_LOW, CLAIM_HIGH))), "hits": True}
+        if s.hits:
+            return {"killed": 0, "hits": True}
+        if rng.random() < PHANTOM_HITS:
+            return {"killed": rng.randint(1, 3) if kind != AIRBASE else 0, "hits": True}
+        return {"killed": 0, "hits": False}
+
+    @staticmethod
+    def claim_text(kind: str, name: str, s: Strike, pending: bool) -> str:
+        c = s.claim or {}
+        n = int(c.get("killed") or 0)
+        what = {SAM: ("launcher or radar", "launchers and radars"), AIRBASE: ("aircraft on the ground",) * 2,
+                FORMATION: ("vehicle", "vehicles")}[kind][n != 1]
+        if n:
+            said = f"claims {n} {what} destroyed at {name}"
+        elif c.get("hits"):
+            said = f"claims hits on {name}"
+        else:
+            said = f"saw no hits on {name}"
+        return f"{s.callsign} back: {said}" + (". BDA pending" if pending else "")
+
+    # ---------- assessments ----------
+
+    def looked(self, side: Side, target_id: str, source: str, values: dict[str, Any] | None = None,
+               t: float | None = None, by: str = "") -> Belief | None:
+        """An assessment of a struck target: what was there at ``t`` (now), ``values`` or measured
+        exactly. Strikes after ``t`` keep it unknown."""
+        b = self.beliefs.get((side, target_id))
+        if b is None:
+            return None
+        t = self.state.clock if t is None else t
+        if b.look is not None and b.look.t > t:
+            return b   # a newer look already
+        values = self.measure(target_id) if values is None else values
+        b.look = Look(t, source, values)
+        b.seen, b.seen_t = dict(values), t
+        b.strikes = [s for s in b.strikes if s.t > t]   # their claims still come when they're back (``pending``)
+        text = self.bda_text(b, by)
+        log.info("INTEL %s: %s", side.name.lower(), text)
+        if source != "contact":   # contact is the battle going on: on the map, not news
+            self.report(side, "bda", text)
+        return b
+
+    @staticmethod
+    def bda_text(b: Belief, by: str = "") -> str:
+        """``BDA Shayrat: runway 60% out, 3 aircraft on the ground (recon, Ford 7)``."""
+        v, src = b.seen, (b.look.source if b.look else "")
+        if b.kind == SAM:
+            if src == "fired":
+                what = "it fired on our aircraft: it's working"
+            elif v.get("can_fire"):
+                what = f"working: {v.get('launchers', 0)} launchers, {v.get('radars', 0)} radars"
+            else:
+                what = (f"can't fire: {v.get('launchers', 0)} launchers, {v.get('radars', 0)} radars left"
+                        if v.get("vehicles") else "destroyed")
+        elif b.kind == AIRBASE:
+            out = round(100 * (1 - float(v.get("runway", 1.0))))
+            what = (f"runway {out}% out" if out else "runway open") + f", {v.get('aircraft', 0)} aircraft on the ground"
+        else:
+            n = int(v.get("vehicles", 0))
+            what = "destroyed" if n <= 0 else (f"about {n} vehicles" if src == "contact" else f"{n} vehicles")
+        how = {"recon": "recon", "contact": "ground contact", "fired": ""}.get(src, src)
+        how = ", ".join(x for x in (how, by) if x)
+        return f"BDA {b.name}: {what}" + (f" ({how})" if how else "")
+
+    def overflown(self, side: Side, target_id: str, flight_id: str, callsign: str = "") -> None:
+        """A recon flight over the target: what's there now, for when it's back."""
+        if self.kind_of(target_id) is None:
+            return
+        self.films.append((side, target_id, flight_id, callsign or flight_id, self.state.clock,
+                           self.measure(target_id)))
+        log.info("INTEL %s: %s over %s (BDA when it's back)", side.name.lower(), callsign or flight_id,
+                 self._name(target_id))
+
+    def _films(self) -> None:
+        kept = []
+        for side, tid, fid, cs, t, values in self.films:
+            f = self.state.flights.get(fid)
+            state = f.state if f is not None else FlightState.LANDED
+            if state is FlightState.LOST:
+                continue   # the film went down with it
+            if state is not FlightState.LANDED:
+                kept.append((side, tid, fid, cs, t, values))
+                continue
+            self.looked(side, tid, "recon", values, t=t, by=cs)
+        self.films = kept
+
+    def fired(self, side: Side, site: GroundUnit) -> None:
+        """``site`` fired at ``side``'s aircraft: it's alive and can fire."""
+        b = self.beliefs.get((side, site.id))
+        if b is None:
+            return
+        if b.unknown or not b.seen.get("can_fire", True):
+            self.looked(side, site.id, "fired", dict(b.seen, can_fire=True))
+
+    def _contact(self, now: float) -> None:
+        """Our formations near a struck enemy formation or site see roughly what's left."""
+        for (side, tid), b in list(self.beliefs.items()):
+            if b.kind == AIRBASE or not b.unknown:
+                continue
+            u = self.state.ground_units.get(tid)
+            if u is None:
+                continue
+            if any(o.side is side and strength(o) > 0 and math.dist((o.pos.x, o.pos.y), (u.pos.x, u.pos.y)) <= CONTACT_M
+                   for o in self.state.ground_units.values()):
+                values = {k: v for k, v in self.measure(tid).items()}
+                values["vehicles"] = about(values.get("vehicles", 0))
+                self.looked(side, tid, "contact", values)
+
+    # ---------- what the side believes ----------
+
+    def belief(self, side: Side, target_id: str) -> Belief | None:
+        return self.beliefs.get((side, target_id))
+
+    def believed(self, side: Side, target_id: str) -> dict[str, Any] | None:
+        """What the side believes is there; None: it has no belief (it knows, as before item 28)."""
+        b = self.beliefs.get((side, target_id))
+        return dict(b.seen) if b is not None else None
+
+    def held(self, side: Side, target_id: str) -> bool:
+        """Struck, the result unknown, and not for long (``BDA_BLIND_H``): not to strike again yet."""
+        b = self.beliefs.get((side, target_id))
+        return b is not None and b.unknown and self.state.clock - b.strikes[0].t < BDA_BLIND_H * 3600
+
+    def recon_out(self, side: Side, target_id: str) -> bool:
+        """A recon flight has been over it and isn't back yet."""
+        return any(s is side and tid == target_id for s, tid, *_ in self.films)
+
+    def unknown(self, side: Side) -> list[Belief]:
+        """The side's struck targets with the result unknown, oldest strike first."""
+        return sorted((b for b in self.beliefs.values() if b.side is side and b.unknown),
+                      key=lambda b: (b.strikes[0].t, b.target_id))

@@ -79,7 +79,7 @@ In order of value for the playable campaign, then risk.
 | P13 | Loadouts | 26, munitions | Can the engine limit or set a player's weapons (warehouse stock, dynamic slots), or only advise? Map loadout pylons (CLSIDs) to warehouse weapon names. |
 | P14 | DCS's built-in browser | 4 | (The F-4E's Virtual Browser, the same Chromium, doesn't open under Proton: 2026-11-19.) Does the CEF window render under Proton, open in-game with a key, work in VR, and load the engine's page? **Run 14l (2026-11-20): not under Proton.** The client script can open DCS's `WebViewWidget` and it fetches pages, but its renderer crashes on a Chromium check (CEF 106) as soon as it starts, so the window stays grey (the Start Here page too). The dxgui campaign window works instead. Not pursued: trying another Wine build would upgrade the shared DCS prefix. Decision: in-game UI = dxgui window; the full war map is a web page outside DCS. **Superseded 2026-11-26:** the war view lives inside DCS, and not on the F10 map; P21 tries DCS's own map widget in a dxgui window. |
 | P15 | Helicopter operations | 31 | Do AI transport and troop drops work well enough; can players carry campaign cargo? |
-| P16 | Spoken AWACS calls | 36 | Can the server speak on SRS with text-to-speech? |
+| P16 | Spoken AWACS calls | 36 | Dropped with item 36 (2026-12-07). |
 | P17 | Target imagery | 29 | Can images be made automatically, or only descriptions? |
 | P18 | Electronic warfare | 33 | What does DCS model, and is it worth doing? |
 
@@ -101,7 +101,7 @@ Roughly in this order; proofs gate their items.
 12. **1** remaining scenarios, **38** difficulty settings, **19** full, **40** deeper combat.
 13. **17** Running the war without DCS (mostly done by P7 and D1), **18** full server operation.
 14. **34** Squadron life, stats page, time-lapse replay.
-15. **36** AWACS calls (text first; P16 for voice).
+15. ~~**36** AWACS calls~~ (dropped 2026-12-07).
 16. **4** Overview inside DCS (P21: a native map window; P14's browser doesn't run under Proton). The war map from campaign state is built (`campaign/warmap.py`, docs/server.md); Run 27 tries it.
 
 ## Phase 5: long tail
@@ -148,7 +148,7 @@ warfare (P18), **37** scenario editor.
 | 33 Electronic warfare | Prove (P18) | 5 |
 | 34 Squadron life | Build | 4 |
 | 35 Campaign news | Build | 4 |
-| 36 AWACS calls | Build; voice prove (P16) | 4 |
+| 36 AWACS calls | Dropped (2026-12-07) | - |
 | 37 Scenario editor | Build | 5 |
 | 38 Difficulty settings | Build | 4 |
 | 39 Kneeboard pages | Prove (P5) + build | 1, 2 |

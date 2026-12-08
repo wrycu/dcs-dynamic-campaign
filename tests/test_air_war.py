@@ -433,6 +433,67 @@ class PlannerTests(unittest.TestCase):
         self.assertEqual(p2.planned_until, self.planner.planned_until)
 
 
+class BdaPlannerTests(unittest.TestCase):
+    """Item 28: the planner on what its side believes (campaign/intel.py)."""
+
+    def setUp(self):
+        from campaign.intel import Intel
+        self.s = Sky()
+        st = self.s.state
+        self.s.state.squadrons["vipers"].roles |= {"RECON"}
+        self.gw = GroundWar(st, self.s.theater, {Side.BLUE: SideOrders("attack", "rab", "Coalition"),
+                                                 Side.RED: SideOrders("defend", None, "Syria", frozenset({"Syria"}))})
+        self.s.air.intel = self.intel = Intel(st, self.s.theater)
+        self.planner = Planner(st, self.s.theater, {Side.BLUE: "offensive", Side.RED: "defensive"}, self.gw, self.s.air)
+        self.sa6 = self.s.unit("sa6", Side.RED, 45 * KM, {"Kub 2P25 ln": 4, "Kub 1S91 str": 1}, GroundRole.SAM)
+
+    def test_a_site_believed_alive_is_still_a_threat(self):
+        self.intel.strike(Side.BLUE, "sa6", "dead1", "Colt 4")
+        self.sa6.composition.pop("Kub 1S91 str")                      # it worked; blue doesn't know
+        self.assertEqual(self.s.air.sam_sites(Side.RED), [])          # the truth: can't fire
+        self.assertEqual([r.id for r in self.planner.threats(Side.BLUE).rings], ["sa6"])
+        self.intel.looked(Side.BLUE, "sa6", "recon")                  # now it does
+        self.assertEqual(self.planner.threats(Side.BLUE).rings, [])
+
+    def test_a_struck_target_gets_recon_not_another_strike_until_blind(self):
+        from campaign.intel import BDA_BLIND_H
+        self.intel.strike(Side.BLUE, "sa6", "dead1", "Colt 4")
+        tasks = self.planner.offensive_tasks(Side.BLUE)
+        self.assertNotIn("sa6", [t.target_id for t in tasks if t.mission == "DEAD"])
+        recon = [t for t in self.planner.recon_tasks(Side.BLUE)]
+        self.assertEqual([(t.mission, t.target_id) for t in recon], [("RECON", "sa6")])
+        self.s.state.clock += BDA_BLIND_H * 3600 + 60                 # no recon came: strike blind
+        self.assertIn("sa6", [t.target_id for t in self.planner.offensive_tasks(Side.BLUE) if t.mission == "DEAD"])
+
+    def test_a_recon_package_and_its_film(self):
+        self.intel.strike(Side.BLUE, "sa6", "dead1", "Colt 4")
+        task = self.planner.recon_tasks(Side.BLUE)[0]
+        self.assertGreater(self.planner._package(Side.BLUE, task, 1000.0, self.planner.reserved(), 20.0), 0)
+        pkg = next(p for p in self.s.state.packages.values() if p.target_id == "sa6")
+        recon = next(self.s.state.flights[i] for i in pkg.flight_ids if self.s.state.flights[i].mission == "RECON")
+        self.assertFalse(recon.player_preferred)                      # item 56
+        self.assertIn("SEAD", {self.s.state.flights[i].mission for i in pkg.flight_ids})   # the site's head down
+        self.assertEqual(self.planner.recon_tasks(Side.BLUE), [])     # one's on its way
+        idx = next(i for i, w in enumerate(recon.waypoints) if w.action == "RECON")
+        self.sa6.composition["Kub 2P25 ln"] = 1
+        recon.state = FlightState.ENROUTE
+        self.s.air.on_waypoint(recon, idx)
+        self.assertTrue(self.intel.recon_out(Side.BLUE, "sa6"))
+        b = self.intel.belief(Side.BLUE, "sa6")                       # it shot at them: alive, no more
+        self.assertEqual((b.look.source, b.seen["launchers"]), ("fired", 4))
+        recon.state = FlightState.LANDED
+        self.intel.advance(0, 60)
+        b = self.intel.belief(Side.BLUE, "sa6")
+        self.assertFalse(b.unknown)
+        self.assertEqual((b.look.source, b.seen["launchers"]), ("recon", 1))
+
+    def test_a_base_believed_empty_isnt_struck(self):
+        self.s.state.squadrons["fulcrums"].roles = {"CAP"}
+        self.intel.strike(Side.BLUE, "rab", "strike1", "Colt 4")
+        self.intel.looked(Side.BLUE, "rab", "recon", {"runway": 1.0, "aircraft": 0})
+        self.assertNotIn("rab", [t.target_id for t in self.planner.offensive_tasks(Side.BLUE) if t.mission == "STRIKE"])
+
+
 class WaypointHookTests(unittest.TestCase):
     def test_air_bubble_reports_each_waypoint_reached(self):
         from campaign.air import AirSpawner

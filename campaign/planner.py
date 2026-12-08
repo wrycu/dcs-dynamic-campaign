@@ -28,6 +28,12 @@
   (catalog.COMBAT_RADIUS_NM), the cheapest way first among equals: a closer, lesser one only when
   the best can't make it. No clear way for the main flight, no squadron in range, or a target area
   too dangerous even with SEAD (``MAX_RISK``): no package.
+- **What it believes (backlog item 28, campaign/intel.py):** a target it has struck is "result
+  unknown" until it's assessed: it isn't struck again (``Intel.held``, for ``BDA_BLIND_H``; then
+  blind, on what was last known) and a RECON flight goes to look (``recon_tasks``, by squadrons
+  with the RECON role), reporting when it's back. The enemy's air defence is what the side
+  believes (``enemy_sites``): the threat rings it routes round and the DEAD it plans. A site
+  believed destroyed that isn't still shoots (campaign/air_war.py goes by the truth).
 """
 from __future__ import annotations
 
@@ -71,8 +77,10 @@ RISK_WEIGHT = 8.0            # a task's score is divided by 1 + this x its SAM r
 MAX_RISK = 0.15              # tasks riskier than this (summed shot-down chances) aren't flown     # enemy fighters based this close to a target can reach it
 SORTIES_PER_DAY = {"offensive": 2.5, "defensive": 2.0, "cautious": 1.2}
 ALT_M = {"CAP": 26_000 * FT, "ESCORT": 24_000 * FT, "CAS": 16_000 * FT, "BAI": 16_000 * FT,
-         "STRIKE": 22_000 * FT, "SEAD": 20_000 * FT, "DEAD": 20_000 * FT}
-ROLE = {"CAP": "CAP", "ESCORT": "CAP", "CAS": "CAS", "BAI": "CAS", "STRIKE": "STRIKE", "SEAD": "SEAD", "DEAD": "STRIKE"}
+         "STRIKE": 22_000 * FT, "SEAD": 20_000 * FT, "DEAD": 20_000 * FT, "RECON": 18_000 * FT}
+ROLE = {"CAP": "CAP", "ESCORT": "CAP", "CAS": "CAS", "BAI": "CAS", "STRIKE": "STRIKE", "SEAD": "SEAD", "DEAD": "STRIKE",
+        "RECON": "RECON"}
+RECON_SCORE = {"sam": 7.0, "airbase": 6.0, "formation": 5.0}   # a struck target's recon (item 28), by its kind
 ON_STATION_S = {"CAP": 3600}
 
 # Loadout names (data/payloads.json) are scored by these words; the best name is used.
@@ -80,6 +88,7 @@ AA_WORDS = ("AIM-120", "AIM-7", "AIM-9", "R-27", "R-24", "R-73", "R-60", "R-3", 
 AG_WORDS = ("AGM-65", "Mk-82", "MK-82", "MK82", "Mk82", "GBU-12", "GBU-38", "CBU", "B-8", "FAB-250", "FAB-100",
             "S-8", "S-24", "BetAB", "Hard targets", "CLUSTERS")
 STRIKE_WORDS = ("GBU-10", "GBU-31", "Mk-84", "MK-84", "FAB-500", "FAB-1500", "BetAB", "KAB", "BOMBS", "GBU-12")
+RECON_WORDS = ("TGP", "ATFLIR", "LITENING", "Fuel", "FUEL")   # a pod to look with, the range to get home
 SEAD_WORDS = ("AGM-88", "HARM", "Kh-58", "Kh58", "Kh-25MP", "Kh25MP", "Kh-31P", "Kh31P", "ALARM")
 # DEAD (item 51): what each type typically carries against a SAM site, from data/payloads.json or
 # data/custom_payloads.json; other types by DEAD_WORDS.
@@ -109,7 +118,7 @@ def pick_loadout(aircraft_type: str, mission: str) -> str:
     if mission == "DEAD" and DEAD_LOADOUT.get(aircraft_type) in loadouts(aircraft_type):
         return DEAD_LOADOUT[aircraft_type]
     words = {"CAP": AA_WORDS, "ESCORT": AA_WORDS, "INTERCEPT": AA_WORDS, "CAS": AG_WORDS, "BAI": AG_WORDS,
-             "STRIKE": STRIKE_WORDS, "SEAD": SEAD_WORDS, "DEAD": DEAD_WORDS}.get(mission, AG_WORDS)
+             "STRIKE": STRIKE_WORDS, "SEAD": SEAD_WORDS, "DEAD": DEAD_WORDS, "RECON": RECON_WORDS}.get(mission, AG_WORDS)
     if mission in ("CAP", "ESCORT", "INTERCEPT"):   # by what's on the pylons, not the name
         return max(loadouts(aircraft_type), key=lambda n: air_to_air_score(aircraft_type, n), default="")
     best, best_score = "", -math.inf
@@ -126,7 +135,7 @@ def pick_loadout(aircraft_type: str, mission: str) -> str:
 class Task:
     """A mission worth flying, before it has aircraft."""
     score: float
-    mission: str          # CAP, CAS, BAI, STRIKE, DEAD
+    mission: str          # CAP, CAS, BAI, STRIKE, DEAD, RECON
     target: Pos
     target_id: str
     n: int = 2
@@ -252,6 +261,8 @@ class Planner:
 
         def fit(sq: Squadron) -> float:
             t = combat.atype(sq.aircraft_type)
+            if mission == "RECON":   # in and out fast
+                return cruise_ms(sq.aircraft_type) / 100
             return {"CAP": t.a2a, "ESCORT": t.a2a, "SEAD": t.sead, "DEAD": t.dead}.get(mission, t.cas_kills)
 
         options = [sq for sq in self.state.squadrons.values() if sq.side is side and role in sq.roles
@@ -292,9 +303,58 @@ class Planner:
         return ing.rv_field.path(base) if ing is not None else [base, target]
 
     def threats(self, side: Side) -> routing.Threats:
-        """The enemy's SAM sites that can fire, as rings (campaign/routing.py)."""
+        """The enemy's SAM sites the side believes can fire, as rings (campaign/routing.py)."""
         return routing.Threats(routing.Ring(u.pos, combat.SAM_TYPES[cls].range_m, combat.SAM_TYPES[cls].pk, u.id)
-                               for u, cls in self.air.sam_sites(_enemy(side)))
+                               for u, cls in self.enemy_sites(side))
+
+    @property
+    def intel(self):
+        """What each side believes of what it struck (campaign/intel.py); None: the truth."""
+        return getattr(self.air, "intel", None)
+
+    def enemy_sites(self, side: Side) -> list[tuple[GroundUnit, str]]:
+        """The enemy's SAM sites ``side`` believes can fire, with their class: what it last knew of
+        those it struck, the truth for the rest."""
+        intel = self.intel
+        if intel is None:
+            return self.air.sam_sites(_enemy(side))
+        out = []
+        for u in self.state.ground_units.values():
+            if u.side is not _enemy(side) or u.role is not GroundRole.SAM:
+                continue
+            seen = intel.believed(side, u.id)
+            if seen is None:
+                cls = combat.sam_class(u.composition) if strength(u) > 0 else None
+            else:
+                cls = seen.get("cls") if seen.get("can_fire") else None
+            if cls in combat.SAM_TYPES:
+                out.append((u, cls))
+        return out
+
+    def held(self, side: Side, target_id: str) -> bool:
+        """Struck, the result unknown: not again yet (``Intel.held``)."""
+        return self.intel is not None and self.intel.held(side, target_id)
+
+    def recon_tasks(self, side: Side) -> list[Task]:
+        """A look at each struck target whose result is unknown (item 28), if the side has
+        squadrons for it, and none is on its way or back with the film."""
+        intel = self.intel
+        if intel is None or not any(sq.side is side and "RECON" in sq.roles for sq in self.state.squadrons.values()):
+            return []
+        going = {self.state.packages[f.package_id].target_id for f in self.state.flights.values()
+                 if f.mission == "RECON" and f.state not in (FlightState.LANDED, FlightState.LOST)
+                 and f.package_id in self.state.packages}
+        tasks = []
+        for b in intel.unknown(side):
+            if b.target_id in going or intel.recon_out(side, b.target_id):
+                continue
+            pos = self.objs[b.target_id].pos if b.target_id in self.objs else \
+                self.state.ground_units[b.target_id].pos if b.target_id in self.state.ground_units else None
+            if pos is None:
+                continue
+            tasks.append(Task(RECON_SCORE.get(b.kind, 5.0), "RECON", pos, b.target_id, sead=True,
+                              escort=bool(self.enemy_fighters(side)), params={"target_id": b.target_id}))
+        return tasks
 
     def ground(self, side: Side) -> routing.Ground:
         """Whose ground is where, for ``side`` (campaign/routing.py ``Ground``): worked out again only
@@ -324,9 +384,10 @@ class Planner:
         factor = 1.0 if posture == "offensive" else self.air.attrition_ok(side)
         budget = self.carry[side] + factor * sum(self.size(sq) * rate / 24 * self.runway(sq) for sq in squadrons)
         tasks = self.offensive_tasks(side) if posture == "offensive" else self.defensive_tasks(side)
+        tasks += self.recon_tasks(side)
         tasks += self.support.cover_tasks(side, s0)
         tasks += self.support.escort_tasks(side, s0, s1)
-        sites = [(u, cls) for u, cls in self.air.sam_sites(_enemy(side))]
+        sites = self.enemy_sites(side)
         for t in tasks:
             r = self.risk(side, t, sites)
             if r > MAX_RISK and t.mission != "DEAD":
@@ -402,6 +463,8 @@ class Planner:
         # Interdiction: enemy columns moving up, then formations massed at the front.
         front_objs = set(self.gw.front(enemy))   # ours, next to theirs
         for u in self.gw.maneuver(enemy):
+            if self.held(side, u.id):
+                continue
             if u.route and (u.route[-1] in self.gw.front(side) or u.route[-1] in front_objs or u.route[-1] in
                             self.state.battles):
                 tasks.append(Task(6 + min(4, self.gw.fighter(u).power() / 100), "BAI", u.pos, u.id, sead=True,
@@ -413,12 +476,23 @@ class Planner:
         for sq in self.state.squadrons.values():
             if sq.side is enemy and sq.aircraft_ready > 0 and self.runway(sq) > 0.4:
                 by_base[sq.base_id] += sq.aircraft_ready
+        if self.intel is not None:   # what it saw of the bases it struck (item 28)
+            for b in {sq.base_id for sq in self.state.squadrons.values() if sq.side is enemy}:
+                seen = self.intel.believed(side, b)
+                if seen is not None:
+                    n = int(seen.get("aircraft", 0)) if float(seen.get("runway", 1.0)) > 0.4 else 0
+                    if n > 0:
+                        by_base[b] = n
+                    else:
+                        by_base.pop(b, None)
         for b, n in by_base.items():
+            if self.held(side, b):
+                continue
             tasks.append(Task(3 + min(3, n / 4), "STRIKE", self.objs[b].pos, b, n=2, sead=True,
                               escort=bool(self.enemy_fighters(side))))
         # DEAD: the air defences that stopped a package (worth what they stopped, and first), then
         # those covering the front: the most dangerous few.
-        live = {u.id: (u, cls) for u, cls in self.air.sam_sites(enemy)}
+        live = {u.id: (u, cls) for u, cls in self.enemy_sites(side)}
         blocked = self.blocked[side]
         for sid in [k for k in blocked if k not in live]:
             del blocked[sid]   # destroyed or out of action meanwhile
@@ -427,6 +501,7 @@ class Planner:
         if front is not None:
             dead += [(4 + combat.SAM_TYPES[cls].pk * 20, u) for u, cls in live.values()
                      if u.id not in blocked and _d(u.pos, front) <= combat.SAM_TYPES[cls].range_m + 20_000]
+        dead = [(score, u) for score, u in dead if not self.held(side, u.id)]
         for score, u in sorted(dead, key=lambda p: (-p[0], p[1].id))[:DEAD_PER_SLOT]:
             tasks.append(Task(score, "DEAD", u.pos, u.id, sead=True, escort=escort,
                               params={"site": u.id, "radius_m": DEAD_RADIUS_M}))
@@ -474,6 +549,8 @@ class Planner:
                 exposed = not self.covered(enemy, where)
                 tasks.append(Task(6 if exposed else 3, "CAS", where, at, escort=not exposed))
         for u in self.gw.maneuver(enemy):
+            if self.held(side, u.id):
+                continue
             if u.route and self.air.owner_near(u.pos) is side:
                 exposed = not self.covered(enemy, u.pos)
                 tasks.append(Task(5 if exposed else 2, "BAI", u.pos, u.id, escort=not exposed, params={"moving": True}))
@@ -510,7 +587,7 @@ class Planner:
             return pos
         to = min(home, key=lambda b: _d(b, pos))
         d = _d(to, pos) or 1.0
-        sites = [(u.pos, combat.SAM_TYPES[cls].range_m + 5_000) for u, cls in self.air.sam_sites(_enemy(side))]
+        sites = [(u.pos, combat.SAM_TYPES[cls].range_m + 5_000) for u, cls in self.enemy_sites(side)]
         p = pos
         for k in range(0, int(d), 5_000):
             p = Pos(pos.x + (to.x - pos.x) * k / d, pos.y + (to.y - pos.y) * k / d)
@@ -614,7 +691,8 @@ class Planner:
     def _package(self, side: Side, task: Task, takeoff: float, reserved: dict[str, int], budget: float) -> int:
         th_all = self.threats(side)
         # A DEAD package's own SEAD keeps its target's head down: its ring isn't in the way.
-        th = th_all.without([task.target_id]) if task.mission == "DEAD" else th_all
+        # So does a RECON package's over the site it looks at.
+        th = th_all.without([task.target_id]) if task.mission in ("DEAD", "RECON") else th_all
         role = ROLE[task.mission]
         bases = [self.base_pos(sq) for sq in self.state.squadrons.values() if sq.side is side and role in sq.roles
                  and self.available(sq, reserved) >= task.n and self.runway(sq) > 0.2
@@ -638,14 +716,15 @@ class Planner:
                      task.mission, self._name(task))
             return 0
         # SEAD: SAM sites covering the package's way in from the RV, or its target.
-        sead_site = None
+        sead_site, site_cls = None, {}
         if task.sead and task.mission != "SEAD" and ing is not None:
             ids = {r.id for r in th.covering([*ing.shared, task.target])}
-            if task.mission == "DEAD":
+            if task.mission in ("DEAD", "RECON"):
                 ids.add(task.target_id)
-            sites = [(u, cls) for u, cls in self.air.sam_sites(_enemy(side)) if u.id in ids]
+            sites = [(u, cls) for u, cls in self.enemy_sites(side) if u.id in ids]
+            site_cls = dict((u.id, cls) for u, cls in sites)
             if sites:
-                sead_site = max(sites, key=lambda p: (p[0].id == task.target_id and task.mission == "DEAD",
+                sead_site = max(sites, key=lambda p: (p[0].id == task.target_id and task.mission in ("DEAD", "RECON"),
                                                       combat.SAM_TYPES[p[1]].pk, -_d(p[0].pos, task.target), p[0].id))[0]
         escort = task.escort
         # Short of aircraft this hour: the escort goes first, then SEAD (and then maybe the package).
@@ -663,7 +742,7 @@ class Planner:
             reserved_try[esc_sq.id] += 2
         if sead_site is not None and (sead_sq is None or sead_short):
             sead_sq = None
-            cls = combat.sam_class(sead_site.composition) or ""
+            cls = site_cls.get(sead_site.id, "")
             if combat.SAM_TYPES.get(cls, combat.SamType(0, 0)).pk >= 0.04:
                 if task.mission != "DEAD" and sead_site.id != task.target_id:
                     self.block(side, task, [], routing.Ring(sead_site.pos, 0, 0, sead_site.id))
@@ -713,7 +792,7 @@ class Planner:
         for w in f.waypoints:
             t += _d(here, w.pos) / speed
             here = w.pos
-            if w.action in ("CAS", "BOMB", "SEAD", "DEAD", "ORBIT") or (f.mission == "ESCORT" and w.params.get("target")):
+            if w.action in ("CAS", "BOMB", "SEAD", "DEAD", "RECON", "ORBIT") or (f.mission == "ESCORT" and w.params.get("target")):
                 return t
         return t
 
@@ -722,7 +801,7 @@ class Planner:
         base = self.base_pos(sq)
         alt = ALT_M.get(mission, 20_000 * FT)
         land = Waypoint(base, 0, action="LAND", params={"base": sq.base_id})
-        action = {"CAS": "CAS", "BAI": "CAS", "STRIKE": "BOMB", "SEAD": "SEAD", "DEAD": "DEAD"}.get(mission)
+        action = {"CAS": "CAS", "BAI": "CAS", "STRIKE": "BOMB", "SEAD": "SEAD", "DEAD": "DEAD", "RECON": "RECON"}.get(mission)
         p = {k: v for k, v in params.items() if k != "moving"}
         escorting = "escort_of" in params    # an AWACS's escort (support.escort_tasks): on its track
         if mission == "ESCORT" and not escorting:
@@ -761,7 +840,8 @@ class Planner:
         side = sq.side
         fid = f"{side.name.lower()}_{mission.lower()}_{self.counter}"
         f = Flight(fid, pkg.id, sq.id, f"{mission} {self.counter}", mission, n, pick_loadout(sq.aircraft_type, mission),
-                   wps, takeoff_time=0.0, start=StartMode.RAMP_HOT, player_preferred=sq.player_flyable)
+                   wps, takeoff_time=0.0, start=StartMode.RAMP_HOT,
+                   player_preferred=sq.player_flyable and mission != "RECON")   # flyable recon: item 56
         f.number = assign_number(self.state, side, fid)
         f.callsign = callsign_of(side, f.number)
         self.state.flights[fid] = f

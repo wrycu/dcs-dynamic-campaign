@@ -15,6 +15,7 @@ import logging
 
 from campaign.air_war import AirWar
 from campaign.ground_war import GroundWar, sides_from
+from campaign.intel import Intel
 from campaign.model import CampaignState, Side
 from campaign.planner import Planner
 from campaign.scenario_file import build_state, load_scenario_def, scenario_path, summary
@@ -74,7 +75,8 @@ class SouthernSyria(Scenario):
                            in_play=self.built.in_play)
         air = AirWar(engine.state, self.theater, postures, notify=air_news)
         engine.air_bubble.on_waypoint = air.on_waypoint
-        return [ground, air, Planner(engine.state, self.theater, postures, ground, air)]
+        air.intel = Intel(engine.state, self.theater, report=engine.intel_report)
+        return [ground, air, air.intel, Planner(engine.state, self.theater, postures, ground, air)]
 
     async def setup(self, engine: Engine) -> None:
         for line in summary(self.sd, self.built).splitlines():

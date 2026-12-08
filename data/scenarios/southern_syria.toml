@@ -43,7 +43,7 @@ side = "blue"
 type = "F-16C_50"
 base = "ab_muwaffaq_salti"
 aircraft = 16
-roles = ["CAP", "SEAD", "STRIKE", "CAS"]
+roles = ["CAP", "SEAD", "STRIKE", "CAS", "RECON"]   # RECON: targeting pod looks (item 28)
 player = true
 
 [[squadrons]]
@@ -53,7 +53,7 @@ side = "blue"
 type = "FA-18C_hornet"
 base = "ab_prince_hassan"
 aircraft = 12
-roles = ["CAP", "STRIKE", "CAS", "SEAD"]
+roles = ["CAP", "STRIKE", "CAS", "SEAD", "RECON"]
 player = true
 
 [[squadrons]]
@@ -157,7 +157,7 @@ side = "red"
 type = "Su-24M"
 base = "ab_shayrat"
 aircraft = 6
-roles = ["STRIKE"]
+roles = ["STRIKE", "RECON"]   # the Su-24MR's work
 
 [[squadrons]]
 id = "red_mainstays"

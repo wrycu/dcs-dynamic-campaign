@@ -459,8 +459,7 @@ support flights as real campaign flights, from real squadrons, that can be lost.
   (the bubble), with their frequencies and TACAN set (tankers), and the right DCS tasks (AWACS,
   Tanker, Orbit) so players can join up, refuel and get pictures from them.
 - **For players:** their callsigns, frequencies, TACAN and orbits on the kneeboard (item 39:
-  the package page, or a comms page) and in the cartridge, and drawn on the war map. AWACS calls
-  (item 36) come from a real AWACS that's up.
+  the package page, or a comms page) and in the cartridge, and drawn on the war map.
 - **JTAC** for CAS: a ground or airborne controller that marks targets for players near the
   front.
 
@@ -568,6 +567,75 @@ over, ground reports. Until then the target shows as "struck, result unknown". T
 schedules recon and re-strikes targets that are still working. Part of what each side knows
 (item 10).
 
+**Design (2026-12-07): beliefs instead of the truth.** Until now both sides knew everything at
+once: the planner read real SAM sites, runway damage and formation strength, and never wasted a
+sortie on a dead target. Now each side keeps what it believes about the enemy targets it has
+struck (campaign/intel.py, ``Intel``, an Engine system, saved): the first part of item 10, without
+detection in general (enemy positions stay known, as now).
+
+- **A struck target is "struck, result unknown"** from the strike on, until it's assessed. The
+  side believes what it last saw (before the strike). Kinds: SAM sites (launchers, radars, can it
+  fire), airbases (runway, aircraft on the ground), formations (strength).
+- **Assessments:** a RECON flight over it, reported **when it's back** (it lands: the film comes
+  home), exact as of the overflight; ground contact (our formations within 8 nm), rough
+  ("about 25"); a SAM that fires is alive (at once).
+- **Claims:** a strike flight reports what it thinks it hit when it's back: rough and biased
+  high (pilots overclaim). A claim isn't an assessment. A flight that doesn't come back reports
+  nothing.
+- **Recon is planned:** a RECON task per struck target worth checking, one flight routed round
+  the air defence like the others, scored from the target's worth. A target isn't re-struck till
+  it's assessed; with no recon there in ``BDA_BLIND_H`` the side re-strikes blind. Players can't
+  fly recon yet (item 56) or assess their own strikes (item 57).
+- **Beliefs drive the threat rings:** the planner's routing and the war map draw the air defence
+  the side believes in. A SAM believed destroyed that isn't will shoot (and so give itself away).
+- **Ageing:** a belief goes ``INTEL_CATCHUP_H`` after its last strike or look: general intel
+  catches up (a stand-in until item 10).
+- **What players see:** INTEL traffic (item 52): claims as ROUTINE WING ("Colt 4 back: claims
+  hits on ..."), BDA as PRIORITY INTEL (the MSG light). The war map marks struck targets
+  ("struck 14:20L, result unknown", or the last BDA and its age) and draws a site believed
+  destroyed dashed; the kneeboard's target page gets the last BDA.
+- **God view:** ``[server] god_view`` (off by default) shows players the true state on the war
+  map instead of their side's beliefs (testing, or a server that wants it).
+
+Steps:
+1. **Done (2026-12-08):** campaign/intel.py ``Intel`` (an Engine system and in the offline
+   war): a belief per side and struck target (``seen``: what the side last knew; ``strikes``
+   since its last look: unknown), recorded by the air war out of DCS (``_hit``, SEAD, DEAD, a
+   bomb on an airbase: before its damage) and DCS ``kill`` events (``fl:`` killing ``gu:``: one
+   strike per flight, its kills adding up). Claims when the flight lands (truth times 0.8 to 1.8;
+   a strike that killed nothing claims hits 30% of the time; a flight lost says nothing) go to the
+   players' side as ROUTINE WING ("Colt 4 back: claims 6 vehicles destroyed at ... BDA
+   pending"). Assessments: ground contact (8 nm, to the nearest 5) and a SAM that shoots at the
+   side's flight; ``looked`` is the recon's (step 2). Beliefs go 12 h after the last strike or
+   look. Nothing reads them yet: the offline war is the same war with it as without (72 h of
+   Southern Syria, checked).
+2. **Done (2026-12-08):** the planner on beliefs (campaign/planner.py): ``enemy_sites`` (the
+   SAM sites the side believes can fire: the threat rings, DEAD, SEAD, CAP stations), bases
+   struck by what was last seen of them, and a struck target (``Intel.held``) not struck again
+   for ``BDA_BLIND_H`` (10 h) unless assessed. ``recon_tasks``: a RECON package per unknown target
+   (score SAM 7, airbase 6, formation 5; SEAD on a site it looks at, as DEAD's; escort if enemy
+   fighters), by squadrons with the RECON role (Southern Syria: the Vipers and Hornets with their
+   pods, red's Su-24s); not for players yet (item 56). Its RECON waypoint (out of DCS:
+   ``AirWar.on_waypoint``) takes the film (``Intel.overflown``), reported when it lands, as of
+   the overflight; lost, nothing. BDA from recon and from a site firing goes to the side's
+   players as PRIORITY INTEL ("BDA Shayrat: runway open, 7 aircraft on the ground (recon, Pontiac
+   3)"); ground contact only updates the belief (it's the battle, every CAS pass). In DCS, a
+   RECON flight is a "Reconnaissance" group, weapons hold; its overflight isn't read there yet
+   (step 4).
+
+   **Measured** (Southern Syria, 120 h, seeds 1-3, against the planner that knows everything):
+   the all-knowing planner wasted almost nothing (0-1 strikes on dead targets), so BDA can't save
+   sorties: it costs them, as it should. With ``BDA_BLIND_H`` 6 h half the targets were re-struck
+   blind before the film was back (strike to BDA: median 6-10 h) and blue killed 64 vehicles from
+   the air on average against 83; at 10 h, 80 against 83, re-strikes within 6 h 14-20 against
+   34-40, 21-25 RECON sorties (one lost in 360 h), 0-1 strikes on dead targets, the ground war's
+   outcome the same (objectives held within two). Strike to BDA is mostly the planning horizon (a
+   slot is planned up to 3 h ahead) and the flight home. ``INTEL_CATCHUP_H`` (12 h) and the
+   claims' noise left as they were (the claims are only news so far).
+3. What players see: war map markers and rings from beliefs, BDA in the flight info, INTEL
+   traffic, the kneeboard line, ``god_view``.
+4. RECON flights in DCS (AI), DCS kills as claims, and a DCS run.
+
 ## 29. Target imagery (BMS: recon)
 
 Recon results become pictures or descriptions in the briefing (item 16): target layout, defences,
@@ -610,9 +678,9 @@ Daily headlines and intel summaries from the campaign's events log: "Red armour 
 "Bridge at Y destroyed", "Airbase Z captured". Shown in the overview UI and as messages at
 mission start.
 
-## 36. AWACS calls
+## 36. AWACS calls (dropped 2026-12-07)
 
-Threat and picture calls from the side's air picture (item 23): bullseye and BRAA to nearby
+**Dropped from the plan (2026-12-07).** Was: threat and picture calls from the side's air picture (item 23): bullseye and BRAA to nearby
 threats, "picture" on request through the F10 menu. As text messages first; optionally spoken
 radio through SRS text-to-speech for players who use SRS.
 
@@ -1226,7 +1294,7 @@ a military precedence that says where it goes (campaign/messages.py):
 | ROUTINE | the war | the war map's traffic log |
 
 Each has a station, who's talking: OPS (joins, commits, takeoff times, rides coming), CREW (the
-ride's driver), INTEL (enemy news; later BDA, item 28, and AWACS calls, item 36), WING (campaign
+ride's driver), INTEL (enemy news; later BDA, item 28), WING (campaign
 news) and SERVER (outside the war: restarts, the war map's hints). A header reads like a signal,
 ``FLASH · OPS · 08:03L`` (local time, as the campaign gives times), then a line or two.
 
@@ -1343,6 +1411,22 @@ three or four players in DCS: unit tests only so far.
 **To test (deferred 2026-12-04):** Run 73 in [testing in DCS](testing-in-dcs.md) (the solo 4-ship
 from build/saves/four_ship_test.json), then growing and the two Humvees with three or four players.
 The save's builder script was lost with its scratchpad: write one in tools/ if the save goes stale.
+
+## 56. Flyable recon (asked for 2026-12-07)
+
+Players flying the RECON flights of item 28: e.g. the F-14 with the TARPS pod. To find out: what
+DCS can tell the server (a TARPS photo, a pod's look direction, or only an overflight under some
+height), which modules can carry a recon pod, and how the RECON task becomes a player flight
+(the planner's player-preferred flights, item 2).
+
+## 57. Players assess their own strikes (asked for 2026-12-07)
+
+A player flight's report on its own target counts as BDA (item 28), not only as a claim: they
+looked at what they hit (a targeting pod, a pass over it) and say so. To find out: what shows
+they looked (time near the target after their attack, under some height; the pod's look can't be
+read), how the player reports it (the war map, the F10 menu, or on landing by itself), and how
+exact it is (their DCS kills are exact; what about what they missed?). Delivered when they're
+back, as recon (item 28).
 
 ## Minor improvements
 

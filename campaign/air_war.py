@@ -109,6 +109,7 @@ class AirWar:
         self.done_at: dict[str, float] = {}         # finished flight id -> when it was first seen finished
         self.next_scramble = 0.0
         self.counter = 0
+        self.intel: Any = None   # campaign/intel.py: what each side believes of what it struck (item 28)
 
     # ---------- System ----------
 
@@ -249,6 +250,8 @@ class AirWar:
             if u.id in self.exposed[f.id] or seg_dist(u.pos, start, wp.pos) > rng_m:
                 continue
             self.exposed[f.id].add(u.id)
+            if self.intel is not None:
+                self.intel.fired(side, u)   # it shot at them: alive
             at_target = wp.action in ATTACK_ACTIONS and not aborted and _d(u.pos, wp.pos) <= rng_m
             exposures.append((cls, at_target))
         if exposures:
@@ -264,6 +267,8 @@ class AirWar:
             self._dead(f, wp, rng)
         elif wp.action == "BOMB":
             self._bomb(f, wp, rng)
+        elif wp.action == "RECON" and self.intel is not None and wp.params.get("target_id"):
+            self.intel.overflown(side, str(wp.params["target_id"]), f.id, f.callsign or f.id)
 
     def _targets(self, side: Side, wp: Waypoint, radius: float) -> list[GroundUnit]:
         return [u for u in self.state.ground_units.values() if u.side is not side and u.side is not Side.NEUTRAL
@@ -274,12 +279,15 @@ class AirWar:
         self._lose(f, combat.shorad_losses(self.types(f), u.composition, rng), "SHORAD")
         if f.aircraft <= 0:
             return 0
+        strike = self._strike(f, u.id)
         killed = combat.cas_kills(self.types(f), u.composition, rng, cover)
         for t, k in killed.items():
             u.composition[t] = u.composition.get(t, 0) - k
             if u.composition[t] <= 0:
                 del u.composition[t]
         n = sum(killed.values())
+        if strike is not None:
+            strike.killed += n
         u.morale = max(0.0, u.morale - 0.03 * n)
         self.killed[self.side_of(f)] += n
         if n:
@@ -307,12 +315,15 @@ class AirWar:
         if not sites:
             return
         u, cls = min(sites, key=lambda p: (_d(p[0].pos, wp.pos), p[0].id))
+        strike = self._strike(f, u.id)
         if combat.sead_kills(self.types(f), rng):
             radar = next((r for r in combat.SAM_RADARS[cls] if u.composition.get(r, 0) > 0), None)
             if radar:
                 u.composition[radar] -= 1
                 if u.composition[radar] <= 0:
                     del u.composition[radar]
+                if strike is not None:
+                    strike.killed += 1
                 log.info("AIR %s SEAD knocks out a %s at %s", f.callsign, radar, u.name)
                 self.notify(f"{f.callsign} knocks out the radar of {u.name}")
 
@@ -331,12 +342,15 @@ class AirWar:
                 self._lose(f, combat.shorad_losses(self.types(f), u.composition, rng), "SHORAD")
         if f.aircraft <= 0:
             return
+        strike = self._strike(f, site.id)
         killed = combat.dead_kills(self.types(f), site.composition, rng)
         for t, k in killed.items():
             site.composition[t] = site.composition.get(t, 0) - k
             if site.composition[t] <= 0:
                 del site.composition[t]
         n = sum(killed.values())
+        if strike is not None:
+            strike.killed += n
         self.killed[side] += n
         if not n:
             log.info("AIR %s DEAD missed %s", f.callsign, site.name)
@@ -363,6 +377,7 @@ class AirWar:
         if f.aircraft <= 0:
             return
         os_ = self.state.objectives[ab]
+        strike = self._strike(f, ab)
         for feat in self.objs[ab].features:
             os_.feature_damage[feat.id] = min(1.0, os_.feature_damage.get(feat.id, 0.0) + STRIKE_RUNWAY * f.aircraft)
         parked = damaged = 0
@@ -379,11 +394,21 @@ class AirWar:
                         self.losses.append((self.state.clock, sq.side, "on the ground"))
                     else:
                         damaged += 1
+        if strike is not None:
+            strike.killed += parked
+            strike.hits = strike.hits or bool(self.objs[ab].features) or damaged > 0
         log.info("AIR %s strikes %s: runway %.0f%% down, %d aircraft destroyed and %d damaged on the ground",
                  f.callsign, self.objs[ab].name, 100 * (1 - os_.function(self.objs[ab])), parked, damaged)
         self.notify(f"{f.callsign} strikes {self.objs[ab].name}"
                     + (f": {parked} aircraft destroyed on the ground" if parked else "")
                     + (f"{',' if parked else ':'} {damaged} damaged" if damaged else ""))
+
+    def _strike(self, f: Flight, target_id: str):
+        """The attack on ``target_id`` in the side's intel (before its damage): the ``Strike`` to
+        add the result to, or None."""
+        if self.intel is None:
+            return None
+        return self.intel.strike(self.side_of(f), target_id, f.id, f.callsign or f.id)
 
     # ---------- air to air ----------
 

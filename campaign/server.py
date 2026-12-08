@@ -45,7 +45,7 @@ from .flight_spawn import Takeoff
 from .ghosts import Ghosts
 from .parking import FIGHTER_SPOTS, Size, Stand, pick_together, size_from, stands_from, usable_spots
 from .messages import Message, Messenger, Precedence, Station
-from .model import CampaignState, Flight, FlightState, GroundRole, GroundUnit, Pos, SpawnState, Squadron, Theater
+from .model import CampaignState, Flight, FlightState, GroundRole, GroundUnit, Pos, Side, SpawnState, Squadron, Theater
 from .persist import Autosave, SaveError, Snapshot, load
 from .protocol import Envelope, Hello, Src, as_list
 from .session import Session
@@ -218,6 +218,14 @@ class Engine:
         if self.warmap is not None:
             self.warmap.add_news(text)
         self.messages.post(Message(Precedence.ROUTINE, Station.WING, text[:1].upper() + text[1:]))
+
+    def intel_report(self, side: Side, kind: str, text: str) -> None:
+        """Intel for the side's players (campaign/intel.py): a strike flight back with its claims
+        (ROUTINE WING), a BDA (PRIORITY INTEL: the MSG light)."""
+        if self.warmap is not None and side is self.warmap.side:
+            bda = kind == "bda"
+            self.messages.post(Message(Precedence.PRIORITY if bda else Precedence.ROUTINE,
+                                       Station.INTEL if bda else Station.WING, text, side=side))
 
     # ---------- time and DCS ----------
 

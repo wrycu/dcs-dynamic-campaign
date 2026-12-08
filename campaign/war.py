@@ -18,6 +18,7 @@ from .air_bubble import AirBubble
 from .air_war import AirWar
 from .bubble import BubbleConfig, strength
 from .ground_war import MANEUVER, GroundWar, sides_from
+from .intel import Intel
 from .model import FlightState, GroundRole, Side, SpawnState
 from .planner import Planner
 
@@ -31,6 +32,7 @@ class War:
     planner: Planner
     bubble: AirBubble
     spawner: AirSpawner
+    intel: Intel
 
     def step(self, dt: float) -> None:
         st = self.state
@@ -46,6 +48,7 @@ class War:
         t1 = st.clock
         self.ground.advance(t0, t1)
         self.air.advance(t0, t1)
+        self.intel.advance(t0, t1)
         self.planner.advance(t0, t1)
 
 
@@ -56,6 +59,7 @@ def build(sd, built, seed: int = 1, notify=None) -> War:
     ground = GroundWar(st, built.theater, sides, seed=seed, notify=notify, in_play=built.in_play)
     air = AirWar(st, built.theater, postures, seed=seed, notify=notify)
     planner = Planner(st, built.theater, postures, ground, air, seed=seed)
+    air.intel = intel = Intel(st, built.theater, seed=seed)
 
     async def no_dcs(op, data):   # pragma: no cover - nothing is spawned offline
         raise RuntimeError("no DCS")
@@ -65,7 +69,7 @@ def build(sd, built, seed: int = 1, notify=None) -> War:
     bubble = AirBubble(st, spawner, BubbleConfig(), base_pos=lambda sq: objs[sq.base_id].pos if sq.base_id in objs
                        else None, takeoff_for=no_dcs)
     bubble.on_waypoint = air.on_waypoint
-    return War(st, ground, air, planner, bubble, spawner)
+    return War(st, ground, air, planner, bubble, spawner, intel)
 
 
 def main() -> None:
