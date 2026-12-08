@@ -318,7 +318,7 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         from campaign.model import Waypoint
         sc = load_scenario("southern_syria")
         e = Engine(settings(), sc, mission_call=FakeMission().call)
-        self.assertEqual([s.name for s in e.systems], ["ground_war", "air_war", "planner"])
+        self.assertEqual([s.name for s in e.systems], ["ground_war", "air_war", "planner", "messages"])
         self.assertIsNotNone(e.air_bubble.on_waypoint)
         e.state.clock = 60.0
         for s in e.systems:
@@ -376,7 +376,7 @@ class FastTimeTests(unittest.IsolatedAsyncioTestCase):
         await self.report(e, 103, players=())
         self.assertEqual(e.state.clock - t0, 24)
         self.assertEqual(e.ahead_s, 21)                       # the next session mission starts that much later
-        self.assertIn("War at 8x (Tim)", await self.said())
+        self.assertIn("SERVER: War at 8x (Tim)", await self.said())
         await self.report(e, 1000, players=())                # after a stall: not hours at once
         self.assertEqual(e.state.clock - t0, 24 + 300)
         again = self.make(snap=loads(dumps(e.snapshot())))    # a server restart mid-mission keeps it
@@ -401,7 +401,7 @@ class FastTimeTests(unittest.IsolatedAsyncioTestCase):
         e = await self.fast(16)
         await self.report(e, 103)
         self.assertEqual(e.speed, 1)
-        self.assertIn("War at real time: players are at their jets", await self.said())
+        self.assertIn("SERVER: War at real time: players are at their jets", await self.said())
 
     async def test_it_stops_for_the_players_flight(self):
         from campaign.seats import FLY_OPEN_S
@@ -413,4 +413,4 @@ class FastTimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(e.speed, 16)
         await self.report(e, 106, players=())
         self.assertEqual(e.speed, 1)
-        self.assertIn(f"War at real time: Fly is open for {f.callsign}", await self.said())
+        self.assertIn(f"SERVER: War at real time: Fly is open for {f.callsign}", await self.said())

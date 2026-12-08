@@ -37,6 +37,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Iterable
 
+from . import messages as msg
 from .bubble import strength
 from .catalog import THREAT_RANGE_M, flight_cruise_ms, flyable_types, module_for, threat_range
 from .combat import SAM_LAUNCHERS, sam_class
@@ -55,6 +56,9 @@ SIMPLIFY_M = 0.3 * NM      # front line points closer than this to a straight li
 CONTACT_M = 8 * NM         # enemy formations this close to our ground are seen
 RADAR_M = 80 * NM          # enemy flights this close to an airbase we hold are seen
 AWACS_M = 150 * NM         # ...or this close to our airborne AWACS
+# A button's answer that says it worked (item 52: the result line's colour); the rest are why not.
+ANSWER_OK = ("You've left", "You're ", "Committing ", "Into ", "To ", "Fly is open")
+RIDING = ("To ", "You're on the ride")   # Fly's answer when the ride takes them
 LORAD = {"SA-2", "SA-5", "SA-10", "SA-20", "Patriot"}   # long range SAMs: always drawn
 LONG_SAM_M = 15_000        # the enemy's SAM sites reaching this far radiate: known (drawn zoomed in)
 DETAIL_SCALE_M = 40 * NM   # zoomed in to this (metres across) or closer: every known site
@@ -475,12 +479,14 @@ class Picture:
                  title: str = "Campaign", news: Iterable[str] = (), side_names: dict[Side, str] | None = None,
                  terrain: Territory | None = None, tod_offset: float = 0.0, weather: str = "",
                  me: str | None = None, pilots: dict[str, str] | None = None,
-                 flyable: set[str] | None = None, max_flight: int = MAX_FLIGHT) -> None:
+                 flyable: set[str] | None = None, max_flight: int = MAX_FLIGHT,
+                 traffic: list[str] | None = None) -> None:
         self.st, self.th, self.side, self.magvar = state, theater, side, magvar
         self.max_flight = max_flight  # player flights grow to this many jets for their players
         self.enemy = enemy_of(side)
         self.title = title
         self.news = list(news)
+        self.traffic = traffic        # item 52: the viewer's message traffic (replaces NEWS), if their script shows it
         self.names = side_names or {}
         self.terrain = terrain
         self.off = tod_offset      # campaign clock + this = DCS time of day (seconds since the mission date's midnight)
@@ -997,7 +1003,10 @@ class Picture:
         if len(coming) > PANEL_FLIGHTS:
             lines += ["", f"UPCOMING FLIGHTS: {len(coming) - PANEL_FLIGHTS} more in the next "
                           f"{PANEL_AHEAD_S // 3600} h (below: the first)"]
-        if self.news:
+        if self.traffic is not None:
+            if self.traffic:
+                lines += ["", "TRAFFIC"] + self.traffic
+        elif self.news:
             lines += ["", "NEWS"] + [f"  {n if len(n) <= NEWS_CHARS else n[:NEWS_CHARS - 3] + '...'}"
                                      for n in self.news[-6:][::-1]]
         return lines
@@ -1044,6 +1053,18 @@ class WarMap:
         self.session: Any = None
         # Fast time (the server's Engine: speeds, speed, speed_block, set_speed); without it no time buttons.
         self.time_control: Any = None
+        # Message traffic (campaign/messages.py, item 52); set by the server. Without it the panel shows NEWS.
+        self.messages: Any = None
+
+    def wire(self, m: Any) -> None:
+        """Message traffic (a ``messages.Messenger``) for this map's players: their client script
+        versions, ucids and side come from here."""
+        m.tod = lambda t: hhmm(t + self.tod_offset)
+        m.version_of = lambda pid: v.version if (v := self.viewers.get(pid)) else None
+        m.ucid_of = self.ucids.get
+        m.side_of = lambda pid: self.side   # the war map is its side's
+        m.viewers = lambda: list(self.viewers)
+        self.messages = m
 
     def set_mission(self, info: dict[str, Any], clock_now: float) -> None:
         """The loaded mission's time and weather (the mission bridge's ``query mission``), on each
@@ -1069,10 +1090,15 @@ class WarMap:
 
     def spec(self, *, show: bool, keep_view: bool, player_id: int | None = None) -> dict[str, Any]:
         t0 = time.perf_counter()
+        msgs = self.messages if player_id is not None and self.messages is not None \
+            and self.messages.has_script(player_id) else None
         spec = Picture(self.st, self.th, self.side, magvar=self.magvar, title=self.title, news=self.news,
                        side_names=self.side_names, terrain=self.terrain(), tod_offset=self.tod_offset,
                        weather=self.weather, me=self.ucids.get(player_id) if player_id is not None else None,
-                       pilots=self.pilots, flyable=self.flyable(player_id), max_flight=self.max_flight).build()
+                       pilots=self.pilots, flyable=self.flyable(player_id), max_flight=self.max_flight,
+                       traffic=msgs.panel_lines(player_id) if msgs else None).build()
+        if msgs:   # item 52, client version 33: the buttons' results (a flight's select, or "*")
+            spec["results"] = msgs.results_for(player_id)
         spec["show"] = show
         spec["keep_view"] = keep_view
         tc = self.time_control
@@ -1110,8 +1136,25 @@ class WarMap:
         for v in self.viewers.values():
             v.sent = -math.inf
 
-    async def reply(self, player_id: int, text: str) -> None:
-        await self.hooks_call("chat_to", {"player_id": player_id, "text": "> " + text})
+    async def reply(self, player_id: int, text: str, precedence: msg.Precedence = msg.Precedence.ROUTINE,
+                    station: msg.Station = msg.Station.SERVER, key: str = "", ok: bool = True) -> None:
+        """To one player: message traffic (item 52), or the chat without it."""
+        if self.messages is None:
+            await self.hooks_call("chat_to", {"player_id": player_id, "text": "> " + text})
+            return
+        await self.messages.send(msg.Message(precedence, station, text, players=(player_id,), key=key, ok=ok))
+
+    async def result(self, player_id: int, key: str, text: str, ok: bool,
+                     station: msg.Station = msg.Station.OPS) -> None:
+        """A button's result (``key``: the flight's ``f:<id>``, or ``*``): the line under the war
+        map's buttons, the chat without the client script."""
+        await self.reply(player_id, text, msg.Precedence.IMMEDIATE, station, key=key, ok=ok)
+
+    async def result_later(self, player_id: int, key: str, text: str, ok: bool) -> None:
+        """A result that comes after the click (a commit that failed): the map refreshed with it."""
+        await self.result(player_id, key, text, ok)
+        if self.messages is not None and self.messages.has_script(player_id):
+            await self.send(player_id, show=False, keep_view=True)
 
     # ----- events from the Hooks (``player`` messages) -----
 
@@ -1128,6 +1171,10 @@ class WarMap:
             log.info("MAP player %s has the client script (version %s)%s", pid, data.get("version"),
                      f"; modules: {', '.join(mods) or 'none'}" if mods is not None else "")
             background(self._safe(self._hello(pid)))
+            return True
+        if kind == "client_web" and data.get("stage") == "map_read":   # the map came on screen (item 52)
+            if self.messages is not None:
+                background(self._safe(self.messages.mark_read(pid)))
             return True
         if kind == "client_web" and str(data.get("stage", "")).startswith("map"):
             log.info("MAP player %s: %s", pid, str(data.get("detail") or "").replace("\n", " | "))
@@ -1164,14 +1211,17 @@ class WarMap:
 
     async def _hello(self, pid: int) -> None:
         await self.send(pid, show=False, keep_view=False)
-        await self.reply(pid, "War map ready: Ctrl+Shift+F8 shows or hides it (or type -map)")
+        if self.messages is not None and self.messages.has_script(pid) and self.messages.unread(pid):
+            await self.messages.light(pid)   # traffic from before they loaded in
+        await self.reply(pid, "War map ready: Ctrl+Shift+F8 shows or hides it (or type -map)", key="hint")
 
     async def _command(self, pid: int, rest: list[str]) -> None:
         known = pid in self.viewers   # said hello since the server started
         await self.send(pid, show=True, keep_view=False)
         if not known:   # maybe the server restarted since; maybe no client script: say what it needs
             await self.reply(pid, "War map sent: Ctrl+Shift+F8 shows or hides it. Nothing showing? It needs the "
-                                  "campaign client script; F10 > Other > Campaign > Status works without it")
+                                  "campaign client script; F10 > Other > Campaign > Status works without it",
+                             key="hint")
 
     def join(self, player_id: int, what: str, flight_id: str) -> str:
         """A player takes a seat in a player flight ("join") or gives it up ("leave"). Returns the
@@ -1235,8 +1285,9 @@ class WarMap:
         sq = self.st.squadrons.get(f.squadron_id) if f else None
         can = self.flyable(player_id)
         if what in ("commit", "fly") and sq is not None and can is not None and sq.aircraft_type not in can:
-            await self.reply(player_id, f"{f.callsign} flies the {sq.aircraft_type}: your DCS doesn't have the "
-                                        f"{module_for(sq.aircraft_type)} module. Leave it and join another flight")
+            await self.result(player_id, f"f:{flight_id}", f"{f.callsign} flies the {sq.aircraft_type}: your DCS "
+                              f"doesn't have the {module_for(sq.aircraft_type)} module. Leave it and join another "
+                              "flight", ok=False)
             await self.send(player_id, show=True, keep_view=True)
             return
         if what in ("commit", "fly"):
@@ -1250,9 +1301,20 @@ class WarMap:
             text = self.join(player_id, what, flight_id)
             if self.session is not None:
                 await self.session.seats_changed()
-        await self.reply(player_id, text)
+        await self._answer(player_id, what, flight_id, text)
         # The buttons and seats as they are now; not opened over the cockpit after Fly.
         await self.send(player_id, show=what != "fly", keep_view=True)
+
+    async def _answer(self, player_id: int, what: str, flight_id: str, text: str) -> None:
+        """A Join, Leave, Commit or Fly click's answer: the line under the buttons; Fly's, as the
+        map goes, the ride's strip (the ride took them) or a notice."""
+        ok = text.startswith(ANSWER_OK)
+        if what != "fly":
+            await self.result(player_id, f"f:{flight_id}", text, ok)
+        elif text.startswith(RIDING):
+            await self.reply(player_id, text, msg.Precedence.IMMEDIATE, msg.Station.CREW, key=msg.STRIP)
+        else:
+            await self.reply(player_id, text, msg.Precedence.IMMEDIATE if ok else msg.Precedence.FLASH)
 
     async def _speed(self, player_id: int, n: str) -> None:
         """A time button: the war at that speed (Engine.set_speed announces it to everyone)."""
@@ -1260,7 +1322,7 @@ class WarMap:
             return
         text = self.time_control.set_speed(int(n), who=self.pilots.get(self.ucids.get(player_id, ""), ""))
         if not text.startswith(("War at", "War back")):
-            await self.reply(player_id, text)
+            await self.result(player_id, "*", text, ok=False, station=msg.Station.SERVER)
         await self.send(player_id, show=True, keep_view=True)
 
     async def _safe(self, coro: Awaitable[Any]) -> None:

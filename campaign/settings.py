@@ -112,6 +112,9 @@ class ServerConfig:
     armed_stand_ins: bool = True
     # A player flight grows by a jet for each player past its planned size, up to this many (campaign/seats.py).
     max_flight_size: int = 4
+    # Every campaign message also goes to the chat (campaign/messages.py), for servers whose players
+    # don't use the client script; otherwise only for those without it.
+    messages_to_chat: bool = False
 
     def __post_init__(self) -> None:
         if not 0 < self.port < 65536:
@@ -140,7 +143,7 @@ SERVER_TYPES: dict[str, type | tuple[type, ...]] = {
     "host": str, "port": int, "save": str, "autosave_s": (int, float), "status_s": (int, float), "slot_sides": list,
     "player_start": str, "map_refresh_s": (int, float), "mission_template": str, "missions_dir": str,
     "ride_to_jet": bool, "ride_kmh": (int, float), "squadron_statics": int, "ground_crew": bool, "armed_stand_ins": bool,
-    "max_flight_size": int, "parked_nm": (int, float), "max_speed": int,
+    "max_flight_size": int, "parked_nm": (int, float), "max_speed": int, "messages_to_chat": bool,
 }
 
 

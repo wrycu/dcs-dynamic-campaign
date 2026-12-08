@@ -36,6 +36,9 @@ armed_stand_ins = true
 # A player flight that's full grows by a jet for each player who joins it, up to this many jets
 # (from its squadron's spare ones); it shrinks back as they leave, until it's committed.
 max_flight_size = 4
+# Campaign messages go on screen and on the war map for players with the client script, and to
+# the chat for those without it. true: to the chat for everyone too.
+messages_to_chat = false
 
 [bubble]
 # Ordinary ground formations exist in DCS while a player is within these distances.

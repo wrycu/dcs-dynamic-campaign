@@ -39,6 +39,7 @@ from . import ride as plan_ride
 from . import model_boxes, roadnet, taxinet
 from .bridge import BridgeError
 from .catalog import COUNTRY_FOR_SIDE
+from .messages import STRIP, Message, Precedence, Station
 from .model import Flight, FlightState, Pos, Side, SpawnState
 from .payloads import UnknownPayload, dcs_payload
 from .protocol import as_list
@@ -518,6 +519,7 @@ class Rides:
         self.hellos: dict[int, int] = {}             # player id -> client script version, this mission
         self.boarded: set[tuple[str, str]] = set()   # (flight id, ucid): boarded by themselves this mission
         self.told: set[tuple[str, str]] = set()      # (flight id, ucid): told when their ride comes
+        self.held: dict[int, str] = {}               # player id -> the flight whose ride keeps their map shut
         self.waiting: dict[str, str] = {}            # ucid -> why they aren't boarded yet (logged on change)
 
     @property
@@ -616,6 +618,8 @@ class Rides:
         # and stand-ins below (Run 68: those took 2 s, and the map had opened by itself meanwhile).
         for pid in list(self.hellos):
             await self.ride_soon(pid, flights)
+        for pid in [p for p, fid in self.held.items() if fid not in self.jets]:
+            await self.unhold(pid)   # held on a seat this mission hasn't the jets for
         for f in flights:
             jets = self.jets.get(f.id)
             if not jets:
@@ -727,24 +731,24 @@ class Rides:
         if intent is None:
             saved = self.marked.pop(idx, None)   # a saved mark's text changed: unsaved
             if saved is not None and self.starts.remove_near(self.theatre, saved[0], saved[1], within=1.0):
-                self.e.say(f"Ride start at {saved[0]} removed (the mark's text changed).", duration=10)
+                self.say(f"Ride start at {saved[0]} removed (the mark's text changed).")
                 self.e.background(self.draw_starts())
             return
         if ab is None:
-            self.e.say(f"No airbase within {BASE_M / 1852:.0f} nm of that mark: no ride start saved.", duration=10)
+            self.say(f"No airbase within {BASE_M / 1852:.0f} nm of that mark: no ride start saved.")
             return
         if intent == "delete":
             ok = self.starts.remove_near(self.theatre, ab, p)
-            self.e.say(f"Ride start at {ab} removed ({len(self.starts.at(self.theatre, ab))} left). You can delete "
-                       "your mark." if ok else f"No saved ride start at {ab} within {DELETE_M * 3.281:.0f} ft of that "
-                       "mark.", duration=10)
+            self.say(f"Ride start at {ab} removed ({len(self.starts.at(self.theatre, ab))} left). You can delete "
+                     "your mark." if ok else f"No saved ride start at {ab} within {DELETE_M * 3.281:.0f} ft of that "
+                     "mark.")
         else:
             if idx in self.marked:   # the same mark again (its text edited): moved, not doubled
                 self.starts.remove_near(self.theatre, self.marked[idx][0], self.marked[idx][1], within=1.0)
             n = self.starts.add(self.theatre, ab, p)
             self.marked[idx] = (ab, p)
-            self.e.say(f"Ride start saved for {ab} ({n} there now). Rides there start at the one nearest their "
-                       "jets. You can delete your mark.", duration=10)
+            self.say(f"Ride start saved for {ab} ({n} there now). Rides there start at the one nearest their "
+                     "jets. You can delete your mark.")
         log.info("RIDE starts at %s: %d (%s by a mark)", ab, len(self.starts.at(self.theatre, ab)), intent)
         self.e.background(self.draw_starts())
 
@@ -834,6 +838,8 @@ class Rides:
 
     def done_with(self, f: Flight) -> None:
         """The flight took off, or went to the AI: no more stand-ins, rides or stops for it."""
+        for pid in [p for p, fid in self.held.items() if fid == f.id]:
+            self.e.background(self.unhold(pid))
         jets = self.jets.pop(f.id, None)
         if jets:
             self.e.background(self.take_down(jets))
@@ -868,7 +874,7 @@ class Rides:
             log.info("RIDE player %s: %s", pid, detail)
             text = ride_chat(detail)
             if text and any(pid in r.riders and not r.riders[pid].dropped for r in self.rides.values()):
-                self.e.background(self.reply(pid, text))
+                self.e.background(self.reply(pid, text, Precedence.FLASH, Station.CREW))
         elif kind == "player_slot":
             slot = str(data.get("slot") or "")
             self.slot_of[pid] = slot
@@ -881,17 +887,23 @@ class Rides:
                     rider = r.riders.get(pid)
                     if rider is not None:
                         rider.dropped = True   # in a jet (theirs or not): off the ride
+                        self.e.background(self.e.messages.clear_strip(pid))
         elif kind == "player_disconnect":
             self.slot_of.pop(pid, None)
+            self.held.pop(pid, None)
             for r in self.rides.values():
                 if pid in r.riders:
                     r.riders[pid].dropped = True
 
-    async def reply(self, pid: int, text: str) -> None:
-        try:
-            await self.e.hooks_call("chat_to", {"player_id": pid, "text": "> " + text})
-        except (BridgeError, asyncio.TimeoutError) as e:
-            log.warning("RIDE reply failed: %s", e)
+    async def reply(self, pid: int, text: str, precedence: Precedence = Precedence.IMMEDIATE,
+                    station: Station = Station.CREW) -> None:
+        """To one player (message traffic, item 52): by default the ride's strip."""
+        await self.e.messages.send(Message(precedence, station, text, players=(pid,),
+                                           key=STRIP if precedence is Precedence.IMMEDIATE else ""))
+
+    def say(self, text: str) -> None:
+        """For everyone (a ride start mark's answer: whoever placed it)."""
+        self.e.messages.post(Message(Precedence.FLASH, Station.SERVER, text, duration=10))
 
     async def rpc(self, pid: int, method: str, *args: Any) -> None:
         try:
@@ -921,8 +933,16 @@ class Rides:
                 hold = max(0.0, f.takeoff_time - FLY_OPEN_S - self.st.clock) + SOON_HOLD_S
                 log.info("RIDE player %s: a ride is coming (%s): the map stays shut (%.0f s at most)", pid,
                          f.callsign, hold)
+                self.held[pid] = f.id
                 await self.rpc(pid, "campaignRideSoon", hold)
                 return
+
+    async def unhold(self, pid: int) -> None:
+        """No ride after all (its flight went to the AI: the save's seat, a mission without its jets):
+        the map isn't kept shut for it (client script: opens it if it was waiting to)."""
+        if self.held.pop(pid, None) is not None:
+            log.info("RIDE player %s: no ride coming after all: the map may open", pid)
+            await self.rpc(pid, "campaignRideSoon", 0)
 
     async def auto_board(self, flights: list[Flight], opens_at: Callable[[Flight], float],
                          tod: Callable[[float], str]) -> None:
@@ -964,7 +984,8 @@ class Rides:
                 if (f.id, ucid) not in self.told:
                     self.told.add((f.id, ucid))
                     await self.reply(pid, f"Your ride to {seat_name(f, seat)} comes at {tod(opens)}, 20 min before "
-                                          "take-off. Stay a blue spectator; the map's yours till then.")
+                                          "take-off. Stay a blue spectator; the map's yours till then.",
+                                     Precedence.PRIORITY, Station.OPS)
                 continue
             self.boarded.add((f.id, ucid))
             text = self.board(pid, ucid, f, seat)
@@ -999,6 +1020,7 @@ class Rides:
             return None
         rider = Rider(pid, ucid, seat, len(r.riders))
         r.riders[pid] = rider
+        self.held.pop(pid, None)   # it's here
         if r.spawned:
             self.e.background(self.view(r, rider))
         if r.seats is None:
@@ -1110,7 +1132,7 @@ class Rides:
         log.info("RIDE %s at %s: %d legs, %.0f m: %s", r.group, beside, len(legs), total,
                  ", ".join(f"{jets[leg.jet].unit if leg.jet is not None else 'off'} {leg.length:.0f} m" for leg in legs))
         loop = asyncio.get_running_loop()
-        await self.announce(f"{r.label}: waiting for pilots to embark ({GATHER_S:.0f} s).")
+        await self.announce(r, f"{r.label}: waiting for pilots to embark ({GATHER_S:.0f} s).")
         await asyncio.sleep(SPAWN_WAIT_S)
         until = loop.time() + GATHER_S
         while loop.time() < until:
@@ -1122,7 +1144,7 @@ class Rides:
         r.boarding = False
         order = [jets[leg.jet] for leg in legs if leg.jet is not None]
         names = [self.stop_name(r, f, j) for j in order]
-        await self.announce(f"{r.label}: ferrying {len(order)} pilot{'s' if len(order) != 1 else ''}, "
+        await self.announce(r, f"{r.label}: ferrying {len(order)} pilot{'s' if len(order) != 1 else ''}, "
                             f"stopping at " + ", then ".join(names) + f". {total * FT:.0f} ft, about "
                             f"{max(1, round(total / speed / 60))} min.")
         stop_no = 0
@@ -1130,11 +1152,11 @@ class Rides:
             what = jets[leg.jet].unit if leg.jet is not None else "away"
             if leg.jet is not None:
                 after = names[stop_no + 1] if stop_no + 1 < len(names) else None
-                await self.announce(f"{r.label}: en route to {names[stop_no]}. "
+                await self.announce(r, f"{r.label}: en route to {names[stop_no]}. "
                                     + (f"Next: {after}." if after else "The last stop."))
                 stop_no += 1
             else:
-                await self.announce(f"{r.label}: all pilots dropped off; the Humvee heads off.")
+                await self.announce(r, f"{r.label}: all pilots dropped off; the Humvee heads off.")
             await self.retry("set_route", {"group": r.group,
                                            "points": plan_ride.waypoints(leg.points, speed, leg.road_end, leg.road_from)})
             if not await self.drive_leg(r, leg, what, speed):
@@ -1159,14 +1181,13 @@ class Rides:
             who = "AI"
         return f"{j.unit} ({who})"
 
-    async def announce(self, text: str) -> None:
-        """The ride's progress, in chat for everyone (asked after Run 34: a shared chat naming each
-        pilot)."""
+    async def announce(self, r: Ride, text: str) -> None:
+        """The ride's progress, naming each pilot (asked after Run 34): its riders' strip (item 52;
+        the chat for older client scripts)."""
         log.info("RIDE %s", text)
-        try:
-            await self.e.hooks_call("chat_to", {"text": "> " + text})
-        except (BridgeError, asyncio.TimeoutError) as e:
-            log.warning("RIDE announcement failed: %s", e)
+        riders = tuple(x.pid for x in r.riders.values() if not x.dropped)
+        if riders:
+            await self.e.messages.send(Message(Precedence.IMMEDIATE, Station.CREW, text, players=riders, key=STRIP))
 
     async def stop_distance(self, j: RideJet) -> float:
         """How far ahead of the jet to stop: out past its shelter's mouth if it's in one."""
@@ -1183,11 +1204,6 @@ class Rides:
             shelter = next((o.type for o in obs if o.distance(j.pos) == 0.0), "?")
             log.info("RIDE %s is in a shelter (%s): stopping %.0f m ahead of it", j.unit, shelter, m)
         return m
-
-    async def tell(self, r: Ride, text: str) -> None:
-        for rider in list(r.riders.values()):
-            if not rider.dropped:
-                await self.reply(rider.pid, text)
 
     async def retry(self, op: str, data: dict[str, Any], tries: int = 4) -> Any:
         """A mission command that must get through: DCS can be slow while it spawns a player's jet
@@ -1261,15 +1277,16 @@ class Rides:
         loop = asyncio.get_running_loop()
         until = loop.time() + DROP_S
         if mine:
-            await self.announce(f"{r.label}: at {jet.unit}, waiting for "
+            await self.announce(r, f"{r.label}: at {jet.unit}, waiting for "
                                 + " and ".join(self.name_of(x.ucid) for x in mine) + " to disembark.")
         else:
             who = self.stop_name(r, f, jet).split(" (", 1)[1].rstrip(")")
-            await self.announce(f"{r.label}: at {jet.unit}, dropping off "
+            await self.announce(r, f"{r.label}: at {jet.unit}, dropping off "
                                 + ("the AI pilot." if who == "AI" else f"its pilot ({who})."))
         await asyncio.sleep(PARK_S)
         for rider in mine:
             rider.dropped = True
+            await self.e.messages.clear_strip(rider.pid)
             await self.into_jet(f, rider)
         while loop.time() < until:
             if await self.send_pos(r) is None:
@@ -1282,11 +1299,11 @@ class Rides:
         slot = f.slots.get(rider.seat)
         if slot is None:
             await self.rpc(rider.pid, "campaignRideStop", "no jet")
-            await self.reply(rider.pid, f"{me} has no jet in this mission")
+            await self.reply(rider.pid, f"{me} has no jet in this mission", Precedence.FLASH, Station.OPS)
             return
         if any(s == slot for p, s in self.slot_of.items() if p != rider.pid):
             await self.rpc(rider.pid, "campaignRideStop", "taken")
-            await self.reply(rider.pid, f"Someone else is in {me}")
+            await self.reply(rider.pid, f"Someone else is in {me}", Precedence.FLASH, Station.OPS)
             return
         await self.getting_in(f, rider.seat)
         try:
@@ -1296,7 +1313,7 @@ class Rides:
         if not (isinstance(res, dict) and res.get("ok")):
             await self.rpc(rider.pid, "campaignRideStop", "force_slot failed")
             await self.reply(rider.pid, f"DCS didn't move you into {me}: pick blue in the slot list first "
-                                        f"(spectators are fine), or take {me} there")
+                                        f"(spectators are fine), or take {me} there", Precedence.FLASH, Station.OPS)
             jet = next((j for j in self.jets.get(f.id, []) if j.seat == rider.seat), None)
             if jet is not None and f.spawn is not SpawnState.SPAWNED:
                 await self.stand_in(jet)

@@ -7,6 +7,7 @@ from unittest import mock
 
 from campaign import ride as plan_ride
 from campaign import rides
+from campaign.messages import MESSAGES_VERSION
 from campaign.model import FlightState, SpawnState
 from campaign.seats import FLY_OPEN_S
 from campaign.session import Session
@@ -121,15 +122,26 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
         removed = [d["name"] for d in self.mission("remove_static")[2:]]
         self.assertEqual(sorted(removed), ["Stand-in Uzi 4-1", "Stand-in Uzi 4-2"])
         self.assertIsNone(self.e.car)   # driven off and removed
-        shared = [d["text"] for d in self.e.hooks("chat_to") if "player_id" not in d]   # for everyone
-        self.assertEqual([t.split(". ")[0] if "ferrying" in t else t for t in shared], [
-            "> Uzi 4's ride: waiting for pilots to embark (0 s).",
-            "> Uzi 4's ride: ferrying 2 pilots, stopping at Uzi 4-1 (Viper), then Uzi 4-2 (AI)",
-            "> Uzi 4's ride: en route to Uzi 4-1 (Viper). Next: Uzi 4-2 (AI).",
-            "> Uzi 4's ride: at Uzi 4-1, waiting for Viper to disembark.",
-            "> Uzi 4's ride: en route to Uzi 4-2 (AI). The last stop.",
-            "> Uzi 4's ride: at Uzi 4-2, dropping off the AI pilot.",
-            "> Uzi 4's ride: all pilots dropped off; the Humvee heads off."])
+        # The ride's progress to its rider, till they're out of it (the chat: an older client script).
+        strip = [d["text"] for d in self.e.hooks("chat_to") if d.get("player_id") == 1]
+        self.assertEqual([t.split(". ")[0] if "ferrying" in t else t for t in strip], [
+            "> CREW: Uzi 4's ride: waiting for pilots to embark (0 s).",
+            "> CREW: Uzi 4's ride: ferrying 2 pilots, stopping at Uzi 4-1 (Viper), then Uzi 4-2 (AI)",
+            "> CREW: Uzi 4's ride: en route to Uzi 4-1 (Viper). Next: Uzi 4-2 (AI).",
+            "> CREW: Uzi 4's ride: at Uzi 4-1, waiting for Viper to disembark."])
+
+    async def test_the_new_client_script_gets_the_strip(self):
+        await self.s.on_mission()
+        self.e.warmap.viewers[1] = Viewer(1, version=MESSAGES_VERSION)
+        self.w.state.clock = self.f.takeoff_time - FLY_OPEN_S
+        await self.s.fly(1, "abc", "bai2")
+        await self.settle()
+        self.assertEqual(self.e.hooks("chat_to"), [])
+        strip = [d["args"][0] for d in self.e.hooks("client_rpc") if d["method"] == "campaignStrip"]
+        self.assertEqual(strip[0], {"station": "CREW", "header": "IMMEDIATE · CREW · 02:15L",
+                                    "text": "Uzi 4's ride: waiting for pilots to embark (0 s)."})
+        self.assertEqual(strip[-1], None)   # gone at the jet
+        self.assertEqual(len(strip), 5)     # waiting, ferrying, en route, at the jet, gone
 
     async def test_four_players_ride_in_two_humvees(self):
         self.f.aircraft = 4
@@ -154,11 +166,11 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
         spawned = [d["group"]["name"] for d in self.mission("spawn_group")]
         self.assertEqual(spawned, ["Ride Uzi 4", "Ride Uzi 4 #2"])
         self.assertEqual(sorted(d["slot"] for d in self.e.hooks("force_slot")), ["41", "42", "43", "44"])
-        shared = [d["text"] for d in self.e.hooks("chat_to") if "player_id" not in d]
-        self.assertIn("> Uzi 4's first ride: ferrying 2 pilots, stopping at Uzi 4-1 (A), then Uzi 4-2 (B)",
-                      [t.split(". ")[0] for t in shared])
-        self.assertIn("> Uzi 4's second ride: ferrying 2 pilots, stopping at Uzi 4-3 (C), then Uzi 4-4 (D)",
-                      [t.split(". ")[0] for t in shared])
+        told = [(d["player_id"], d["text"].split(". ")[0]) for d in self.e.hooks("chat_to") if "ferrying" in d["text"]]
+        self.assertIn((2, "> CREW: Uzi 4's first ride: ferrying 2 pilots, stopping at Uzi 4-1 (A), then Uzi 4-2 (B)"),
+                      told)
+        self.assertIn((4, "> CREW: Uzi 4's second ride: ferrying 2 pilots, stopping at Uzi 4-3 (C), then Uzi 4-4 (D)"),
+                      told)
         # Each rider's camera went to their own Humvee.
         views = {d["player_id"]: d["args"][0]["unit"] for d in self.e.hooks("client_rpc") if d["method"] == "campaignRide"}
         self.assertEqual(views, {1: "Ride Uzi 4-1", 2: "Ride Uzi 4-1", 3: "Ride Uzi 4 #2-1", 4: "Ride Uzi 4 #2-1"})
@@ -198,7 +210,9 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
         await self.s.on_mission()
         self.mark(1, "", 900.0, 300.0)                        # a new mark: no text yet
         self.mark(1, "Ride start", 900.0, 300.0, "changed")   # typed in
-        self.assertIn("Ride start saved for Base (1 there now)", self.e.said[-1])
+        await asyncio.gather(*self.e.tasks)
+        self.assertEqual("SERVER: Ride start saved for Base (1 there now). Rides there start at the one nearest "
+                         "their jets. You can delete your mark.", self.e.said[-1])
         self.mark(2, "ride start", 1100.0, -300.0)
         saved = json.loads(self.s.rides.starts_path.read_text())
         self.assertEqual([(s["x"], s["y"]) for s in saved["Syria"]["Base"]], [(900.0, 300.0), (1100.0, -300.0)])
@@ -207,6 +221,7 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
         self.mark(3, "ride start delete", 1110.0, -290.0)
         self.assertEqual(len(self.s.rides.starts.at("Syria", "Base")), 1)
         self.mark(4, "ride start", 50_000.0, 0.0)
+        await asyncio.gather(*self.e.tasks)
         self.assertIn("No airbase within", self.e.said[-1])
         self.mark(5, "SAM here", 900.0, 0.0)                  # other marks: ignored
         self.assertEqual(len(self.s.rides.starts.at("Syria", "Base")), 1)
@@ -386,6 +401,22 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(*self.e.tasks)
         soon = [d for d in self.e.hooks("client_rpc") if d["method"] == "campaignRideSoon"]
         self.assertEqual([d["player_id"] for d in soon], [1])
+
+    async def test_a_seat_from_the_save_lets_the_map_open_when_the_mission_hasnt_its_jets(self):
+        # 2026-12-07: the save had Pontiac 9's slots from the last session mission; DCS loaded the
+        # campaign's own mission. The hold came at hello; the flight went to the AI 6 s later, and
+        # the map stayed shut till the hotkey.
+        self.e.warmap.ucids[1] = "abc"
+        self.f.slots = {1: "41"}
+        self.f.client_group = "Uzi 4 BAI (an older mission)"
+        self.w.state.clock = self.f.takeoff_time - FLY_OPEN_S - 30
+        self.s.on_player({"kind": "client_hello", "player_id": 1, "version": 25})
+        await asyncio.gather(*self.e.tasks)
+        await self.s.on_mission()
+        await asyncio.gather(*self.e.tasks)
+        soon = [d["args"] for d in self.e.hooks("client_rpc") if d["method"] == "campaignRideSoon"]
+        self.assertEqual(soon, [[30 + rides.SOON_HOLD_S], [0]])
+        self.assertEqual(self.s.rides.held, {})
 
     async def test_the_road_leads_to_where_it_meets_the_tarmac(self):
         # Run 37: the road point nearest the jets was a dead end short of the paving. Here roads

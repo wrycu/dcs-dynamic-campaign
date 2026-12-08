@@ -1215,6 +1215,82 @@ script, and for what's said between players.
 - **Settings:** a server option to still copy all of it to the chat, for servers whose players
   don't use the client script.
 
+**Design (2026-12-07): message traffic.** Every message is traffic from someone in the world, with
+a military precedence that says where it goes (campaign/messages.py):
+
+| Precedence | Means | With the client script |
+|---|---|---|
+| FLASH | do something now | a notice on screen for a few seconds |
+| IMMEDIATE | about you, happening now | updated in place: the ride strip, a war map button's result line |
+| PRIORITY | your flight or package | the war map's traffic log, and the MSG light until the map is opened |
+| ROUTINE | the war | the war map's traffic log |
+
+Each has a station, who's talking: OPS (joins, commits, takeoff times, rides coming), CREW (the
+ride's driver), INTEL (enemy news; later BDA, item 28, and AWACS calls, item 36), WING (campaign
+news) and SERVER (outside the war: restarts, the war map's hints). A header reads like a signal,
+``FLASH · OPS · 08:03L`` (local time, as the campaign gives times), then a line or two.
+
+- **The look:** DCS's message font (PTM75F) on its dark translucent panels, with a bar in the
+  precedence's colour (FLASH red, IMMEDIATE amber, PRIORITY cyan, ROUTINE grey).
+- **Notices (FLASH):** top centre, at most two stacked, gone after about 6 s; no cursor, so the
+  cockpit and the ride's camera keep the mouse. Clear of DCS's own messages (top right).
+- **Ride strip (IMMEDIATE):** a thin strip bottom left during the ride, updated in place:
+  ``CREW · Colt 4's ride → Colt 4-2 (Smith) 0.6 nm, ~1 min · aboard: Smith, Jones``; gone once
+  you're in the jet.
+- **MSG light:** a small annunciator in a corner, lit while there's unread PRIORITY traffic for
+  you; opening the war map clears it.
+- **War map:** the NEWS block becomes TRAFFIC (newest first, precedence and time); Join, Commit
+  and Fly get a result line under the button (red for a failure); the hints go in the panel.
+- **Kneeboard:** the flight's pages stay as they are (they change only at a mission rebuild): the
+  traffic log is the record in the cockpit.
+- **Without the client script** (or an older one): what's for everyone or a side goes to DCS's
+  own message area (``outText``, top right) as now; what's for one player to the chat, as now;
+  both tagged with the station (``> OPS: ...``). DCS has no other way to reach one spectator.
+  Broadcasts go to DCS's message area for everyone, script or not (it can't leave anyone out), so
+  a FLASH for everyone is that, not a notice; per-player FLASH is the notice.
+- **Setting:** ``[server] messages_to_chat`` also copies everything to the chat.
+
+Steps:
+1. **Done (2026-12-07):** campaign/messages.py, the ``Messenger`` (an Engine system): routes by
+   precedence and the player's client script version (``MESSAGES_VERSION``, 33), keeps the traffic
+   log (saved) and each pilot's unread count, falls back to the chat and DCS's message area;
+   ``messages_to_chat``. Nothing posts through it yet.
+2. **Done (2026-12-07):** client script version 33: ``campaignNotice`` (top centre, above the war
+   map, two at most), ``campaignStrip`` (bottom left; gone on getting in a jet), ``campaignMsgLight``
+   (top left, ``MSG n   Ctrl+Shift+F8``); all without a cursor. The war map's panel shows TRAFFIC
+   (``Messenger.panel_lines``: ``* 08:03L OPS: ...``, ``*`` not seen yet) instead of NEWS, and a
+   result line under Join and Commit/Fly from the spec's ``results`` (the selected flight's, or
+   ``"*"``; red for a failure). The map coming on screen sends ``map_read`` (the light goes out);
+   loading in lights it for traffic from before. War news (``Engine.news``) goes into the traffic
+   as ROUTINE WING. Older scripts keep NEWS and the chat.
+3. **Done (2026-12-07):** the call sites over to it:
+   - **The ride:** its progress (waiting, ferrying, en route, at a jet) to its riders' strip,
+     IMMEDIATE CREW (no longer a chat for everyone: the riders are who it's for), cleared at their
+     jet and on getting into any jet; the boarding answer to the strip too; the camera's troubles
+     FLASH CREW; "your ride comes at" PRIORITY OPS (logged, the light); no jet, someone else in it,
+     DCS didn't move you in: FLASH OPS. The strip grows to three lines for the longer ones.
+   - **The war map's buttons:** Join, Leave and Commit answer on the result line (IMMEDIATE OPS,
+     keyed by the flight; red unless it worked); Fly's answer the strip (the ride took them) or a
+     notice; a time button that can't: the result line (``*``). A commit that fails after the
+     click (the build) puts its line there and refreshes the map. The "War map ready" hints:
+     ROUTINE SERVER traffic, once (keyed), not the chat.
+   - **For everyone:** the commit's "the mission restarts in 15 s" FLASH SERVER, the war's speed
+     PRIORITY SERVER, a ride start mark's answer FLASH SERVER: DCS's message area, as before,
+     tagged, and logged. ``Engine.say`` is left for the F10 Status page and the test scenarios'
+     ``announce`` lines.
+   - Older client scripts and none: the chat, tagged (``> OPS: ...``), as before.
+   - **First DCS look (2026-12-07):** the strip at the bottom left cut off its second line (the
+     font is wider than guessed). Asked for one place for all of it: the light, the strip and the
+     notices are now one column at the top centre (``show_traffic``), each card as tall as its
+     text wrapped (10 px a character, four lines at most). Also found: the map no longer opened
+     on loading in. Not item 52: the save still had the flight's slots from the last session
+     mission, so its hello said a ride was coming (``campaignRideSoon``); the campaign's own
+     mission didn't have its jets, the flight went to the AI, and nothing lifted the hold. Now
+     ``Rides.unhold`` sends ``campaignRideSoon(0)`` then, and the client opens the map it held back.
+4. A DCS run: notices and the strip don't take the mouse in the cockpit or on the ride's camera;
+   they show for the host of a server hosted from DCS; what they do in VR (if dxgui windows don't
+   show there, VR falls back to DCS's message area).
+
 ## 53. Parked aircraft at every airfield (asked for 2026-12-03)
 
 Today only the committed players' squadron is parked (campaign/dressing.py, item 49): every other

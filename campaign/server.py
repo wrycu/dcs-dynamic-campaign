@@ -44,6 +44,7 @@ from .bubble import NM, attack_targets, strength
 from .flight_spawn import Takeoff
 from .ghosts import Ghosts
 from .parking import FIGHTER_SPOTS, Size, Stand, pick_together, size_from, stands_from, usable_spots
+from .messages import Message, Messenger, Precedence, Station
 from .model import CampaignState, Flight, FlightState, GroundRole, GroundUnit, Pos, SpawnState, Squadron, Theater
 from .persist import Autosave, SaveError, Snapshot, load
 from .protocol import Envelope, Hello, Src, as_list
@@ -169,6 +170,10 @@ class Engine:
         self.air_bubble.prepare = self.prepare_flight
         self.air_bubble.on_held = self.held_flight
         self.systems: list[System] = scenario.systems(self)
+        # Message traffic (campaign/messages.py, backlog item 52): the war map's players wired in below.
+        self.messages = Messenger(self.hooks_call, self.mission_call, self.now, to_chat=settings.server.messages_to_chat,
+                                  background=self.background)
+        self.systems.append(self.messages)
         self.clock = WarClock()
         extra = snap.extra if snap else {}
         self.ready = bool(extra.get("scenario_ready"))
@@ -205,11 +210,14 @@ class Engine:
         if self.warmap is not None:
             self.warmap.session = self.session
             self.warmap.time_control = self
+            self.warmap.wire(self.messages)
 
     def news(self, text: str) -> None:
-        """War news (battles, captures): on the war map's panel."""
+        """War news (battles, captures): on the war map's panel (NEWS for older client scripts, the
+        traffic log for those with message traffic, item 52)."""
         if self.warmap is not None:
             self.warmap.add_news(text)
+        self.messages.post(Message(Precedence.ROUTINE, Station.WING, text[:1].upper() + text[1:]))
 
     # ---------- time and DCS ----------
 
@@ -538,7 +546,7 @@ class Engine:
         text = (f"War at {n}x" + (f" ({who})" if who else "") if n > 1 else
                 "War at real time" + (f": {why}" if why else f" ({who})" if who else ""))
         log.info("TIME %s", text)
-        self.say(text, duration=10, log_it=False)
+        self.messages.post(Message(Precedence.PRIORITY, Station.SERVER, text, duration=10))
         if self.warmap is not None:
             self.warmap.refresh_all()
         return text

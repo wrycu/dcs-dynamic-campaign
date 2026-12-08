@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .bridge import BridgeError
+from .messages import Message, Precedence, Station
 from .catalog import flight_cruise_ms
 from .dtc import DtcWaypoint, hornet_dtc
 from .flight_spawn import Takeoff, build_flight_spawn
@@ -203,16 +204,17 @@ class Session:
         try:
             f.committed = True
             name = await self.build()
-            self.e.say(f"Campaign: {f.callsign} {f.mission} is committed. The mission restarts in {RELOAD_DELAY_S} s "
-                       f"with its jets. Pick blue when it's loaded; Fly opens at "
-                       f"{self.tod(f.takeoff_time - FLY_OPEN_S)}.", duration=RELOAD_DELAY_S + 5)
+            await self.e.messages.send(Message(
+                Precedence.FLASH, Station.SERVER, f"{f.callsign} {f.mission} is committed. The mission restarts in "
+                f"{RELOAD_DELAY_S} s with its jets. Pick blue when it's loaded; Fly opens at "
+                f"{self.tod(f.takeoff_time - FLY_OPEN_S)}.", duration=RELOAD_DELAY_S + 5))
             await self.e.hooks_call("load_mission", {"file": name, "delay": RELOAD_DELAY_S})
             log.info("SESSION %s committed by player %s; loading %s in %d s", f.id, player_id, name, RELOAD_DELAY_S)
             self.e.save_if_due(force=True)
         except (Exception, SystemExit) as e:  # noqa: BLE001 - tell the lead, put the flight back (build() exits on a bad patch)
             f.committed = False
             log.warning("SESSION commit of %s failed: %s", f.id, e)
-            await self._reply(player_id, f"Commit failed: {e}")
+            await self._reply(player_id, f"f:{f.id}", f"Commit failed: {e}")
         finally:
             self.building = False
 
@@ -493,8 +495,9 @@ class Session:
         await self.rides.auto_board(self.committed(), lambda f: f.takeoff_time - FLY_OPEN_S, self.tod)
         await self.push_rules()
 
-    async def _reply(self, player_id: int, text: str) -> None:
+    async def _reply(self, player_id: int, key: str, text: str) -> None:
+        """A failure after the click: the line under the war map's buttons (the chat without it)."""
         try:
-            await self.e.hooks_call("chat_to", {"player_id": player_id, "text": "> " + text})
+            await self.e.warmap.result_later(player_id, key, text, ok=False)
         except (BridgeError, asyncio.TimeoutError) as e:
             log.warning("SESSION reply failed: %s", e)

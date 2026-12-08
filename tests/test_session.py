@@ -12,6 +12,7 @@ from campaign.model import FlightState, Pos, SpawnState
 from campaign.seats import FLY_OPEN_S, LATE_S, free_seats
 from campaign.session import Session, client_group, mission_now
 from campaign.settings import ServerConfig
+from campaign.messages import Messenger
 from campaign.warmap import WarMap
 from tests.test_warmap import World
 
@@ -32,10 +33,15 @@ class FakeEngine:
         self.air = AirSpawner(self.state, self.mission_call)
         self.warmap = WarMap(self.state, w.theater, self.hooks_call)
         self.warmap.pilots["abc"] = "Viper"
+        self.messages = Messenger(self.hooks_call, self.mission_call, lambda: self.state.clock,
+                                  background=self.background)
+        self.warmap.wire(self.messages)
         self.force_ok = True
 
     async def mission_call(self, op, data):
         self.calls.append(("mission", op, data))
+        if op == "message":   # DCS's message area (message traffic for everyone)
+            self.said.append(data["text"])
         if op == "query" and data.get("what") == "mission":
             return {"date": {"Year": 2024, "Month": 6, "Day": 1}, "abs": 26 * 3600 + 300, "theatre": "Syria"}
         if op == "query" and data.get("what") == "type_size":

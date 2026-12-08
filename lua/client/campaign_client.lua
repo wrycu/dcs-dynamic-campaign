@@ -29,12 +29,20 @@ RPC methods (server -> this client):
   campaignMap(spec)     show the war map (proof P21): a native window with the Mission Editor's map widget,
                         the server's symbols on it and a side panel. Ctrl+Shift+F8 shows or hides it. See
                         open_map for the spec.
+  campaignNotice(n)     version 33 (backlog item 52, message traffic): a notice at the top of the screen
+                        for n.duration seconds, at most NOTICES at once: n = { precedence, station,
+                        header, text, duration }
+  campaignStrip(s)      version 33: the ride's strip at the top centre, s = { station, header, text },
+                        updated in place; nil removes it (so does getting in a jet)
+  campaignMsgLight(l)   version 33: the MSG light at the top centre while l.unread > 0 (traffic for
+                        this pilot they haven't seen on the war map)
 This client -> server:
   campaignClientHello(version, modules)   on each mission load, so the server knows the script is here;
                         modules (version 31): this PC's Mods/aircraft folders, comma separated.
   campaignClick(key)             a window button (or a page's edQuery "click") was pressed.
   campaignWebEvent(stage, detail)  how the window and web page got on (window, open, created,
-                                   loaded, mount_failed), and the map (map, map_click).
+                                   loaded, mount_failed), and the map (map, map_click; version 33:
+                                   map_read when the map comes on screen: its traffic is seen).
 
 On a server hosted from a player's DCS (MULTIPLAYER > New server), the host is a player too: the
 campaign Hooks and this script then run in the same Lua state, and calls between them skip the
@@ -43,7 +51,7 @@ network (DCS can't send RPC to itself).
 Lua 5.1 (DCS).
 ]]
 
-local VERSION = 32
+local VERSION = 33
 
 local function log_info(msg) log.write("CAMPAIGN-CLIENT", log.INFO, msg) end
 local function log_error(msg) log.write("CAMPAIGN-CLIENT", log.ERROR, msg) end
@@ -71,8 +79,10 @@ end
 local close_war_map   -- the war map's own close (below): Fly closes it
 local stop_ride      -- P22's ride to the jet (below): getting in ends it
 local restore_cycle  -- F7's cycling back to normal (below), if a ride stops while it's reversed
+local clear_strip    -- item 52's ride strip (below): gone in the jet
 local function enter()
   if stop_ride then pcall(stop_ride, "entered") end
+  if clear_strip then pcall(clear_strip) end
   net.spawn_player()
   pcall(function() Sim.setViewPause(false) end)
   if close_war_map then pcall(close_war_map) end
@@ -654,6 +664,18 @@ update_join = function()
   local now = model_time()
   show_button(map_window.btnJoin, map_selected and joins[map_selected], now)
   show_button(map_window.btnAct, map_selected and acts[map_selected], now)
+  -- Version 33: the result of the last button pressed for this flight (or for the map: "*").
+  local results = map_spec and type(map_spec.results) == "table" and map_spec.results or {}
+  local r = (map_selected and results[map_selected]) or results["*"]
+  local shown = type(r) == "table" and r.text ~= nil
+  local fail = shown and r.ok == false
+  for name, on in pairs({ txtResultOk = shown and not fail, txtResultFail = fail }) do
+    local t = map_window[name]
+    if t then
+      t:setText(on and tostring(r.text) or "")
+      t:setVisible(on)
+    end
+  end
 end
 
 tick_flights = function()
@@ -817,7 +839,8 @@ local function map_window_table(W, H)
   local buttons_y = speed_y + 34
   local info_y = speed_y - info_h - 8
   map_speed_row = { x = x0, y = speed_y, w = pw, pad = pad }
-  local act_y = info_y - 8 - 30
+  local result_y = info_y - 8 - 20   -- version 33: the buttons' result line (spec.results)
+  local act_y = result_y - 2 - 30
   local join_y = act_y - 34
   local flights_y = join_y - 8 - 24 - MAP_FLIGHTS * 32
   local children = {
@@ -835,6 +858,8 @@ local function map_window_table(W, H)
     btnCenter = button(x0, buttons_y + 34, pw, 28, "Back to the front"),
     btnJoin = button(x0, join_y, pw, 28, "Join"),
     btnAct = button(x0, act_y, pw, 28, "Commit"),
+    txtResultOk = static(x0, result_y, pw, 20, "", 13, "0x80e080ff"),
+    txtResultFail = static(x0, result_y, pw, 20, "", 13, "0xff7060ff"),
     btnCloseMap = button(x0, buttons_y + 68, pw, 28, "Close (" .. MAP_HOTKEY .. ")"),
   }
   for i = 1, MAP_FLIGHTS do
@@ -989,8 +1014,11 @@ end
 local auto_open = nil      -- os.clock() at which to open the map (a blue slot was just taken)
 local auto_pending = false -- ...but no map had come yet: open the next one that does
 
+local map_read   -- item 52 (below): the map came on screen, its traffic is seen
+
 local function open_map(spec)
   local t0 = os.clock()
+  local was_shown = map_window ~= nil and map_window:getVisible()
   if auto_pending and spec.show == false then   -- the first map after taking a blue slot
     auto_pending = false
     spec.show = true
@@ -1026,6 +1054,8 @@ local function open_map(spec)
   pcall(update_scale)
   map_stale = false
   map_window:setVisible(true)
+  if not was_shown and map_read then pcall(map_read) end
+  if update_join then pcall(update_join) end
   map_event("map", string.format("%s in %.0f ms: %s%s", fresh and "shown" or "redrawn", (os.clock() - t0) * 1000,
                                   drawn, #failed > 0 and ("; FAILED " .. table.concat(failed, "; ")) or ""))
 end
@@ -1045,6 +1075,7 @@ toggle_map = function()
     if not ok then map_event("map", "failed: " .. tostring(err)) end
   elseif map_window then
     map_window:setVisible(true)
+    if map_read then pcall(map_read) end
   else
     log_info("map: nothing from the server yet")
   end
@@ -1054,6 +1085,163 @@ function RPC.method.campaignMap(sender_id, spec)
   if not from_server(sender_id) then return end
   local ok, err = pcall(open_map, type(spec) == "table" and spec or {})
   if not ok then map_event("map", "failed: " .. tostring(err)) end
+end
+
+-- ---------- Item 52: message traffic on screen ----------
+-- One column at the top centre, always in the same place: the MSG light (unread traffic; the war
+-- map clears it), the ride's strip (updated in place), then notices (FLASH: do something now). Windows
+-- without a cursor (as the hotkey window), so the cockpit and the ride's camera keep the mouse, in
+-- the stock message font on a dark panel, with a bar in the precedence's colour. Above the war map.
+-- Each card's height is from its text, wrapped as words (CHAR_PX: the font's width, a guess on
+-- the safe side), so nothing is cut off.
+
+local PREC_COLOR = { flash = "0xe8453cff", immediate = "0xf0a030ff", priority = "0x48c8e8ff",
+                     routine = "0x98a0a8ff" }
+local PANEL_BKG = "0x101820dc"
+local COL_W, COL_Y, GAP = 640, 70, 6
+local CHAR_PX, LINE_PX, HEAD_PX, MAX_LINES = 10, 19, 22, 4
+local NOTICES = 2
+local notices = {}           -- { { n = notice, until_t = real time } }, newest first
+local strip = nil            -- { station, text }
+local light_n = 0
+local traffic_window = nil
+
+-- Text on a filled panel ("  " pads it off the edge).
+local function text_box(x, y, w, h, text, size, color, bkg)
+  return { type = "Static",
+    params = { bounds = { x = x, y = y, w = w, h = h }, text = text or "", enabled = true, visible = true,
+               tooltip = "", zindex = 1, angle = 0, pivotPoint = { x = 0, y = 0 } },
+    skin = { params = { name = "staticSkin", textWrapping = true },
+             states = { released = { [1] = { bkg = { center_center = bkg or PANEL_BKG },
+                                             text = { color = color or "0xf0f0f0ff", font = FONT, fontSize = size } } } } } }
+end
+
+local function overlay(name, x, y, w, h, z, children)
+  local DialogLoader = require("DialogLoader")
+  local win = DialogLoader.spawnWidget("dialog", { type = "Window",
+    params = { bounds = { x = x, y = y, w = w, h = h }, text = "", enabled = true, draggable = false,
+               hasCursor = false, modal = false, offscreen = false, overlay = false, buddy = false,
+               resizable = false, clipResizeCursor = false, lockFlow = false, layout = {}, zOrder = z },
+    skin = { params = { name = "windowSkin", headerHeight = 0 },
+             states = { released = { [1] = { bkg = { center_center = "0x00000000" } } } } },
+    children = children }, {}, name)
+  win:setVisible(true)
+  return win
+end
+
+local function kill(w) if w then pcall(function() w:kill() end) end end
+
+local function screen_size()
+  local ok, w, h = pcall(function() return require("dxgui").GetWindowSize() end)
+  if ok and w then return w, h end
+  return 1920, 1080
+end
+
+-- How many lines `text` takes `chars` wide, wrapped at spaces (a long word on a line of its own).
+local function wrapped_lines(text, chars)
+  local lines, len = 1, 0
+  for word in tostring(text):gmatch("%S+") do
+    local w = #word
+    if len > 0 and len + 1 + w > chars then
+      lines, len = lines + 1, 0
+    end
+    len = len + (len > 0 and 1 or 0) + w
+    while len > chars do lines, len = lines + 1, len - chars end
+  end
+  return lines
+end
+
+-- A card at `y`: a header line in the colour, the text below. Returns its height.
+local function card(children, id, y, w, color, header, text)
+  local body = "  " .. tostring(text or "")
+  local lines = math.min(MAX_LINES, wrapped_lines(body, math.floor((w - 20) / CHAR_PX)))
+  local h = HEAD_PX + lines * LINE_PX + 6
+  children["mark" .. id] = bar(0, y, 5, h, color)
+  children["hdr" .. id] = text_box(5, y, w - 5, HEAD_PX, "  " .. tostring(header or ""), 13, color)
+  children["txt" .. id] = text_box(5, y + HEAD_PX, w - 5, h - HEAD_PX, body, 15)
+  return h
+end
+
+-- The column, rebuilt whenever any of it changes.
+local function show_traffic()
+  kill(traffic_window)
+  traffic_window = nil
+  if light_n <= 0 and not strip and #notices == 0 then return end
+  local sw = screen_size()
+  local w = math.min(COL_W, sw - 40)
+  local children, y = {}, 0
+  if light_n > 0 then
+    children.light = text_box(0, 0, 200, 26, "  MSG " .. light_n .. "   " .. MAP_HOTKEY, 14, "0x141414ff",
+                              "0xf0a030e8")
+    y = 26 + GAP
+  end
+  if strip then
+    y = y + card(children, "s", y, w, PREC_COLOR.immediate, strip.header, strip.text) + GAP
+  end
+  for i, it in ipairs(notices) do
+    y = y + card(children, i, y, w, PREC_COLOR[it.n.precedence] or PREC_COLOR.routine, it.n.header, it.n.text) + GAP
+  end
+  traffic_window = overlay("campaign_traffic", math.floor((sw - w) / 2), COL_Y, w, y, 100010, children)
+end
+
+local function redraw(what)
+  local ok, err = pcall(show_traffic)
+  if not ok then log_error(what .. ": " .. tostring(err)) end
+end
+
+-- Once a frame: notices whose time is up go.
+local function tick_notices()
+  if #notices == 0 then return end
+  local now, kept = Sim.getRealTime(), {}
+  for _, it in ipairs(notices) do
+    if it.until_t > now then kept[#kept + 1] = it end
+  end
+  if #kept ~= #notices then
+    notices = kept
+    redraw("notice")
+  end
+end
+
+function RPC.method.campaignNotice(sender_id, n)
+  if not from_server(sender_id) or type(n) ~= "table" then return end
+  table.insert(notices, 1, { n = n, until_t = Sim.getRealTime() + (tonumber(n.duration) or 6) })
+  while #notices > NOTICES do table.remove(notices) end
+  redraw("notice")
+end
+
+clear_strip = function()
+  if strip then
+    strip = nil
+    redraw("strip")
+  end
+end
+
+function RPC.method.campaignStrip(sender_id, s)
+  if not from_server(sender_id) then return end
+  strip = type(s) == "table" and { header = tostring(s.header or s.station or ""), text = tostring(s.text or "") }
+          or nil
+  redraw("strip")
+end
+
+local function show_light(n)
+  light_n = tonumber(n) or 0
+  redraw("msg light")
+end
+
+function RPC.method.campaignMsgLight(sender_id, l)
+  if not from_server(sender_id) then return end
+  show_light(type(l) == "table" and l.unread or 0)
+end
+
+map_read = function()
+  if light_n > 0 then show_light(0) end
+  to_server("campaignWebEvent", "map_read", "")
+end
+
+local function close_traffic()
+  notices, strip, light_n = {}, nil, 0
+  kill(traffic_window)
+  traffic_window = nil
 end
 
 -- ---------- P22: ride to the jet (the camera follows a vehicle the server drives) ----------
@@ -1695,6 +1883,7 @@ end
 -- A ride to the jet is coming (the server says so when this player connects with a seat in a flight
 -- whose Fly is open): the map doesn't open by itself until it starts or `s` seconds pass.
 local ride_soon_until = nil
+local held_open = false      -- the map would have opened by itself, but a ride was coming
 local auto_opened_at = nil   -- os.clock() when the map last opened by itself (auto_open_map)
 local AUTO_CLOSE_S = 10      -- campaignRideSoon this soon after: shut it again (Run 48: it came 0.4 s late)
 
@@ -1703,6 +1892,12 @@ function RPC.method.campaignRideSoon(sender_id, s)
   s = tonumber(s) or 0
   ride_soon_until = s > 0 and (os.clock() + s) or nil
   log_info("ride: " .. (s > 0 and string.format("one is coming (%.0f s): the map stays shut", s) or "none coming"))
+  -- None after all (version 33: its flight went to the AI): the opening it held back happens now.
+  if s <= 0 and held_open and not ride then
+    held_open = false
+    local slot = tostring(net.get_player_info(net.get_my_player_id(), "slot") or "")
+    if slot == "" or slot == "0" then auto_open = os.clock() end
+  end
   -- It can come just after the map opened by itself (the server knows the jets only once the
   -- mission is loaded): shut it again. A map the player opened stays.
   if s > 0 and auto_opened_at and os.clock() - auto_opened_at < AUTO_CLOSE_S and map_window
@@ -1763,7 +1958,11 @@ local function auto_open_map()
   if not auto_open or os.clock() < auto_open then return end
   auto_open = nil
   if ride then return end   -- riding to the jet (P22): the camera is the show
-  if ride_soon_until and os.clock() < ride_soon_until then return end   -- and it's on its way
+  if ride_soon_until and os.clock() < ride_soon_until then   -- and it's on its way
+    held_open = true
+    return
+  end
+  held_open = false
   if map_window and map_window:getVisible() then return end
   auto_opened_at = os.clock()
   if map_spec then
@@ -1806,6 +2005,7 @@ end
 
 function callbacks.onSimulationFrame()
   pcall(tick_flights)
+  pcall(tick_notices)
   if ride then
     local ok, err = pcall(ride_tick)
     if not ok then
@@ -1832,6 +2032,7 @@ function callbacks.onSimulationStop()
   slot_key, slot_armed, slot_check = nil, false, 0
   close_web()
   close_map()
+  close_traffic()
   if campaign_window then pcall(function() campaign_window:kill() end) end
   if hotkey_window then pcall(function() hotkey_window:kill() end) end
   campaign_window, hotkey_window = nil, nil
