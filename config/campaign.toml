@@ -39,6 +39,12 @@ max_flight_size = 4
 # Campaign messages go on screen and on the war map for players with the client script, and to
 # the chat for those without it. true: to the chat for everyone too.
 messages_to_chat = false
+# The war map and kneeboards show the enemy's struck targets as they really are. false: as your
+# side believes (struck targets "result unknown" until recon or ground contact reports).
+god_view = false
+# A "God view" button on the war map switches it for each player, on their own map and their
+# flight's kneeboards (client script 34). god_view is where everyone starts.
+god_view_toggle = true
 
 [bubble]
 # Ordinary ground formations exist in DCS while a player is within these distances.

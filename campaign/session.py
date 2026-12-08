@@ -283,6 +283,14 @@ class Session:
             log.warning("SESSION %s's taxi page failed: %s", f.callsign, e)
             return None
 
+    def god_view(self, f: Flight) -> bool:
+        """The flight's kneeboards show the truth (item 28) if any of its players has god view on."""
+        wm = self.e.warmap
+        if wm is None or not hasattr(wm, "god_for_ucid"):
+            return False
+        seated = [u for u in f.player_seats.values() if u]
+        return any(wm.god_for_ucid(u) for u in seated) if seated else wm.god_for_ucid(None)
+
     def geography(self) -> Geography | None:
         """The map's borders, rivers, lakes and sea, for the kneeboard (loaded once)."""
         if not hasattr(self, "_geography"):
@@ -318,6 +326,7 @@ class Session:
                 self.st, th, theatre or "Syria", magvar=float(getattr(self.e.scenario, "magvar", 0.0) or 0.0),
                 tod_offset=self.e.warmap.tod_offset if self.e.warmap is not None else 0.0,
                 airbases=getattr(self.e, "airbases", {}) or {}, weather=getattr(self.e, "weather", None), taxi=taxi,
+                intel=getattr(self.e.warmap, "intel", None), god_view=self.god_view(f),
                 navaids=await asyncio.to_thread(navaids.load, self.rides.dcs_dir or DCS_DIR, theatre or "Syria"),
                 geography=await asyncio.to_thread(self.geography))
             kb = await asyncio.to_thread(kneeboard.Kneeboard, ctx)

@@ -4,9 +4,12 @@ import unittest
 
 from campaign import intel as intel_mod
 from campaign.air_war import AirWar
+from campaign import warmap
 from campaign.intel import Intel
-from campaign.model import FlightState, GroundRole, Side
-from tests.test_warmap import World
+from campaign.warmap import Picture
+from campaign.model import FlightState, GroundRole, Pos, Side
+from campaign.settings import server_config
+from tests.test_warmap import World, infos
 
 SA6 = {"Kub 2P25 ln": 4, "Kub 1S91 str": 1, "ZSU-23-4 Shilka": 2}
 
@@ -126,6 +129,134 @@ class IntelTests(unittest.TestCase):
         b = self.intel.belief(Side.BLUE, "red_tanks")
         self.assertEqual(b.seen["vehicles"], 30)          # before the bombs
         self.assertEqual(b.strikes[0].killed, 30 - self.tanks.composition.get("T-72B", 0))
+
+
+class MapTests(unittest.TestCase):
+    """Step 3: the war map draws what the side believes (god view: the truth)."""
+
+    def setUp(self):
+        self.w = World()
+        self.intel = Intel(self.w.state, self.w.theater)
+        self.site = self.w.unit("red_sa6", Side.RED, 0, 40_000, dict(SA6), GroundRole.SAM)
+        self.w.flight("dead1", "blue_sq", FlightState.ON_STATION, mission="DEAD")
+
+    def picture(self, **kw):
+        return self.w.picture(intel=self.intel, **kw)
+
+    def site_objects(self, spec):
+        icon = next(o for o in spec["objects"] if o["kind"] == "icon" and o["sym"].startswith("sam")
+                    and round(o["y"]) == 40_000)
+        ring = spec["objects"][spec["objects"].index(icon) + 1]
+        return icon, ring
+
+    def kill_the_site(self):
+        self.intel.strike(Side.BLUE, "red_sa6", "dead1", "Colt 4").killed = 7
+        self.site.composition = {t: 0 for t in self.site.composition}
+
+    def test_a_site_struck_is_drawn_as_it_was_until_assessed(self):
+        self.kill_the_site()
+        spec = self.picture()
+        icon, ring = self.site_objects(spec)
+        self.assertEqual(icon["label"], "SA-6 ?")
+        self.assertIn("Struck 02:05 (Colt 4): result unknown", icon["info"])
+        self.assertEqual((ring["style"], ring["color"]), ("dash", [1.0, 0.3, 0.25, 1.0]))   # still a threat
+        pic = Picture(self.w.state, self.w.theater, Side.BLUE, intel=self.intel)
+        pic.build()
+        self.assertEqual([u.id for u, *_ in pic.enemy_ad], ["red_sa6"])   # on the routes and the kneeboard
+
+    def test_a_site_assessed_dead_is_dotted_grey_and_no_threat(self):
+        self.kill_the_site()
+        self.w.state.clock += 1800
+        self.intel.looked(Side.BLUE, "red_sa6", "recon", by="Dodge 6")
+        self.w.state.clock += 3 * 3600
+        icon, ring = self.site_objects(self.picture())
+        self.assertEqual(icon["label"], "SA-6")
+        self.assertIn("Believed destroyed\nBDA 02:35, 3 h old (recon): destroyed", icon["info"])
+        self.assertEqual((ring["style"], ring["color"], ring["r"]), ("dot", warmap.GREY, round(icon_range(self.site))))
+        pic = Picture(self.w.state, self.w.theater, Side.BLUE, intel=self.intel)
+        pic.build()
+        self.assertEqual(pic.enemy_ad, [])
+
+    def test_a_site_believed_dead_that_isnt_shows_as_dead(self):
+        self.intel.strike(Side.BLUE, "red_sa6", "dead1", "Colt 4")
+        self.intel.looked(Side.BLUE, "red_sa6", "recon", values={"launchers": 4, "radars": 0, "can_fire": False,
+                                                                  "cls": None, "vehicles": 6})
+        icon, ring = self.site_objects(self.picture())
+        self.assertIn("Radar down", icon["info"])
+        self.assertEqual(ring["style"], "dot")
+
+    def test_god_view_draws_the_truth_with_the_belief_in_the_info(self):
+        self.kill_the_site()
+        spec = self.picture(god_view=True)
+        self.assertIn("GOD VIEW", spec["panel"][0])
+        self.assertFalse([o for o in spec["objects"] if o["kind"] == "icon" and o["sym"].startswith("sam")])   # dead
+        self.site.composition = dict(SA6)    # alive after all
+        icon, ring = self.site_objects(self.picture(god_view=True))
+        self.assertIn("Coalition believes: struck 02:05 (Colt 4): result unknown", icon["info"])
+        self.assertEqual(ring["style"], "dash")
+
+    def test_god_view_shows_the_whole_enemy(self):
+        w, k = self.w, 1000
+        w.unit("far_tanks", Side.RED, 0, 90 * k, {"T-72B": 23}, GroundRole.ARMOR, full=30)
+        w.unit("far_shilka", Side.RED, 0, 100 * k, {"ZSU-23-4 Shilka": 2}, GroundRole.AAA)
+        w.flight("unseen", "red_sq", FlightState.ENROUTE, Pos(0, 170 * k))    # beyond radar
+        normal = "\n".join(infos(self.picture()))
+        self.assertNotIn("far tanks", normal)
+        self.assertNotIn("UNSEEN", normal)
+        spec = self.picture(god_view=True)
+        text = "\n".join(infos(spec))
+        self.assertIn("far tanks (red)\nDefending\n23 of 30 vehicles", text)
+        self.assertIn("UNSEEN (red): 2x MiG-29A\nCAP at", text)
+        self.assertIn("Red Ab (red)\n1 Sqn: 8 MiG-29A ready", text)
+        self.assertIn("far shilka (red)\nZSU-23-4: 2 guns, 2 of 2 vehicles", text)
+        shilka = next(o for o in spec["objects"] if o.get("label") == "ZSU-23-4")
+        self.assertEqual(shilka.get("detail"), True)       # known, not only on a route
+
+    def test_a_formation_struck_out_of_contact_is_drawn_as_last_seen(self):
+        tanks = self.w.unit("red_tanks", Side.RED, 0, 90_000, {"T-72B": 30}, GroundRole.ARMOR)
+        self.assertNotIn("Enemy armour", "\n".join(infos(self.picture())))      # not in contact: unseen
+        self.intel.strike(Side.BLUE, "red_tanks", "dead1", "Colt 4")
+        tanks.composition["T-72B"] = 0
+        text = "\n".join(infos(self.picture()))
+        self.assertIn("Enemy armour\nabout 30 vehicles\nStruck 02:05 (Colt 4): result unknown", text)
+        self.intel.looked(Side.BLUE, "red_tanks", "recon")
+        icon = next(o for o in self.picture()["objects"] if o.get("sym") == "tank")
+        self.assertEqual(icon["color"], warmap.GREY)
+        self.assertIn("Believed destroyed", icon["info"])
+        self.assertNotIn("label", icon)
+
+    def test_an_airbase_struck_shows_what_was_last_seen(self):
+        self.intel.strike(Side.BLUE, "red_ab", "dead1", "Colt 4").hits = True
+        ab = next(o for o in self.picture()["objects"] if o.get("sym") == "airbase" and o["label"].startswith("Red Ab"))
+        self.assertEqual(ab["label"], "Red Ab ?")
+        self.intel.looked(Side.BLUE, "red_ab", "recon", values={"runway": 0.4, "aircraft": 3})   # the truth: undamaged
+        ab = next(o for o in self.picture()["objects"] if o.get("sym") == "airbase" and o["label"].startswith("Red Ab"))
+        self.assertEqual(ab["label"], "Red Ab")
+        self.assertIn("Damaged: working at 40%\nBDA 02:05, 1 min old (recon): runway 60% out, 3 aircraft on the ground",
+                      ab["info"])
+        self.assertNotIn("Damaged", "\n".join(infos(self.picture(god_view=True))))
+
+    def test_the_flights_target_shows_its_bda(self):
+        self.intel.strike(Side.BLUE, "east_town", "dead1", "Colt 4")
+        f = self.w.flight("bai2", "blue_sq", FlightState.PLANNED, mission="BAI", takeoff=self.w.state.clock + 1800,
+                          player=True)
+        self.w.state.packages[f.package_id].target_id = "red_tanks"
+        tanks = self.w.unit("red_tanks", Side.RED, 0, 90_000, {"T-72B": 30}, GroundRole.ARMOR)
+        self.intel.strike(Side.BLUE, "red_tanks", "dead1", "Colt 4")
+        tanks.composition["T-72B"] = 12
+        self.intel.looked(Side.BLUE, "red_tanks", "recon", by="Dodge 6")
+        button = next(b for b in self.picture()["flights"] if b["select"] == "f:bai2")
+        self.assertIn("Target: BDA 02:05, 1 min old (recon): 12 vehicles", button["info"])
+
+    def test_god_view_setting(self):
+        self.assertFalse(server_config({}).god_view)
+        self.assertTrue(server_config({"god_view": True}).god_view)
+        self.assertFalse(server_config({}).god_view_toggle)
+        self.assertTrue(server_config({"god_view_toggle": True}).god_view_toggle)
+
+
+def icon_range(u):
+    return max(warmap.THREAT_RANGE_M.get(t, 0.0) for t in u.composition)
 
 
 if __name__ == "__main__":

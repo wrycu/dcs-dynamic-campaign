@@ -87,7 +87,7 @@ bearing and range from the player to each. Use `build/campaign-smoke.miz`;
 
 ## The war map
 
-Players with the opt-in client script (`lua/client/campaign_client.lua`, version 16; 32 for the time buttons) get the war
+Players with the opt-in client script (`lua/client/campaign_client.lua`, version 16; 32 for the time buttons, 34 for the god view button) get the war
 in a full-screen native DCS window with the Mission Editor's map (proof P21), built by `campaign/warmap.py`
 for scenarios with a map layer (`southern_syria`). On loading in, a player's script says hello
 and the server sends the map hidden: **Ctrl+Shift+F8** shows or hides it; `-map` in chat sends it
@@ -144,6 +144,23 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
   as targets, with their damage; formations only within 8 nm of blue ground or forces, with a
   rough strength ("about 25 vehicles") and no names; flights only while airborne within 80 nm
   of a blue airbase or 150 nm of a blue AWACS, with their kind (fighters, attack) but not type.
+- **What blue struck (BDA, item 28; campaign/intel.py):** an enemy SAM site, airbase or formation
+  blue struck lately is drawn as blue believes it, not as it is. Until it's assessed it's as it was
+  before the strike, labelled with a `?` ("SA-6 ?", "Shayrat ?"; a formation out of contact is
+  drawn where it is, with its last known strength), and its details say `Struck 14:20 (Colt 4):
+  result unknown`. Once recon, ground contact or the site firing tells, the details give the BDA
+  and its age (`BDA 15:40, 2 h old (recon): can't fire: 4 launchers, 0 radars left`). A site blue
+  believes can't fire keeps its icon and its old reach as a grey dotted ring, and isn't a threat on
+  routes or kneeboards; a site believed working is drawn as a threat even if it's dead. A
+  formation believed destroyed is grey. A flight's details add its package target's BDA
+  (`Target: struck ...`), and so does its kneeboard's target page. With god view the map and
+  kneeboards show the truth, the panel says `GOD VIEW`, and the beliefs are in the details
+  (`Blue believes: ...`). God view shows the whole enemy too: every formation (name, order,
+  strength, morale, supply), every air defence site (zoomed in, exact), every flight in the air
+  (callsign, type, mission, target) and its squadrons at their airbases. `god_view` is where everyone starts; with `god_view_toggle` a **God
+  view** button beside "Back to the front" (client script version 34) switches it for that player
+  alone (kept by ucid until the server restarts), on their map and on the kneeboards of a flight
+  they're seated in (if any of its players has it on).
 - **Panel:** the campaign's day and the time of day as DCS has it, the mission's weather in a line
   (clouds, visibility, wind speed, temperature; the mission bridge's `query mission`, asked on each
   mission connect), objectives held, battles, the latest war news, and the **Upcoming flights**
@@ -232,6 +249,8 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
 
 | `ride_to_jet` | `true` | Fly as a ride in a Humvee to the jets, for players with client script 24 or later. |
 | `ride_kmh` | `50` | The Humvee's speed (5 to 80). |
+| `god_view` | `false` | The war map and kneeboards show the enemy's struck targets as they are, not as blue believes them (item 28). With `god_view_toggle`, where each player starts. |
+| `god_view_toggle` | `false` | A God view button on the war map (client script 34) switches god view for each player. |
 
 `[bubble]` is in [bubble](bubble.md). Unknown keys and sections are an error.
 

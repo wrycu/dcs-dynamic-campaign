@@ -51,7 +51,7 @@ network (DCS can't send RPC to itself).
 Lua 5.1 (DCS).
 ]]
 
-local VERSION = 33
+local VERSION = 34
 
 local function log_info(msg) log.write("CAMPAIGN-CLIENT", log.INFO, msg) end
 local function log_error(msg) log.write("CAMPAIGN-CLIENT", log.ERROR, msg) end
@@ -390,6 +390,9 @@ end
 --                         not "", is why it can't go faster (the faster buttons greyed out)
 --   speed = 4             (version 32) the war's speed: the countdowns (takeoff_in, opens_in) run
 --                         that many times faster than DCS model time
+--   god = { on = true }   (version 34) the god view button, beside "Back to the front", when the
+--                         server lets players toggle it: pressing it sends campaignClick("god");
+--                         on: this player's map shows the truth (item 28)
 --   objects = {           all positions in mission metres (x north, y east), colours {r, g, b, a} 0..1
 --     { kind = "icon", x, y, sym = SYMBOLS key, color, heading (deg), label, info }
 --     { kind = "text", x, y, text, color, fill, size, info }                   (drawing layer)
@@ -406,6 +409,7 @@ local MAP_PANEL_W = 340
 local MAP_FLIGHTS = 6      -- flight buttons in the panel
 local MAP_SPEEDS = 7       -- time buttons (1x to 64x)
 local map_speed_row = nil  -- { x, y, w } of the time buttons' row (map_window_table)
+local map_center_row = nil -- { x, y, w, pad } of the "Back to the front" row (and the god view button)
 local AUTO_OPEN_MAP = true -- open the map when this player takes a blue slot (Run 27 ask)
 local SCALE_NICE = { 1, 2, 5, 10, 20, 25, 50, 100, 200, 500 }   -- scale bar lengths, nm
 local SYMBOLS = {
@@ -639,6 +643,21 @@ local function set_speeds(spec)
   end
 end
 
+-- Version 34: the god view button (spec.god) shares the "Back to the front" row, if the server offers it.
+local function set_god(spec)
+  local r, g = map_center_row, type(spec.god) == "table" and spec.god or nil
+  if not r then return end
+  local half = math.floor((r.w - r.pad) / 2)
+  pcall(function() map_window.btnCenter:setBounds(r.x, r.y, g and half or r.w, 28) end)
+  local b = map_window.btnGod
+  if g then
+    pcall(function() b:setBounds(r.x + half + r.pad, r.y, r.w - half - r.pad, 28) end)
+    b:setText(g.on and "God view: ON" or "God view: off")
+    b:setEnabled(true)
+  end
+  b:setVisible(g ~= nil)
+end
+
 -- The join button (spec.joins) and the one under it (spec.actions: Commit or Fly), shown while a
 -- flight players can fly is selected. A Fly that isn't open yet opens here when its time comes.
 local function action_of(j, now)
@@ -839,6 +858,7 @@ local function map_window_table(W, H)
   local buttons_y = speed_y + 34
   local info_y = speed_y - info_h - 8
   map_speed_row = { x = x0, y = speed_y, w = pw, pad = pad }
+  map_center_row = { x = x0, y = buttons_y + 34, w = pw, pad = pad }
   local result_y = info_y - 8 - 20   -- version 33: the buttons' result line (spec.results)
   local act_y = result_y - 2 - 30
   local join_y = act_y - 34
@@ -856,6 +876,7 @@ local function map_window_table(W, H)
     btnModeAlt = button(x0 + bw + pad, buttons_y, bw, 28, "Terrain"),
     btnModeSat = button(x0 + 2 * (bw + pad), buttons_y, bw, 28, "Satellite"),
     btnCenter = button(x0, buttons_y + 34, pw, 28, "Back to the front"),
+    btnGod = button(x0, buttons_y + 34, pw, 28, "God view"),
     btnJoin = button(x0, join_y, pw, 28, "Join"),
     btnAct = button(x0, act_y, pw, 28, "Commit"),
     txtResultOk = static(x0, result_y, pw, 20, "", 13, "0x80e080ff"),
@@ -961,6 +982,13 @@ local function build_map()
       if map_zoomed ~= was then redraw("zoomed out") end
     end
   end)
+  map_window.btnGod:setVisible(false)
+  map_window.btnGod:addChangeCallback(function()
+    map_event("map_click", "button god")
+    to_server("campaignClick", "god")
+    map_window.btnGod:setText("...")   -- the server answers with a fresh map
+    map_window.btnGod:setEnabled(false)
+  end)
   for i = 1, MAP_FLIGHTS do
     map_window["btnFlight" .. i]:addChangeCallback(function()
       local f = map_spec and type(map_spec.flights) == "table" and map_spec.flights[i]
@@ -1047,6 +1075,7 @@ local function open_map(spec)
   map_flights_t = spec.flights_t
   set_flights(spec)
   pcall(set_speeds, spec)
+  pcall(set_god, spec)
   local ok_mode, err_mode = pcall(function() map_view:setMapMode(spec.mode or "map") end)
   if not ok_mode then map_event("map", "mode failed: " .. tostring(err_mode)) end
   if fresh or not spec.keep_view then frame(spec) end

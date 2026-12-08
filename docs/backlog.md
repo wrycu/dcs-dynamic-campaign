@@ -632,8 +632,21 @@ Steps:
    outcome the same (objectives held within two). Strike to BDA is mostly the planning horizon (a
    slot is planned up to 3 h ahead) and the flight home. ``INTEL_CATCHUP_H`` (12 h) and the
    claims' noise left as they were (the claims are only news so far).
-3. What players see: war map markers and rings from beliefs, BDA in the flight info, INTEL
-   traffic, the kneeboard line, ``god_view``.
+3. **Done (2026-12-08):** what players see (campaign/warmap.py, kneeboard.py; docs/server.md,
+   "What blue struck"). The war map draws the enemy's struck SAM sites, airbases and formations
+   as the side believes them: a "?" on the label while the result is unknown ("Struck 14:20 (Colt
+   4): result unknown" in the details), then the last BDA and its age ("BDA 15:40, 2 h old
+   (recon): ..."); a site believed unable to fire keeps its icon with a grey dotted ring and is no
+   threat on routes or kneeboards (so is a site whose radar we model, known to be down: before,
+   it was drawn as a threat); one believed working is a threat though it may be dead; a formation
+   struck out of contact is drawn where it is at its last known strength, grey once believed
+   destroyed. A flight's details and its kneeboard's target page add its package target's BDA.
+   ``[server] god_view`` (off): the truth on the map and kneeboards, "GOD VIEW" on the panel, the
+   beliefs in the details ("Blue believes: ..."), and the whole enemy (every formation, air
+   defence site, flight in the air and squadron, exactly); ``god_view_toggle`` (off): a God view button on
+   the war map (client script 34) switches it per player (by ucid; a flight's kneeboards show the
+   truth if any of its players has it on). INTEL traffic was step 2. Checked on Southern
+   Syria offline (20, 30, 44 h): 250-330 objects, about 85 ms to build, as before.
 4. RECON flights in DCS (AI), DCS kills as claims, and a DCS run.
 
 ## 29. Target imagery (BMS: recon)

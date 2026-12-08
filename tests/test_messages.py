@@ -247,7 +247,12 @@ class ClientScriptTests(unittest.TestCase):
     def test_the_client_script_has_message_traffic(self):
         from pathlib import Path
         lua = (Path(__file__).resolve().parents[1] / "lua" / "client" / "campaign_client.lua").read_text()
-        self.assertIn(f"local VERSION = {MESSAGES_VERSION}\n", lua)
+        import re
+        from campaign.warmap import GOD_VERSION
+        version = int(re.search(r"^local VERSION = (\d+)$", lua, re.M).group(1))
+        self.assertEqual(version, GOD_VERSION)          # the latest: the god view button
+        self.assertGreaterEqual(version, MESSAGES_VERSION)
+        self.assertIn('to_server("campaignClick", "god")', lua)
         for method in ("campaignNotice", "campaignStrip", "campaignMsgLight"):
             self.assertIn(f"function RPC.method.{method}(", lua)
         self.assertIn('"map_read"', lua)

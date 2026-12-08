@@ -125,6 +125,22 @@ class PageTests(unittest.TestCase):
                          ["2x AIM-120C, 4x GBU-12,", "TGP, 2x fuel tanks"])
         self.assertEqual(kneeboard.payload_lines(""), [])
 
+    def test_the_target_page_has_the_last_bda(self):
+        from unittest import mock
+        from campaign.intel import Intel
+        from campaign.model import GroundRole, Side
+        tanks = self.w.unit("red_tanks", Side.RED, 0, 10_000, {"T-72B": 30}, GroundRole.ARMOR)
+        self.w.state.packages[self.f.package_id].target_id = "red_tanks"
+        intel = Intel(self.w.state, self.w.theater)
+        intel.strike(Side.BLUE, "red_tanks", "x", "Colt 4")
+        tanks.composition["T-72B"] = 12
+        self.ctx.intel = intel
+        said = []
+        real = kneeboard.Page.line
+        with mock.patch.object(kneeboard.Page, "line", lambda pg, text, *a, **k: said.append(text) or real(pg, text, *a, **k)):
+            kneeboard.Kneeboard(self.ctx).target(self.f)
+        self.assertIn("Struck 02:05 (Colt 4): result unknown", said)
+
     def test_package_times_ip_target_egress(self):
         self.f.waypoints.insert(1, Waypoint(Pos(0, -10_000), 6000))   # climb, IP, target, egress, land
         self.f.waypoints.insert(3, Waypoint(Pos(0, -20_000), 6000))

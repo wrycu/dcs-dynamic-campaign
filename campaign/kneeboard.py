@@ -88,6 +88,8 @@ class Context:
     ground_m: dict[tuple[int, int], float] = field(default_factory=dict)   # ground_key(p) -> terrain elevation
     weather: dict[str, Any] | None = None  # the mission's (bridge ``query mission``): clouds, wind, QNH...
     taxi: tuple[Any, Any, list[str]] | None = None   # (TaxiNet, taxi_brief.Plan, who's in each seat): the taxi page
+    intel: Any = None                      # the side's beliefs (campaign/intel.py, item 28): threats as believed
+    god_view: bool = False                 # [server] god_view: the truth
 
 
 def ground_key(p: Pos) -> tuple[int, int]:
@@ -364,8 +366,9 @@ def steerpoint_names(wps: list[Waypoint]) -> list[str]:
 class Kneeboard:
     def __init__(self, ctx: Context) -> None:
         self.c = ctx
-        self.pic = Picture(ctx.state, ctx.theater, ctx.side, magvar=ctx.magvar, tod_offset=ctx.tod_offset)
-        self.pic.build()   # the air defence, as the war map knows it
+        self.pic = Picture(ctx.state, ctx.theater, ctx.side, magvar=ctx.magvar, tod_offset=ctx.tod_offset,
+                           intel=ctx.intel, god_view=ctx.god_view)
+        self.pic.build()   # the air defence, as the war map knows it (the side's beliefs)
         st, th = ctx.state, ctx.theater
         self.own = [th.objectives[o].pos for o, s in st.objectives.items() if s.owner is ctx.side and o in th.objectives]
         self.foe = [th.objectives[o].pos for o, s in st.objectives.items()
@@ -685,6 +688,10 @@ class Kneeboard:
                 pg.line(more, 24, FAINT)
         if tot is not None:
             pg.line(f"{'On station' if tgt is None else 'Time on target'} {self.tod(tot)}", 26, bold=True)
+        if pkg is not None and pkg.target_id:   # item 28: what the side knows of a target it struck
+            for x in self.pic.bda_lines(pkg.target_id):
+                for row in wrap(x, 52):
+                    pg.line(row, 22, RED if "unknown" in x else INK)
         pg.section("Air defence on the route")
         route = [p for p, _, _ in plan]
         here = tgt[0] if tgt else (route[len(route) // 2] if route else None)

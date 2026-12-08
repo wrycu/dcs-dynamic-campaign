@@ -406,6 +406,49 @@ class WarMapTests(unittest.IsolatedAsyncioTestCase):
         # Never said hello (a restarted server, or no client script): say what it needs.
         self.assertIn("client script", self.hooks.calls[-1][1]["text"])
 
+    async def test_god_view_button(self):
+        from campaign.intel import Intel
+        intel = Intel(self.w.state, self.w.theater)
+        site = self.w.unit("red_sa6", Side.RED, 0, 40_000, {"Kub 2P25 ln": 4, "Kub 1S91 str": 1}, GroundRole.SAM)
+        self.w.flight("dead1", "blue_sq", FlightState.ON_STATION, mission="DEAD")
+        intel.strike(Side.BLUE, "red_sa6", "dead1", "Colt 4")
+        site.composition = {t: 0 for t in site.composition}   # dead, not known yet
+        self.map.intel = intel
+        for pid, version in ((1, warmap.GOD_VERSION), (2, warmap.GOD_VERSION - 1)):
+            self.map.on_player({"kind": "client_hello", "player_id": pid, "version": version}, self.bg)
+            self.map.ucids[pid] = f"u{pid}"
+        await self.settle()
+
+        def spec(pid):
+            return self.map.spec(show=False, keep_view=True, player_id=pid)
+
+        def sam_drawn(sp):
+            return any(o.get("sym", "").startswith("sam") for o in sp["objects"])
+        self.assertNotIn("god", spec(1))                      # off: no button
+        self.assertTrue(sam_drawn(spec(1)))                   # beliefs: the struck site as it was
+        self.map.on_player({"kind": "client_click", "player_id": 1, "key": "god", "ucid": "u1"}, self.bg)
+        await self.settle()
+        self.assertFalse(self.map.god_for(1))                 # not allowed here
+        self.map.god_toggle = True
+        self.assertEqual(spec(1)["god"], {"on": False})
+        self.assertNotIn("god", spec(2))                      # an older script has no button
+        self.map.on_player({"kind": "client_click", "player_id": 1, "key": "god", "ucid": "u1"}, self.bg)
+        await self.settle()
+        sp = spec(1)
+        self.assertEqual(sp["god"], {"on": True})
+        self.assertFalse(sam_drawn(sp))                       # the truth: dead
+        self.assertIn("GOD VIEW", sp["panel"][0])
+        self.assertTrue(sam_drawn(spec(2)))                   # only theirs
+        self.assertEqual(self.hooks.maps()[-1][0], 1)         # sent them a fresh map
+        self.assertTrue(self.map.god_for_ucid("u1"))          # their flight's kneeboards too
+        self.assertFalse(self.map.god_for_ucid("u2"))
+        self.map.on_player({"kind": "client_click", "player_id": 1, "key": "god", "ucid": "u1"}, self.bg)
+        await self.settle()
+        self.assertFalse(self.map.god_for(1))
+        self.map.god_view = True                              # where everyone starts
+        self.map.gods.clear()
+        self.assertTrue(self.map.god_for(2))
+
     async def test_time_buttons(self):
         class Time:   # the Engine's side (campaign/server.py: set_speed)
             speed, why, asked = 1, "", []
@@ -594,6 +637,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             return {}
         e = Engine(load_settings(None), make(), mission_call=mission, hooks_call=hooks)
         self.assertIsNotNone(e.warmap)
+        self.assertEqual((e.warmap.intel.name, e.warmap.god_view), ("intel", False))   # item 28: beliefs drawn
         e.on_player({"kind": "client_hello", "player_id": 2, "version": 4})
         await asyncio.gather(*e.tasks)
         (pid, show, keep), = hooks.maps()

@@ -211,6 +211,10 @@ class Engine:
             self.warmap.session = self.session
             self.warmap.time_control = self
             self.warmap.wire(self.messages)
+            # Item 28: the map draws the side's beliefs (or, god_view, the truth).
+            self.warmap.intel = next((s for s in self.systems if s.name == "intel"), None)
+            self.warmap.god_view = settings.server.god_view
+            self.warmap.god_toggle = settings.server.god_view_toggle
 
     def news(self, text: str) -> None:
         """War news (battles, captures): on the war map's panel (NEWS for older client scripts, the

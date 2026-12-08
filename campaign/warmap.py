@@ -20,7 +20,12 @@ intel": what a real side would know, not everything the engine knows):
 - the enemy's airbases (and the aircraft types reported there), and its formations only within
   ``CONTACT_M`` of the side's ground (in contact), or when in a battle, with a rough strength;
 - the enemy's flights: only while airborne within radar cover (``RADAR_M`` of an airbase the
-  side holds, or ``AWACS_M`` of the side's airborne AWACS), with their kind but not their type.
+  side holds, or ``AWACS_M`` of the side's airborne AWACS), with their kind but not their type;
+- the enemy's SAM sites, airbases and formations the side struck lately (item 28,
+  campaign/intel.py): as the side believes them, "struck, result unknown" (a "?" label) until
+  assessed, then the last BDA and its age; a site believed unable to fire grey and dotted, and no
+  threat on the routes. ``god_view``: the truth, with the beliefs in the info, and the whole
+  enemy: every formation, air defence site and flight in the air, and its squadrons, exactly.
 
 ``WarMap`` keeps track of the players who have the client script, sends them the map when they
 load in (hidden: Ctrl+Shift+F8 shows it) and on ``-map`` in chat, and refreshes it while the war
@@ -41,6 +46,7 @@ from . import messages as msg
 from .bubble import strength
 from .catalog import THREAT_RANGE_M, flight_cruise_ms, flyable_types, module_for, threat_range
 from .combat import SAM_LAUNCHERS, sam_class
+from .intel import Intel
 from .model import (CampaignState, Flight, FlightState, GroundOrder, GroundRole, GroundUnit, ObjectiveType, Pos,
                     Side, SpawnState, Theater, Waypoint)
 from .seats import FLY_OPEN_S, MAX_FLIGHT, free_seats, grow, grow_block, leave_seat, seat_name, seat_of
@@ -69,8 +75,9 @@ PANEL_FLIGHTS = 6          # ...the first few, as buttons that select them
 SUPPORT_AHEAD_S = 3600     # our AWACS and tanker tracks manned now or within this
 TRACK_HALF_M = 2.5 * NM    # a track's oval, drawn: half its width
 TIMED_ACTIONS = ("ORBIT", "CAS", "SEAD", "DEAD", "BOMB")   # waypoint actions that hold the flight there a while
-WP_WORD = {"CAS": "TGT", "BOMB": "TGT", "SEAD": "TGT", "DEAD": "TGT", "ORBIT": "STN", "LAND": "LAND"}
+WP_WORD = {"CAS": "TGT", "BOMB": "TGT", "SEAD": "TGT", "DEAD": "TGT", "RECON": "TGT", "ORBIT": "STN", "LAND": "LAND"}
 NEWS_CHARS = 60
+GOD_VERSION = 34           # the client script with the god view button (item 28)
 NEWS_KEPT = 8
 
 AIRBORNE = {FlightState.TAXI, FlightState.ENROUTE, FlightState.ON_STATION, FlightState.EGRESS}
@@ -186,6 +193,18 @@ def weather_text(w: dict[str, Any] | None) -> str:
 def hhmm(t: float) -> str:
     s = int(t)
     return f"{s // 3600 % 24:02d}:{s // 60 % 60:02d}"
+
+
+def decap(text: str) -> str:
+    """"Struck at" -> "struck at", in the middle of a line ("BDA" stays)."""
+    return text[:1].lower() + text[1:] if text[1:2].islower() else text
+
+
+def age(dt: float) -> str:
+    """How old a report is: "20 min old", "3 h old"."""
+    if dt < 3600:
+        return f"{max(1, round(dt / 60))} min old"
+    return f"{round(dt / 3600)} h old"
 
 
 # ---------- territory and the front line ----------
@@ -443,11 +462,14 @@ def _inside(x: float, y: float, ring: list[tuple[float, float]]) -> bool:
 
 # ---------- what a side knows ----------
 
-def sam_name(u: GroundUnit) -> str:
-    cls = sam_class(u.composition)
+def sam_name(u: GroundUnit, whole: bool = False) -> str:
+    """The site's reporting name from what's left of it ("SA-6"); ``whole``: as it was built (all
+    its types, even those destroyed)."""
+    comp = {t: 1 for t in u.composition} if whole else u.composition
+    cls = sam_class(comp)
     if cls:
         return cls
-    for t, n in sorted(u.composition.items(), key=lambda kv: -THREAT_RANGE_M.get(kv[0], 0.0)):
+    for t, n in sorted(comp.items(), key=lambda kv: -THREAT_RANGE_M.get(kv[0], 0.0)):
         if n > 0 and t in SAM_LAUNCHERS:
             return SAM_LAUNCHERS[t]        # launchers left, its radar gone
         if n > 0 and t in AD_NAME:
@@ -480,8 +502,11 @@ class Picture:
                  terrain: Territory | None = None, tod_offset: float = 0.0, weather: str = "",
                  me: str | None = None, pilots: dict[str, str] | None = None,
                  flyable: set[str] | None = None, max_flight: int = MAX_FLIGHT,
-                 traffic: list[str] | None = None) -> None:
+                 traffic: list[str] | None = None, intel: Any = None, god_view: bool = False) -> None:
         self.st, self.th, self.side, self.magvar = state, theater, side, magvar
+        # Item 28: the side's beliefs about the enemy targets it struck (campaign/intel.py ``Intel``),
+        # drawn instead of the truth; god_view: the truth, with the beliefs in the info.
+        self.intel, self.god = intel, god_view
         self.max_flight = max_flight  # player flights grow to this many jets for their players
         self.enemy = enemy_of(side)
         self.title = title
@@ -527,7 +552,7 @@ class Picture:
         """Where the flight attacks and what (Run 27: the package's target isn't each flight's): a SEAD
         or DEAD flight's SAM site, a moving target where it is now, else its attack waypoint. None for a flight
         without one (a CAP on its station)."""
-        wp = next((w for w in f.waypoints if w.action in ("CAS", "BOMB", "SEAD", "DEAD")
+        wp = next((w for w in f.waypoints if w.action in ("CAS", "BOMB", "SEAD", "DEAD", "RECON")
                    or (f.mission == "ESCORT" and w.params.get("target"))), None)
         if wp is None:
             return None
@@ -570,6 +595,34 @@ class Picture:
 
     def in_contact(self, p: Pos, ours: list[Pos]) -> bool:
         return any(math.hypot(p.x - q.x, p.y - q.y) <= CONTACT_M for q in ours)
+
+    # ----- what the side believes (item 28) -----
+
+    def belief(self, target_id: str) -> Any:
+        """The side's belief about a target it struck (an ``intel.Belief``), or None."""
+        return self.intel.belief(self.side, target_id) if self.intel is not None else None
+
+    def believed(self, target_id: str) -> Any:
+        """The belief to draw instead of the truth: None in god view."""
+        return None if self.god else self.belief(target_id)
+
+    def bda_lines(self, target_id: str) -> list[str]:
+        """What the side knows of a target it struck: "Struck 14:20 (Colt 4): result unknown", and
+        its last BDA with its age. [] for a target it hasn't struck lately."""
+        b = self.belief(target_id)
+        if b is None:
+            return []
+        out = []
+        if b.strikes:
+            who = ", ".join(dict.fromkeys(s.callsign for s in b.strikes))
+            out.append(f"Struck {hhmm(b.strikes[-1].t + self.off)} ({who}): result unknown")
+        if b.look is not None:
+            src = {"recon": " (recon)", "contact": " (ground contact)"}.get(b.look.source, "")
+            out.append(f"{'Last BDA' if b.strikes else 'BDA'} {hhmm(b.look.t + self.off)}, "
+                       f"{age(self.st.clock - b.look.t)}{src}: {Intel.seen_text(b)}")
+        if self.god:
+            out = [f"{self.name(self.side).capitalize()} believes: {decap(x)}" for x in out]
+        return out
 
     # ----- the picture -----
 
@@ -629,7 +682,7 @@ class Picture:
             owner = os_.owner
             lines = [f"{o.name} ({self.name(owner)})"]
             here = sqs.get(oid, [])
-            if owner is self.side:
+            if owner is self.side or self.god:
                 lines += [f"{sq.name}: {sq.aircraft_ready} {sq.aircraft_type} ready" +
                           (f", {len(sq.aircraft_turning)} turning round" if sq.aircraft_turning else "") +
                           (f", {sq.aircraft_damaged} damaged: {sq.in_repair(self.st.clock)}" if sq.aircraft_damaged else "")
@@ -638,11 +691,17 @@ class Picture:
                 types = sorted({sq.aircraft_type for sq in here if sq.side is owner})
                 if types:
                     lines.append("Reported here: " + ", ".join(types))
-            func = os_.function(o)
+            b = self.believed(oid) if owner is not self.side else None
+            func = os_.function(o) if b is None else float(b.seen.get("runway", 1.0))
             if func < 0.99:
                 lines.append(f"Damaged: working at {func:.0%}")
+            if owner is not self.side:
+                lines += self.bda_lines(oid)
+            struck = self.belief(oid) if owner is not self.side else None
             self.objects.append({"kind": "icon", "sym": "airbase" if o.type is ObjectiveType.AIRBASE else "farp",
-                                 "color": SIDE_COLOR[owner], **xy(o.pos), "label": o.name, "info": "\n".join(lines)})
+                                 "color": SIDE_COLOR[owner], **xy(o.pos),
+                                 "label": o.name + (" ?" if struck is not None and struck.unknown else ""),
+                                 "info": "\n".join(lines)})
 
     def _infrastructure(self) -> None:
         """Depots, factories, power, fuel: ours and the enemy's (with their damage)."""
@@ -661,45 +720,77 @@ class Picture:
         """Air defence sites, in three layers (see the module docstring); keeps the enemy's sites for
         the flights' route threats (``_route_threats``)."""
         for u in self.st.ground_units.values():
-            if u.role not in (GroundRole.SAM, GroundRole.AAA) or strength(u) == 0:
-                continue
-            rng = threat_range(u.composition)
-            if rng <= 0:
+            if u.role not in (GroundRole.SAM, GroundRole.AAA):
                 continue
             mine = u.side is self.side
-            name = sam_name(u)
+            guns = u.role is GroundRole.AAA
+            b = None if mine else self.believed(u.id)
+            full = u.full or strength(u)
+            modelled = any(t in SAM_LAUNCHERS for t in u.composition)   # a site whose radar we model (it can be down)
+            if b is None:   # the truth (ours, the enemy's not struck lately, or god view)
+                if strength(u) == 0:
+                    continue
+                rng = threat_range(u.composition)
+                name = sam_name(u)
+                up = not modelled or sam_class(u.composition) is not None
+                weapons = sum(n for t, n in u.composition.items() if t in THREAT_RANGE_M or t in SAM_LAUNCHERS)
+                n = strength(u)
+            else:           # struck: as the side last saw it (it may be dead, or working again)
+                v = b.seen
+                rng = max((THREAT_RANGE_M.get(t, 0.0) for t in u.composition), default=0.0)
+                n = int(v.get("vehicles", 0))
+                if b.kind == "sam" and modelled:
+                    name = str(v.get("cls") or sam_name(u, whole=True))
+                    up = bool(v.get("can_fire"))
+                    weapons = int(v.get("launchers", 0))
+                else:
+                    name = sam_name(u, whole=True)
+                    up = n > 0
+                    weapons = n
+            if rng <= 0:
+                continue
+            down = not mine and not up   # the enemy's, believed (or known) unable to fire
             lorad = name in LORAD and u.role is GroundRole.SAM
             if lorad:
                 layer = {}                                  # always
-            elif mine or (u.role is GroundRole.SAM and rng >= LONG_SAM_M) or u.battle \
-                    or self.in_contact(u.pos, ours_ground):
-                layer = {"detail": True}                    # known: zoomed in
+            elif mine or self.god or (u.role is GroundRole.SAM and rng >= LONG_SAM_M) or u.battle \
+                    or self.in_contact(u.pos, ours_ground) or self.belief(u.id) is not None:
+                layer = {"detail": True}                    # known: zoomed in (struck: known)
             else:
                 layer = {"groups": []}                      # not known: only on a selected flight's route
             col = SIDE_COLOR[u.side]
-            guns = u.role is GroundRole.AAA
             word = "guns" if guns else "launchers"
-            up = guns or sam_class(u.composition) is not None
-            weapons = sum(n for t, n in u.composition.items() if t in THREAT_RANGE_M or t in SAM_LAUNCHERS)
-            n, full = strength(u), u.full or strength(u)
             if mine:
                 lines = [u.name, f"{name}: {weapons} {word}, {n} of {full} vehicles"]
+            elif self.god:
+                lines = [f"{u.name} ({self.name(u.side)})", f"{name}: {weapons} {word}, {n} of {full} vehicles"]
+            elif b is not None and n == 0:
+                lines = [f"{name} ({self.name(u.side)})", "Believed destroyed"]
             else:
                 lines = [f"{name} ({self.name(u.side)})", f"{few(weapons)} {word}"]
                 if n < 0.75 * full:
                     lines.append("Reported damaged")
-            if any(t in SAM_LAUNCHERS for t in u.composition):   # a site with a radar we model
+            if n and modelled:
                 lines.append("Radar active" if up else "Radar down")
+            if not mine:
+                lines += self.bda_lines(u.id)
             sym = "aaa" if guns else "sam_long" if rng >= 40_000 else "sam_medium" if rng >= LONG_SAM_M else "sam_short"
-            icon = {"kind": "icon", "sym": sym, "color": col, **xy(u.pos), "label": name, "info": "\n".join(lines),
+            b_any = None if mine else self.belief(u.id)
+            label = name + (" ?" if b_any is not None and b_any.unknown else "")
+            icon = {"kind": "icon", "sym": sym, "color": col, **xy(u.pos), "label": label, "info": "\n".join(lines),
                     **layer}
-            # No info on the ring: it would take the clicks meant for what's inside it.
-            ring = {"kind": "ring", **xy(u.pos), "r": round(rng), "color": col,
-                    "fill": [col[0], col[1], col[2], 0.06], "style": "solid2" if rng >= 40_000 else "dash", **layer}
+            # No info on the ring: it would take the clicks meant for what's inside it. A site the side
+            # believes can't fire: grey and dotted, its reach as it was (no threat on the routes).
+            if down:
+                ring = {"kind": "ring", **xy(u.pos), "r": round(rng), "color": GREY, "fill": CLEAR, "style": "dot",
+                        **layer}
+            else:
+                ring = {"kind": "ring", **xy(u.pos), "r": round(rng), "color": col,
+                        "fill": [col[0], col[1], col[2], 0.06], "style": "solid2" if rng >= 40_000 else "dash", **layer}
             if "groups" in layer:
                 ring["groups"] = icon["groups"]             # the same list: a flight's group lands on both
             self.objects += [icon, ring]
-            if not mine:
+            if not mine and not down:
                 self.enemy_ad.append((u, name, rng, icon))
 
     def _route_threats(self, gid: str, route: list[Pos]) -> str:
@@ -722,7 +813,10 @@ class Picture:
         """Ground formations: all of ours, the enemy's in contact. Returns how many enemy ones are seen."""
         seen = 0
         for u in self.st.ground_units.values():
-            if u.role in (GroundRole.GARRISON, GroundRole.SAM, GroundRole.AAA) or strength(u) == 0:
+            if u.role in (GroundRole.GARRISON, GroundRole.SAM, GroundRole.AAA):
+                continue
+            b = self.believed(u.id) if u.side is not self.side else None
+            if strength(u) == 0 and b is None:
                 continue
             sym = ROLE_SYM.get(u.role, "ifv")
             heading = 0.0
@@ -738,7 +832,18 @@ class Picture:
                 # No label: formations stand together and their names would pile up (click for them).
                 self.objects.append({"kind": "icon", "sym": sym, "color": SIDE_COLOR[self.side], **xy(u.pos),
                                      "heading": round(heading), "info": "\n".join(lines)})
-            elif u.battle or self.in_contact(u.pos, ours_ground):
+            elif self.god and strength(u) > 0:
+                # God view: every enemy formation, as it is.
+                seen += 1 if u.battle or self.in_contact(u.pos, ours_ground) else 0
+                n, full = strength(u), u.full or strength(u)
+                lines = [f"{u.name} ({self.name(u.side)})", self.order_text(u),
+                         f"{n} of {full} vehicles, morale {u.morale:.0%}, supply {u.supply:.0%}"]
+                if u.battle:
+                    lines.append(f"In the battle for {self.target_name(u.battle)}")
+                lines += self.bda_lines(u.id)
+                self.objects.append({"kind": "icon", "sym": sym, "color": SIDE_COLOR[u.side], **xy(u.pos),
+                                     "heading": round(heading), "info": "\n".join(lines), **self._struck(u.id)})
+            elif strength(u) > 0 and (u.battle or self.in_contact(u.pos, ours_ground)):
                 seen += 1
                 word = ROLE_WORD.get(u.role, "forces")
                 lines = [f"Enemy {word}", f"{about(strength(u))} vehicles"]
@@ -746,9 +851,25 @@ class Picture:
                     lines.append(f"In the battle for {self.target_name(u.battle)}")
                 elif u.route:
                     lines.append("On the move")
+                struck = self.belief(u.id)
+                if struck is not None and struck.unknown:   # in contact: the count above is the news
+                    lines += self.bda_lines(u.id)
                 self.objects.append({"kind": "icon", "sym": sym, "color": SIDE_COLOR[u.side], **xy(u.pos),
-                                     "heading": round(heading), "info": "\n".join(lines)})
+                                     "heading": round(heading), "info": "\n".join(lines), **self._struck(u.id)})
+            elif b is not None:
+                # Struck lately, out of contact: as the side last saw it.
+                word = ROLE_WORD.get(u.role, "forces")
+                n = int(b.seen.get("vehicles", 0))
+                lines = [f"Enemy {word}", f"{about(n)} vehicles" if n else "Believed destroyed"] + self.bda_lines(u.id)
+                self.objects.append({"kind": "icon", "sym": sym, "color": SIDE_COLOR[u.side] if n else GREY,
+                                     **xy(u.pos), "heading": round(heading), "info": "\n".join(lines),
+                                     **self._struck(u.id)})
         return seen
+
+    def _struck(self, target_id: str) -> dict[str, Any]:
+        """A "?" label on a target struck with the result unknown."""
+        b = self.belief(target_id)
+        return {"label": "?"} if b is not None and b.unknown else {}
 
     def _battles(self) -> None:
         for b in self.st.battles.values():
@@ -844,6 +965,16 @@ class Picture:
                                      "color": YELLOW if f.player_preferred else SIDE_COLOR[self.side], **xy(f.pos),
                                      "heading": round(hdg), "label": f.callsign, "info": infos.get(f.id, ""),
                                      "select": f"f:{f.id}"})
+            elif self.god:   # every enemy flight, as it is
+                alt = f", {f.alt_m / FT:,.0f} ft" if f.alt_m is not None else ""
+                pkg = st.packages.get(f.package_id)
+                target = self.target_name(pkg.target_id) if pkg else ""
+                self.objects.append({"kind": "icon", "sym": flight_sym(f, sq.aircraft_type),
+                                     "color": SIDE_COLOR[sq.side], **xy(f.pos), "heading": round(hdg),
+                                     "label": f.callsign,
+                                     "info": f"{f.callsign} ({self.name(sq.side)}): {f.aircraft}x {sq.aircraft_type}"
+                                             f"\n{f.mission}" + (f" at {target}" if target else "") +
+                                             f"\n{f.state.name.lower().replace('_', ' ')}{alt}, heading {self.mag(hdg)}"})
             elif any(math.hypot(f.pos.x - r.x, f.pos.y - r.y) <= RADAR_M for r in radars) or \
                     any(math.hypot(f.pos.x - a.x, f.pos.y - a.y) <= AWACS_M for a in awacs):
                 alt = f" at {round((f.alt_m or 0) / FT / 1000)},000 ft" if f.alt_m else ""
@@ -894,6 +1025,9 @@ class Picture:
 
     def _flight_info(self, f: Flight, sq, target: str) -> str:
         lines = [f"{f.callsign}: {f.aircraft}x {sq.aircraft_type}", f"{f.mission}" + (f" at {target}" if target else "")]
+        pkg = self.st.packages.get(f.package_id)
+        if pkg is not None and pkg.target_id:
+            lines += [f"Target: {decap(x)}" for x in self.bda_lines(pkg.target_id)]
         if f.state is FlightState.PLANNED:
             lines.append(f"Takes off {hhmm(f.takeoff_time + self.off)} from "
                          f"{self.th.objectives[sq.base_id].name if sq.base_id in self.th.objectives else sq.base_id}")
@@ -974,7 +1108,7 @@ class Picture:
     def _panel(self, seen: int, coming: list[Flight], support: list[Station] | None = None) -> list[str]:
         st = self.st
         # The campaign's day; the time of day as DCS has it.
-        lines = [f"Day {int(st.clock) // 86400 + 1}  {hhmm(st.clock + self.off)}"]
+        lines = [f"Day {int(st.clock) // 86400 + 1}  {hhmm(st.clock + self.off)}" + ("   GOD VIEW" if self.god else "")]
         if self.weather:
             lines.append(self.weather[:1].upper() + self.weather[1:])
         lines.append("")
@@ -1055,6 +1189,14 @@ class WarMap:
         self.time_control: Any = None
         # Message traffic (campaign/messages.py, item 52); set by the server. Without it the panel shows NEWS.
         self.messages: Any = None
+        # Item 28: the side's beliefs (campaign/intel.py), drawn instead of the truth; set by the
+        # server. god_view ([server] god_view): the truth, the beliefs only in the info; everyone's
+        # to start with. god_toggle ([server] god_view_toggle): each player can switch theirs with
+        # the map's god view button (client script GOD_VERSION), kept by ucid in ``gods``.
+        self.intel: Any = None
+        self.god_view = False
+        self.god_toggle = False
+        self.gods: dict[str, bool] = {}
 
     def wire(self, m: Any) -> None:
         """Message traffic (a ``messages.Messenger``) for this map's players: their client script
@@ -1096,7 +1238,12 @@ class WarMap:
                        side_names=self.side_names, terrain=self.terrain(), tod_offset=self.tod_offset,
                        weather=self.weather, me=self.ucids.get(player_id) if player_id is not None else None,
                        pilots=self.pilots, flyable=self.flyable(player_id), max_flight=self.max_flight,
-                       traffic=msgs.panel_lines(player_id) if msgs else None).build()
+                       traffic=msgs.panel_lines(player_id) if msgs else None, intel=self.intel,
+                       god_view=self.god_for(player_id)).build()
+        if self.god_toggle and self.intel is not None and player_id is not None:
+            v = self.viewers.get(player_id)
+            if v is not None and (v.version or 0) >= GOD_VERSION:
+                spec["god"] = {"on": self.god_for(player_id)}
         if msgs:   # item 52, client version 33: the buttons' results (a flight's select, or "*")
             spec["results"] = msgs.results_for(player_id)
         spec["show"] = show
@@ -1116,6 +1263,34 @@ class WarMap:
             spec["panel"] = panel
         self.last_build_ms = (time.perf_counter() - t0) * 1000
         return spec
+
+    def god_key(self, player_id: int) -> str:
+        return self.ucids.get(player_id) or f"#{player_id}"
+
+    def god_for(self, player_id: int | None) -> bool:
+        """Whether this player's map shows the truth (god view)."""
+        if player_id is None or not self.god_toggle:
+            return self.god_view
+        return self.gods.get(self.god_key(player_id), self.god_view)
+
+    def god_for_ucid(self, ucid: str | None) -> bool:
+        """The same for a seated player (their flight's kneeboards)."""
+        if not ucid or not self.god_toggle:
+            return self.god_view
+        return self.gods.get(ucid, self.god_view)
+
+    async def _god(self, player_id: int) -> None:
+        """The god view button: this player's map switches between the truth and the side's beliefs."""
+        if not self.god_toggle:
+            await self.result(player_id, "*", "God view can't be switched on this server", ok=False,
+                              station=msg.Station.SERVER)
+            return
+        on = not self.god_for(player_id)
+        self.gods[self.god_key(player_id)] = on
+        log.info("MAP player %s: god view %s", player_id, "on" if on else "off")
+        await self.result(player_id, "*", "God view on: the map shows the truth" if on else
+                          "God view off: the map shows what we believe", ok=True, station=msg.Station.SERVER)
+        await self.send(player_id, show=True, keep_view=True)
 
     def flyable(self, player_id: int | None) -> set[str] | None:
         """The unit types a player's DCS can fly, from their client script's hello (None: not known)."""
@@ -1195,6 +1370,11 @@ class WarMap:
                     self.pilots[str(data["ucid"])] = str(data["name"])
             what, _, gid = str(data["key"]).partition(":")
             background(self._safe(self._join(pid, what, gid.removeprefix("f:"))))
+            return True
+        if kind == "client_click" and str(data.get("key", "")) == "god":
+            if data.get("ucid"):
+                self.ucids[pid] = str(data["ucid"])
+            background(self._safe(self._god(pid)))
             return True
         if kind == "client_click" and str(data.get("key", "")).startswith("speed:"):
             if data.get("ucid") and data.get("name"):

@@ -120,6 +120,10 @@ class Belief:
                       [Strike.from_dict(s) for s in d.get("strikes") or []])
 
 
+def plural(n: int, word: str) -> str:
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
 def about(n: int) -> int:
     """A rough count, as ground contact gives it."""
     return 0 if n <= 0 else max(ABOUT_ROUND, int(round(n / ABOUT_ROUND)) * ABOUT_ROUND)
@@ -321,24 +325,30 @@ class Intel:
     @staticmethod
     def bda_text(b: Belief, by: str = "") -> str:
         """``BDA Shayrat: runway 60% out, 3 aircraft on the ground (recon, Ford 7)``."""
+        src = b.look.source if b.look else ""
+        how = {"recon": "recon", "contact": "ground contact", "fired": ""}.get(src, src)
+        how = ", ".join(x for x in (how, by) if x)
+        return f"BDA {b.name}: {Intel.seen_text(b)}" + (f" ({how})" if how else "")
+
+    @staticmethod
+    def seen_text(b: Belief) -> str:
+        """What the side last saw there: ``runway 60% out, 3 aircraft on the ground``."""
         v, src = b.seen, (b.look.source if b.look else "")
         if b.kind == SAM:
             if src == "fired":
-                what = "it fired on our aircraft: it's working"
+                what = "fired on our aircraft: working"
             elif v.get("can_fire"):
-                what = f"working: {v.get('launchers', 0)} launchers, {v.get('radars', 0)} radars"
+                what = f"working: {plural(v.get('launchers', 0), 'launcher')}, {plural(v.get('radars', 0), 'radar')}"
             else:
-                what = (f"can't fire: {v.get('launchers', 0)} launchers, {v.get('radars', 0)} radars left"
-                        if v.get("vehicles") else "destroyed")
+                what = (f"can't fire: {plural(v.get('launchers', 0), 'launcher')}, "
+                        f"{plural(v.get('radars', 0), 'radar')} left" if v.get("vehicles") else "destroyed")
         elif b.kind == AIRBASE:
             out = round(100 * (1 - float(v.get("runway", 1.0))))
             what = (f"runway {out}% out" if out else "runway open") + f", {v.get('aircraft', 0)} aircraft on the ground"
         else:
             n = int(v.get("vehicles", 0))
-            what = "destroyed" if n <= 0 else (f"about {n} vehicles" if src == "contact" else f"{n} vehicles")
-        how = {"recon": "recon", "contact": "ground contact", "fired": ""}.get(src, src)
-        how = ", ".join(x for x in (how, by) if x)
-        return f"BDA {b.name}: {what}" + (f" ({how})" if how else "")
+            what = "destroyed" if n <= 0 else (f"about {n} vehicles" if src == "contact" else plural(n, "vehicle"))
+        return what
 
     def overflown(self, side: Side, target_id: str, flight_id: str, callsign: str = "") -> None:
         """A recon flight over the target: what's there now, for when it's back."""

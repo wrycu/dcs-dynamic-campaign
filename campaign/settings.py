@@ -115,6 +115,12 @@ class ServerConfig:
     # Every campaign message also goes to the chat (campaign/messages.py), for servers whose players
     # don't use the client script; otherwise only for those without it.
     messages_to_chat: bool = False
+    # The war map and the kneeboards show the true state of the enemy's struck targets instead of
+    # what the players' side believes (item 28, campaign/intel.py): testing, or a server that wants it.
+    god_view: bool = False
+    # Each player can switch god view on and off for themselves (the war map's button, client script
+    # version 34); god_view is where everyone starts.
+    god_view_toggle: bool = False
 
     def __post_init__(self) -> None:
         if not 0 < self.port < 65536:
@@ -144,6 +150,7 @@ SERVER_TYPES: dict[str, type | tuple[type, ...]] = {
     "player_start": str, "map_refresh_s": (int, float), "mission_template": str, "missions_dir": str,
     "ride_to_jet": bool, "ride_kmh": (int, float), "squadron_statics": int, "ground_crew": bool, "armed_stand_ins": bool,
     "max_flight_size": int, "parked_nm": (int, float), "max_speed": int, "messages_to_chat": bool,
+    "god_view": bool, "god_view_toggle": bool,
 }
 
 
