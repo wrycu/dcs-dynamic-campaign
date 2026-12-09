@@ -87,13 +87,21 @@ bearing and range from the player to each. Use `build/campaign-smoke.miz`;
 
 ## The war map
 
-Players with the opt-in client script (`lua/client/campaign_client.lua`, version 16; 32 for the time buttons, 34 for the god view button) get the war
+Players with the opt-in client script (`lua/client/campaign_client.lua`, version 16; 32 for the time buttons, 34 for the god view button, 35 for the panel's tabs) get the war
 in a full-screen native DCS window with the Mission Editor's map (proof P21), built by `campaign/warmap.py`
 for scenarios with a map layer (`southern_syria`). On loading in, a player's script says hello
 and the server sends the map hidden: **Ctrl+Shift+F8** shows or hides it; `-map` in chat sends it
 and opens it. It's refreshed every `map_refresh_s` for everyone who has it: in place if it's
 open (the view stays where the player left it), and kept for the hotkey if it isn't. The `MAP`
 lines in the log say what was sent (objects, size, build time) and how each client got on.
+
+The panel beside the map (client script 35): the day, time, war speed and weather at the top,
+then four tabs: **Flights** (the players' flights taking off in the next 3 h, as buttons, with
+Join and Commit/Fly under them), **War** (objectives held, battles, contacts), **Support** (AWACS
+and tankers: frequencies, TACAN, levels) and **Traffic** (the message log, newest first; the tab
+counts what's not been seen). The client wraps the text and shows what fits. Below the tabs: the
+last button's result, then what was clicked on the map. Selecting a flight players can join or
+fly switches to Flights. Older scripts get the panel as one text.
 
 ### Fast time
 

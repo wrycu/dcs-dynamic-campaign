@@ -49,7 +49,7 @@ network (DCS can't send RPC to itself).
 Lua 5.1 (DCS).
 ]]
 
-local VERSION = 34
+local VERSION = 35
 
 local function log_info(msg) log.write("CAMPAIGN-CLIENT", log.INFO, msg) end
 local function log_error(msg) log.write("CAMPAIGN-CLIENT", log.ERROR, msg) end
@@ -361,7 +361,12 @@ end
 --   show = false          don't open the window: keep the map for the hotkey, or redraw it in
 --                         place if it's open (the server's periodic refresh, and the map sent on
 --                         joining); default true
---   panel = { "line", ... }   the side panel's text
+--   panel = { "line", ... }   the side panel's text (before version 35)
+--   status = { "line", ... }   (version 35) the panel's top: day, time, war speed, weather
+--   tabs = { war = { ... }, support = { ... }, log = { ... } }   (version 35) the panel's tabs'
+--                         lines (the Flights tab is the flights below); the client wraps them and
+--                         shows what fits. log: the traffic, newest first, "*" not yet seen
+--   flights_more = "+3 more in the next 3 h"   (version 35) under the flight buttons
 --   detail_scale = metres  the view's width (east-west, measured on the map) at which objects with
 --                         detail = true are drawn too (version 8: measured, not getScale: Run 27)
 --   (version 6) any object can be in layers: detail = true (drawn zoomed in), groups = { "f:1", ... }
@@ -404,7 +409,13 @@ end
 
 local NM = 1852
 local MAP_PANEL_W = 340
-local MAP_FLIGHTS = 6      -- flight buttons in the panel
+local MAP_FLIGHTS = 8      -- flight buttons in the panel (the server sends as many: PANEL_FLIGHTS)
+-- Version 35: the panel's tabs. Its text is wrapped here (the stock font's size at 14 pt, a guess
+-- on the safe side) so a tab shows whole lines and stops where its box does.
+local MAP_TABS = { { "flights", "Flights" }, { "war", "War" }, { "support", "Support" }, { "log", "Traffic" } }
+local PANEL_CHAR_PX, PANEL_LINE_PX = 8.5, 17
+local map_tab = "flights"  -- the tab shown (kept across maps)
+local map_rows = nil       -- the panel's layout: { x, pw, content_y, content_h, status_h, info_h }
 local MAP_SPEEDS = 7       -- time buttons (1x to 64x)
 local map_speed_row = nil  -- { x, y, w } of the time buttons' row (map_window_table)
 local map_center_row = nil -- { x, y, w, pad } of the "Back to the front" row (and the god view button)
@@ -550,6 +561,7 @@ local function clear_objects()
 end
 
 local tick_flights   -- the flight list's labels (below)
+local show_tab       -- version 35: a panel tab (below)
 local update_join    -- the join button (below)
 
 -- Draw map_spec again for the current zoom and selection (a refresh, a click, crossing the zoom).
@@ -603,19 +615,116 @@ local function flight_label(f, now)
   return mark(f) .. text
 end
 
--- The panel's flight buttons, from spec.flights.
+-- Version 35: lines wrapped at words to `chars`, a wrapped line's rest indented under its text.
+-- Whole lines only, up to `max_lines` (a line that doesn't fit ends it, "..." after).
+local function fit_text(lines, chars, max_lines)
+  local out, cut = {}, false
+  for _, line in ipairs(lines) do
+    local lead = tostring(line):match("^(%s*)") or ""
+    local hang = lead .. "  "
+    local rows, cur = {}, lead
+    for word in tostring(line):gmatch("%S+") do
+      while #word > chars - #hang do   -- a word longer than a line: cut it
+        if #cur > #lead and cur ~= hang then rows[#rows + 1] = cur; cur = hang end
+        local room = chars - #cur
+        rows[#rows + 1] = cur .. word:sub(1, room)
+        word, cur = word:sub(room + 1), hang
+      end
+      if cur ~= lead and cur ~= hang and #cur + 1 + #word > chars then
+        rows[#rows + 1] = cur
+        cur = hang
+      end
+      cur = (cur == lead or cur == hang) and (cur .. word) or (cur .. " " .. word)
+    end
+    rows[#rows + 1] = cur
+    if #out + #rows > max_lines then cut = true break end
+    for _, r in ipairs(rows) do out[#out + 1] = r end
+  end
+  if cut then
+    if #out >= max_lines then out[#out] = "..." else out[#out + 1] = "..." end
+  end
+  return table.concat(out, "\n")
+end
+
+local function panel_chars() return math.floor((map_rows and map_rows.pw or 320) / PANEL_CHAR_PX) end
+local function panel_fit(lines, h) return fit_text(lines, panel_chars(), math.max(1, math.floor(h / PANEL_LINE_PX))) end
+
+-- What was clicked (or the flight's info), wrapped to its box.
+local function set_info(text)
+  local lines = {}
+  for l in (tostring(text or "") .. "\n"):gmatch("([^\n]*)\n") do lines[#lines + 1] = l end
+  map_window.txtInfo:setText(panel_fit(lines, map_rows and map_rows.info_h or 150))
+end
+
+local function tab_lines(spec, key)
+  local tabs = type(spec.tabs) == "table" and spec.tabs or nil
+  if not tabs then   -- a server before version 35: its one panel text on the War tab
+    return key == "war" and (type(spec.panel) == "table" and spec.panel or {}) or {}
+  end
+  return type(tabs[key]) == "table" and tabs[key] or {}
+end
+
+local function unread_count(spec)
+  local n = 0
+  for _, l in ipairs(tab_lines(spec, "log")) do
+    if tostring(l):sub(1, 1) == "*" then n = n + 1 end
+  end
+  return n
+end
+
+-- The panel's flight buttons, from spec.flights: on the Flights tab, then what's below them.
 local function set_flights(spec)
   local list = type(spec.flights) == "table" and spec.flights or {}
   local now = model_time()
+  local on = map_tab == "flights"
+  local r = map_rows
+  local y = r.content_y
   for i = 1, MAP_FLIGHTS do
     local b, f = map_window["btnFlight" .. i], list[i]
     if b then
+      local shown = on and f ~= nil and y + 28 <= r.content_y + r.content_h
       b:setText(f and flight_label(f, now) or "")
-      b:setVisible(f ~= nil)
+      if shown then
+        pcall(function() b:setBounds(r.x, y, r.pw, 28) end)
+        y = y + 32
+      end
+      b:setVisible(shown)
     end
   end
-  map_window.txtFlights:setText(#list > 0 and "UPCOMING FLIGHTS"
-                                or ("UPCOMING FLIGHTS: " .. tostring(spec.flights_none or "none")))
+  local more = #list == 0 and ("No flights for players " .. tostring(spec.flights_none or "now"))
+               or tostring(spec.flights_more or "")
+  map_window.txtFlights:setText(more)
+  pcall(function() map_window.txtFlights:setBounds(r.x, y, r.pw, 22) end)
+  map_window.txtFlights:setVisible(on and more ~= "")
+  if more ~= "" then y = y + 26 end
+  y = y + 6
+  for _, name in ipairs({ "btnJoin", "btnAct" }) do   -- update_join shows them
+    pcall(function() map_window[name]:setBounds(r.x, y, r.pw, 28) end)
+    y = y + 34
+  end
+end
+
+-- The tabs: the one shown is greyed out; Traffic counts what's not been seen.
+local function set_tabs(spec)
+  local unread = unread_count(spec)
+  for i, t in ipairs(MAP_TABS) do
+    local b = map_window["btnTab" .. i]
+    b:setText(t[1] == "log" and unread > 0 and (t[2] .. " " .. unread) or t[2])
+    b:setEnabled(t[1] ~= map_tab)
+  end
+  local status = type(spec.status) == "table" and spec.status or {}
+  map_window.txtStatus:setText(panel_fit(status, map_rows.status_h))
+  if map_tab == "flights" then
+    map_window.txtTab:setVisible(false)
+  else
+    local lines = tab_lines(spec, map_tab)
+    if #lines == 0 then
+      lines = { map_tab == "support" and "No AWACS or tankers up" or map_tab == "log" and "No traffic yet" or "" }
+    end
+    map_window.txtTab:setText(panel_fit(lines, map_rows.content_h))
+    map_window.txtTab:setVisible(true)
+  end
+  set_flights(spec)
 end
 
 -- Once a second while the map is open: count the take-offs down.
@@ -668,7 +777,7 @@ end
 
 local function show_button(b, j, now)
   local label, ok = action_of(j, now)
-  if not label then b:setVisible(false) return end
+  if not label or map_tab ~= "flights" then b:setVisible(false) return end
   b:setText(label)
   b:setEnabled(ok)
   b:setVisible(true)
@@ -689,9 +798,17 @@ update_join = function()
   for name, on in pairs({ txtResultOk = shown and not fail, txtResultFail = fail }) do
     local t = map_window[name]
     if t then
-      t:setText(on and tostring(r.text) or "")
+      t:setText(on and fit_text({ tostring(r.text) }, panel_chars(), 2) or "")
       t:setVisible(on)
     end
+  end
+end
+
+show_tab = function(key)
+  map_tab = key
+  if map_window and map_spec then
+    pcall(set_tabs, map_spec)
+    pcall(update_join)
   end
 end
 
@@ -708,7 +825,7 @@ tick_flights = function()
   end
   local acts = type(map_spec.actions) == "table" and map_spec.actions or {}
   local a = map_selected and acts[map_selected]
-  if type(a) == "table" and a.opens_in and map_window.btnAct:getText() ~= "..." then
+  if type(a) == "table" and a.opens_in and map_tab == "flights" and map_window.btnAct:getText() ~= "..." then
     show_button(map_window.btnAct, a, now)   -- Fly opens
   end
 end
@@ -835,54 +952,67 @@ local function setup_mouse(view)
       end
     end
     local text = found or string.format("Nothing here (%.0f, %.0f).", mx, my)
-    map_window.txtInfo:setText(text)
+    set_info(text)
     map_event("map_click", text)
     -- A flight selects its group (its route's air defence); a click on nothing clears it.
     local sel = select or (found and map_selected) or nil
     if sel ~= map_selected then
       map_selected = sel
+      -- One of ours players can join or fly: the Flights tab, where its buttons are.
+      local joins = map_spec and type(map_spec.joins) == "table" and map_spec.joins or {}
+      local acts = map_spec and type(map_spec.actions) == "table" and map_spec.actions or {}
+      if sel and (joins[sel] or acts[sel]) and map_tab ~= "flights" and show_tab then show_tab("flights") end
       redraw(sel and ("selected " .. sel) or "selection cleared")
     end
   end
 end
 
--- The whole screen: the map on the left, the panel on the right (Run 27: the text, then what was
--- clicked, then the buttons, each a full-width row so their labels fit).
+-- The whole screen: the map on the left, the panel on the right. Version 35, top to bottom: the
+-- status; the tabs; the tab's content (the Flights tab: the flight buttons, then Join and
+-- Commit/Fly under the last); the last button's result; what was clicked; the map's buttons.
 local function map_window_table(W, H)
   local x0, pad, pw = W - MAP_PANEL_W + 10, 6, MAP_PANEL_W - 20
   local bw = math.floor((pw - 2 * pad) / 3)
-  local info_h = math.max(200, math.floor(H * 0.25))
+  local tw = math.floor((pw - (#MAP_TABS - 1) * pad) / #MAP_TABS)
+  local info_h = math.max(150, math.floor(H * 0.2))
   local speed_y = H - 4 * 34 - 8
   local buttons_y = speed_y + 34
   local info_y = speed_y - info_h - 8
   map_speed_row = { x = x0, y = speed_y, w = pw, pad = pad }
   map_center_row = { x = x0, y = buttons_y + 34, w = pw, pad = pad }
-  local result_y = info_y - 8 - 20   -- version 33: the buttons' result line (spec.results)
-  local act_y = result_y - 2 - 30
-  local join_y = act_y - 34
-  local flights_y = join_y - 8 - 24 - MAP_FLIGHTS * 32
+  local status_y, status_h = HEADER + 6, 4 * PANEL_LINE_PX + 2
+  local tabs_y = status_y + status_h + 6
+  local content_y = tabs_y + 28 + 10
+  local result_y = info_y - 8 - 2 * PANEL_LINE_PX   -- the buttons' result (spec.results), two lines
+  local content_h = result_y - 8 - content_y
+  map_rows = { x = x0, pw = pw, content_y = content_y, content_h = content_h, status_h = status_h, info_h = info_h }
   local children = {
-    txtPanel = static(x0, HEADER + 8, pw, flights_y - HEADER - 16, "", 14, "0xd0d0d0ff"),
+    txtStatus = static(x0, status_y, pw, status_h, "", 14, "0xf0f0f0ff"),
+    txtTab = static(x0, content_y, pw, content_h, "", 14, "0xd0d0d0ff"),
     -- The scale bar, on the map's bottom-left corner (Run 27): a filled strip as long as the
     -- distance in its label (update_scale), on a dark backing. Moved above the map view in build_map.
     pnlScaleBg = bar(12, H - 48, 200, 36, "0x000000a0"),
     pnlScale = bar(20, H - 32, 100, 4, "0xffffffff"),
     txtScale = static(128, H - 42, 80, 22, "", 14, "0xffffffff"),
-    txtFlights = static(x0, flights_y, pw, 22, "UPCOMING FLIGHTS", 14, "0xd0d0d0ff"),
+    txtFlights = static(x0, content_y, pw, 22, "", 14, "0xd0d0d0ff"),
     txtInfo = static(x0, info_y, pw, info_h, "", 14, "0xffe080ff"),
     btnModeMap = button(x0, buttons_y, bw, 28, "Map"),
     btnModeAlt = button(x0 + bw + pad, buttons_y, bw, 28, "Terrain"),
     btnModeSat = button(x0 + 2 * (bw + pad), buttons_y, bw, 28, "Satellite"),
     btnCenter = button(x0, buttons_y + 34, pw, 28, "Back to the front"),
     btnGod = button(x0, buttons_y + 34, pw, 28, "God view"),
-    btnJoin = button(x0, join_y, pw, 28, "Join"),
-    btnAct = button(x0, act_y, pw, 28, "Commit"),
-    txtResultOk = static(x0, result_y, pw, 20, "", 13, "0x80e080ff"),
-    txtResultFail = static(x0, result_y, pw, 20, "", 13, "0xff7060ff"),
+    btnJoin = button(x0, content_y, pw, 28, "Join"),
+    btnAct = button(x0, content_y, pw, 28, "Commit"),
+    txtResultOk = static(x0, result_y, pw, 2 * PANEL_LINE_PX + 2, "", 14, "0x80e080ff"),
+    txtResultFail = static(x0, result_y, pw, 2 * PANEL_LINE_PX + 2, "", 14, "0xff7060ff"),
     btnCloseMap = button(x0, buttons_y + 68, pw, 28, "Close (" .. MAP_HOTKEY .. ")"),
   }
+  for i, t in ipairs(MAP_TABS) do
+    children["btnTab" .. i] = button(x0 + (i - 1) * (tw + pad), tabs_y, i == #MAP_TABS and pw - (i - 1) * (tw + pad) or tw,
+                                     28, t[2])
+  end
   for i = 1, MAP_FLIGHTS do
-    children["btnFlight" .. i] = button(x0, flights_y + 24 + (i - 1) * 32, pw, 28, "")
+    children["btnFlight" .. i] = button(x0, content_y + (i - 1) * 32, pw, 28, "")
   end
   for i = 1, MAP_SPEEDS do   -- laid out by set_speeds, for as many as the server offers
     children["btnSpeed" .. i] = button(x0, speed_y, 40, 28, "")
@@ -980,6 +1110,12 @@ local function build_map()
       if map_zoomed ~= was then redraw("zoomed out") end
     end
   end)
+  for i, t in ipairs(MAP_TABS) do
+    map_window["btnTab" .. i]:addChangeCallback(function()
+      map_event("map_click", "tab " .. t[1])
+      show_tab(t[1])
+    end)
+  end
   map_window.btnGod:setVisible(false)
   map_window.btnGod:addChangeCallback(function()
     map_event("map_click", "button god")
@@ -991,7 +1127,7 @@ local function build_map()
     map_window["btnFlight" .. i]:addChangeCallback(function()
       local f = map_spec and type(map_spec.flights) == "table" and map_spec.flights[i]
       if not f then return end
-      map_window.txtInfo:setText(tostring(f.info or f.label or ""))
+      set_info(f.info or f.label or "")
       if type(f.fit) == "table" then bring_into_view(map_view, f.fit) end
       map_zoomed = is_zoomed(map_view)
       map_selected = f.select
@@ -1069,9 +1205,8 @@ local function open_map(spec)
   end
   map_spec = spec
   pcall(function() map_window:setText(tostring(spec.title or "Campaign")) end)
-  map_window.txtPanel:setText(table.concat(type(spec.panel) == "table" and spec.panel or {}, "\n"))
   map_flights_t = spec.flights_t
-  set_flights(spec)
+  set_tabs(spec)
   pcall(set_speeds, spec)
   pcall(set_god, spec)
   local ok_mode, err_mode = pcall(function() map_view:setMapMode(spec.mode or "map") end)

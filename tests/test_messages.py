@@ -167,6 +167,16 @@ class WarMapTests(unittest.TestCase):
         self.assertNotIn("TRAFFIC", old["panel"])
         self.assertNotIn("results", old)
 
+    def test_the_traffic_tab_has_it_whole(self):
+        long = "Ford 9 back: claims 1 launcher or radar destroyed at Al-Dumayr, and more besides"
+        run(self.m.send(Message(P.ROUTINE, S.WING, long)))
+        spec = self.wm.spec(show=True, keep_view=False, player_id=1)
+        log = spec["tabs"]["log"]
+        self.assertEqual(log[0], f"* 08:03L WING: {long}")            # not cut: the client wraps it
+        self.assertTrue(log[1].startswith("* 08:03L FLASH SERVER"))
+        cut = [l for l in spec["panel"] if "Ford 9" in l][0]          # the one-text panel still cuts it
+        self.assertTrue(cut.endswith("..."))
+
     def test_opening_the_map_reads_the_traffic(self):
         tasks = []
         self.assertTrue(self.wm.on_player({"kind": "client_web", "player_id": 1, "stage": "map_read"}, tasks.append))
@@ -246,9 +256,12 @@ class ClientScriptTests(unittest.TestCase):
         from pathlib import Path
         lua = (Path(__file__).resolve().parents[1] / "lua" / "client" / "campaign_client.lua").read_text()
         import re
-        from campaign.warmap import GOD_VERSION
+        from campaign.warmap import GOD_VERSION, TABS_VERSION
         version = int(re.search(r"^local VERSION = (\d+)$", lua, re.M).group(1))
-        self.assertEqual(version, GOD_VERSION)          # the latest: the god view button
+        self.assertEqual(version, TABS_VERSION)         # the latest: the panel's tabs
+        self.assertGreater(TABS_VERSION, GOD_VERSION)
+        for key in ("spec.status", "spec.tabs", "spec.flights_more"):
+            self.assertIn(key, lua)
         self.assertGreaterEqual(version, MESSAGES_VERSION)
         self.assertIn('to_server("campaignClick", "god")', lua)
         for method in ("campaignNotice", "campaignStrip"):

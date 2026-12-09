@@ -617,6 +617,18 @@ class WarMapTests(unittest.IsolatedAsyncioTestCase):
         panel = self.map.spec(show=True, keep_view=False)["panel"]
         self.assertEqual(panel[:2], ["Day 2  09:30", "Few clouds"])   # the campaign's day
 
+    def test_the_panels_tabs(self):
+        # Client version 35: the status above the tabs, a tab each for the war, support and traffic.
+        self.map.set_mission({"abs": 9.5 * 3600, "weather": {"preset": "Preset1"}}, self.w.state.clock)
+        self.map.add_news("coalition takes East Town")
+        spec = self.map.spec(show=True, keep_view=False)
+        self.assertEqual(spec["status"], ["Day 2  09:30", "Few clouds"])
+        self.assertEqual(set(spec["tabs"]), {"war", "support", "log"})
+        self.assertEqual(spec["tabs"]["war"], ["blue 2 objectives, red 3", "No battles"])   # no FRONT heading, no indent
+        self.assertEqual(spec["tabs"]["log"], ["09:30 Coalition takes East Town"])   # news, newest first
+        self.assertEqual(spec["flights_more"], "")
+        self.assertNotIn("UPCOMING FLIGHTS", "\n".join(spec["panel"]))
+
 class SettingTests(unittest.TestCase):
     def test_map_refresh(self):
         self.assertEqual(server_config({}).map_refresh_s, 30)
