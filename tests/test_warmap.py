@@ -398,6 +398,25 @@ class WarMapTests(unittest.IsolatedAsyncioTestCase):
         await self.map.tick()
         self.assertEqual(len(self.hooks.maps()), 2)
 
+    async def test_an_open_map_refreshes_live(self):
+        # Client script 36 says when the map is on screen (map_read) and shut (map_hidden): open,
+        # it's refreshed every live_s (5 s) so flights move; shut, every refresh_s. Older: refresh_s.
+        for pid, version in ((1, warmap.LIVE_VERSION), (2, warmap.LIVE_VERSION - 1)):
+            self.map.on_player({"kind": "client_hello", "player_id": pid, "version": version}, self.bg)
+            self.map.on_player({"kind": "client_web", "player_id": pid, "stage": "map_read"}, self.bg)
+        await self.settle()
+        start = len(self.hooks.maps())
+        for _ in range(4):
+            self.now += 6
+            await self.map.tick()
+        sent = [p for p, *_ in self.hooks.maps()[start:]]
+        self.assertEqual(sent, [1, 1, 1, 1])               # 24 s: player 2 waits for 30
+        self.map.on_player({"kind": "client_web", "player_id": 1, "stage": "map_hidden"}, self.bg)
+        for _ in range(3):
+            self.now += 6
+            await self.map.tick()
+        self.assertEqual([p for p, *_ in self.hooks.maps()[start + 4:]], [2])   # 1 shut: back to 30 s
+
     async def test_map_command_shows_it(self):
         self.assertTrue(self.map.on_player({"kind": "chat_command", "player_id": 5, "text": "map"}, self.bg))
         self.assertFalse(self.map.on_player({"kind": "chat_command", "player_id": 5, "text": "status"}, self.bg))
@@ -633,6 +652,10 @@ class SettingTests(unittest.TestCase):
     def test_map_refresh(self):
         self.assertEqual(server_config({}).map_refresh_s, 30)
         self.assertEqual(server_config({"map_refresh_s": 10}).map_refresh_s, 10)
+        self.assertEqual(server_config({}).map_live_s, 3)
+        for bad in ({"map_live_s": 1}, {"map_live_s": 40}):
+            with self.assertRaises(SettingsError):
+                server_config(bad)
         for bad in ({"map_refresh_s": 1}, {"map_refresh_s": "30"}):
             with self.assertRaises(SettingsError):
                 server_config(bad)
@@ -650,6 +673,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         e = Engine(load_settings(None), make(), mission_call=mission, hooks_call=hooks)
         self.assertIsNotNone(e.warmap)
         self.assertEqual((e.warmap.intel.name, e.warmap.god_view), ("intel", False))   # item 28: beliefs drawn
+        self.assertEqual(e.air.on_passed.__name__, "on_dcs_waypoint")   # RECON flights in DCS take their film
         e.on_player({"kind": "client_hello", "player_id": 2, "version": 4})
         await asyncio.gather(*e.tasks)
         (pid, show, keep), = hooks.maps()

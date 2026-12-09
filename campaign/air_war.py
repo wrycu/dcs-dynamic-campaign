@@ -267,8 +267,18 @@ class AirWar:
             self._dead(f, wp, rng)
         elif wp.action == "BOMB":
             self._bomb(f, wp, rng)
-        elif wp.action == "RECON" and self.intel is not None and wp.params.get("target_id"):
-            self.intel.overflown(side, str(wp.params["target_id"]), f.id, f.callsign or f.id)
+        elif wp.action == "RECON":
+            self._recon(f, wp)
+
+    def on_dcs_waypoint(self, f: Flight, idx: int) -> None:
+        """A flight in DCS passed waypoint ``idx`` (``AirSpawner.on_passed``). DCS fights its fights;
+        only a RECON flight's film is the campaign's: it was over its target (item 28)."""
+        if 0 <= idx < len(f.waypoints) and f.waypoints[idx].action == "RECON" and f.aircraft > 0:
+            self._recon(f, f.waypoints[idx])
+
+    def _recon(self, f: Flight, wp: Waypoint) -> None:
+        if self.intel is not None and wp.params.get("target_id"):
+            self.intel.overflown(self.side_of(f), str(wp.params["target_id"]), f.id, f.callsign or f.id)
 
     def _targets(self, side: Side, wp: Waypoint, radius: float) -> list[GroundUnit]:
         return [u for u in self.state.ground_units.values() if u.side is not side and u.side is not Side.NEUTRAL

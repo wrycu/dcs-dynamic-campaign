@@ -79,6 +79,7 @@ WP_WORD = {"CAS": "TGT", "BOMB": "TGT", "SEAD": "TGT", "DEAD": "TGT", "RECON": "
 NEWS_CHARS = 60
 GOD_VERSION = 34           # the client script with the god view button (item 28)
 TABS_VERSION = 35          # the client script whose panel has tabs (spec status, tabs, flights_more)
+LIVE_VERSION = 36          # the client script that says when the map is shut (map_hidden): live refresh while open
 OLD_TRAFFIC = 8            # traffic in the one-text panel (before TABS_VERSION)
 TAB_TRAFFIC = 20           # in the Log tab (the client shows what fits)
 NEWS_KEPT = 8
@@ -1178,6 +1179,7 @@ class Viewer:
     sent: float = 0.0          # real time of the last map sent
     ucid: str | None = None    # from player_connect or a click: their seat in a flight
     modules: list[str] | None = None   # their DCS's Mods/aircraft folders (client script 31), if said
+    open: bool = False         # the map is on their screen (map_read .. map_hidden, client script LIVE_VERSION)
 
 
 class WarMap:
@@ -1185,13 +1187,14 @@ class WarMap:
 
     def __init__(self, state: CampaignState, theater: Theater, hooks_call: HookCall, *, side: Side = Side.BLUE,
                  magvar: float = 0.0, title: str = "Campaign", side_names: dict[Side, str] | None = None,
-                 refresh_s: float = 30.0, clock: Callable[[], float] = time.monotonic,
+                 refresh_s: float = 30.0, live_s: float = 3.0, clock: Callable[[], float] = time.monotonic,
                  max_flight: int = MAX_FLIGHT) -> None:
         self.st, self.th, self.hooks_call = state, theater, hooks_call
         self.max_flight = max_flight   # player flights grow to this many jets for their players
         self.side, self.magvar, self.title = side, magvar, title
         self.side_names = side_names or {}
         self.refresh_s = refresh_s
+        self.live_s = live_s      # the refresh while a player has the map open (client script LIVE_VERSION)
         self.clock = clock
         self.viewers: dict[int, Viewer] = {}
         self.news: deque[str] = deque(maxlen=NEWS_KEPT)
@@ -1285,6 +1288,11 @@ class WarMap:
         self.last_build_ms = (time.perf_counter() - t0) * 1000
         return spec
 
+    @staticmethod
+    def is_open(v: Viewer) -> bool:
+        """The map is on the viewer's screen: only a client script that says when it's shut is believed."""
+        return v.open and (v.version or 0) >= LIVE_VERSION
+
     def god_key(self, player_id: int) -> str:
         return self.ucids.get(player_id) or f"#{player_id}"
 
@@ -1369,8 +1377,14 @@ class WarMap:
             background(self._safe(self._hello(pid)))
             return True
         if kind == "client_web" and data.get("stage") == "map_read":   # the map came on screen (item 52)
+            if pid in self.viewers:
+                self.viewers[pid].open = True
             if self.messages is not None:
                 background(self._safe(self.messages.mark_read(pid)))
+            return True
+        if kind == "client_web" and data.get("stage") == "map_hidden":   # shut (client script LIVE_VERSION)
+            if pid in self.viewers:
+                self.viewers[pid].open = False
             return True
         if kind == "client_web" and str(data.get("stage", "")).startswith("map"):
             log.info("MAP player %s: %s", pid, str(data.get("detail") or "").replace("\n", " | "))
@@ -1531,11 +1545,12 @@ class WarMap:
             log.warning("war map: %s", e)
 
     async def tick(self) -> None:
-        """Refresh each viewer's map every ``refresh_s`` (hidden maps too: the hotkey shows the latest)."""
+        """Refresh each viewer's map every ``refresh_s`` (hidden maps too: the hotkey shows the latest),
+        every ``live_s`` while it's on their screen, so flights move on it."""
         if self._sending:
             return
         now = self.clock()
-        due = [v for v in self.viewers.values() if now - v.sent >= self.refresh_s]
+        due = [v for v in self.viewers.values() if now - v.sent >= (self.live_s if self.is_open(v) else self.refresh_s)]
         if not due:
             return
         self._sending = True

@@ -78,6 +78,8 @@ class AirSpawner:
         # Players' flights in DCS (adopt): DCS group or unit name -> (flight id, unit index or None).
         self.client_names: dict[str, tuple[str, int | None]] = {}
         self.client: set[str] = set()     # ids of the flights flown in a Client group
+        # A flight in DCS passing waypoint i (``_track_route``): the air war's RECON overflight (item 28).
+        self.on_passed: Callable[[Flight, int], None] | None = None
 
     # ---------- save / load ----------
 
@@ -368,7 +370,8 @@ class AirSpawner:
         waypoint can be skipped between reports). An ORBIT waypoint stays the next one until its
         time is up, measured on the campaign clock from when the flight first got there, so a
         flight taken out of DCS mid-orbit comes back for the rest of it. An attack waypoint (CAS,
-        SEAD, DEAD, BOMB) is never skipped: it is passed only by reaching it. A LAND waypoint is never
+        SEAD, DEAD, BOMB) is never skipped: it is passed only by reaching it, nor is a RECON one (the
+        film: ``on_passed``). A LAND waypoint is never
         passed by flying near it, only by landing: a flight overhead or in the pattern hasn't
         landed, and taken out of DCS there it must still fly to the field and land.
         """
@@ -376,8 +379,8 @@ class AirSpawner:
         for j in range(f.next_wp, len(f.waypoints)):
             wp = f.waypoints[j]
             if math.dist((f.pos.x, f.pos.y), (wp.pos.x, wp.pos.y)) > self.cfg.wp_reached_m:
-                if wp.action in ATTACK_RADIUS_M:
-                    break   # never skip an attack: a later point near the route doesn't mean it's done
+                if wp.action in ATTACK_RADIUS_M or wp.action == "RECON":
+                    break   # never skip an attack (or a look): a later point near the route doesn't mean it's done
                 continue
             if wp.action == "LAND":
                 f.next_wp, f.hold_until = j, None
@@ -390,6 +393,8 @@ class AirSpawner:
                 f.next_wp, f.hold_until = j + 1, None
                 if wp.action == "EXIT":
                     exits.append(f)
+                if self.on_passed is not None:
+                    self.on_passed(f, j)
             return
         if f.hold_until is not None and now >= f.hold_until:
             # Orbit over and the flight has left the area for its next leg.

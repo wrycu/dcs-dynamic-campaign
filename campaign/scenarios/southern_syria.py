@@ -75,6 +75,7 @@ class SouthernSyria(Scenario):
                            in_play=self.built.in_play)
         air = AirWar(engine.state, self.theater, postures, notify=air_news)
         engine.air_bubble.on_waypoint = air.on_waypoint
+        engine.air.on_passed = air.on_dcs_waypoint   # a RECON flight in DCS over its target (item 28)
         air.intel = Intel(engine.state, self.theater, report=engine.intel_report)
         return [ground, air, air.intel, Planner(engine.state, self.theater, postures, ground, air)]
 

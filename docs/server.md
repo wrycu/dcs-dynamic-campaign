@@ -87,12 +87,14 @@ bearing and range from the player to each. Use `build/campaign-smoke.miz`;
 
 ## The war map
 
-Players with the opt-in client script (`lua/client/campaign_client.lua`, version 16; 32 for the time buttons, 34 for the god view button, 35 for the panel's tabs) get the war
+Players with the opt-in client script (`lua/client/campaign_client.lua`, version 16; 32 for the time buttons, 34 for the god view button, 35 for the panel's tabs, 36 for live refresh) get the war
 in a full-screen native DCS window with the Mission Editor's map (proof P21), built by `campaign/warmap.py`
 for scenarios with a map layer (`southern_syria`). On loading in, a player's script says hello
 and the server sends the map hidden: **Ctrl+Shift+F8** shows or hides it; `-map` in chat sends it
 and opens it. It's refreshed every `map_refresh_s` for everyone who has it: in place if it's
-open (the view stays where the player left it), and kept for the hotkey if it isn't. The `MAP`
+open (the view stays where the player left it), and kept for the hotkey if it isn't. While it's
+on a player's screen it's refreshed every `map_live_s` (3 s: the war moves once per telemetry report, every 3 s) instead, so flights move on it
+(client script 36, which tells the server when the map is shut). The `MAP`
 lines in the log say what was sent (objects, size, build time) and how each client got on.
 
 The panel beside the map (client script 35): the day, time, war speed and weather at the top,
@@ -252,6 +254,7 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
 | `status_s` | `60` | Real seconds between console status lines. |
 | `slot_sides` | `[0, 2]` | Sides players may take: 0 spectators, 1 red, 2 blue. |
 | `map_refresh_s` | `30` | Real seconds between war map refreshes (at least 5). |
+| `map_live_s` | `3` | Real seconds between war map refreshes while it's open on a player's screen (client script 36); 2 to `map_refresh_s`. |
 | `mission_template` | `""` | The .miz the session mission is built from (it needs a player aircraft to copy). `""`: `a2a.miz` in Saved Games' Missions, as the test missions. |
 | `missions_dir` | `""` | Where the session mission is written; must be under Saved Games' Missions, where the Hooks load it from. `""`: `Missions/campaign-dev`. |
 

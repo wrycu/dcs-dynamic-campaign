@@ -31,6 +31,7 @@ local defaults = {
   max_lines = 200,           -- inbound lines handled per pump
   max_bytes = 256 * 1024,    -- outbound bytes written per pump
   hit_throttle = 1.0,        -- seconds between forwarded hits on the same target
+  shot_throttle = 10.0,      -- seconds between forwarded shots by the same ground unit
 }
 
 local cfg = {}
@@ -244,6 +245,7 @@ local B = {
   dead = {},        -- unit/static/scenery name -> true (dedupe DEAD / UNIT_LOST / CRASH)
   suppressed = {},  -- group name -> true while being despawned (ignore its loss events)
   hit_last = {},    -- target name -> model time of last forwarded hit
+  shot_last = {},   -- ground unit name -> model time of its last forwarded shot (item 28)
   left = {},        -- unit name -> model time a player left it (slot change / disconnect)
   ejected = {},     -- unit name -> true once its pilot ejected
   walkers = {},     -- ejected pilots, followed in telemetry: key -> { obj, from (unit description) }
@@ -432,6 +434,22 @@ local event_map = {
   [E.S_EVENT_CRASH] = function(e) report_loss(e.initiator) end,
   [E.S_EVENT_KILL] = function(e)
     emit("kill", { killer = describe(e.initiator), victim = describe(e.target), weapon = e.weapon_name })
+  end,
+  -- A ground unit firing a missile (a SAM) at an aircraft: the campaign's intel learns the site is
+  -- alive (backlog item 28). Ground shooters only, at most one per unit per shot_throttle.
+  [E.S_EVENT_SHOT] = function(e)
+    local ground = false
+    pcall(function() ground = e.initiator:getDesc().category == Unit.Category.GROUND_UNIT end)
+    if not ground then return end
+    local target
+    pcall(function() target = e.weapon:getTarget() end)
+    if not target then return end
+    local sh = describe(e.initiator)
+    if not sh or not sh.name then return end
+    local last = B.shot_last[sh.name]
+    if last and now() - last < cfg.shot_throttle then return end
+    B.shot_last[sh.name] = now()
+    emit("shot", { shooter = sh, target = describe(target) })
   end,
   [E.S_EVENT_HIT] = function(e)
     local t = describe(e.target)

@@ -40,7 +40,8 @@ This client -> server:
   campaignClick(key)             a window button (or a page's edQuery "click") was pressed.
   campaignWebEvent(stage, detail)  how the window and web page got on (window, open, created,
                                    loaded, mount_failed), and the map (map, map_click; version 33:
-                                   map_read when the map comes on screen: its traffic is seen).
+                                   map_read when the map comes on screen: its traffic is seen;
+                                   version 36: map_hidden when it's shut).
 
 On a server hosted from a player's DCS (MULTIPLAYER > New server), the host is a player too: the
 campaign Hooks and this script then run in the same Lua state, and calls between them skip the
@@ -49,7 +50,7 @@ network (DCS can't send RPC to itself).
 Lua 5.1 (DCS).
 ]]
 
-local VERSION = 35
+local VERSION = 36
 
 local function log_info(msg) log.write("CAMPAIGN-CLIENT", log.INFO, msg) end
 local function log_error(msg) log.write("CAMPAIGN-CLIENT", log.ERROR, msg) end
@@ -441,6 +442,14 @@ local LINE_STYLES = {   -- the editor's line styles: texture, and its height (th
 }
 
 local map_window, map_view, map_spec = nil, nil, nil
+-- Version 36: the map off the screen, and the server told (it refreshes an open map every
+-- map_live_s, a shut one every map_refresh_s).
+local function hide_map()
+  if map_window and map_window:getVisible() then
+    map_window:setVisible(false)
+    pcall(function() to_server("campaignWebEvent", "map_hidden", "") end)
+  end
+end
 local map_stale = false    -- map_spec arrived while the window was hidden: draw it when shown
 local map_info = {}        -- "u<id>" / "d<id>" -> what a click on that object shows
 local map_icons = {}       -- { x, y, info } of each icon, for clicks (our own hit test)
@@ -1052,7 +1061,7 @@ end
 
 -- Fly: the jet, not the map (it stays for the hotkey).
 close_war_map = function()
-  if map_window then map_window:setVisible(false) end
+  if map_window then hide_map() end
 end
 
 local function build_map()
@@ -1162,8 +1171,8 @@ local function build_map()
       b:setEnabled(false)
     end)
   end
-  map_window.btnCloseMap:addChangeCallback(function() map_window:setVisible(false) end)
-  map_window.onClose = function() map_window:setVisible(false) end
+  map_window.btnCloseMap:addChangeCallback(function() hide_map() end)
+  map_window.onClose = function() hide_map() end
 end
 
 -- The screen size changed since the window was built (a resolution change): build it again.
@@ -1227,7 +1236,7 @@ toggle_map = function()
     close_map()
   end
   if map_window and map_window:getVisible() then
-    map_window:setVisible(false)
+    hide_map()
   elseif map_spec and (map_stale or not map_window) then
     -- Draw what came while it was hidden; keep the view the player left, if the window exists.
     local spec = {}
@@ -2048,7 +2057,7 @@ function RPC.method.campaignRideSoon(sender_id, s)
   -- mission is loaded): shut it again. A map the player opened stays.
   if s > 0 and auto_opened_at and os.clock() - auto_opened_at < AUTO_CLOSE_S and map_window
      and map_window:getVisible() then
-    map_window:setVisible(false)
+    hide_map()
     log_info("map: shut again, a ride is coming")
   end
 end

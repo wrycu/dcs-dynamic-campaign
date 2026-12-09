@@ -147,6 +147,9 @@ class Intel:
         self.pending: list[tuple[Side, str, str, str, Strike]] = []
         # Recon overflights whose flights aren't back yet: (side, target id, flight id, callsign, t, values).
         self.films: list[tuple[Side, str, str, str, float, dict[str, Any]]] = []
+        # DCS unit names whose loss is already off their formation (``unit_killed``): a ``kill``
+        # after it measures what was there before with the unit put back.
+        self.dead_names: dict[str, str] = {}
 
     # ---------- System ----------
 
@@ -169,12 +172,36 @@ class Intel:
         pass
 
     def on_event(self, data: dict[str, Any]) -> None:
-        """A campaign flight in DCS killing a vehicle of a campaign formation: its strike (exact; the
-        flight claims it when it's back). What was there before is taken at its first kill."""
-        if data.get("kind") != "kill":
+        """From DCS:
+        - ``kill``: a campaign flight killing a vehicle of a campaign formation: its strike (exact;
+          the flight claims it when it's back). What was there before is taken at its first kill,
+          with the victim put back if its loss came first (``unit_killed``).
+        - ``shot``: a campaign SAM site firing at a campaign flight: it's alive (``fired``)."""
+        kind = data.get("kind")
+        if kind == "unit_killed":
+            unit = data.get("unit") or {}
+            p = parse_dcs_name(unit.get("name"))
+            if p and p.prefix == PREFIX_GROUND and unit.get("type"):
+                self.dead_names[str(unit["name"])] = str(unit["type"])
+                if len(self.dead_names) > 500:
+                    self.dead_names.pop(next(iter(self.dead_names)))
             return
+        if kind == "shot":
+            shooter = parse_dcs_name((data.get("shooter") or {}).get("name"))
+            target = parse_dcs_name((data.get("target") or {}).get("name"))
+            if not (shooter and target and shooter.prefix == PREFIX_GROUND and target.prefix == PREFIX_FLIGHT):
+                return
+            u = self.state.ground_units.get(shooter.model_id)
+            f = self.state.flights.get(target.model_id)
+            sq = self.state.squadrons.get(f.squadron_id) if f is not None else None
+            if u is not None and sq is not None and u.side is not sq.side and u.role is GroundRole.SAM:
+                self.fired(sq.side, u)
+            return
+        if kind != "kill":
+            return
+        victim_d = data.get("victim") or {}
         killer = parse_dcs_name((data.get("killer") or {}).get("name"))
-        victim = parse_dcs_name((data.get("victim") or {}).get("name"))
+        victim = parse_dcs_name(victim_d.get("name"))
         if not (killer and victim and killer.prefix == PREFIX_FLIGHT and victim.prefix == PREFIX_GROUND):
             return
         f = self.state.flights.get(killer.model_id)
@@ -182,7 +209,8 @@ class Intel:
         u = self.state.ground_units.get(victim.model_id)
         if sq is None or u is None or u.side is sq.side:
             return
-        s = self.strike(sq.side, u.id, f.id, f.callsign or f.id)
+        gone = self.dead_names.get(str(victim_d.get("name")))
+        s = self.strike(sq.side, u.id, f.id, f.callsign or f.id, put_back=gone)
         if s is not None:
             s.killed += 1
 
@@ -209,8 +237,18 @@ class Intel:
             return None
         return SAM if u.role is GroundRole.SAM else FORMATION
 
-    def measure(self, target_id: str) -> dict[str, Any]:
-        """The target as it is now."""
+    def measure(self, target_id: str, put_back: str | None = None) -> dict[str, Any]:
+        """The target as it is now; ``put_back``: with one more of that type (a DCS loss already
+        taken off it, measured as before the kill)."""
+        if put_back:
+            u = self.state.ground_units.get(target_id)
+            if u is not None:
+                was = dict(u.composition)
+                u.composition[put_back] = u.composition.get(put_back, 0) + 1
+                try:
+                    return self.measure(target_id)
+                finally:
+                    u.composition = was
         kind = self.kind_of(target_id)
         if kind == AIRBASE:
             os_ = self.state.objectives[target_id]
@@ -236,16 +274,18 @@ class Intel:
 
     # ---------- strikes ----------
 
-    def strike(self, side: Side, target_id: str, flight_id: str, callsign: str = "") -> Strike | None:
-        """Call before the attack does its damage (what the side knew is taken then); set the
-        returned ``Strike``'s ``killed``/``hits`` after. None for a target that isn't one."""
+    def strike(self, side: Side, target_id: str, flight_id: str, callsign: str = "",
+               put_back: str | None = None) -> Strike | None:
+        """Call before the attack does its damage (what the side knew is taken then; ``put_back``:
+        see ``measure``); set the returned ``Strike``'s ``killed``/``hits`` after. None for a target
+        that isn't one."""
         kind = self.kind_of(target_id)
         if kind is None:
             return None
         now = self.state.clock
         b = self.beliefs.get((side, target_id))
         if b is None:
-            b = Belief(side, target_id, kind, self._name(target_id), self.measure(target_id), now)
+            b = Belief(side, target_id, kind, self._name(target_id), self.measure(target_id, put_back), now)
             self.beliefs[(side, target_id)] = b
         s = next((p[4] for p in self.pending if p[0] is side and p[1] == target_id and p[4].flight_id == flight_id),
                  None)

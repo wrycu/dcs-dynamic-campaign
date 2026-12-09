@@ -85,6 +85,7 @@ class ServerConfig:
     slot_sides: list[int] = field(default_factory=lambda: [0, 2])   # spectators and blue (PvE)
     player_start: str = "hot"       # players' flights start on the ramp "hot" (engines running) or "cold"
     map_refresh_s: float = 30.0     # real seconds between war map refreshes (players with the client script)
+    map_live_s: float = 3.0         # ...while it's on their screen (client script 36: it says when it's shut); the war moves once per telemetry (3 s)
     # The session mission (campaign/session.py), built when a flight lead commits: from this
     # template .miz (it needs a player aircraft to copy), written to this folder (where DCS loads it
     # from). "": the test missions' a2a.miz, and Saved Games/DCS/Missions/campaign-dev.
@@ -129,6 +130,8 @@ class ServerConfig:
             raise ValueError("autosave_s and status_s must be positive")
         if self.map_refresh_s < 5:
             raise ValueError("map_refresh_s must be at least 5")
+        if not 2 <= self.map_live_s <= self.map_refresh_s:
+            raise ValueError("map_live_s must be at least 2 and at most map_refresh_s")
         if not self.slot_sides or any(s not in (0, 1, 2) for s in self.slot_sides):
             raise ValueError("slot_sides must list sides 0 (spectators), 1 (red) or 2 (blue)")
         if not 5 <= self.ride_kmh <= 80:
@@ -147,7 +150,7 @@ class ServerConfig:
 
 SERVER_TYPES: dict[str, type | tuple[type, ...]] = {
     "host": str, "port": int, "save": str, "autosave_s": (int, float), "status_s": (int, float), "slot_sides": list,
-    "player_start": str, "map_refresh_s": (int, float), "mission_template": str, "missions_dir": str,
+    "player_start": str, "map_refresh_s": (int, float), "map_live_s": (int, float), "mission_template": str, "missions_dir": str,
     "ride_to_jet": bool, "ride_kmh": (int, float), "squadron_statics": int, "ground_crew": bool, "armed_stand_ins": bool,
     "max_flight_size": int, "parked_nm": (int, float), "max_speed": int, "messages_to_chat": bool,
     "god_view": bool, "god_view_toggle": bool,

@@ -256,10 +256,12 @@ class ClientScriptTests(unittest.TestCase):
         from pathlib import Path
         lua = (Path(__file__).resolve().parents[1] / "lua" / "client" / "campaign_client.lua").read_text()
         import re
-        from campaign.warmap import GOD_VERSION, TABS_VERSION
+        from campaign.warmap import GOD_VERSION, LIVE_VERSION, TABS_VERSION
         version = int(re.search(r"^local VERSION = (\d+)$", lua, re.M).group(1))
-        self.assertEqual(version, TABS_VERSION)         # the latest: the panel's tabs
+        self.assertEqual(version, LIVE_VERSION)         # the latest: says when the map is shut
+        self.assertGreater(LIVE_VERSION, TABS_VERSION)
         self.assertGreater(TABS_VERSION, GOD_VERSION)
+        self.assertIn('"map_hidden"', lua)
         for key in ("spec.status", "spec.tabs", "spec.flights_more"):
             self.assertIn(key, lua)
         self.assertGreaterEqual(version, MESSAGES_VERSION)

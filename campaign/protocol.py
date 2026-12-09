@@ -70,6 +70,7 @@ class EventKind:
     UNIT_REMOVED = "unit_removed"    # removed by DCS because its player left it (not a kill)
     KILL = "kill"                    # kill credit (S_EVENT_KILL)
     HIT = "hit"                      # throttled; statics and scenery only
+    SHOT = "shot"                    # a ground unit fired a missile at an aircraft (throttled per unit)
     SCENERY_DESTROYED = "scenery_destroyed"
     EJECTION = "ejection"
     PILOT_DEAD = "pilot_dead"

@@ -9,6 +9,7 @@ status_s = 60             # print a status line this often (real time)
 slot_sides = [0, 2]       # sides players may take: 0 spectators, 1 red, 2 blue (PvE: blue only)
 player_start = "hot"      # players' flights start on the ramp "hot" (engines running) or "cold"
 map_refresh_s = 30        # the war map (players with the client script) is redrawn this often
+map_live_s = 3            # ...and this often while it's open on their screen (client script 36); faster gains nothing: the war moves every 3 s
 # A flight lead's Commit builds the session mission from this template (it needs a player
 # aircraft to copy) into this folder, and loads it. "": a2a.miz and Missions/campaign-dev in
 # Saved Games.

@@ -647,7 +647,35 @@ Steps:
    the war map (client script 34) switches it per player (by ucid; a flight's kneeboards show the
    truth if any of its players has it on). INTEL traffic was step 2. Checked on Southern
    Syria offline (20, 30, 44 h): 250-330 objects, about 85 ms to build, as before.
-4. RECON flights in DCS (AI), DCS kills as claims, and a DCS run.
+4. **Built (2026-12-08), DCS check to come:** in DCS. A RECON flight there takes its film when
+   telemetry has it within ``wp_reached_m`` (9 km) of its RECON waypoint, which is never skipped
+   (as attacks): ``AirSpawner.on_passed`` -> ``AirWar.on_dcs_waypoint`` -> ``Intel.overflown``;
+   the BDA when it lands, as offline. DCS kills were already strikes, and claims when the flight
+   lands; a loss reported before its kill (``unit_killed`` first) is put back when the side's
+   "before" is measured. The mission bridge sends ``shot`` (a ground unit firing a missile at an
+   aircraft, one per unit per 10 s): a campaign SAM site shooting at a campaign flight is alive
+   (``Intel.fired``), as offline. Not done: a runway bombed in DCS isn't a strike (DCS has no
+   runway damage the campaign reads), nor a hit that doesn't kill.
+   **The DCS run:** a strike in DCS -> "?" on the map and the claim on landing ("Colt 4 back:
+   claims ..."); a RECON flight over it in DCS (log: ``INTEL blue: <callsign> over <target> (BDA
+   when it's back)``) -> it lands -> PRIORITY INTEL BDA in the Traffic tab, the map's "?" gone; a
+   struck SAM site that shoots at a flight -> "fired on our aircraft: working". Needs a save whose
+   squadrons have the RECON role (a new one).
+5. **Backlog (asked for 2026-12-09): urgent recon when a decision waits on it.** Today a RECON
+   task scores 6-7 and loses out to CAP and CAS whenever jets are short: in the first DCS
+   campaign (day 1, Vipers all out) the first recon was planned about 8 h after its strike, and
+   Al-Dumayr's belief went (12 h) without one. Keep that as the default: a result nobody needs
+   can wait. But when further action depends on the outcome, plan an urgent recon, scored with
+   the task it unblocks. For example:
+   - a package's way in crosses the ring of a SAM site struck with the result unknown (its route
+     or its SEAD hangs on whether the site still fires);
+   - a re-strike or DEAD on the target is wanted but ``held`` (``BDA_BLIND_H``);
+   - an offensive's next objective, or a CAS/BAI task, is behind a struck formation or site;
+   - a struck airbase whose aircraft would be the next strike's threat.
+   The planner would note these as it scores its tasks (the task that's held or blocked by an
+   unknown result) and raise the RECON task for that target to the blocked task's score. To
+   measure: strike to BDA for the targets that mattered, against today's 6-10 h, with the
+   ground war's outcome the same.
 
 ## 29. Target imagery (BMS: recon)
 

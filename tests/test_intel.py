@@ -121,6 +121,63 @@ class IntelTests(unittest.TestCase):
         self.assertEqual([(s.flight_id, s.killed) for s in b.strikes], [("cas2", 2)])   # one strike, both kills
         self.assertEqual(f.callsign, b.strikes[0].callsign)
 
+    def test_a_dcs_loss_before_its_kill_is_put_back(self):
+        # DCS may report the loss (unit_killed: off the formation) before the kill: what was there
+        # before the strike still counts the victim.
+        self.w.flight("cas2", "blue_sq", FlightState.ON_STATION, mission="CAS")
+        self.intel.on_event({"kind": "unit_killed", "unit": {"name": "gu:red_tanks#4", "type": "T-72B"}})
+        self.tanks.composition["T-72B"] = 29
+        self.intel.on_event({"kind": "kill", "killer": {"name": "fl:cas2#1"},
+                             "victim": {"name": "gu:red_tanks#4", "type": "T-72B"}})
+        b = self.intel.belief(Side.BLUE, "red_tanks")
+        self.assertEqual(b.seen["vehicles"], 30)
+        self.assertEqual(self.tanks.composition["T-72B"], 29)   # only measured with it back
+        self.assertEqual(b.strikes[0].killed, 1)
+
+    def test_a_sam_shot_in_dcs_is_alive(self):
+        self.intel.strike(Side.BLUE, "red_sa6", "dead1", "Colt 4")
+        self.intel.on_event({"kind": "shot", "shooter": {"name": "gu:red_tanks#1"}, "target": {"name": "fl:dead1#1"}})
+        self.intel.on_event({"kind": "shot", "shooter": {"name": "gu:red_sa6#2"}, "target": {"name": "fl:nope#1"}})
+        self.assertTrue(self.intel.belief(Side.BLUE, "red_sa6").unknown)   # not the site, or no flight
+        self.intel.on_event({"kind": "shot", "shooter": {"name": "gu:red_sa6#2"}, "target": {"name": "fl:dead1#1"}})
+        b = self.intel.belief(Side.BLUE, "red_sa6")
+        self.assertEqual((b.unknown, b.look.source), (False, "fired"))
+        self.assertEqual(self.bda[-1], "BDA red sa6: fired on our aircraft: working")
+
+    def test_recon_in_dcs(self):
+        # A RECON flight in DCS: telemetry takes it past its RECON waypoint (never skipped), the
+        # air war takes the film, and the BDA comes when it lands.
+        from campaign.air import AirConfig, AirSpawner
+        from campaign.model import SpawnState, Waypoint
+        air = AirWar(self.w.state, self.w.theater, {})
+        air.intel = self.intel
+        spawner = AirSpawner(self.w.state, None, AirConfig())
+        spawner.on_passed = air.on_dcs_waypoint
+        self.intel.strike(Side.BLUE, "red_tanks", "dead1", "Colt 4").killed = 7
+        self.tanks.composition["T-72B"] = 23
+        r = self.w.flight("recon1", "blue_sq", FlightState.ENROUTE, mission="RECON")
+        r.spawn = SpawnState.SPAWNED
+        r.waypoints = [Waypoint(Pos(0, 0), 5000), Waypoint(Pos(0, 30_000), 5000, action="RECON",
+                                                            params={"target_id": "red_tanks"}),
+                       Waypoint(Pos(0, 60_000), 5000), Waypoint(Pos(0, -60_000), 0, action="LAND")]
+        r.next_wp = 0
+        r.pos = Pos(0, 59_000)              # near the waypoint after it: not past the look
+        spawner._track_route(r, [])
+        self.assertEqual(r.next_wp, 0)
+        r.pos = Pos(0, 2_000)
+        spawner._track_route(r, [])
+        r.pos = Pos(0, 31_000)
+        spawner._track_route(r, [])
+        self.assertEqual(r.next_wp, 2)
+        self.assertTrue(self.intel.recon_out(Side.BLUE, "red_tanks"))
+        self.advance()
+        self.assertTrue(self.intel.belief(Side.BLUE, "red_tanks").unknown)   # the film isn't back
+        r.state = FlightState.LANDED
+        self.advance()
+        b = self.intel.belief(Side.BLUE, "red_tanks")
+        self.assertEqual((b.unknown, b.look.source, b.seen["vehicles"]), (False, "recon", 23))
+        self.assertEqual(self.bda[-1], f"BDA red tanks: 23 vehicles (recon, {r.callsign})")
+
     def test_the_air_war_out_of_dcs_records_its_strikes(self):
         air = AirWar(self.w.state, self.w.theater, {})
         air.intel = self.intel
