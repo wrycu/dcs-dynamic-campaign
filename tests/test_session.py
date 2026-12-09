@@ -213,6 +213,18 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.w.state.session_builds, 1)
         self.assertIn("Uzi 4 BAI is committed", self.e.said[0])
 
+    async def test_the_cartridge_has_the_sa_page(self):
+        # A Hornet's cartridge carries the enemy's air defence as the side believes it, and the front.
+        from campaign.model import GroundRole, Side
+        self.e.scenario = SimpleNamespace(theater=self.w.theater, magvar=0.0)
+        self.w.unit("red_sa6", Side.RED, 0, 40_000, {"Kub 2P25 ln": 4, "Kub 1S91 str": 1}, GroundRole.SAM)
+        with mock.patch.object(self.s, "kneeboard_pages", mock.AsyncMock(return_value={})):
+            _, build = await self.commit()
+        files = build.call_args.args[10]
+        sa = json.loads(files["DTC/uzi_4_1.dtc"])["data"]["SA"]
+        self.assertEqual([(t["text"], t["threat_type"]) for t in sa["MEZ_THRTS"]], [("6", "SAM SA-6 'Gainful'")])
+        self.assertTrue(sa["FAOR_FLOT"]["FLOT"])
+
     async def test_who_cant_commit(self):
         f = self.f
         f.player_seats = {1: "lead", 2: "abc"}

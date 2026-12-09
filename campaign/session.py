@@ -6,7 +6,8 @@
    flight still on the ground. Seats with a player are Client slots, the rest AI in the same group
    (the native wingman, Run 25). Each group has the flight's type, loadout, route, callsigns
    (``Uzi 4-1``), parking (checked as for AI ramp starts) and, for a Hornet, each Client seat's
-   cartridge, set to load itself. Each flight's kneeboard pages go in too (campaign/kneeboard.py),
+   cartridge, set to load itself, with the SA page's threat rings and front line as the side
+   believes them (campaign/sa_page.py). Each flight's kneeboard pages go in too (campaign/kneeboard.py),
    with its taxi page (campaign/taxi_brief.py): the runway in use, and the taxi from its spots.
    The mission's date and time are the campaign's now. The template's own player slots are dropped. The Hooks then load it, so everyone goes back to the
    slot screen. Refused while a player is in a jet: the reload would take it away.
@@ -34,7 +35,8 @@ from typing import TYPE_CHECKING, Any
 from .bridge import BridgeError
 from .messages import Message, Precedence, Station
 from .catalog import flight_cruise_ms
-from .dtc import DtcWaypoint, hornet_dtc
+from . import sa_page
+from .dtc import DtcWaypoint, MezThreat, hornet_dtc
 from .flight_spawn import Takeoff, build_flight_spawn
 from .model import Flight, FlightState, Pos, Side, SpawnState, StartMode
 from .protocol import as_list
@@ -42,6 +44,7 @@ from . import kneeboard, navaids, taxi_brief
 from .geography import Geography, load_geography
 from .theater import theater_dir
 from .dressing import Dressing
+from .warmap import Picture
 from .rides import Rides
 from .seats import FLY_OPEN_S, LATE_S, group_label, leave_seat, seat_name, seat_of, shrink
 
@@ -71,13 +74,15 @@ def cartridge_name(f: Flight, seat: int) -> str:
 def client_group(f: Flight, aircraft_type: str, side: Side, takeoff: Takeoff, *, cold: bool = False,
                  fuel_kg: float | None = None, cruise_ms: float | None = None,
                  theatre: str = "Syria", ground_m: dict[tuple[int, int], float] | None = None,
-                 tails: list[str] | None = None) -> tuple[dict[str, Any], dict[str, bytes]]:
+                 tails: list[str] | None = None,
+                 sa: tuple[list[MezThreat], list[list[Pos]]] | None = None) -> tuple[dict[str, Any], dict[str, bytes]]:
     """The flight's Client group for the session mission (the patcher's ``client_groups`` entry,
     tools/miz/patch_mission.lua), and the files it needs in the .miz (cartridges). A Hornet
     player's cartridge loads itself in the jet with the flight's waypoints as sequence 1, at their
     planned altitudes and speed; attack steerpoints at ground level (``ground_m``: the terrain's
     elevation there, by kneeboard.ground_key), as the kneeboard gives them. ``tails``: the jets'
-    board numbers (the airframes held for the flight)."""
+    board numbers (the airframes held for the flight). ``sa``: the SA page's threat rings and front
+    line for the Hornet's cartridge (``Session.sa_picture``)."""
     start = StartMode.RAMP_COLD if cold else StartMode.RAMP_HOT
     spawn = build_flight_spawn(dataclasses.replace(f, start=start, next_wp=0), aircraft_type, side, takeoff=takeoff,
                                number=f.number or None, speed_ms=cruise_ms, tails=tails)
@@ -110,7 +115,8 @@ def client_group(f: Flight, aircraft_type: str, side: Side, takeoff: Takeoff, *,
                 ground = (ground_m or {}).get(kneeboard.ground_key(wp.pos)) if wp.action in kneeboard.ATTACKS else None
                 pts.append(DtcWaypoint(wp.pos, ground if ground is not None else wp.alt_m, names[n - 1],
                                        alt_m=wp.alt_m, speed_kmh=kmh))
-            files[f"DTC/{name}.dtc"] = json.dumps(hornet_dtc(name, theatre, pts, route=1), indent=4).encode()
+            dtc = hornet_dtc(name, theatre, pts, route=1, threats=sa[0] if sa else None, flot=sa[1] if sa else None)
+            files[f"DTC/{name}.dtc"] = json.dumps(dtc, indent=4).encode()
             spec["dtc"] = name
         units.append(spec)
     group = {"name": group_label(f), "airdrome_id": takeoff.airdrome_id, "x": takeoff.pos.x, "y": takeoff.pos.y,
@@ -242,9 +248,10 @@ class Session:
             ground = await self.ground_heights([wp.pos for wp in f.waypoints if wp.action in kneeboard.ATTACKS])
             # Its jets are the squadron's airframes, held for it: their tails on them.
             f.airframes = sq.hold(f.aircraft, self.st.held(sq.id, f.id), f.airframes)
+            sa = await asyncio.to_thread(self.sa_picture, f, takeoff.pos) if sq.aircraft_type == HORNET else None
             group, more = client_group(f, sq.aircraft_type, sq.side, takeoff, cold=cold, fuel_kg=fuel, ground_m=ground,
                                        cruise_ms=flight_cruise_ms(self.st, f), theatre=str(info.get("theatre") or ""),
-                                       tails=[sq.tail(n) for n in f.airframes] or None)
+                                       tails=[sq.tail(n) for n in f.airframes] or None, sa=sa)
             groups.append(group)
             files.update(more)
             taxi = await self.taxi_plan(f, takeoff, str(info.get("theatre") or ""))
@@ -281,6 +288,28 @@ class Session:
             return base.net, pl, seats
         except Exception as e:  # noqa: BLE001 - the page is an extra
             log.warning("SESSION %s's taxi page failed: %s", f.callsign, e)
+            return None
+
+    def sa_picture(self, f: Flight, base: Pos | None) -> tuple[list[MezThreat], list[list[Pos]]] | None:
+        """The SA page's threat rings and front line for the flight's jets (campaign/sa_page.py):
+        the enemy's air defence as its side believes it (or the truth, god view), closest to its
+        route first. None if it can't be worked out; never raises (the cartridge goes without)."""
+        th = getattr(self.e.scenario, "theater", None) if hasattr(self.e, "scenario") else None
+        wm = self.e.warmap
+        if th is None:
+            return None
+        try:
+            side = self.st.squadrons[f.squadron_id].side
+            pic = Picture(self.st, th, side, intel=getattr(wm, "intel", None), god_view=self.god_view(f),
+                          terrain=wm.terrain() if wm is not None else None)
+            pic.build()
+            route = ([base] if base is not None else []) + [wp.pos for wp in f.waypoints]
+            front = wm.terrain().front if wm is not None else []
+            mez, lines = sa_page.threats(pic.enemy_ad, route), sa_page.flot(front, route)
+            log.info("SESSION %s: SA page, %d threat rings, %d front lines", f.callsign, len(mez), len(lines))
+            return mez, lines
+        except Exception as e:  # noqa: BLE001 - an extra: the cartridge goes without
+            log.warning("SESSION %s's SA page failed: %s", f.callsign, e)
             return None
 
     def god_view(self, f: Flight) -> bool:

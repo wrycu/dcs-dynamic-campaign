@@ -1470,6 +1470,52 @@ read), how the player reports it (the war map, the F10 menu, or on landing by it
 exact it is (their DCS kills are exact; what about what they missed?). Delivered when they're
 back, as recon (item 28).
 
+## 58. Known threats in the jet (asked for 2026-12-09)
+
+The enemy's air defence and the front on the jet's own displays at spawn, loaded by themselves
+(no cartridge to import). DCS reads them only from the cartridge: the Hornet's SA page draws
+``SA.MEZ_THRTS`` (40 rings) and ``SA.FAOR_FLOT`` (3 lines of 7 points); the cartridge's "mirror"
+flag is the editor's "Do not upload tab data", not a way to take them from the mission. The
+Viper's is ``THREAT_PTS`` (HSD). The session mission already loads each Hornet player's cartridge
+by itself, so they go in that.
+
+Steps:
+1. **Done (2026-12-09), checked in DCS:** the Hornet (campaign/sa_page.py, dtc.py
+   ``MezThreat``, session.py ``Session.sa_picture``): the side's believed air defence
+   (``Picture.enemy_ad``) as MEZ rings, closest rings to the route first; the front near the
+   route as the FLOT. Southern Syria, day 1: 40 rings and one 7-point line for each Hornet
+   flight, about 85 ms. The cartridge also sets ``SA.Default_MEZ_THRTS_Level`` and
+   ``SA.Default_FLOT_Line`` to 1: left out, the jet takes the template's NONE and the SA page
+   shows neither (the first DCS try). With them, the rings show on the SA page as it comes up.
+2. The Viper: a cartridge writer (F-16C_50_DTC.lua: NAV points, ``MPD.THREAT_PTS``), loaded by
+   itself as the Hornet's; to check in DCS that a self-loading Viper cartridge works.
+3. Others with a cartridge (F-14, AH-64D, ...) as they're flown.
+
+## 59. The opening plan ready at the start (asked for 2026-12-09)
+
+A new campaign starts the planner from nothing: at the first tick it plans its first slot, with
+nothing taking off before ``LEAD_S`` (15 min), and everything in that slot, support and packages
+alike, launches together, so the first packages go in before the AWACS and tankers are on
+station. That's planning beginning at the start. The start is where everything begins (nothing
+is airborne at 0: no support up, no flights out), but the side's leaders have been planning the
+opening for a long time: at 0 the plan for the first hours is already made, and flights launch
+from the first minutes, in the order an opening would go.
+
+- **Planned before 0:** at ``new_state`` (or the first ``advance``), the first ``HORIZON_S`` is
+  planned at once, with no ``LEAD_S``: the first take-offs within minutes of 0, crews already
+  at their jets. Players see the opening's flights on the war map and can join them from the
+  start.
+- **In order (an H-hour):** support first: the AWACS and tankers take off at 0 and the first
+  packages are timed to reach their targets once they're on station (their push after the
+  AWACS's on-station time), the CAPs out ahead of the packages; then the planner's usual
+  rhythm. The opening's first strike could be bigger than an ordinary hour's (a budget saved up
+  for it: ``carry`` starting full), the side's choice by posture.
+- **Not:** flights already airborne at 0, a warm-up run before 0, or the ground war moved before
+  it starts.
+- Check: a new Southern Syria campaign at 0 on the war map (the opening's flights listed, the
+  first take-offs in minutes, support first, packages pushing once it's up), and the offline
+  120 h war's outcome against today's.
+
 ## Minor improvements
 
 Small additions that make the campaign easier to use; each can be done once the parts it
