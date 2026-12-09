@@ -5,9 +5,11 @@ the per-aircraft template in ``CoreMods/aircraft/<module>/DTC/<type>_DTC.lua``. 
 manager (briefing screen, dynamic-slot dialog, or in the cockpit, e.g. the Hornet's
 RShift+RCtrl+K "Open DTC Interface") can import any .dtc from ``Saved Games/DCS/DTC/``.
 
-Formats were read from the DCS 2.9.31 install; only the F/A-18C is implemented so far: its
-waypoints (WYPT) and, for the SA page, threat rings (``SA.MEZ_THRTS``, from ``SA/MEZ_THRTS.lua``)
-and the front line (``SA.FAOR_FLOT.FLOT``, from ``SA/FAOR_FLOT.lua``).
+Formats were read from the DCS 2.9.31 install. The F/A-18C: its waypoints (WYPT) and, for the
+SA page, threat rings (``SA.MEZ_THRTS``, from ``SA/MEZ_THRTS.lua``) and the front line
+(``SA.FAOR_FLOT.FLOT``, from ``SA/FAOR_FLOT.lua``). The F-16C, untested in DCS: threat points
+(``MPD.THREAT_PTS``, MPD/THREAT_PTS.lua) and the front line as HSD lines (``MPD.GEO_LINES``,
+MPD/GEO_LINES.lua); its steerpoints stay the mission's.
 Coordinates are DCS map metres (x north, y east), the same as ``model.Pos``.
 """
 from __future__ import annotations
@@ -129,6 +131,58 @@ def hornet_dtc(name: str, theatre: str, waypoints: list[DtcWaypoint], route: int
             sa["FAOR_FLOT"] = {"FAOR": [], "FLOT": [_hornet_flot(i, ln) for i, ln in enumerate(lines, start=1)]}
         data["SA"] = sa
     return {"type": "FA-18C_hornet", "name": name, "data": data}
+
+
+@dataclass
+class ViperThreat:
+    """A preplanned threat on the Viper's HSD (a steerpoint 56-70): ``name`` one of
+    THREAT_PTS_defs' names ("Custom" for the rest) and ``def_num`` its index there, ``text`` the
+    label, ``alt_m`` the top of its coverage."""
+    pos: Pos
+    text: str
+    name: str
+    def_num: int
+    radius_m: float
+    alt_m: float
+
+
+VIPER = "F-16C_50"
+VIPER_MAX_THREATS = 15       # THREAT_PTS.lua: steerpoints 56..70
+VIPER_LINE_POINTS = 25       # GEO_LINES.lua: steerpoints 31..55...
+VIPER_MAX_LINES = 4          # ...in lines L1..L4
+
+
+def viper_dtc(name: str, theatre: str, *, threats: list[ViperThreat] | None = None,
+              lines: list[list[Pos]] | None = None) -> dict:
+    """An F-16C cartridge with the given threat points and lines (the front) for the HSD, and
+    nothing else: the steerpoints, DEST points and radios are left to the mission ("Do not upload
+    tab data" on, as the template has them). Each line is its own L1..L4; a point is on one line.
+
+    On import (``setData`` in F-16C_50_DTC.lua) the MPD partition is taken only when its
+    ``terrain`` equals the map's id ("Syria"). Untested in DCS."""
+    threats = threats or []
+    lines = [ln for ln in lines or [] if len(ln) >= 2]
+    if len(threats) > VIPER_MAX_THREATS:
+        raise ValueError(f"the Viper takes at most {VIPER_MAX_THREATS} threat points")
+    if len(lines) > VIPER_MAX_LINES or sum(len(ln) for ln in lines) > VIPER_LINE_POINTS:
+        raise ValueError(f"the Viper's lines are at most {VIPER_MAX_LINES}, of {VIPER_LINE_POINTS} points in all")
+    # The records the editor makes (onChange_PointsAdd_pTHREAT_PTS, onChange_PointsAdd_pGEO_LINES):
+    # the n-th point's id is THREAT_PTS<55+n> / GEO_LINES<30+n>; elev/alt is ground level there,
+    # left 0 (the importer's own default) as the server doesn't know it.
+    pts = [{"number": n, "id": f"THREAT_PTS{55 + n}", "x": t.pos.x, "y": t.pos.y, "threatName": t.name,
+            "radius": round(t.radius_m), "alt": round(t.alt_m), "elev": 0, "text": t.text, "ring": True,
+            "def_num": t.def_num} for n, t in enumerate(threats, start=1)]
+    geo = []
+    for k, ln in enumerate(lines, start=1):
+        for p in ln:
+            n = len(geo) + 1
+            geo.append({"number": n, "id": f"GEO_LINES{30 + n}", "x": p.x, "y": p.y, "alt": 0,
+                        **{f"L{j}": j == k for j in range(1, VIPER_MAX_LINES + 1)}, "note": ""})
+    mpd = {"terrain": theatre, "mirror_NAV_PTS": True, "mirror_DEST": True,
+           "mirror_GEO_LINES": not geo, "mirror_THREAT_PTS": not pts,
+           "THREAT_PTS": pts, "GEO_LINES": geo}
+    data = {"type": VIPER, "name": name, "terrain": theatre, "MPD": mpd}
+    return {"type": VIPER, "name": name, "data": data}
 
 
 def write_dtc(directory: Path, dtc: dict) -> Path:

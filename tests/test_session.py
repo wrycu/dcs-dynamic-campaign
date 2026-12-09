@@ -225,6 +225,20 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(t["text"], t["threat_type"]) for t in sa["MEZ_THRTS"]], [("6", "SAM SA-6 'Gainful'")])
         self.assertTrue(sa["FAOR_FLOT"]["FLOT"])
 
+    async def test_a_vipers_cartridge_has_the_threats(self):
+        # The same picture as threat points on the HSD, the front cut to the Viper's lines (untested in DCS).
+        from campaign.model import GroundRole, Side
+        self.e.scenario = SimpleNamespace(theater=self.w.theater, magvar=0.0)
+        self.w.unit("red_sa6", Side.RED, 0, 40_000, {"Kub 2P25 ln": 4, "Kub 1S91 str": 1}, GroundRole.SAM)
+        self.w.state.squadrons[self.f.squadron_id].aircraft_type = "F-16C_50"
+        with mock.patch.object(self.s, "kneeboard_pages", mock.AsyncMock(return_value={})):
+            _, build = await self.commit()
+        files = build.call_args.args[10]
+        mpd = json.loads(files["DTC/uzi_4_1.dtc"])["data"]["MPD"]
+        self.assertEqual([(t["text"], t["def_num"]) for t in mpd["THREAT_PTS"]], [("6", 16)])
+        self.assertTrue(mpd["GEO_LINES"])
+        self.assertLessEqual(len(mpd["GEO_LINES"]), 25)
+
     async def test_who_cant_commit(self):
         f = self.f
         f.player_seats = {1: "lead", 2: "abc"}

@@ -48,6 +48,21 @@ class ThreatTests(unittest.TestCase):
         self.assertEqual(sa_page.mez_type("ZSU-23-4"), ("SPAAA ZSU-23-4", "A"))
 
 
+class ViperTests(unittest.TestCase):
+    def test_the_hornets_rings_as_the_vipers_threat_points(self):
+        mez = [sa_page.MezThreat(Pos(1, 2), "6", "SAM SA-6 'Gainful'", 13.0),
+               sa_page.MezThreat(Pos(3, 4), "18", "Custom", 2.0)] + [sa_page.MezThreat(Pos(0, 0), "2", "SAM SA-2 'Guideline'", 20.0)] * 20
+        got = sa_page.viper(mez)
+        self.assertEqual(len(got), 15)
+        self.assertEqual((got[0].name, got[0].def_num, got[0].alt_m, got[0].text), ("SAM SA-6 'Gainful'", 16, 14000, "6"))
+        self.assertAlmostEqual(got[0].radius_m, 13.0 * NM)
+        self.assertEqual((got[1].name, got[1].def_num, got[1].text), ("Custom", 1, "18"))
+
+    def test_every_viper_def_is_a_hornet_name(self):
+        hornet = {name for name, _ in sa_page.HORNET_MEZ_TYPES.values()}
+        self.assertEqual(set(sa_page.VIPER_THREAT_DEFS), hornet)
+
+
 class FlotTests(unittest.TestCase):
     def test_the_front_near_the_route_in_the_hornets_limits(self):
         wiggly = [{"x": i * 5_000.0, "y": (3_000.0 if i % 2 else 0.0)} for i in range(-60, 61)]  # 600 km north-south
@@ -74,3 +89,20 @@ class CartridgeTests(unittest.TestCase):
         self.assertEqual(len(data["SA"]["FAOR_FLOT"]["FLOT"]), 1)
         _, files = client_group(f, "FA-18C_hornet", Side.BLUE, TAKEOFF)
         self.assertNotIn("SA", json.loads(files["DTC/uzi_4_1.dtc"])["data"])
+
+    def test_a_viper_players_cartridge_has_them(self):
+        # Untested in DCS. Only the threats and the front: the steerpoints stay the mission's.
+        w = World()
+        f = w.flight("bai2", "blue_sq", FlightState.PLANNED, mission="BAI", takeoff=w.state.clock + 1800, player=True)
+        f.callsign, f.number, f.loadout = "Uzi 4", 22, ""
+        f.player_seats = {1: "abc"}
+        sa = ([sa_page.MezThreat(Pos(1, 2), "6", "SAM SA-6 'Gainful'", 13.0)], [[Pos(0, 0), Pos(5, 5)]])
+        group, files = client_group(f, "F-16C_50", Side.BLUE, TAKEOFF, sa=sa)
+        data = json.loads(files["DTC/uzi_4_1.dtc"])["data"]
+        self.assertEqual(data["MPD"]["THREAT_PTS"][0]["def_num"], 16)
+        self.assertEqual(len(data["MPD"]["GEO_LINES"]), 2)
+        self.assertEqual(group["units"][0]["dtc"], "uzi_4_1")
+        self.assertEqual(set(files), {"DTC/uzi_4_1.dtc"})          # the AI wingman has none
+        group, files = client_group(f, "F-16C_50", Side.BLUE, TAKEOFF)   # nothing known: no cartridge
+        self.assertEqual(files, {})
+        self.assertNotIn("dtc", group["units"][0])

@@ -187,9 +187,9 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
     and has the Hooks load it 15 s later, so everyone goes back to the slot screen. It has a
     Client group for every committed flight still on the ground (`Uzi 4 BAI`, units `Uzi 4-1`...):
     the players' seats are Client slots, the others AI in the same group. Each group has the
-    flight's type, loadout, fuel, route, callsigns, parking (stands it fits) and, for a Hornet,
-    each player's cartridge (it loads itself; with the SA page's threat rings and front line: see
-    below). The mission starts at the campaign's time now; the
+    flight's type, loadout, fuel, route, callsigns, parking (stands it fits) and, for a Hornet
+    or a Viper, each player's cartridge (it loads itself; with the SA page's threat rings and front
+    line, or the HSD's threats and lines: see below). The mission starts at the campaign's time now; the
     template's own player slots are left out. Built from `mission_template` into `missions_dir`
     as `campaign-session-a.miz` / `-b.miz` in turn. Refused while any player is in a jet (the
     reload would take it away). Once committed, only its Client seats can be joined.
@@ -198,7 +198,13 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
     fire is left out; god view, the truth) as MEZ threat rings, the 40 whose rings come closest
     to the flight's route first, each with DCS's type and label ("6", "SAM SA-6 'Gainful'") and
     our range for it; and the front within 100 nm of the route as the FLOT (up to 3 lines of 7
-    points). Fixed at Commit: what's learnt after doesn't reach the jet.
+    points). Fixed at Commit: what's learnt after doesn't reach the jet. The SA page shows them
+    as it comes up (the cartridge sets the default MEZ level and FLOT line to 1).
+  - **The Viper's HSD** (**untested in DCS**): a Viper player gets a cartridge too, set to load
+    itself, with only this: the first 15 of the same threats as preplanned threat steerpoints
+    (56-70, with DCS's type, our range for it), and the front as HSD lines (up to 3 lines of 8
+    points, steerpoints 31-55). Its steerpoints, DEST points and radios stay the mission's ("Do not
+    upload tab data" on for those). Nothing known and no front near the route: no cartridge.
   - **Fly** (`Fly Uzi 4-1 from 08:00`, greyed out until 20 min before take-off): the server moves
     the player into their slot (`force_player_slot`; they must be blue, spectators are fine) and
     the client script puts them in the cockpit, closing the map. Without the client script, take

@@ -36,7 +36,7 @@ from .bridge import BridgeError
 from .messages import Message, Precedence, Station
 from .catalog import flight_cruise_ms
 from . import sa_page
-from .dtc import DtcWaypoint, MezThreat, hornet_dtc
+from .dtc import VIPER, DtcWaypoint, MezThreat, hornet_dtc, viper_dtc
 from .flight_spawn import Takeoff, build_flight_spawn
 from .model import Flight, FlightState, Pos, Side, SpawnState, StartMode
 from .protocol import as_list
@@ -82,7 +82,8 @@ def client_group(f: Flight, aircraft_type: str, side: Side, takeoff: Takeoff, *,
     planned altitudes and speed; attack steerpoints at ground level (``ground_m``: the terrain's
     elevation there, by kneeboard.ground_key), as the kneeboard gives them. ``tails``: the jets'
     board numbers (the airframes held for the flight). ``sa``: the SA page's threat rings and front
-    line for the Hornet's cartridge (``Session.sa_picture``)."""
+    line for the Hornet's cartridge (``Session.sa_picture``); for a Viper, the same as threat points
+    and lines on the HSD, its only cartridge (its steerpoints stay the mission's; untested in DCS)."""
     start = StartMode.RAMP_COLD if cold else StartMode.RAMP_HOT
     spawn = build_flight_spawn(dataclasses.replace(f, start=start, next_wp=0), aircraft_type, side, takeoff=takeoff,
                                number=f.number or None, speed_ms=cruise_ms, tails=tails)
@@ -116,6 +117,11 @@ def client_group(f: Flight, aircraft_type: str, side: Side, takeoff: Takeoff, *,
                 pts.append(DtcWaypoint(wp.pos, ground if ground is not None else wp.alt_m, names[n - 1],
                                        alt_m=wp.alt_m, speed_kmh=kmh))
             dtc = hornet_dtc(name, theatre, pts, route=1, threats=sa[0] if sa else None, flot=sa[1] if sa else None)
+            files[f"DTC/{name}.dtc"] = json.dumps(dtc, indent=4).encode()
+            spec["dtc"] = name
+        elif player and aircraft_type == VIPER and sa and (sa[0] or sa[1]):
+            name = cartridge_name(f, i)
+            dtc = viper_dtc(name, theatre, threats=sa_page.viper(sa[0]), lines=sa[1])
             files[f"DTC/{name}.dtc"] = json.dumps(dtc, indent=4).encode()
             spec["dtc"] = name
         units.append(spec)
@@ -248,7 +254,8 @@ class Session:
             ground = await self.ground_heights([wp.pos for wp in f.waypoints if wp.action in kneeboard.ATTACKS])
             # Its jets are the squadron's airframes, held for it: their tails on them.
             f.airframes = sq.hold(f.aircraft, self.st.held(sq.id, f.id), f.airframes)
-            sa = await asyncio.to_thread(self.sa_picture, f, takeoff.pos) if sq.aircraft_type == HORNET else None
+            sa = (await asyncio.to_thread(self.sa_picture, f, takeoff.pos, sq.aircraft_type)
+                  if sq.aircraft_type in (HORNET, VIPER) else None)
             group, more = client_group(f, sq.aircraft_type, sq.side, takeoff, cold=cold, fuel_kg=fuel, ground_m=ground,
                                        cruise_ms=flight_cruise_ms(self.st, f), theatre=str(info.get("theatre") or ""),
                                        tails=[sq.tail(n) for n in f.airframes] or None, sa=sa)
@@ -290,10 +297,12 @@ class Session:
             log.warning("SESSION %s's taxi page failed: %s", f.callsign, e)
             return None
 
-    def sa_picture(self, f: Flight, base: Pos | None) -> tuple[list[MezThreat], list[list[Pos]]] | None:
+    def sa_picture(self, f: Flight, base: Pos | None,
+                   aircraft_type: str = HORNET) -> tuple[list[MezThreat], list[list[Pos]]] | None:
         """The SA page's threat rings and front line for the flight's jets (campaign/sa_page.py):
         the enemy's air defence as its side believes it (or the truth, god view), closest to its
-        route first. None if it can't be worked out; never raises (the cartridge goes without)."""
+        route first; the front cut to what the type's cartridge holds. None if it can't be worked
+        out; never raises (the cartridge goes without)."""
         th = getattr(self.e.scenario, "theater", None) if hasattr(self.e, "scenario") else None
         wm = self.e.warmap
         if th is None:
@@ -305,7 +314,11 @@ class Session:
             pic.build()
             route = ([base] if base is not None else []) + [wp.pos for wp in f.waypoints]
             front = wm.terrain().front if wm is not None else []
-            mez, lines = sa_page.threats(pic.enemy_ad, route), sa_page.flot(front, route)
+            if aircraft_type == VIPER:
+                lines = sa_page.flot(front, route, lines=sa_page.VIPER_FRONT_LINES, points=sa_page.VIPER_FRONT_POINTS)
+            else:
+                lines = sa_page.flot(front, route)
+            mez = sa_page.threats(pic.enemy_ad, route)
             log.info("SESSION %s: SA page, %d threat rings, %d front lines", f.callsign, len(mez), len(lines))
             return mez, lines
         except Exception as e:  # noqa: BLE001 - an extra: the cartridge goes without

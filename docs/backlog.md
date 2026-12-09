@@ -1486,9 +1486,23 @@ Steps:
    route as the FLOT. Southern Syria, day 1: 40 rings and one 7-point line for each Hornet
    flight, about 85 ms. The cartridge also sets ``SA.Default_MEZ_THRTS_Level`` and
    ``SA.Default_FLOT_Line`` to 1: left out, the jet takes the template's NONE and the SA page
-   shows neither (the first DCS try). With them, the rings show on the SA page as it comes up.
-2. The Viper: a cartridge writer (F-16C_50_DTC.lua: NAV points, ``MPD.THREAT_PTS``), loaded by
-   itself as the Hornet's; to check in DCS that a self-loading Viper cartridge works.
+   shows neither (the first DCS try). With them, the rings and the front line show on the SA
+   page as it comes up.
+2. **Built (2026-12-09), untested in DCS:** the Viper (dtc.py ``viper_dtc``, sa_page.py
+   ``viper``): the first 15 of the Hornet's threats (closest rings to the route first) as
+   ``MPD.THREAT_PTS`` (steerpoints 56-70, THREAT_PTS_defs' type and number, our range in
+   metres, ``elev`` 0 as the server doesn't know the ground there), and the front as
+   ``MPD.GEO_LINES`` (steerpoints 31-55, each run its own L1..L3, up to 8 points each). Nothing
+   else: ``mirror_NAV_PTS`` and ``mirror_DEST`` stay on ("Do not upload tab data"), so the
+   steerpoints are the mission's. The format was read from F-16C_50_DTC.lua and the MPD/*.lua
+   files only: no Viper cartridge has been loaded in DCS yet, and the Hornet needed two settings
+   it didn't document (step 1). Unlike the Hornet's, the Viper's importer resets every partition
+   to its default before taking the cartridge's, and takes ``MPD`` only if its ``terrain`` is the
+   map's. **To check in DCS:** Commit a Viper flight; in the jet the HSD shows the threat rings
+   (and steerpoints 56+ on the DED) and the front's lines; the DTC window (in the cockpit) lists
+   them under MPD, THREAT PTS and GEO LINES; the steerpoints are still the flight's route and
+   the radios the mission's. If the rings or lines don't show, first suspect: an HSD declutter
+   or "show" setting the template leaves off, as on the Hornet.
 3. Others with a cartridge (F-14, AH-64D, ...) as they're flown.
 
 ## 59. The opening plan ready at the start (asked for 2026-12-09)

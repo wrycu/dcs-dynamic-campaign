@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from campaign.dtc import DtcWaypoint, MezThreat, hornet_dtc, write_dtc
+from campaign.dtc import DtcWaypoint, MezThreat, ViperThreat, hornet_dtc, viper_dtc, write_dtc
 from campaign.model import Pos
 
 
@@ -69,3 +69,38 @@ class HornetDtcTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ViperDtcTests(unittest.TestCase):
+    # Untested in DCS: the records are the ones F-16C/DTC/MPD/THREAT_PTS.lua and GEO_LINES.lua make.
+    def test_threats_and_lines_only(self):
+        t = ViperThreat(Pos(5, 6), "6", "SAM SA-6 'Gainful'", 16, 24_150.4, 14_000)
+        dtc = viper_dtc("v", "Syria", threats=[t], lines=[[Pos(0, 0), Pos(1, 1)], [Pos(9, 9)], [Pos(2, 2), Pos(3, 3)]])
+        self.assertEqual((dtc["type"], dtc["data"]["type"], dtc["data"]["terrain"]), ("F-16C_50", "F-16C_50", "Syria"))
+        mpd = dtc["data"]["MPD"]
+        self.assertEqual(set(dtc["data"]), {"type", "name", "terrain", "MPD"})
+        self.assertEqual(mpd["terrain"], "Syria")                 # else the importer drops the MPD data
+        # The mission's steerpoints and DEST points stay; the threats and lines are uploaded.
+        self.assertEqual((mpd["mirror_NAV_PTS"], mpd["mirror_DEST"], mpd["mirror_THREAT_PTS"], mpd["mirror_GEO_LINES"]),
+                         (True, True, False, False))
+        self.assertEqual(mpd["THREAT_PTS"], [{"number": 1, "id": "THREAT_PTS56", "x": 5, "y": 6,
+                                              "threatName": "SAM SA-6 'Gainful'", "radius": 24150, "alt": 14000,
+                                              "elev": 0, "text": "6", "ring": True, "def_num": 16}])
+        geo = mpd["GEO_LINES"]                                    # a one-point line is no line
+        self.assertEqual([(g["number"], g["id"], g["L1"], g["L2"]) for g in geo],
+                         [(1, "GEO_LINES31", True, False), (2, "GEO_LINES32", True, False),
+                          (3, "GEO_LINES33", False, True), (4, "GEO_LINES34", False, True)])
+        self.assertFalse(any(g["L3"] or g["L4"] for g in geo))
+
+    def test_nothing_to_upload(self):
+        mpd = viper_dtc("v", "Syria")["data"]["MPD"]
+        self.assertEqual((mpd["mirror_THREAT_PTS"], mpd["mirror_GEO_LINES"], mpd["THREAT_PTS"]), (True, True, []))
+
+    def test_limits(self):
+        t = ViperThreat(Pos(5, 6), "6", "Custom", 1, 1, 1)
+        with self.assertRaises(ValueError):
+            viper_dtc("v", "Syria", threats=[t] * 16)
+        with self.assertRaises(ValueError):
+            viper_dtc("v", "Syria", lines=[[Pos(0, 0)] * 9] * 3)   # 27 points
+        with self.assertRaises(ValueError):
+            viper_dtc("v", "Syria", lines=[[Pos(0, 0)] * 2] * 5)
