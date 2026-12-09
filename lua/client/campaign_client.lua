@@ -34,8 +34,6 @@ RPC methods (server -> this client):
                         header, text, duration }
   campaignStrip(s)      version 33: the ride's strip at the top centre, s = { station, header, text },
                         updated in place; nil removes it (so does getting in a jet)
-  campaignMsgLight(l)   version 33: the MSG light at the top centre while l.unread > 0 (traffic for
-                        this pilot they haven't seen on the war map)
 This client -> server:
   campaignClientHello(version, modules)   on each mission load, so the server knows the script is here;
                         modules (version 31): this PC's Mods/aircraft folders, comma separated.
@@ -1117,8 +1115,9 @@ function RPC.method.campaignMap(sender_id, spec)
 end
 
 -- ---------- Item 52: message traffic on screen ----------
--- One column at the top centre, always in the same place: the MSG light (unread traffic; the war
--- map clears it), the ride's strip (updated in place), then notices (FLASH: do something now). Windows
+-- One column at the top centre, always in the same place: the ride's strip (updated in place), then
+-- notices (FLASH: do something now). (Version 34: no MSG light; unread traffic is starred in the
+-- war map's traffic log.) Windows
 -- without a cursor (as the hotkey window), so the cockpit and the ride's camera keep the mouse, in
 -- the stock message font on a dark panel, with a bar in the precedence's colour. Above the war map.
 -- Each card's height is from its text, wrapped as words (CHAR_PX: the font's width, a guess on
@@ -1132,7 +1131,6 @@ local CHAR_PX, LINE_PX, HEAD_PX, MAX_LINES = 10, 19, 22, 4
 local NOTICES = 2
 local notices = {}           -- { { n = notice, until_t = real time } }, newest first
 local strip = nil            -- { station, text }
-local light_n = 0
 local traffic_window = nil
 
 -- Text on a filled panel ("  " pads it off the edge).
@@ -1195,15 +1193,10 @@ end
 local function show_traffic()
   kill(traffic_window)
   traffic_window = nil
-  if light_n <= 0 and not strip and #notices == 0 then return end
+  if not strip and #notices == 0 then return end
   local sw = screen_size()
   local w = math.min(COL_W, sw - 40)
   local children, y = {}, 0
-  if light_n > 0 then
-    children.light = text_box(0, 0, 200, 26, "  MSG " .. light_n .. "   " .. MAP_HOTKEY, 14, "0x141414ff",
-                              "0xf0a030e8")
-    y = 26 + GAP
-  end
   if strip then
     y = y + card(children, "s", y, w, PREC_COLOR.immediate, strip.header, strip.text) + GAP
   end
@@ -1252,23 +1245,12 @@ function RPC.method.campaignStrip(sender_id, s)
   redraw("strip")
 end
 
-local function show_light(n)
-  light_n = tonumber(n) or 0
-  redraw("msg light")
-end
-
-function RPC.method.campaignMsgLight(sender_id, l)
-  if not from_server(sender_id) then return end
-  show_light(type(l) == "table" and l.unread or 0)
-end
-
 map_read = function()
-  if light_n > 0 then show_light(0) end
   to_server("campaignWebEvent", "map_read", "")
 end
 
 local function close_traffic()
-  notices, strip, light_n = {}, nil, 0
+  notices, strip = {}, nil
   kill(traffic_window)
   traffic_window = nil
 end

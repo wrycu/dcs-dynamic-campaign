@@ -7,8 +7,8 @@ SERVER), with a military ``Precedence`` that says where it goes:
 - IMMEDIATE, about you, now: updated in place, by its ``key``: ``STRIP`` is the ride's strip
   (``campaignStrip``), any other key a war map button's result line (``results_for``, in the map's
   spec); without a key, a notice;
-- PRIORITY, your flight or package: the traffic log, and the MSG light (``campaignMsgLight``) lit
-  while there's some the pilot hasn't seen (opening the war map: ``mark_read``);
+- PRIORITY, your flight or package: the traffic log, starred while the pilot hasn't seen it
+  (opening the war map: ``mark_read``); the MSG light that lit for it is gone (client script 34);
 - ROUTINE, the war: the traffic log.
 
 That's for players whose client script has it (``MESSAGES_VERSION``). Without it (or with an
@@ -35,7 +35,7 @@ from .model import Side
 
 log = logging.getLogger(__name__)
 
-MESSAGES_VERSION = 33    # the client script's first version with notices, the strip and the MSG light
+MESSAGES_VERSION = 33    # the client script's first version with notices and the strip
 NOTICE_S = 6             # a notice's seconds on screen
 NATIVE_S = 15            # a message's seconds in DCS's message area
 LOG_KEPT = 200           # traffic log entries kept (all sides and pilots)
@@ -211,8 +211,6 @@ class Messenger:
         elif m.precedence is Precedence.IMMEDIATE and m.key == STRIP:
             await self._rpc(pid, "campaignStrip", {"station": m.station.value, "header": self.header(m),
                                                     "text": m.text})
-        elif m.precedence is Precedence.PRIORITY:
-            await self._light(pid)
 
     async def _broadcast(self, m: Message) -> None:
         self._log(m)
@@ -225,21 +223,10 @@ class Messenger:
                 log.warning("message failed: %s", e)
         if self.to_chat:
             await self._chat(m, None)
-        if m.precedence is Precedence.PRIORITY:
-            for pid in list(self.viewers()):
-                if self.has_script(pid) and (m.side is None or self.side_of(pid) in (m.side, None)):
-                    await self._light(pid)
 
     def notice(self, m: Message) -> dict[str, Any]:
         return {"precedence": m.precedence.value, "station": m.station.value, "header": self.header(m),
                 "text": m.text, "duration": NOTICE_S}
-
-    async def light(self, pid: int) -> None:
-        """The player's MSG light: their unread PRIORITY traffic."""
-        await self._light(pid)
-
-    async def _light(self, pid: int) -> None:
-        await self._rpc(pid, "campaignMsgLight", {"unread": self.unread(pid)})
 
     async def _chat(self, m: Message, pid: int | None) -> None:
         data: dict[str, Any] = {"text": "> " + self.tagged(m)}
@@ -292,10 +279,8 @@ class Messenger:
         return sum(1 for e in self.traffic(pid) if e.precedence is Precedence.PRIORITY and e.seq > seen)
 
     async def mark_read(self, pid: int) -> None:
-        """The player opened the war map: their traffic is seen, the MSG light goes out."""
+        """The player opened the war map: their traffic is seen (its stars go)."""
         ucid = self.ucid_of(pid)
         if not ucid:
             return
         self.read[ucid] = self.seq
-        if self.has_script(pid):
-            await self._light(pid)

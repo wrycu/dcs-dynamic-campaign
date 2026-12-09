@@ -78,6 +78,9 @@ TIMED_ACTIONS = ("ORBIT", "CAS", "SEAD", "DEAD", "BOMB")   # waypoint actions th
 WP_WORD = {"CAS": "TGT", "BOMB": "TGT", "SEAD": "TGT", "DEAD": "TGT", "RECON": "TGT", "ORBIT": "STN", "LAND": "LAND"}
 NEWS_CHARS = 60
 GOD_VERSION = 34           # the client script with the god view button (item 28)
+TABS_VERSION = 35          # the client script whose panel has tabs (spec status, tabs, flights_more)
+OLD_TRAFFIC = 8            # traffic in the one-text panel (before TABS_VERSION)
+TAB_TRAFFIC = 20           # in the Log tab (the client shows what fits)
 NEWS_KEPT = 8
 
 AIRBORNE = {FlightState.TAXI, FlightState.ENROUTE, FlightState.ON_STATION, FlightState.EGRESS}
@@ -649,7 +652,11 @@ class Picture:
         flights = self._flights()
         # A site only shown on a route that's on nobody's route isn't sent.
         self.objects = [o for o in self.objects if o.get("groups") != [] or o.get("detail")]
-        spec = {"title": self.title, "mode": "map", "panel": self._panel(seen, flights, support),
+        sec = self._sections(seen, flights, support)
+        spec = {"title": self.title, "mode": "map", "panel": self._panel(sec),
+                # Client version TABS_VERSION: the status above the tabs, and the tabs' text.
+                "status": sec["status"], "tabs": {k: sec[k] for k in ("war", "support", "log")},
+                "flights_more": sec["more"],
                 "objects": self.objects, "detail_scale": round(DETAIL_SCALE_M), "flights": self.flight_buttons,
                 "packages": self.packages, "joins": self.joins, "actions": self.actions,
                 "flights_none": f"none in the next {PANEL_AHEAD_S // 3600} h"}
@@ -1105,41 +1112,54 @@ class Picture:
                     "ok": False, "opens_in": round(opens), "ready": f"Fly {me}"}
         return {"label": f"Fly {me}", "key": f"fly:{gid}", "ok": True}
 
-    def _panel(self, seen: int, coming: list[Flight], support: list[Station] | None = None) -> list[str]:
+    def _sections(self, seen: int, coming: list[Flight], support: list[Station] | None = None) -> dict[str, Any]:
+        """The side panel's parts: the status at its top, then a tab each (client version TABS_VERSION)."""
         st = self.st
         # The campaign's day; the time of day as DCS has it.
-        lines = [f"Day {int(st.clock) // 86400 + 1}  {hhmm(st.clock + self.off)}" + ("   GOD VIEW" if self.god else "")]
+        status = [f"Day {int(st.clock) // 86400 + 1}  {hhmm(st.clock + self.off)}" + ("   GOD VIEW" if self.god else "")]
         if self.weather:
-            lines.append(self.weather[:1].upper() + self.weather[1:])
-        lines.append("")
-        lines += ["FRONT", f"  {self.name(Side.BLUE)} {len(self.held(Side.BLUE))} objectives, "
-                           f"{self.name(Side.RED)} {len(self.held(Side.RED))}"]
+            status.append(self.weather[:1].upper() + self.weather[1:])
+        war = [f"{self.name(Side.BLUE)} {len(self.held(Side.BLUE))} objectives, "
+               f"{self.name(Side.RED)} {len(self.held(Side.RED))}"]
         battles = sorted(st.battles.values(), key=lambda b: -b.hours)
         for b in battles[:4]:
             if b.at in self.th.objectives:
-                lines.append(f"  {self.th.objectives[b.at].name}: {self.name(b.attacker)} attacking, {b.hours} h")
+                war.append(f"{self.th.objectives[b.at].name}: {self.name(b.attacker)} attacking, {b.hours} h")
         if len(battles) > 4:
-            lines.append(f"  and {len(battles) - 4} more battles")
+            war.append(f"and {len(battles) - 4} more battles")
         if not battles:
-            lines.append("  No battles")
+            war.append("No battles")
         if seen:
-            lines.append(f"  {seen} enemy formations in contact")
-        if support:
-            lines += ["", "SUPPORT"]
-            for s in support:
-                when = "" if s.t0 <= st.clock else f", from {hhmm(s.t0 + self.off)}"
-                esc = ""
-                if s.mission == "AWACS":
-                    now_esc = s.escorts_between(st.clock, st.clock)
-                    esc = f", escort {now_esc[0].flight.callsign}" if now_esc else ", no escort"
-                lines.append(f"  {s.flight.callsign} {s.short}: {s.radio()}, {s.flight_level()}{when}{esc}")
+            war.append(f"{seen} enemy formations in contact")
+        sup = []
+        for s in support or ():
+            when = "" if s.t0 <= st.clock else f", from {hhmm(s.t0 + self.off)}"
+            esc = ""
+            if s.mission == "AWACS":
+                now_esc = s.escorts_between(st.clock, st.clock)
+                esc = f", escort {now_esc[0].flight.callsign}" if now_esc else ", no escort"
+            sup.append(f"{s.flight.callsign} {s.short}: {s.radio()}, {s.flight_level()}{when}{esc}")
+        more = len(coming) - PANEL_FLIGHTS
+        if self.traffic is not None:
+            log = list(self.traffic)
+        else:
+            log = list(self.news[::-1])
+        return {"status": status, "war": war, "support": sup, "log": log,
+                "more": f"+{more} more in the next {PANEL_AHEAD_S // 3600} h" if more > 0 else ""}
+
+    def _panel(self, sec: dict[str, Any]) -> list[str]:
+        """The side panel as one text (client scripts before TABS_VERSION)."""
+        lines = list(sec["status"]) + ["", "FRONT"] + [f"  {w}" for w in sec["war"]]
+        if sec["support"]:
+            lines += ["", "SUPPORT"] + [f"  {s}" for s in sec["support"]]
         # Our players' flights are buttons below this text (spec "flights"); more than fit are counted here.
-        if len(coming) > PANEL_FLIGHTS:
-            lines += ["", f"UPCOMING FLIGHTS: {len(coming) - PANEL_FLIGHTS} more in the next "
-                          f"{PANEL_AHEAD_S // 3600} h (below: the first)"]
+        if sec["more"]:
+            n = sec["more"].split()[0][1:]
+            lines += ["", f"UPCOMING FLIGHTS: {n} more in the next {PANEL_AHEAD_S // 3600} h (below: the first)"]
         if self.traffic is not None:
             if self.traffic:
-                lines += ["", "TRAFFIC"] + self.traffic
+                lines += ["", "TRAFFIC"] + [t if len(t) <= NEWS_CHARS else t[:NEWS_CHARS - 3] + "..."
+                                            for t in self.traffic[:OLD_TRAFFIC]]
         elif self.news:
             lines += ["", "NEWS"] + [f"  {n if len(n) <= NEWS_CHARS else n[:NEWS_CHARS - 3] + '...'}"
                                      for n in self.news[-6:][::-1]]
@@ -1238,7 +1258,7 @@ class WarMap:
                        side_names=self.side_names, terrain=self.terrain(), tod_offset=self.tod_offset,
                        weather=self.weather, me=self.ucids.get(player_id) if player_id is not None else None,
                        pilots=self.pilots, flyable=self.flyable(player_id), max_flight=self.max_flight,
-                       traffic=msgs.panel_lines(player_id) if msgs else None, intel=self.intel,
+                       traffic=msgs.panel_lines(player_id, TAB_TRAFFIC, chars=10_000) if msgs else None, intel=self.intel,
                        god_view=self.god_for(player_id)).build()
         if self.god_toggle and self.intel is not None and player_id is not None:
             v = self.viewers.get(player_id)
@@ -1255,12 +1275,13 @@ class WarMap:
             why = tc.speed_block()
             spec["speeds"] = {"options": tc.speeds(), "now": tc.speed, "why": why}
             spec["speed"] = tc.speed
-            panel = spec.get("panel") or [""]
-            if tc.speed > 1:
-                panel[0] += f"   WAR {tc.speed}x"
-            elif why:
-                panel.insert(1, f"Real time: {why}")
-            spec["panel"] = panel
+            for key in ("panel", "status"):
+                panel = spec.get(key) or [""]
+                if tc.speed > 1:
+                    panel[0] += f"   WAR {tc.speed}x"
+                elif why:
+                    panel.insert(1, f"Real time: {why}")
+                spec[key] = panel
         self.last_build_ms = (time.perf_counter() - t0) * 1000
         return spec
 
@@ -1391,8 +1412,6 @@ class WarMap:
 
     async def _hello(self, pid: int) -> None:
         await self.send(pid, show=False, keep_view=False)
-        if self.messages is not None and self.messages.has_script(pid) and self.messages.unread(pid):
-            await self.messages.light(pid)   # traffic from before they loaded in
         await self.reply(pid, "War map ready: Ctrl+Shift+F8 shows or hides it (or type -map)", key="hint")
 
     async def _command(self, pid: int, rest: list[str]) -> None:

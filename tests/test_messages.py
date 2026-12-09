@@ -76,17 +76,16 @@ class RoutingTests(unittest.TestCase):
         self.m.on_hello(None, new_run=True)   # a new mission: new player ids
         self.assertEqual(self.m.results_for(1), {})
 
-    def test_priority_lights_the_msg_light_until_the_map_is_opened(self):
+    def test_priority_is_starred_in_the_log_until_the_map_is_opened(self):
         run(self.m.send(Message(P.PRIORITY, S.OPS, "Your ride to Colt 4-1 comes at 08:00", players=(1,))))
         run(self.m.send(Message(P.ROUTINE, S.WING, "Colt 4 is committed", side=Side.BLUE)))
         self.assertEqual(self.m.unread(1), 1)
-        self.assertEqual(self.c.rpcs(1), [("campaignMsgLight", {"unread": 1})])
+        self.assertEqual(self.c.rpcs(1), [])                # no MSG light (client script 34)
         traffic = self.m.traffic_for(1)
         self.assertEqual([t["text"] for t in traffic], ["Colt 4 is committed", "Your ride to Colt 4-1 comes at 08:00"])
         self.assertEqual(traffic[1]["header"], "PRIORITY · OPS · 08:03L")
         run(self.m.mark_read(1))
         self.assertEqual(self.m.unread(1), 0)
-        self.assertEqual(self.c.rpcs(1)[-1], ("campaignMsgLight", {"unread": 0}))
         self.assertFalse(any(t["unread"] for t in self.m.traffic_for(1)))
 
     def test_a_pilots_traffic_is_theirs_and_their_sides(self):
@@ -104,7 +103,7 @@ class RoutingTests(unittest.TestCase):
             ("message", {"audience": "all", "text": "SERVER: The mission restarts in 15 s", "duration": 15}),
             ("message", {"audience": "coalition:blue", "text": "WING: Colt 4 is committed", "duration": 10})])
         self.assertEqual(self.c.chats(), [])
-        self.assertEqual(self.c.rpcs(), [("campaignMsgLight", {"unread": 1})])   # PRIORITY: player 1's light
+        self.assertEqual(self.c.rpcs(), [])                # PRIORITY: the log (no MSG light)
         self.assertEqual(len(self.m.entries), 3)
 
     def test_messages_to_chat_copies_everything(self):
@@ -173,14 +172,13 @@ class WarMapTests(unittest.TestCase):
         self.assertTrue(self.wm.on_player({"kind": "client_web", "player_id": 1, "stage": "map_read"}, tasks.append))
         run(tasks[0])
         self.assertEqual(self.m.unread(1), 0)
-        self.assertEqual(self.c.rpcs(1)[-1], ("campaignMsgLight", {"unread": 0}))
         panel = self.wm.spec(show=True, keep_view=False, player_id=1)["panel"]
         self.assertIn("  08:03L OPS: Your ride comes at 08:00", panel)
 
-    def test_loading_in_lights_the_light_for_traffic_from_before(self):
+    def test_loading_in_sends_no_msg_light(self):
         self.c.hooks.clear()
         run(self.wm._hello(1))
-        self.assertIn(("campaignMsgLight", {"unread": 1}), self.c.rpcs(1))
+        self.assertNotIn("campaignMsgLight", [m for m, _ in self.c.rpcs(1)])
 
 
 class CallSiteTests(unittest.TestCase):
@@ -253,8 +251,9 @@ class ClientScriptTests(unittest.TestCase):
         self.assertEqual(version, GOD_VERSION)          # the latest: the god view button
         self.assertGreaterEqual(version, MESSAGES_VERSION)
         self.assertIn('to_server("campaignClick", "god")', lua)
-        for method in ("campaignNotice", "campaignStrip", "campaignMsgLight"):
+        for method in ("campaignNotice", "campaignStrip"):
             self.assertIn(f"function RPC.method.{method}(", lua)
+        self.assertNotIn("campaignMsgLight", lua)           # dropped in version 34
         self.assertIn('"map_read"', lua)
         self.assertIn("map_spec.results", lua)
 

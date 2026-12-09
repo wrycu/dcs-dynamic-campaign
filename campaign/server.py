@@ -225,7 +225,7 @@ class Engine:
 
     def intel_report(self, side: Side, kind: str, text: str) -> None:
         """Intel for the side's players (campaign/intel.py): a strike flight back with its claims
-        (ROUTINE WING), a BDA (PRIORITY INTEL: the MSG light)."""
+        (ROUTINE WING), a BDA (PRIORITY INTEL: the traffic log, and DCS's message area)."""
         if self.warmap is not None and side is self.warmap.side:
             bda = kind == "bda"
             self.messages.post(Message(Precedence.PRIORITY if bda else Precedence.ROUTINE,

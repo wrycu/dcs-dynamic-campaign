@@ -591,7 +591,7 @@ detection in general (enemy positions stay known, as now).
 - **Ageing:** a belief goes ``INTEL_CATCHUP_H`` after its last strike or look: general intel
   catches up (a stand-in until item 10).
 - **What players see:** INTEL traffic (item 52): claims as ROUTINE WING ("Colt 4 back: claims
-  hits on ..."), BDA as PRIORITY INTEL (the MSG light). The war map marks struck targets
+  hits on ..."), BDA as PRIORITY INTEL (the traffic log). The war map marks struck targets
   ("struck 14:20L, result unknown", or the last BDA and its age) and draws a site believed
   destroyed dashed; the kneeboard's target page gets the last BDA.
 - **God view:** ``[server] god_view`` (off by default) shows players the true state on the war
@@ -1303,7 +1303,7 @@ a military precedence that says where it goes (campaign/messages.py):
 |---|---|---|
 | FLASH | do something now | a notice on screen for a few seconds |
 | IMMEDIATE | about you, happening now | updated in place: the ride strip, a war map button's result line |
-| PRIORITY | your flight or package | the war map's traffic log, and the MSG light until the map is opened |
+| PRIORITY | your flight or package | the war map's traffic log, starred until the map is opened (the MSG light: dropped 2026-12-08) |
 | ROUTINE | the war | the war map's traffic log |
 
 Each has a station, who's talking: OPS (joins, commits, takeoff times, rides coming), CREW (the
@@ -1319,7 +1319,8 @@ news) and SERVER (outside the war: restarts, the war map's hints). A header read
   ``CREW · Colt 4's ride → Colt 4-2 (Smith) 0.6 nm, ~1 min · aboard: Smith, Jones``; gone once
   you're in the jet.
 - **MSG light:** a small annunciator in a corner, lit while there's unread PRIORITY traffic for
-  you; opening the war map clears it.
+  you; opening the war map clears it. **Dropped (2026-12-08, client script 34):** unread traffic
+  is starred in the war map's traffic log instead.
 - **War map:** the NEWS block becomes TRAFFIC (newest first, precedence and time); Join, Commit
   and Fly get a result line under the button (red for a failure); the hints go in the panel.
 - **Kneeboard:** the flight's pages stay as they are (they change only at a mission rebuild): the
