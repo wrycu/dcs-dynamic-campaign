@@ -26,6 +26,9 @@ mission = {
     } } } } } },
     ["red"] = { ["country"] = {} },
   },
+  ["weather"] = { ["atmosphere_type"] = 0, ["qnh"] = 760, ["season"] = { ["temperature"] = 20 },
+                  ["clouds"] = { ["preset"] = "Preset8", ["base"] = 2000, ["density"] = 0, ["thickness"] = 200 },
+                  ["wind"] = { ["atGround"] = { ["speed"] = 3, ["dir"] = 90 } } },
 }
 """
 
@@ -68,6 +71,30 @@ end end
             for name, members, units, donors in rows:
                 self.assertEqual(members, units, name)   # the group's own units, in seat order
                 self.assertEqual(donors, "0", name)
+
+    def test_weather_merges_but_clouds_are_replaced(self):
+        # Item 12: a clear sky has no preset, so the template's must go, not be merged into.
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            template = t / "template.miz"
+            with zipfile.ZipFile(template, "w") as z:
+                z.writestr("mission", TEMPLATE_MISSION)
+                z.writestr("warehouses", "warehouses = { airports = { [24] = {} }, warehouses = {} }\n")
+            wx = {"clouds": {"base": 2500, "density": 0, "thickness": 200, "iprecptns": 0},
+                  "wind": {"atGround": {"speed": 6}}, "qnh": 752}
+            p = build(template, t / "out", "s.miz", "lua/mission/campaign_bridge.lua", "", "x", None, True, None,
+                      {"weather": wx}, {}, None, False)
+            with zipfile.ZipFile(p) as z:
+                (t / "mission").write_bytes(z.read("mission"))
+            check = t / "check.lua"
+            check.write_text("""
+local f = assert(loadfile(arg[1])); f()
+local w = mission.weather
+print(tostring(w.clouds.preset), w.clouds.base, w.wind.atGround.speed, w.wind.atGround.dir, w.qnh,
+      w.season.temperature)
+""")
+            out = subprocess.run(["luajit", str(check), str(t / "mission")], capture_output=True, text=True, check=True)
+            self.assertEqual(out.stdout.split(), ["nil", "2500", "6", "90", "752", "20"])
 
 
 if __name__ == "__main__":

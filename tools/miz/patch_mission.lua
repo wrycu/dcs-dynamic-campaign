@@ -14,7 +14,8 @@ params.lua returns a table:
   clients         true: player aircraft become Client slots (for a multiplayer server)
   date            { Year = , Month = , Day = }, or nil
   start_time      seconds after midnight (local), or nil
-  weather         a table merged into mission.weather (only the keys given change), or nil
+  weather         a table merged into mission.weather (only the keys given change), or nil;
+                  its ``clouds``, if given, replaces the template's whole (a clear sky has no preset)
   dynamic         list of airdrome ids: each becomes BLUE with dynamic slots (players pick an
                   aircraft there, from the warehouse stock, which starts empty), hot start allowed
   parked_client   { name =, airdrome_id =, x =, y = }: add a one-ship Client copy of the first player
@@ -380,6 +381,7 @@ if params.start_time then mission.start_time = params.start_time end
 if params.weather then
   mission.weather = mission.weather or {}
   merge(mission.weather, params.weather)
+  if params.weather.clouds then mission.weather.clouds = params.weather.clouds end
 end
 
 write_table(params.mission_out, "mission", mission)

@@ -64,6 +64,17 @@ tick is running doesn't start another; the clock catches up on the next one.
 Dwell times, combat pins and the taxi/shutdown watchdogs run on the campaign clock, so they
 pause with the mission.
 
+## The weather
+
+The war has its own weather (`campaign/weather.py`, backlog item 12), an engine system saved with
+the campaign: DCS can't change a running mission's, so each session mission (Commit) is built
+with the campaign's weather at that moment, as static weather (clouds and base, wind at the
+surface, 2,000 m and 8,000 m, temperature, QNH, visibility, fog). The kneeboard and taxi pages
+built with it use it too (the runway in use is from its wind). It moves on every 3 h of campaign
+time, from the map's climate (Syria: fronts and rain from November to April, clear summers); its
+calendar is the first mission's date and time. The war map's panel shows it, and its next
+changes in the coming 12 h. It doesn't touch the AI war yet.
+
 ## The end of the war
 
 A scenario's `[victory]` ([scenarios](scenarios.md#how-the-war-ends)) says how its war ends; the
@@ -190,9 +201,9 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
   view** button beside "Back to the front" (client script version 34) switches it for that player
   alone (kept by ucid until the server restarts), on their map and on the kneeboards of a flight
   they're seated in (if any of its players has it on).
-- **Panel:** the campaign's day and the time of day as DCS has it, the mission's weather in a line
-  (clouds, visibility, wind speed, temperature; the mission bridge's `query mission`, asked on each
-  mission connect), objectives held, battles, the latest war news, and the **Upcoming flights**
+- **Panel:** the campaign's day and the time of day as DCS has it, the campaign's weather in a line
+  (clouds, visibility, wind speed, temperature: what a mission built now gets, [the weather](#the-weather);
+  the loaded mission's if the campaign's isn't known yet) and its next changes, objectives held, battles, the latest war news, and the **Upcoming flights**
   buttons. A scale bar on the map's bottom-left corner (a round distance in nm) follows the zoom. All the map's times are times
   of day. No summary of threats: the map shows them.
 - **Joining a flight:** with a player flight selected, a button under the list says

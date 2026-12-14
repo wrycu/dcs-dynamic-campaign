@@ -507,7 +507,7 @@ class Picture:
                  me: str | None = None, pilots: dict[str, str] | None = None,
                  flyable: set[str] | None = None, max_flight: int = MAX_FLIGHT,
                  traffic: list[str] | None = None, intel: Any = None, god_view: bool = False,
-                 ended: list[str] | None = None) -> None:
+                 ended: list[str] | None = None, forecast: str = "") -> None:
         self.st, self.th, self.side, self.magvar = state, theater, side, magvar
         # Item 28: the side's beliefs about the enemy targets it struck (campaign/intel.py ``Intel``),
         # drawn instead of the truth; god_view: the truth, with the beliefs in the info.
@@ -523,6 +523,7 @@ class Picture:
         self.terrain = terrain
         self.off = tod_offset      # campaign clock + this = DCS time of day (seconds since the mission date's midnight)
         self.weather = weather
+        self.forecast = forecast      # the campaign's weather to come (item 12), a line
         self.me = me                  # the viewer's ucid, if known: their seat in a flight
         self.pilots = pilots or {}    # ucid -> name, for the seats
         self.flyable = flyable        # the unit types the viewer's DCS can fly (None: not known)
@@ -1126,6 +1127,8 @@ class Picture:
             status.insert(0, self.ended[0].upper())
         if self.weather:
             status.append(self.weather[:1].upper() + self.weather[1:])
+        if self.forecast:
+            status.append(self.forecast)
         war = list(self.ended[1:]) + ([""] if self.ended else []) + [f"{self.name(Side.BLUE)} {len(self.held(Side.BLUE))} objectives, "
                f"{self.name(Side.RED)} {len(self.held(Side.RED))}"]
         battles = sorted(st.battles.values(), key=lambda b: -b.hours)
@@ -1229,6 +1232,9 @@ class WarMap:
         # Item 19: how the war ends (campaign/victory.py ``Victory``); set by the server. Once it's
         # over, the panel shows its summary and nobody can join a flight.
         self.victory: Any = None
+        # Item 12: the campaign's weather (campaign/weather.py); set by the server. The panel shows
+        # it (what a mission built now gets) and its forecast; without it, the loaded mission's.
+        self.wx: Any = None
 
     def wire(self, m: Any) -> None:
         """Message traffic (a ``messages.Messenger``) for this map's players: their client script
@@ -1249,6 +1255,21 @@ class WarMap:
         self.weather = weather_text(info.get("weather") if isinstance(info.get("weather"), dict) else None)
         log.info("MAP mission time of day %s, weather: %s", hhmm(clock_now + self.tod_offset), self.weather or "?")
 
+    def wx_text(self) -> str:
+        """The campaign's weather now, if it has one and knows the date."""
+        if self.wx is None or self.wx.epoch is None or self.wx.step < 0:
+            return ""
+        return self.wx.text(self.wx.calendar(self.st.clock))
+
+    def forecast_text(self) -> str:
+        """The next changes in the campaign's weather: "Later: broken clouds from 15:00, ..."."""
+        if self.wx is None or self.wx.epoch is None or self.wx.step < 0:
+            return ""
+        changes = self.wx.forecast(self.st.clock, hours=12)[:2]
+        if not changes:
+            return "Later: no change in the next 12 h"
+        return "Later: " + ", then ".join(f"{words} from {hhmm(t + self.tod_offset)}" for t, words in changes)
+
     def add_news(self, text: str) -> None:
         self.news.append(f"{hhmm(self.st.clock + self.tod_offset)} {text[:1].upper()}{text[1:]}")
 
@@ -1268,7 +1289,8 @@ class WarMap:
             and self.messages.has_script(player_id) else None
         spec = Picture(self.st, self.th, self.side, magvar=self.magvar, title=self.title, news=self.news,
                        side_names=self.side_names, terrain=self.terrain(), tod_offset=self.tod_offset,
-                       weather=self.weather, me=self.ucids.get(player_id) if player_id is not None else None,
+                       weather=self.wx_text() or self.weather,
+                       forecast=self.forecast_text(), me=self.ucids.get(player_id) if player_id is not None else None,
                        pilots=self.pilots, flyable=self.flyable(player_id), max_flight=self.max_flight,
                        traffic=msgs.panel_lines(player_id, TAB_TRAFFIC, chars=10_000) if msgs else None, intel=self.intel,
                        god_view=self.god_for(player_id),

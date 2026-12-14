@@ -9,7 +9,8 @@
    cartridge, set to load itself, with the SA page's threat rings and front line as the side
    believes them (campaign/sa_page.py). Each flight's kneeboard pages go in too (campaign/kneeboard.py),
    with its taxi page (campaign/taxi_brief.py): the runway in use, and the taxi from its spots.
-   The mission's date and time are the campaign's now. The template's own player slots are dropped. The Hooks then load it, so everyone goes back to the
+   The mission's date, time and weather are the campaign's now (campaign/weather.py; the
+   kneeboard and taxi pages are made with that weather). The template's own player slots are dropped. The Hooks then load it, so everyone goes back to the
    slot screen. Refused while a player is in a jet: the reload would take it away.
 3. **Fly:** from ``FLY_OPEN_S`` before take-off, a seat's Fly button moves its player into their
    slot (``force_player_slot``; they must be blue) and the client script puts them in the
@@ -147,6 +148,7 @@ class Session:
     def __init__(self, engine: Engine) -> None:
         self.e = engine
         self.building = False
+        self.build_weather: dict[str, Any] | None = None   # the campaign's weather in the mission being built
         self.closed: dict[str, str] = {}     # slot id -> why it's closed (its flight went to the AI)
         self._rules_sent: Any = None
         self.rides = Rides(engine)
@@ -238,6 +240,12 @@ class Session:
         from tools.build_test_missions import build
         template, out, name, rel = self.paths()
         info = await self.e.mission_call("query", {"what": "mission"})
+        when = mission_now(info, float(getattr(self.e, "ahead_s", 0.0)))
+        wx = getattr(self.e, "wx", None)
+        stamp = dt.datetime(when["date"]["Year"], when["date"]["Month"], when["date"]["Day"]) \
+            + dt.timedelta(seconds=when["start_time"])
+        # The campaign's weather, for the mission and the pages built with it (else the loaded mission's).
+        self.build_weather = wx.summary(stamp) if wx is not None else None
         groups, files, used = [], {}, {}
         cold = self.e.settings.server.player_start == "cold"
         for f in sorted(self.committed(), key=lambda f: f.takeoff_time):
@@ -266,13 +274,20 @@ class Session:
             taxi = await self.taxi_plan(f, takeoff, str(info.get("theatre") or ""))
             files.update(await self.kneeboard_pages(f, sq.aircraft_type, str(info.get("theatre") or ""), taxi))
             f.client_group = group["name"]
-        extra = {"client_groups": groups, "drop_players": True, **mission_now(info, float(getattr(self.e, "ahead_s", 0.0)))}
+        extra = {"client_groups": groups, "drop_players": True, **when}
+        if wx is not None:
+            extra["weather"] = wx.patch(stamp)
+            log.info("SESSION weather: %s", wx.text(stamp))
         path = await asyncio.to_thread(build, template, out, name, "lua/mission/campaign_bridge.lua", "",
                                        "Load campaign bridge", None, True, None, extra, files, None, False)
         self.st.session_mission = rel
         self.st.session_builds += 1
         log.info("SESSION built %s: %s", path, ", ".join(g["name"] for g in groups))
         return rel
+
+    def mission_weather(self) -> dict[str, Any] | None:
+        """The weather of the session mission being built (the campaign's), else the loaded one's."""
+        return self.build_weather or getattr(self.e, "weather", None)
 
     async def taxi_plan(self, f: Flight, takeoff: Takeoff, theatre: str) -> tuple[Any, taxi_brief.Plan, list[str]] | None:
         """The flight's taxi page's makings (campaign/taxi_brief.py): the airbase's taxiways, the
@@ -288,7 +303,7 @@ class Session:
             if base.net is None:
                 return None
             magvar = float(getattr(getattr(self.e, "scenario", None), "magvar", 0.0) or 0.0)
-            pl = taxi_brief.plan(base.net, self.rides.airbase(f), spots, getattr(self.e, "weather", None), magvar,
+            pl = taxi_brief.plan(base.net, self.rides.airbase(f), spots, self.mission_weather(), magvar,
                                  takeoff=self.tod(f.takeoff_time))
             seats = [f"{seat_name(f, i)}" + (" (lead)" if i == 1 else "") +
                      (f", {self.rides.name_of(f.player_seats[i])}" if f.player_seats.get(i) else ", AI")
@@ -369,7 +384,7 @@ class Session:
             ctx = kneeboard.Context(
                 self.st, th, theatre or "Syria", magvar=float(getattr(self.e.scenario, "magvar", 0.0) or 0.0),
                 tod_offset=self.e.warmap.tod_offset if self.e.warmap is not None else 0.0,
-                airbases=getattr(self.e, "airbases", {}) or {}, weather=getattr(self.e, "weather", None), taxi=taxi,
+                airbases=getattr(self.e, "airbases", {}) or {}, weather=self.mission_weather(), taxi=taxi,
                 intel=getattr(self.e.warmap, "intel", None), god_view=self.god_view(f),
                 navaids=await asyncio.to_thread(navaids.load, self.rides.dcs_dir or DCS_DIR, theatre or "Syria"),
                 geography=await asyncio.to_thread(self.geography))

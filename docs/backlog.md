@@ -374,9 +374,32 @@ the campaign clock and the sky drift apart.
 
 - Before each session the engine rebuilds the .miz (via `tools/miz`) with the campaign's date,
   time and weather, plus whatever else must be in the mission file (e.g. slots, carrier positions).
+  **Done** for date and time (the session mission, item 2: `session.mission_now`).
 - A weather model for the campaign, so weather changes between sessions and the planner can
   account for it.
 - Scheduled mission restarts to go with it (see item 6).
+
+**Weather built (2026-12-13), DCS check to come:** campaign/weather.py, an Engine system, saved;
+docs/server.md ("The weather"). Skies (clear, few, scattered, broken, overcast, rain) follow a
+Markov chain in 3 h steps for the wet season (November-April) and the dry one, from Syria's
+climate; the wind veers, backs and freshens with fronts, the pressure follows the sky, fog comes
+on some calm wet-season dawns, and the temperature follows the month and the time of day. Each
+step's dice come from the campaign and the step, so a loaded save goes on the same way. Each
+session mission gets it as static weather (the patcher now replaces `clouds` whole: a clear sky
+has no preset), and its kneeboard and taxi pages are made with it. The war map's panel shows it
+and its next changes ("Later: overcast from 15:00"). Two weeks of January (seeds 1-2): rain and
+overcast on a quarter to a third of the steps, fronts passing in a day or two; July: clear or few
+on four in five, no rain. **To see in DCS:** commit a flight; the loaded session mission's weather
+(F10 map's weather, or the editor) is the panel's line from before the commit: clouds and base,
+wind, QNH and temperature; the kneeboard's weather lines and the taxi page's runway agree with
+it. Check that the cloud bases DCS shows are the ones sent (each preset has a range; bases out of
+it may be moved), and that a clear sky is clear.
+
+Still to do:
+- The war in the weather: no laser or visual strikes under low overcast or in fog, CAS limited
+  under low cloud, fewer sorties in rain (the planner and the air war); asked for after this.
+- Scheduled mission restarts (each restart is a new session mission with the weather then).
+- Climates for other maps (they get Syria's for now).
 
 ## 13. Carriers
 
@@ -1539,6 +1562,25 @@ strike at T+1:34. The 120 h war, seeds 1-3, against the old start: blue 6-12 mor
 objectives held within 3, vehicles killed from the air noisy either way (86/69, 52/59, 48/75).
 Seen in DCS: a new campaign's war map at 0 lists the opening's flights, Overlord and the
 tankers first.
+
+## 60. Balance Southern Syria (asked for 2026-12-13)
+
+To think on some more. With the ground replacements and the 4:1 rule for worn formations
+([ground war](ground-war.md)), the 30-day war with no players (seeds 1-12) goes to the coalition
+every time, on days 7-12 (median 8): it takes Damascus with 172-208 of its 212 vehicles left,
+Syria with 245-369 of its 605. Players would have little left to win. Before those two changes
+it was 8 of 12 on days 9-21, and the other four stalled for good (a bug, not balance).
+
+What to decide: how hard the war should be without players, and how much players should change
+it (e.g. without them Syria holds out more often than not; with a few good sessions a week, the
+coalition wins in two or three weeks). The levers, each one number in
+`data/scenarios/southern_syria.toml` (a 12-seed check, `python3 -m campaign.war southern_syria
+--hours 744 --quiet --seed N`, takes about 3 minutes):
+- Syria's `vehicles_per_day` (6 now): rebuilding what the air war kills.
+- The coalition's `vehicles_per_day` (6 now).
+- `[victory.red] after_days` (30 now): a shorter war that players have to speed up.
+- Deeper: Syria's air defence and air force, the ground combat tables, `ATTACK_ODDS` and
+  `OVERWHELM_ODDS` (campaign/ground_war.py).
 
 ## Minor improvements
 

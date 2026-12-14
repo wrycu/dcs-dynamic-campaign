@@ -53,6 +53,7 @@ from .session import Session
 from .settings import Settings, SettingsError, load_settings
 from .spawner import GroundSpawner
 from .victory import Result
+from .weather import CampaignWeather, climate_for
 from .warmap import WarMap
 
 log = logging.getLogger("campaign")
@@ -176,6 +177,9 @@ class Engine:
         self.messages = Messenger(self.hooks_call, self.mission_call, self.now, to_chat=settings.server.messages_to_chat,
                                   background=self.background)
         self.systems.append(self.messages)
+        # The campaign's weather (campaign/weather.py, item 12): each session mission is built with it.
+        self.wx = CampaignWeather(climate_for(scenario.theater_map or "Syria"))
+        self.systems.append(self.wx)
         # How the war ends (campaign/victory.py, item 19), if the scenario says.
         self.victory = next((s for s in self.systems if s.name == "victory"), None)
         self.clock = WarClock()
@@ -188,7 +192,7 @@ class Engine:
             s.restore((extra.get("systems") or {}).get(s.name) or {})
         self.runs = snap.runs if snap else {}
         self.airbases: dict[str, dict] = {}     # DCS airbase name -> {name, id, pos, alt, ...}
-        self.weather: dict | None = None        # the loaded mission's weather (bridge ``query mission``)
+        self.weather: dict | None = None        # the loaded mission's weather (bridge ``query mission``; the war's is ``wx``)
         self._stands: dict[int, list[Stand]] = {}   # airdrome id -> its parking stands with sizes
         self._sizes: dict[str, Size] = {}           # aircraft type -> its size
         self._no_stands: set[int] = set()           # airdromes whose stands couldn't be read (warned once)
@@ -220,6 +224,7 @@ class Engine:
             self.warmap.god_view = settings.server.god_view
             self.warmap.god_toggle = settings.server.god_view_toggle
             self.warmap.victory = self.victory
+            self.warmap.wx = self.wx
 
     def news(self, text: str) -> None:
         """War news (battles, captures): on the war map's panel (NEWS for older client scripts, the
@@ -425,14 +430,17 @@ class Engine:
                 self.ready = True
                 log.info("scenario %s set up: %s", self.scenario.name, self.summary())
             await self.scenario.on_mission(self, new_run)
-            if self.warmap is not None:
-                try:   # time of day and weather for the war map; an older mission bridge may not answer
-                    info = await self.mission_call("query", {"what": "mission"})
-                    if isinstance(info, dict):
+            try:   # time of day and weather for the war map; an older mission bridge may not answer
+                info = await self.mission_call("query", {"what": "mission"})
+                if isinstance(info, dict):
+                    if self.warmap is not None:
                         self.warmap.set_mission(info, self.state.clock - self.ahead_s)
-                        self.weather = info.get("weather") if isinstance(info.get("weather"), dict) else None
-                except (BridgeError, asyncio.TimeoutError) as e:
-                    log.warning("MAP no mission time and weather: %s", e)
+                    self.weather = info.get("weather") if isinstance(info.get("weather"), dict) else None
+                    if self.wx.epoch is None and isinstance(info.get("abs"), (int, float)):
+                        # The campaign's calendar: the first mission's date and time at campaign time 0.
+                        self.wx.set_epoch(info.get("date") or {}, float(info["abs"]) - (self.state.clock - self.ahead_s))
+            except (BridgeError, asyncio.TimeoutError) as e:
+                log.warning("MAP no mission time and weather: %s", e)
             self.cache_airbases()
             if self.session is not None:
                 await self.session.on_mission()
