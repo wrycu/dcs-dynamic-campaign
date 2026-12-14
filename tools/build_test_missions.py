@@ -27,7 +27,8 @@ ROOT = Path(__file__).resolve().parent.parent
 PATCHER = ROOT / "tools" / "miz" / "patch_mission.lua"
 PREFIX = Path.home() / "Games" / "dcs-world"
 SAVED_GAMES = PREFIX / "drive_c" / "users" / "tim" / "Saved Games" / "DCS"  # tim -> steamuser symlink in this prefix
-DEFAULT_TEMPLATE = SAVED_GAMES / "Missions" / "a2a.miz"
+DEFAULT_TEMPLATE = SAVED_GAMES / "Missions" / "a2a.miz"   # the test missions' (the campaign's: data/missions)
+DICTIONARY = "l10n/DEFAULT/dictionary"
 
 # Syria / Khalkhalah: airdrome id 18; its parking area, and the tower's scenery id from
 # Mods/terrains/Syria/radio.lua (sceneObjects = {'t:27320578'}).
@@ -124,7 +125,11 @@ def build(template: Path, out: Path, name: str, rel_script: str, preamble: str, 
         with zipfile.ZipFile(template) as z:
             z.extract("mission", tmpd / "in")
             z.extract("warehouses", tmpd / "in")
-            entries = [(i, z.read(i)) for i in z.infolist() if i.filename not in ("mission", "warehouses")]
+            has_dict = DICTIONARY in z.namelist()
+            if has_dict:   # the briefing's texts (``texts``) go in it
+                (tmpd / "in" / "dictionary").write_bytes(z.read(DICTIONARY))
+            entries = [(i, z.read(i)) for i in z.infolist()
+                       if i.filename not in ("mission", "warehouses") and not (has_dict and i.filename == DICTIONARY)]
         params = tmpd / "params.lua"
         params.write_text("return {\n" + ",\n".join([
             f"mission_in = {lua_str(str(tmpd / 'in' / 'mission'))}",
@@ -133,7 +138,9 @@ def build(template: Path, out: Path, name: str, rel_script: str, preamble: str, 
             f"warehouses_out = {lua_str(str(tmpd / 'warehouses'))}",
             f"loader = {lua_str(loader(rel_script, preamble, repo_path))}",
             f"comment = {lua_str(comment)}",
-        ] + ([f"airdrome_id = {airdrome_id}"] if airdrome_id is not None else []) + ([
+        ] + ([f"dictionary_in = {lua_str(str(tmpd / 'in' / 'dictionary'))}",
+              f"dictionary_out = {lua_str(str(tmpd / 'dictionary'))}"] if has_dict else [])
+          + ([f"airdrome_id = {airdrome_id}"] if airdrome_id is not None else []) + ([
             f"player_x = {AIRBASE_XY[0] - 8000}",  # 8 km south of the airbase
             f"player_y = {AIRBASE_XY[1]}",
             "player_alt = 3000",
@@ -155,6 +162,9 @@ def build(template: Path, out: Path, name: str, rel_script: str, preamble: str, 
         with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
             z.write(tmpd / "mission", "mission")
             z.write(tmpd / "warehouses", "warehouses")
+            if has_dict:
+                dict_out = tmpd / "dictionary"
+                z.write(dict_out if dict_out.exists() else tmpd / "in" / "dictionary", DICTIONARY)
             for info, data in entries:
                 if info.filename not in (files or {}):
                     z.writestr(info, data)

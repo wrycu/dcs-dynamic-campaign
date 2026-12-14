@@ -379,7 +379,7 @@ the campaign clock and the sky drift apart.
   account for it.
 - Scheduled mission restarts to go with it (see item 6).
 
-**Weather built (2026-12-13), DCS check to come:** campaign/weather.py, an Engine system, saved;
+**Weather done (2026-12-13), seen in DCS:** campaign/weather.py, an Engine system, saved;
 docs/server.md ("The weather"). Skies (clear, few, scattered, broken, overcast, rain) follow a
 Markov chain in 3 h steps for the wet season (November-April) and the dry one, from Syria's
 climate; the wind veers, backs and freshens with fronts, the pressure follows the sky, fog comes
@@ -389,27 +389,22 @@ session mission gets it as static weather (the patcher now replaces `clouds` who
 has no preset), and its kneeboard and taxi pages are made with it. The war map's panel shows it
 and its next changes ("Later: overcast from 15:00"). Two weeks of January (seeds 1-2): rain and
 overcast on a quarter to a third of the steps, fronts passing in a day or two; July: clear or few
-on four in five, no rain. **To see in DCS:** commit a flight; the loaded session mission's weather
-(F10 map's weather, or the editor) is the panel's line from before the commit: clouds and base,
-wind, QNH and temperature; the kneeboard's weather lines and the taxi page's runway agree with
-it. Check that the cloud bases DCS shows are the ones sent (each preset has a range; bases out of
-it may be moved), and that a clear sky is clear.
+on four in five, no rain. Seen in DCS (2026-12-13): the session mission had the panel's weather.
 
 Still to do:
 - The war in the weather: no laser or visual strikes under low overcast or in fog, CAS limited
   under low cloud, fewer sorties in rain (the planner and the air war); asked for after this.
 - Scheduled mission restarts (each restart is a new session mission with the weather then).
+- Climates for other maps (they get Syria's for now).
 
-**The calendar (2026-12-13), DCS check to come:** the session mission's date and time come from
+**The calendar: done (2026-12-13), seen in DCS:** the session mission's date and time come from
 the campaign's calendar (``Engine.calendar``: the first mission's, kept with the weather), not
 from the loaded mission's clock; before, a server restarted on the template put the next session
 mission, and the war map's times, back at the template's date and time. A mission that connects
 more than 15 min off the campaign's clock is replaced by one at the campaign's time (once; not
-while a player is in a jet). **To see in DCS:** with a campaign a few hours in, restart DCS's
-server on the template: the log says `TIME the mission is ... loading one at the campaign's
-time`, a FLASH counts 15 s, and the mission that loads has the campaign's date, time and weather
-(the war map's clock and the F10 clock agree); no second reload.
-- Climates for other maps (they get Syria's for now).
+while a player is in a jet). Seen in DCS (2026-12-13): a campaign run ahead in fast time, then
+the mission restarted: the server loaded one at the campaign's time, once, and the F10 clock and
+the war map's agreed.
 
 ## 13. Carriers
 
@@ -536,16 +531,15 @@ ground fight resolved in the engine.
 
 ## 19. Victory and defeat
 
-**Built (2026-12-13), DCS check to come:** campaign/victory.py; docs/scenarios.md ("How the war
+**Done (2026-12-13), seen in DCS:** campaign/victory.py; docs/scenarios.md ("How the war
 ends"), docs/server.md ("The end of the war"). A scenario's `[victory.blue]`/`[victory.red]` give
 each side's ways to win: `hold` (objectives), `enemy_army_below` (the enemy's manoeuvre vehicles
 below a share of their start), `after_days` (held out). Southern Syria: the coalition by taking
 Damascus; Syria by holding out 30 days, or if the coalition's army falls below 40%. At the end
 the war stops (the clock holds; no joins, commits or fast time), everyone gets a FLASH message,
 and the war map's panel and Status show the summary; the result is saved. The next campaign is
-`--new`. **To see in DCS:** with a short `after_days` (e.g. 0.01, about 15 min), the war map's
-panel shows CAMPAIGN OVER and the summary, the flights list is empty, the time buttons are off,
-and a restarted server stays at the end.
+`--new`. Seen in DCS (2026-12-13, `after_days = 0.01`): the FLASH, the panel's summary,
+the stopped clock and the refusals.
 
 Still to do:
 - For COIN scenarios: area control over time.
@@ -1591,6 +1585,33 @@ coalition wins in two or three weeks). The levers, each one number in
 - `[victory.red] after_days` (30 now): a shorter war that players have to speed up.
 - Deeper: Syria's air defence and air force, the ground combat tables, `ATTACK_ODDS` and
   `OVERWHELM_ODDS` (campaign/ground_war.py).
+
+## 61. The campaign's base mission (asked for 2026-12-13)
+
+Every mission the server builds starts from a base mission saved once per map in the Mission
+Editor (`data/missions/campaign-base-<map>.miz`), not the old a2a.miz test mission. The rest comes
+from the scenario and the campaign (docs/server.md, "The base mission").
+
+**Done (phase 1, 2026-12-13):**
+- The skeleton: one `Client template` Hornet group, which every built mission drops.
+- Set on every build:
+  - date and time from the scenario's `start` (June);
+  - the weather;
+  - the sides' countries and each airbase's coalition from the campaign's owners;
+  - the bullseye and the briefing;
+  - forced options: no labels, F10 map allies only;
+  - a campaign marker.
+- A new campaign (`--new`, or no save) builds its first mission at start-up, before DCS is up, to
+  host. Connected to any mission that isn't its own, it replaces it.
+
+**Not yet seen in DCS.**
+
+**Still to do:**
+- Per-type Client templates: each type's radios and settings, in place of cloning the Hornet.
+- The bridge embedded in the .miz for a dedicated server (it loads from the repo through Wine's
+  `Z:` drive now).
+- A saved campaign that finds a mission which isn't its own (no marker): today only the time is
+  checked.
 
 ## Minor improvements
 

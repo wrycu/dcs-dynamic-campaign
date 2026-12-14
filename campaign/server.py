@@ -34,6 +34,7 @@ import math
 import os
 import signal
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -100,6 +101,12 @@ class Scenario:
     title = ""         # shown on the war map
     side_names: dict = {}   # Side -> what players call it, e.g. "Coalition"
     announce = False   # also show flight and formation changes as DCS messages (test scenarios)
+    start = None       # the war's first date and time (a datetime): the campaign's calendar; None: the first mission's
+
+    def base_mission(self, engine: Engine) -> dict[str, Any]:
+        """The patcher's parameters for the campaign's base (campaign/base_mission.py), for every
+        mission the server builds; none: the skeleton as it is."""
+        return {}
 
     def new_state(self) -> CampaignState:
         return CampaignState(theater_map=self.theater_map, clock=0.0, sides={})
@@ -208,6 +215,14 @@ class Engine:
         self.ahead_s = float((snap.extra if snap else {}).get("ahead_s") or 0.0)
         # The last mission loaded to catch DCS's clock up to the campaign's, if it's this run's.
         self.caught_up = False
+        # This campaign, in every mission built for it (campaign/base_mission.py ``marker``), so its
+        # missions can be told from others'; a new campaign (no save) replaces any mission that isn't its.
+        self.campaign_id = str(extra.get("campaign_id") or uuid.uuid4().hex[:12])
+        self.fresh = snap is None
+        if self.fresh and scenario.start is not None:
+            self.wx.epoch = scenario.start   # the calendar: the scenario's first date and time
+        if self.fresh:
+            self.wx.advance(0.0, 0.0)          # the war's first weather, for its first mission
         self.tasks: set[asyncio.Task[Any]] = set()
         self.autosave = Autosave(save_path, self.snapshot) if save_path else None
         self.last_save = time.monotonic()
@@ -446,10 +461,13 @@ class Engine:
                     if self.warmap is not None and self.wx.tod_offset() is not None:
                         self.warmap.tod_offset = self.wx.tod_offset()   # times of day are the campaign's
                     off_by = self.time_off(info) if new_run else None
+                    other = self.not_ours(info)
+                    if other:
+                        off_by = math.inf if off_by is None else off_by
             except (BridgeError, asyncio.TimeoutError) as e:
                 log.warning("MAP no mission time and weather: %s", e)
             self.cache_airbases()
-            if off_by is not None and await self.catch_up(off_by):
+            if off_by is not None and await self.catch_up(off_by, other):
                 return   # the mission at the campaign's time loads in a moment: set up for that one
             if new_run:
                 self.caught_up = False
@@ -485,28 +503,38 @@ class Engine:
             return None
         return (now - dcs).total_seconds()
 
-    async def catch_up(self, off_by: float) -> bool:
-        """A new mission whose clock isn't the campaign's (the template after a server restart, say):
-        build one at the campaign's date, time and weather, with the committed flights' jets, and
-        load it. Once only: if the one it loaded is off too, it says so and carries on. True if
-        it's loading one."""
-        if abs(off_by) <= TIME_SLACK_S or self.session is None or self.over:
+    def not_ours(self, info: dict[str, Any]) -> str:
+        """Why the loaded mission isn't this campaign's ("" if it is, or can't be told): another
+        campaign's (its marker), or, for a new campaign, any mission it didn't build."""
+        mark = info.get("campaign")
+        if mark == self.campaign_id:
+            return ""
+        if mark:
+            return "another campaign's mission"
+        return "not the campaign's mission" if self.fresh else ""
+
+    async def catch_up(self, off_by: float, other: str = "") -> bool:
+        """A new mission whose clock isn't the campaign's (the template after a server restart, say),
+        or that isn't the campaign's at all (``other``): build one at the campaign's date, time and
+        weather, with the committed flights' jets, and load it. Once only: if the one it loaded is
+        off too, it says so and carries on. True if it's loading one."""
+        if (not other and abs(off_by) <= TIME_SLACK_S) or self.session is None or self.over:
             self.caught_up = False
             return False
         when = self.calendar()
         h = abs(off_by) / 3600
-        gap = f"{h / 24:.0f} days" if h >= 36 else f"{h:.1f} h"
+        gap = other or (f"{h / 24:.0f} days" if h >= 36 else f"{h:.1f} h") + \
+            (" behind" if off_by > 0 else " ahead of") + " the campaign"
         if self.caught_up:
-            log.warning("TIME the mission loaded at the campaign's time is %s %s it: carrying on with it", gap,
-                        "behind" if off_by > 0 else "ahead of")
+            log.warning("TIME the mission loaded for the campaign is %s: carrying on with it", gap)
             self.caught_up = False
             return False
         why = self.session.rebuild_block()
         if why:
-            log.warning("TIME the mission is %s off the campaign's time, but not reloading it: %s", gap, why)
+            log.warning("TIME the mission is %s, but not reloading it: %s", gap, why)
             return False
-        log.info("TIME the mission is %s %s the campaign (%s): loading one at the campaign's time", gap,
-                 "behind" if off_by > 0 else "ahead of", f"{when:%Y-%m-%d %H:%M}")
+        log.info("TIME the mission is %s (%s): loading one at the campaign's time",
+                 gap, f"{when:%Y-%m-%d %H:%M}" if when else "?")
         self.caught_up = True
         return await self.session.catch_up(when)
 
@@ -669,7 +697,8 @@ class Engine:
             runs.update({src: run for src in (Src.MISSION, Src.HOOKS) if (run := self.bridge.run_state(src))})
         extra = {"scenario": self.scenario.name, "scenario_ready": self.ready,
                  "ground": self.ground.export(), "air": self.air.export(), "air_bubble": self.air_bubble.export(),
-                 "systems": {s.name: s.export() for s in self.systems}, "ahead_s": self.ahead_s}
+                 "systems": {s.name: s.export() for s in self.systems}, "ahead_s": self.ahead_s,
+                 "campaign_id": self.campaign_id}
         return Snapshot(self.state, runs=runs, extra=extra)
 
     def save_if_due(self, force: bool = False) -> None:
@@ -798,6 +827,13 @@ class Engine:
             self.bridge.restore_run(src, run_id, seq)
         await self.bridge.start()
         log.info("scenario %s; listening on %s:%d; waiting for DCS", self.scenario.name, cfg.host, self.bridge.port)
+        if self.fresh and self.session is not None:   # the new campaign's first mission, to host
+            try:
+                path = await self.session.build(self.session.base_name())
+                log.info("BASE the campaign's mission: %s. Host it in DCS (MULTIPLAYER > New server), or the "
+                         "server loads it in place of whatever mission is running", path)
+            except (Exception, SystemExit) as e:  # noqa: BLE001 - the server runs without it
+                log.error("BASE the campaign's mission couldn't be built: %s", e)
         reporter = asyncio.create_task(self.report_loop())
         try:
             await stop.wait()

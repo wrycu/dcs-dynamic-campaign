@@ -64,6 +64,37 @@ tick is running doesn't start another; the clock catches up on the next one.
 Dwell times, combat pins and the taxi/shutdown watchdogs run on the campaign clock, so they
 pause with the mission.
 
+## The base mission
+
+Every mission the server builds (a new campaign's first one, the session missions Commit builds,
+the catch-up to the campaign's time) starts from the map's **base mission**,
+`data/missions/campaign-base-<map>.miz` (`[server] mission_template` to use another), and
+`campaign/base_mission.py` sets the rest from the scenario and the campaign:
+
+- the date and time (the campaign's calendar: a new campaign starts at the scenario's `start`)
+  and the weather ([the weather](#the-weather));
+- the sides' countries: blue CJTF Blue, the USA and the scenario's blue countries; red CJTF Red
+  and its red countries; the rest neutral;
+- each airbase's coalition: who holds it in the campaign (a captured base changes side in DCS at
+  the next mission). Airbase ids from DCS, or before DCS is up from the cache the server keeps
+  (`build/cache/airbases`);
+- the bullseye at the scenario's area centre; the briefing (title and description);
+- forced options: no labels, the F10 map shows only allies;
+- a marker (`CAMPAIGN_ID`, in the bridge loader) saying which campaign it's for.
+
+**Making the base mission** (once per map): in the Mission Editor, a new mission on the map, with
+one F/A-18C group named `Client template` (skill Client, parked at any airbase): the pattern
+the committed flights' Client groups are cloned from (every built mission drops it). Nothing else:
+no other units, no triggers. Save it in Saved Games (the Mission Editor saves only under
+`Missions`) and copy it into the repo as `data/missions/campaign-base-syria.miz`. (Per-type
+templates, with each type's radios and settings, are to come.)
+
+**A new campaign** (`--new`, or no save yet) builds its first mission before DCS is up,
+`Missions/campaign-dev/campaign-<scenario>.miz`, and says so in the log (`BASE ...`): host it. If
+DCS is running another mission with the bridge (any mission this campaign didn't build, or one
+from another campaign), the server replaces it with the campaign's as it connects, as for the
+time (below). A campaign from a save only checks the time.
+
 ## The weather
 
 The war has its own weather (`campaign/weather.py`, backlog item 12), an engine system saved with

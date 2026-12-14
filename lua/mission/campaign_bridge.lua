@@ -919,6 +919,8 @@ function commands.query(d)
     return {
       abs = timer.getAbsTime(), model = timer.getTime(), theatre = m.theatre,
       date = m.date, start_time = m.start_time,
+      -- The campaign this mission was built for (the loader's preamble, campaign/base_mission.py), if any.
+      campaign = rawget(_G, "CAMPAIGN_ID"),
       weather = {
         preset = clouds.preset, base = clouds.base, temperature = w.season and w.season.temperature,
         qnh = w.qnh, visibility = w.visibility and w.visibility.distance, fog = w.enable_fog,

@@ -7,6 +7,7 @@ docs/scenarios.md. ``build_state`` turns it into a ``CampaignState``.
 """
 from __future__ import annotations
 
+import datetime as dt
 import math
 import re
 import tomllib
@@ -70,6 +71,7 @@ class ScenarioDef:
     rules: dict = field(default_factory=dict)
     description: str = ""
     victory: dict[Side, WinRule] = field(default_factory=dict)   # [victory]: each side's ways to win (item 19)
+    start: dt.datetime = dt.datetime(2024, 6, 1, 8, 0)           # the war's first date and time (local)
 
 
 def _side(v: str, where: str) -> Side:
@@ -88,7 +90,7 @@ def load_scenario_def(path: Path) -> ScenarioDef:
     except (OSError, tomllib.TOMLDecodeError) as e:
         raise ScenarioError(f"{path}: {e}") from None
     known = {"name", "title", "description", "map", "magvar", "area", "sides", "owners", "squadrons", "formations",
-             "rules", "victory"}
+             "rules", "victory", "start"}
     if set(d) - known:
         raise ScenarioError(f"{path.name}: unknown keys {sorted(set(d) - known)}")
     rules = dict(d.get("rules") or {})
@@ -114,6 +116,11 @@ def load_scenario_def(path: Path) -> ScenarioDef:
             if t not in TEMPLATES:
                 raise ScenarioError(f"rules.city_defence.{side_key}: no template {t!r}")
     victory = _victory(d.get("victory") or {}, path.name)
+    start = d.get("start", ScenarioDef.start)
+    if isinstance(start, dt.date) and not isinstance(start, dt.datetime):
+        start = dt.datetime(start.year, start.month, start.day, 8, 0)
+    if not isinstance(start, dt.datetime):
+        raise ScenarioError(f"{path.name}: start must be a date and time, e.g. 2024-06-01T08:00:00")
     try:
         area = d["area"]
         sides = {_side(k, "sides"): v for k, v in d["sides"].items()}
@@ -130,7 +137,8 @@ def load_scenario_def(path: Path) -> ScenarioDef:
                            radius_nm=float(area["radius_nm"]), magvar=float(d.get("magvar", 0.0)), sides=sides,
                            owners={k: _side(v, f"owners.{k}") for k, v in (d.get("owners") or {}).items()},
                            squadrons=list(d.get("squadrons") or []), placements=placements,
-                           rules=rules, description=d.get("description", ""), victory=victory)
+                           rules=rules, description=d.get("description", ""), victory=victory,
+                           start=start.replace(tzinfo=None))
     except KeyError as e:
         raise ScenarioError(f"{path.name}: missing {e}") from None
 

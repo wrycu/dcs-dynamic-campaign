@@ -43,7 +43,7 @@ from .dtc import VIPER, DtcWaypoint, MezThreat, hornet_dtc, viper_dtc
 from .flight_spawn import Takeoff, build_flight_spawn
 from .model import Flight, FlightState, Pos, Side, SpawnState, StartMode
 from .protocol import as_list
-from . import kneeboard, navaids, taxi_brief
+from . import base_mission, kneeboard, navaids, taxi_brief
 from .geography import Geography, load_geography
 from .theater import theater_dir
 from .dressing import Dressing
@@ -175,9 +175,10 @@ class Session:
 
     def paths(self) -> tuple[Path, Path, str, str]:
         """(template, output folder, file name, the path the Hooks load: relative to Saved Games' Missions)."""
-        from tools.build_test_missions import DEFAULT_TEMPLATE, SAVED_GAMES
+        from tools.build_test_missions import SAVED_GAMES
         cfg = self.e.settings.server
-        template = Path(cfg.mission_template).expanduser() if cfg.mission_template else DEFAULT_TEMPLATE
+        theater_map = getattr(getattr(self.e, "scenario", None), "theater_map", "") or "Syria"
+        template = Path(cfg.mission_template).expanduser() if cfg.mission_template else base_mission.skeleton_for(theater_map)
         out = Path(cfg.missions_dir).expanduser() if cfg.missions_dir else SAVED_GAMES / "Missions" / "campaign-dev"
         name = SESSION_FILES[self.st.session_builds % len(SESSION_FILES)]
         try:
@@ -231,8 +232,9 @@ class Session:
         try:
             name = await self.build()
             await self.e.messages.send(Message(
-                Precedence.FLASH, Station.SERVER, f"The mission restarts in {RELOAD_DELAY_S} s at the campaign's time "
-                f"(day {int(self.st.clock) // 86400 + 1}, {when:%H:%M}) and weather", duration=RELOAD_DELAY_S + 5))
+                Precedence.FLASH, Station.SERVER, f"The mission restarts in {RELOAD_DELAY_S} s with the campaign's "
+                f"(day {int(self.st.clock) // 86400 + 1}" + (f", {when:%H:%M}" if when else "") + ")",
+                duration=RELOAD_DELAY_S + 5))
             await self.e.hooks_call("load_mission", {"file": name, "delay": RELOAD_DELAY_S})
             log.info("SESSION loading %s in %d s: the campaign's time", name, RELOAD_DELAY_S)
             self.e.save_if_due(force=True)
@@ -261,15 +263,24 @@ class Session:
         finally:
             self.building = False
 
-    async def build(self) -> str:
-        """Write the session mission for every committed flight still on the ground; returns the
-        file name the Hooks load."""
+    def base_name(self) -> str:
+        """The new campaign's first mission's file: the one to host."""
+        return f"campaign-{getattr(self.e.scenario, 'name', 'campaign')}.miz"
+
+    async def build(self, name: str | None = None) -> str:
+        """Write the session mission for every committed flight still on the ground (``name``: to
+        that file instead of the next session file); returns the file name the Hooks load."""
         from tools.build_test_missions import build
-        template, out, name, rel = self.paths()
-        info = await self.e.mission_call("query", {"what": "mission"})
+        template, out, auto, rel = self.paths()
+        if name is not None:
+            rel = rel[:len(rel) - len(auto)] + name
+        name = name or auto
         wx = getattr(self.e, "wx", None)
         cal = getattr(self.e, "calendar", None)
         stamp = cal() if cal is not None else None
+        # The loaded mission (its clock, if there's no calendar yet; its map): none before DCS is up.
+        info = await self.e.mission_call("query", {"what": "mission"}) if stamp is None or self.committed() else {}
+        info = info if isinstance(info, dict) else {}
         if stamp is not None:   # the campaign's date and time
             stamp = stamp.replace(microsecond=0)
             when = {"date": {"Year": stamp.year, "Month": stamp.month, "Day": stamp.day},
@@ -309,13 +320,24 @@ class Session:
             files.update(await self.kneeboard_pages(f, sq.aircraft_type, str(info.get("theatre") or ""), taxi))
             f.client_group = group["name"]
         extra = {"client_groups": groups, "drop_players": True, **when}
+        scenario = getattr(self.e, "scenario", None)
+        if scenario is not None and hasattr(scenario, "base_mission"):   # sides, airbases, briefing, options
+            extra.update(scenario.base_mission(self.e))
         if wx is not None:
             extra["weather"] = wx.patch(stamp)
             log.info("SESSION weather: %s", wx.text(stamp))
-        path = await asyncio.to_thread(build, template, out, name, "lua/mission/campaign_bridge.lua", "",
-                                       "Load campaign bridge", None, True, None, extra, files, None, False)
+        mark = base_mission.marker(self.e.campaign_id) if getattr(self.e, "campaign_id", None) else ""
+        try:
+            path = await asyncio.to_thread(build, template, out, name, "lua/mission/campaign_bridge.lua", mark,
+                                           "Load campaign bridge", None, True, None, extra, files, None, False)
+        except FileNotFoundError:
+            if template.exists():
+                raise
+            raise FileNotFoundError(f"no base mission {template}: save one in the Mission Editor (docs/server.md, "
+                                    "\"The base mission\")") from None
         self.st.session_mission = rel
-        self.st.session_builds += 1
+        if name == auto:
+            self.st.session_builds += 1
         log.info("SESSION built %s: %s", path, ", ".join(g["name"] for g in groups))
         return rel
 

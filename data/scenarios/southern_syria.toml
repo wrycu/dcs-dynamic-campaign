@@ -9,6 +9,7 @@ description = """A US-led coalition, flying from Jordan and Israel, against Syri
 older fighters and relies on a dense air defence network around Damascus and the south; its army
 holds the border. The coalition's ground forces stage in northern Jordan."""
 map = "Syria"
+start = 2024-06-01T08:00:00  # the war's first date and time (local): June, the dry season (campaign/weather.py)
 magvar = 5.0                 # degrees east; bearings below are magnetic
 
 [area]                       # objectives within this are in play; the rest of the map is outside the war

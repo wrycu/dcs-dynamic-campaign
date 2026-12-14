@@ -38,6 +38,15 @@ params.lua returns a table:
   combined_arms   { slots =, units = { { name =, type =, x =, y =, heading = }, ... } }: that many
                   blue Tactical Commander and JTAC/Operator slots, and one-unit blue ground groups
                   players can control (playerCanDrive), or nil
+  The campaign's base (campaign/session.py), each nil to leave the template's:
+  coalitions      { blue = { country ids }, red = { country ids } }: every other country is neutral;
+                  a country with units in the template moves to its new side with them
+  bullseye        { blue = { x =, y = }, red = { x =, y = } }
+  forced_options  replaces mission.forcedOptions (e.g. labels, optionsView)
+  airbase_coalitions  { [airdrome id] = "BLUE" | "RED" | "NEUTRAL" }; airdromes with client groups
+                  are BLUE whatever this says
+  texts           { sortie =, descriptionText =, descriptionBlueTask =, descriptionRedTask = }: into
+                  the dictionary (dictionary_in, dictionary_out) where the mission names a DictKey
 ]]
 
 local params = dofile(arg[1])
@@ -384,11 +393,63 @@ if params.weather then
   if params.weather.clouds then mission.weather.clouds = params.weather.clouds end
 end
 
+
+-- ---------- the campaign's base ----------
+
+if params.coalitions then
+  local side_of = {}
+  for side, ids in pairs(params.coalitions) do for _, id in ipairs(ids) do side_of[id] = side end end
+  local all, seen = {}, {}
+  local function add(id) if not seen[id] then seen[id] = true; all[#all + 1] = id end end
+  for _, list in pairs(mission.coalitions or {}) do for _, id in ipairs(list) do add(id) end end
+  for id in pairs(side_of) do add(id) end
+  table.sort(all)
+  local new = { blue = {}, red = {}, neutrals = {} }
+  for _, id in ipairs(all) do local list = new[side_of[id] or "neutrals"]; list[#list + 1] = id end
+  mission.coalitions = new
+  -- Countries with units in the template go with their units to their new side.
+  local moved = {}
+  for side, c in pairs(mission.coalition or {}) do
+    local keep = {}
+    for _, ctry in ipairs(c.country or {}) do
+      local to = side_of[ctry.id] or "neutrals"
+      if to == side then keep[#keep + 1] = ctry else moved[#moved + 1] = { to, ctry } end
+    end
+    c.country = keep
+  end
+  for _, m in ipairs(moved) do
+    local c = mission.coalition[m[1]]
+    c.country = c.country or {}
+    c.country[#c.country + 1] = m[2]
+  end
+end
+for side, b in pairs(params.bullseye or {}) do
+  if mission.coalition[side] then mission.coalition[side].bullseye = { x = b.x, y = b.y } end
+end
+if params.forced_options then mission.forcedOptions = params.forced_options end
+local dictionary
+if params.texts then
+  dictionary = params.dictionary_in and load_table(params.dictionary_in, "dictionary") or nil
+  for key, text in pairs(params.texts) do
+    local ref = mission[key]
+    if dictionary and type(ref) == "string" and ref:find("^DictKey_") then
+      dictionary[ref] = text
+    else
+      mission[key] = text
+    end
+  end
+end
+
 write_table(params.mission_out, "mission", mission)
+if dictionary and params.dictionary_out then write_table(params.dictionary_out, "dictionary", dictionary) end
 
 -- ---------- warehouses ----------
 
 local warehouses = load_table(params.warehouses_in, "warehouses")
+for id, side in pairs(params.airbase_coalitions or {}) do
+  local ap = warehouses.airports and warehouses.airports[id]
+  if ap then ap.coalition = side end
+end
 if params.airdrome_id then
   local ap = warehouses.airports and warehouses.airports[params.airdrome_id]
   assert(ap, "warehouses has no airport " .. tostring(params.airdrome_id))

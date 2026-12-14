@@ -5,3 +5,13 @@ from pathlib import Path as _Path
 from campaign import roadnet as _roadnet
 
 _roadnet.CACHE_DIR = _Path("/nonexistent/roads")
+
+# The server caches DCS's airbases when it connects (campaign/server.py): the tests' engines write
+# theirs to a scratch folder, not over the real cache a new campaign's mission reads
+# (campaign/base_mission.py).
+import tempfile as _tempfile
+
+from campaign import base_mission as _base_mission, server as _server
+
+_server.AIRBASES_CACHE = _Path(_tempfile.mkdtemp(prefix="campaign-tests-airbases-"))
+_base_mission.AIRBASES_CACHE = _Path("/nonexistent/airbases")

@@ -13,6 +13,7 @@ from __future__ import annotations
 import copy
 import logging
 
+from campaign import base_mission
 from campaign.air_war import AirWar
 from campaign.ground_war import GroundWar, sides_from
 from campaign.intel import Intel
@@ -38,9 +39,18 @@ class SouthernSyria(Scenario):
         self.magvar = self.sd.magvar
         self.title = self.sd.title
         self.side_names = {side: v["name"] for side, v in self.sd.sides.items() if v.get("name")}
+        self.start = self.sd.start
         # The starting armies and objectives, for how the war ends (item 19): taken before the
         # campaign changes the state (a new campaign plays on this one).
-        self.start = Start.of(self.built.state)
+        self.armies = Start.of(self.built.state)
+
+    def base_mission(self, engine: Engine) -> dict:
+        center = self.theater.objectives.get(self.sd.center)
+        return base_mission.params(
+            engine.state, self.theater, {side: list(v.get("countries") or []) for side, v in self.sd.sides.items()},
+            airdromes=base_mission.airdrome_ids(engine.airbases, self.theater_map),
+            bullseye=center.pos if center else None, title=self.title,
+            description=" ".join(self.sd.description.split()))
 
     def new_state(self) -> CampaignState:
         return self.built.state
@@ -82,7 +92,7 @@ class SouthernSyria(Scenario):
         engine.air_bubble.on_waypoint = air.on_waypoint
         engine.air.on_passed = air.on_dcs_waypoint   # a RECON flight in DCS over its target (item 28)
         air.intel = Intel(engine.state, self.theater, report=engine.intel_report)
-        victory = Victory(engine.state, self.theater, self.sd.victory, start=self.start,
+        victory = Victory(engine.state, self.theater, self.sd.victory, start=self.armies,
                           side_names=self.side_names, on_end=engine.war_over)
         # Victory last: it looks at the war after this step of it.
         return [ground, air, air.intel, Planner(engine.state, self.theater, postures, ground, air), victory]
