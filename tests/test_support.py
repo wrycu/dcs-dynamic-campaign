@@ -61,6 +61,27 @@ class SupportTests(unittest.TestCase):
         self.assertEqual(self.flights("AWACS")[0].callsign, "Overlord 1")
         self.assertEqual(self.flights("TANKER")[0].callsign, "Texaco 1")
 
+    def test_the_opening_support_first(self):
+        # Item 59: the war's start is planned already: support takes off at once, nothing earlier
+        # than now, and no package is on target before all of it is on station (H-hour).
+        self.planner.advance(0.0, 60.0)
+        aw, tk = self.flights("AWACS")[0], self.flights("TANKER")[0]
+        self.assertEqual((aw.takeoff_time, tk.takeoff_time), (60.0, 60.0))
+        h = self.planner.h_hour[Side.BLUE]
+        self.assertEqual(h, max(self.sup.window(aw)[0], self.sup.window(tk)[0]))
+        pkgs = [p for p in self.s.state.packages.values() if p.side is Side.BLUE and p.flight_ids
+                and self.s.state.flights[p.flight_ids[0]].mission not in ("AWACS", "TANKER", "CAP")]
+        self.assertTrue(pkgs)
+        self.assertTrue(all(p.tot >= h for p in pkgs))
+        self.assertTrue(all(f.takeoff_time >= 60.0 for f in self.s.state.flights.values()))
+        self.assertNotIn(Side.RED, self.planner.h_hour)               # no support: no H-hour
+
+    def test_after_the_opening_the_lead_as_before(self):
+        self.planner.planned_until = {Side.BLUE: 60.0 + 900, Side.RED: 60.0 + 900}   # not the start
+        self.planner.advance(0.0, 60.0)
+        self.assertEqual(self.planner.h_hour, {})
+        self.assertTrue(all(f.takeoff_time >= 60.0 + 900 for f in self.flights("AWACS")))
+
     def test_status_lists_whats_on_station(self):
         self.planner.advance(0, 60)
         self.assertIn("Support on station, blue: none", self.planner.status_lines())   # still on the way

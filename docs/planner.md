@@ -48,6 +48,15 @@ to shoot it down.
   (blue; red about 2), from aircraft that are ready. Southern Syria's blue has 64 aircraft, so
   that's about 6–7 aircraft an hour: 3 or 4 flights of 2 (decided: enough choice for players).
   Red's 42 aircraft give about 3–4 aircraft an hour. Players' flights come out of the same stock.
+- **The opening (item 59):** the war's start is planned already. Nothing is airborne at the
+  start, but the first 3 hours are planned at once, with no 15-minute lead: the first take-offs
+  within minutes, on the war map and joinable from the start. Support goes first: the AWACS and
+  tankers take off at the start, and the side's *H-hour* is when the last of them is on station;
+  no package reaches its target before it, while the CAPs go out ahead. The first hour also flies
+  more than an ordinary hour (the opening strike, saved up for): 2 more hours' sorties for an
+  offensive side, 1 for a defensive one, none for a cautious one (`OPENING_EXTRA_H`). Southern
+  Syria, seed 1: blue's support up at T+0:01 (H-hour T+0:06), its CAPs and first strike off at
+  T+0:06, two strikes with SEAD and escort on target at T+0:31 and T+0:40, CAS at T+0:49.
 - **Clock:** the war runs at 1× while players fly (D1), so the plan only needs to look a few hours
   ahead. Item 42 (faster war while players are picking) comes later.
 

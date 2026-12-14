@@ -1,7 +1,15 @@
 """The planner (ATO, backlog item 2, docs/planner.md): each side's flights, planned from the war.
 
 - **Rolling plan.** Each side plans its flights an hour at a time, ``HORIZON_S`` ahead: on the first
-  call, the next three hours; then each hour, the hour that has come into the horizon.
+  call, the next three hours; then each hour, the hour that has come into the horizon. Nothing
+  is planned to take off sooner than ``LEAD_S`` from now, except at the start.
+- **The opening (backlog item 59).** The war's start is planned already (its leaders have planned
+  it for a long time): the first call plans from now, with no ``LEAD_S``, so nothing is airborne
+  at the start but the first take-offs are within minutes. Support first: the AWACS and tankers
+  take off at the start, and the side's *H-hour* (``h_hour``) is when the last of them is on
+  station; no package reaches its target before it (CAPs aren't held: they go out ahead). The
+  first hour flies ``OPENING_EXTRA_H`` more hours' sorties by posture (the opening strike). Then
+  the usual rhythm.
 - **Size.** Each squadron flies ``SORTIES_PER_DAY`` sorties per aircraft per day for its side's air
   posture, scaled by its base's runway and (for a side that fights by attrition) by how well its
   trade with the enemy is going (``AirWar.attrition_ok``).
@@ -76,6 +84,8 @@ ROUTE_MAX = 0.03            # a flight's way to the RV (or the package's to the 
 RISK_WEIGHT = 8.0            # a task's score is divided by 1 + this x its SAM risk
 MAX_RISK = 0.15              # tasks riskier than this (summed shot-down chances) aren't flown     # enemy fighters based this close to a target can reach it
 SORTIES_PER_DAY = {"offensive": 2.5, "defensive": 2.0, "cautious": 1.2}
+# The opening's first hour has this many more hours' sorties to fly (planned and saved up for).
+OPENING_EXTRA_H = {"offensive": 2.0, "defensive": 1.0, "cautious": 0.0}
 ALT_M = {"CAP": 26_000 * FT, "ESCORT": 24_000 * FT, "CAS": 16_000 * FT, "BAI": 16_000 * FT,
          "STRIKE": 22_000 * FT, "SEAD": 20_000 * FT, "DEAD": 20_000 * FT, "RECON": 18_000 * FT}
 ROLE = {"CAP": "CAP", "ESCORT": "CAP", "CAS": "CAS", "BAI": "CAS", "STRIKE": "STRIKE", "SEAD": "SEAD", "DEAD": "STRIKE",
@@ -184,6 +194,7 @@ class Planner:
         self.seed = seed
         self.planned_until: dict[Side, float] = {}
         self.carry: dict[Side, float] = defaultdict(float)
+        self.h_hour: dict[Side, float] = {}       # the opening's: no package on target before it
         self.counter = 0
         self.support = support.Support(self)
         # Per side: enemy SAM sites that stopped a package (too dangerous, no way in), and the
@@ -195,12 +206,14 @@ class Planner:
 
     def export(self) -> dict[str, Any]:
         return {"planned_until": {s.name: t for s, t in self.planned_until.items()},
-                "carry": {s.name: c for s, c in self.carry.items()}, "counter": self.counter}
+                "carry": {s.name: c for s, c in self.carry.items()}, "counter": self.counter,
+                "h_hour": {s.name: t for s, t in self.h_hour.items()}}
 
     def restore(self, data: dict[str, Any]) -> None:
         self.planned_until = {Side[k]: float(v) for k, v in (data.get("planned_until") or {}).items()}
         self.carry = defaultdict(float, {Side[k]: float(v) for k, v in (data.get("carry") or {}).items()})
         self.counter = int(data.get("counter", 0))
+        self.h_hour = {Side[k]: float(v) for k, v in (data.get("h_hour") or {}).items()}
 
     def on_hello(self, hello, new_run: bool) -> None:
         pass
@@ -217,10 +230,12 @@ class Planner:
         replacements.deliver(self.state, t0, t1, self.runway)   # new aircraft
         for side in self.postures:
             until = self.planned_until.get(side)
-            if until is None:
-                until = self.planned_until[side] = t1 + LEAD_S
+            opening = until is None            # the war's start: planned already, no LEAD_S
+            if opening:
+                until = self.planned_until[side] = t1
             while until < t1 + HORIZON_S:
-                self.plan_slot(side, until, until + SLOT_S)
+                self.plan_slot(side, until, until + SLOT_S, opening=opening)
+                opening = False
                 until = self.planned_until[side] = until + SLOT_S
 
     # ---------- aircraft ----------
@@ -371,18 +386,25 @@ class Planner:
 
     # ---------- the plan ----------
 
-    def plan_slot(self, side: Side, s0: float, s1: float) -> None:
+    def plan_slot(self, side: Side, s0: float, s1: float, *, opening: bool = False) -> None:
         posture = self.postures[side]
         rate = SORTIES_PER_DAY.get(posture, 2.0)
         reserved = self.reserved()
         manned = self.support.plan(side, s0, s1, reserved)   # support first, outside the budget
         if manned:
             log.info("PLAN %s T+%dh support: %s", side.name.lower(), int(s0 // 3600), ", ".join(manned))
+        if opening:
+            h = self.support.all_on_station(side)
+            if h is not None:
+                self.h_hour[side] = h
+                log.info("PLAN %s opening: H-hour T+%d:%02d, when its support is on station", side.name.lower(),
+                         int(h - s0) // 3600, int(h - s0) % 3600 // 60)
         squadrons = [sq for sq in self.state.squadrons.values() if sq.side is side and not support.is_support(sq)]
         if not squadrons:
             return
         factor = 1.0 if posture == "offensive" else self.air.attrition_ok(side)
-        budget = self.carry[side] + factor * sum(self.size(sq) * rate / 24 * self.runway(sq) for sq in squadrons)
+        hourly = factor * sum(self.size(sq) * rate / 24 * self.runway(sq) for sq in squadrons)
+        budget = self.carry[side] + hourly * (1 + (OPENING_EXTRA_H.get(posture, 0.0) if opening else 0.0))
         tasks = self.offensive_tasks(side) if posture == "offensive" else self.defensive_tasks(side)
         tasks += self.recon_tasks(side)
         tasks += self.support.cover_tasks(side, s0)
@@ -762,6 +784,8 @@ class Planner:
         tot = takeoff + self._to_target(flights[0], speed)
         if task.params.get("arrive_at") is not None:   # an AWACS's escort: there as the last one leaves
             tot = float(task.params["arrive_at"])
+        elif task.mission != "CAP":                     # the opening: not on target before H-hour
+            tot = max(tot, self.h_hour.get(side, tot))
         for f in flights:
             early = 120 if f.mission == "SEAD" else 0
             f.takeoff_time = tot - early - self._to_target(f, speed)

@@ -1507,28 +1507,27 @@ Steps:
 
 ## 59. The opening plan ready at the start (asked for 2026-12-09)
 
-A new campaign starts the planner from nothing: at the first tick it plans its first slot, with
-nothing taking off before ``LEAD_S`` (15 min), and everything in that slot, support and packages
-alike, launches together, so the first packages go in before the AWACS and tankers are on
-station. That's planning beginning at the start. The start is where everything begins (nothing
-is airborne at 0: no support up, no flights out), but the side's leaders have been planning the
-opening for a long time: at 0 the plan for the first hours is already made, and flights launch
-from the first minutes, in the order an opening would go.
+**Built (2026-12-09), to see in DCS.** The start is where everything begins (nothing is airborne
+at 0), but the side's leaders have planned the opening for a long time (campaign/planner.py,
+support.py ``all_on_station``; docs/planner.md, "The opening"):
 
-- **Planned before 0:** at ``new_state`` (or the first ``advance``), the first ``HORIZON_S`` is
-  planned at once, with no ``LEAD_S``: the first take-offs within minutes of 0, crews already
-  at their jets. Players see the opening's flights on the war map and can join them from the
-  start.
-- **In order (an H-hour):** support first: the AWACS and tankers take off at 0 and the first
-  packages are timed to reach their targets once they're on station (their push after the
-  AWACS's on-station time), the CAPs out ahead of the packages; then the planner's usual
-  rhythm. The opening's first strike could be bigger than an ordinary hour's (a budget saved up
-  for it: ``carry`` starting full), the side's choice by posture.
-- **Not:** flights already airborne at 0, a warm-up run before 0, or the ground war moved before
-  it starts.
-- Check: a new Southern Syria campaign at 0 on the war map (the opening's flights listed, the
-  first take-offs in minutes, support first, packages pushing once it's up), and the offline
-  120 h war's outcome against today's.
+- **Planned at 0:** the planner's first call plans its first ``HORIZON_S`` from now, with no
+  ``LEAD_S``: the first take-offs within minutes, on the war map and joinable from the start.
+- **Support first, H-hour:** the AWACS and tankers take off at 0; the side's ``h_hour`` is when the
+  last of them is on station, and no package reaches its target before it (CAPs aren't held:
+  they go out ahead). Saved with the plan.
+- **The opening strike:** the first hour flies ``OPENING_EXTRA_H`` more hours' sorties by
+  posture (offensive 2, defensive 1, cautious 0); then the usual rhythm.
+- **Not:** flights airborne at 0, a warm-up run, or the ground war moved before it starts.
+
+Southern Syria, seed 1, at 0: blue's support up at T+0:01 (H-hour T+0:06; its tracks are close
+to its bases), CAPs and the first strike off at T+0:06, strikes with SEAD and escort on Al-Dumayr
+and Sayqal at T+0:31 and T+0:40, CAS at El Taebah at T+0:49; red two CAPs and its AWACS's escort.
+Without the extra hours the first hour was CAPs only (blue's ~7 aircraft an hour), its first
+strike at T+1:34. The 120 h war, seeds 1-3, against the old start: blue 6-12 more sorties, the
+objectives held within 3, vehicles killed from the air noisy either way (86/69, 52/59, 48/75).
+**To see in DCS:** a new campaign's war map at 0 lists the opening's flights, Overlord and the
+tankers first.
 
 ## Minor improvements
 

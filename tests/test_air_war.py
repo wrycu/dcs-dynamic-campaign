@@ -424,6 +424,19 @@ class PlannerTests(unittest.TestCase):
         self.assertTrue(any(f.mission == "CAP" for f in red))
         self.assertLessEqual(sum(f.aircraft for f in red), 8 - 2)   # 2 kept for intercepts
 
+    def test_the_opening_hour_flies_more(self):
+        # Item 59: the first hour flies OPENING_EXTRA_H more hours' sorties (offensive: 2), from now.
+        def first_hour(p):
+            return sum(f.aircraft for f in self.s.state.flights.values()
+                       if self.s.state.squadrons[f.squadron_id].side is Side.BLUE and f.takeoff_time < 60 + 3600 + 900)
+        self.planner.advance(0, 60)
+        opening = first_hour(self.planner)
+        self.assertTrue(any(f.takeoff_time < 60 + LEAD_S for f in self.s.state.flights.values()))
+        self.setUp()
+        self.planner.planned_until = {Side.BLUE: 60 + LEAD_S, Side.RED: 60 + LEAD_S}   # an hour like any other
+        self.planner.advance(0, 60)
+        self.assertGreater(opening, first_hour(self.planner))
+
     def test_plan_and_flights_survive_a_save(self):
         self.planner.advance(0, 60)
         st = decode(CampaignState, encode(self.s.state), "state")
@@ -431,6 +444,9 @@ class PlannerTests(unittest.TestCase):
         p2 = Planner(st, self.s.theater, {}, self.gw, self.s.air)
         p2.restore(decode(dict, encode(self.planner.export()), "x"))
         self.assertEqual(p2.planned_until, self.planner.planned_until)
+        self.planner.h_hour[Side.BLUE] = 1234.0
+        p2.restore(decode(dict, encode(self.planner.export()), "x"))
+        self.assertEqual(p2.h_hour, {Side.BLUE: 1234.0})
 
 
 class BdaPlannerTests(unittest.TestCase):

@@ -282,6 +282,12 @@ class Support:
     def on_station(self, side: Side, key: str, t: float) -> list[Flight]:
         return [f for f in self.flights(side, key) if self.window(f)[0] <= t <= self.window(f)[1]]
 
+    def all_on_station(self, side: Side) -> float | None:
+        """When every manned track of the side has its first jet on station (the opening's
+        H-hour, campaign/planner.py); None if it has none."""
+        firsts = [min(self.window(f)[0] for f in fl) for fl in (self.flights(side, k) for k in self.tracks(side)) if fl]
+        return max(firsts, default=None)
+
     # ---------- planning ----------
 
     def plan(self, side: Side, s0: float, s1: float, reserved: dict[str, int]) -> list[str]:
