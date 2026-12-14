@@ -131,6 +131,7 @@ def load_scenario(name: str) -> Scenario:
 
 
 FAST_STEP_S = 300.0   # the most campaign time one tick moves in fast time (64x: about 3 s of DCS's)
+TIME_SLACK_S = 15 * 60   # a mission whose clock is further than this from the campaign's is reloaded at the campaign's
 
 
 class WarClock:
@@ -205,6 +206,8 @@ class Engine:
         # much later, catching DCS's sun up: session.mission_now).
         self.speed = 1
         self.ahead_s = float((snap.extra if snap else {}).get("ahead_s") or 0.0)
+        # The last mission loaded to catch DCS's clock up to the campaign's, if it's this run's.
+        self.caught_up = False
         self.tasks: set[asyncio.Task[Any]] = set()
         self.autosave = Autosave(save_path, self.snapshot) if save_path else None
         self.last_save = time.monotonic()
@@ -430,6 +433,7 @@ class Engine:
                 self.ready = True
                 log.info("scenario %s set up: %s", self.scenario.name, self.summary())
             await self.scenario.on_mission(self, new_run)
+            off_by = None
             try:   # time of day and weather for the war map; an older mission bridge may not answer
                 info = await self.mission_call("query", {"what": "mission"})
                 if isinstance(info, dict):
@@ -439,9 +443,16 @@ class Engine:
                     if self.wx.epoch is None and isinstance(info.get("abs"), (int, float)):
                         # The campaign's calendar: the first mission's date and time at campaign time 0.
                         self.wx.set_epoch(info.get("date") or {}, float(info["abs"]) - (self.state.clock - self.ahead_s))
+                    if self.warmap is not None and self.wx.tod_offset() is not None:
+                        self.warmap.tod_offset = self.wx.tod_offset()   # times of day are the campaign's
+                    off_by = self.time_off(info) if new_run else None
             except (BridgeError, asyncio.TimeoutError) as e:
                 log.warning("MAP no mission time and weather: %s", e)
             self.cache_airbases()
+            if off_by is not None and await self.catch_up(off_by):
+                return   # the mission at the campaign's time loads in a moment: set up for that one
+            if new_run:
+                self.caught_up = False
             if self.session is not None:
                 await self.session.on_mission()
             if self.ghosts:
@@ -453,6 +464,51 @@ class Engine:
         except (BridgeError, asyncio.TimeoutError) as e:
             log.error("mission setup failed: %s", e)
         self.save_if_due(force=True)
+
+    # ---------- the calendar ----------
+
+    def calendar(self, t: float | None = None):
+        """Campaign time ``t`` (default: now) as a date and time, once the campaign has a calendar
+        (the first mission's date and time at campaign time 0, kept with the weather)."""
+        return self.wx.calendar(self.state.clock if t is None else t)
+
+    def time_off(self, info: dict[str, Any]) -> float | None:
+        """How far the loaded mission's clock is from the campaign's (seconds; None if unknown)."""
+        import datetime as dt
+        now = self.calendar()
+        d, abs_t = info.get("date"), info.get("abs")
+        if now is None or not isinstance(d, dict) or not isinstance(abs_t, (int, float)):
+            return None
+        try:
+            dcs = dt.datetime(int(d["Year"]), int(d["Month"]), int(d["Day"])) + dt.timedelta(seconds=float(abs_t))
+        except (KeyError, TypeError, ValueError):
+            return None
+        return (now - dcs).total_seconds()
+
+    async def catch_up(self, off_by: float) -> bool:
+        """A new mission whose clock isn't the campaign's (the template after a server restart, say):
+        build one at the campaign's date, time and weather, with the committed flights' jets, and
+        load it. Once only: if the one it loaded is off too, it says so and carries on. True if
+        it's loading one."""
+        if abs(off_by) <= TIME_SLACK_S or self.session is None or self.over:
+            self.caught_up = False
+            return False
+        when = self.calendar()
+        h = abs(off_by) / 3600
+        gap = f"{h / 24:.0f} days" if h >= 36 else f"{h:.1f} h"
+        if self.caught_up:
+            log.warning("TIME the mission loaded at the campaign's time is %s %s it: carrying on with it", gap,
+                        "behind" if off_by > 0 else "ahead of")
+            self.caught_up = False
+            return False
+        why = self.session.rebuild_block()
+        if why:
+            log.warning("TIME the mission is %s off the campaign's time, but not reloading it: %s", gap, why)
+            return False
+        log.info("TIME the mission is %s %s the campaign (%s): loading one at the campaign's time", gap,
+                 "behind" if off_by > 0 else "ahead of", f"{when:%Y-%m-%d %H:%M}")
+        self.caught_up = True
+        return await self.session.catch_up(when)
 
     def cache_airbases(self) -> None:
         """DCS's airbases (ids, runways, elevation), the weather and the mission clock's offset, for previews made

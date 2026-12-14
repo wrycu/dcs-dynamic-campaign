@@ -399,6 +399,16 @@ Still to do:
 - The war in the weather: no laser or visual strikes under low overcast or in fog, CAS limited
   under low cloud, fewer sorties in rain (the planner and the air war); asked for after this.
 - Scheduled mission restarts (each restart is a new session mission with the weather then).
+
+**The calendar (2026-12-13), DCS check to come:** the session mission's date and time come from
+the campaign's calendar (``Engine.calendar``: the first mission's, kept with the weather), not
+from the loaded mission's clock; before, a server restarted on the template put the next session
+mission, and the war map's times, back at the template's date and time. A mission that connects
+more than 15 min off the campaign's clock is replaced by one at the campaign's time (once; not
+while a player is in a jet). **To see in DCS:** with a campaign a few hours in, restart DCS's
+server on the template: the log says `TIME the mission is ... loading one at the campaign's
+time`, a FLASH counts 15 s, and the mission that loads has the campaign's date, time and weather
+(the war map's clock and the F10 clock agree); no second reload.
 - Climates for other maps (they get Syria's for now).
 
 ## 13. Carriers

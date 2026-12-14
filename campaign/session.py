@@ -9,8 +9,10 @@
    cartridge, set to load itself, with the SA page's threat rings and front line as the side
    believes them (campaign/sa_page.py). Each flight's kneeboard pages go in too (campaign/kneeboard.py),
    with its taxi page (campaign/taxi_brief.py): the runway in use, and the taxi from its spots.
-   The mission's date, time and weather are the campaign's now (campaign/weather.py; the
-   kneeboard and taxi pages are made with that weather). The template's own player slots are dropped. The Hooks then load it, so everyone goes back to the
+   The mission's date, time and weather are the campaign's now (its calendar, ``Engine.calendar``,
+   and campaign/weather.py; the kneeboard and taxi pages are made with that weather). A mission
+   that comes up at another time (the template after a restart) is replaced by one built at the
+   campaign's (``catch_up``). The template's own player slots are dropped. The Hooks then load it, so everyone goes back to the
    slot screen. Refused while a player is in a jet: the reload would take it away.
 3. **Fly:** from ``FLY_OPEN_S`` before take-off, a seat's Fly button moves its player into their
    slot (``force_player_slot``; they must be blue) and the client script puts them in the
@@ -202,19 +204,44 @@ class Session:
             return f"{f.callsign} has taken off"
         if self.st.clock > f.takeoff_time + LATE_S:
             return f"Too late: {f.callsign} was due off at {self.tod(f.takeoff_time)}"
-        if self.building:
-            return "A mission is being built already: try again in a moment"
-        flying = [p for p in self.e.players if p.get("player")]
-        if flying:
-            who = ", ".join(f"{p['player']} ({p.get('name') or p.get('type') or 'a jet'})" for p in flying[:3])
-            return (f"Can't restart the mission while {who} {'is' if len(flying) == 1 else 'are'} flying: commit "
-                    "once they're out of their jets")
+        why = self.rebuild_block()
+        if why:
+            return why if why.startswith("A mission") else f"{why}: commit once they're out of their jets"
         self.building = True
         self.e.background(self._commit(player_id, f))
         seats = sorted(s for s, who in f.player_seats.items() if who)
         return (f"Committing {f.callsign}: {len(seats)} player{'s' if len(seats) != 1 else ''}"
                 + (f", {f.aircraft - len(seats)} AI" if f.aircraft > len(seats) else "")
                 + f". Building the mission; it restarts in about {RELOAD_DELAY_S} s")
+
+    def rebuild_block(self) -> str:
+        """Why a new session mission can't be loaded now ("" if it can)."""
+        if self.building:
+            return "A mission is being built already: try again in a moment"
+        flying = [p for p in self.e.players if p.get("player")]
+        if flying:
+            who = ", ".join(f"{p['player']} ({p.get('name') or p.get('type') or 'a jet'})" for p in flying[:3])
+            return f"Can't restart the mission while {who} {'is' if len(flying) == 1 else 'are'} flying"
+        return ""
+
+    async def catch_up(self, when: dt.datetime) -> bool:
+        """Build a session mission at the campaign's time (``when``), with the committed flights'
+        jets, and load it. True if it's loading."""
+        self.building = True
+        try:
+            name = await self.build()
+            await self.e.messages.send(Message(
+                Precedence.FLASH, Station.SERVER, f"The mission restarts in {RELOAD_DELAY_S} s at the campaign's time "
+                f"(day {int(self.st.clock) // 86400 + 1}, {when:%H:%M}) and weather", duration=RELOAD_DELAY_S + 5))
+            await self.e.hooks_call("load_mission", {"file": name, "delay": RELOAD_DELAY_S})
+            log.info("SESSION loading %s in %d s: the campaign's time", name, RELOAD_DELAY_S)
+            self.e.save_if_due(force=True)
+            return True
+        except (Exception, SystemExit) as e:  # noqa: BLE001 - carry on with the mission there is
+            log.warning("SESSION catching up to the campaign's time failed: %s", e)
+            return False
+        finally:
+            self.building = False
 
     async def _commit(self, player_id: int, f: Flight) -> None:
         try:
@@ -240,10 +267,17 @@ class Session:
         from tools.build_test_missions import build
         template, out, name, rel = self.paths()
         info = await self.e.mission_call("query", {"what": "mission"})
-        when = mission_now(info, float(getattr(self.e, "ahead_s", 0.0)))
         wx = getattr(self.e, "wx", None)
-        stamp = dt.datetime(when["date"]["Year"], when["date"]["Month"], when["date"]["Day"]) \
-            + dt.timedelta(seconds=when["start_time"])
+        cal = getattr(self.e, "calendar", None)
+        stamp = cal() if cal is not None else None
+        if stamp is not None:   # the campaign's date and time
+            stamp = stamp.replace(microsecond=0)
+            when = {"date": {"Year": stamp.year, "Month": stamp.month, "Day": stamp.day},
+                    "start_time": stamp.hour * 3600 + stamp.minute * 60 + stamp.second}
+        else:                   # no calendar yet: where the loaded mission is now
+            when = mission_now(info, float(getattr(self.e, "ahead_s", 0.0)))
+            stamp = dt.datetime(when["date"]["Year"], when["date"]["Month"], when["date"]["Day"]) \
+                + dt.timedelta(seconds=when["start_time"])
         # The campaign's weather, for the mission and the pages built with it (else the loaded mission's).
         self.build_weather = wx.summary(stamp) if wx is not None else None
         groups, files, used = [], {}, {}

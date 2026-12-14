@@ -16,7 +16,9 @@ What it gives:
 - ``text()`` and ``forecast()``: the weather now and to come, for the war map's panel.
 
 ``when`` is the campaign's date and time (``calendar``): the temperature follows it. The calendar
-comes from the loaded mission (``set_epoch``): its date and time of day at campaign time 0.
+is the campaign's (the server's ``Engine.calendar``; kept here, so it's saved with the weather): the
+first mission's date and time of day at campaign time 0 (``set_epoch``). Session missions start at
+it, and the war map's times of day are its.
 
 It doesn't touch the war yet: the planner and the air war fly in any weather (a follow-up).
 """
@@ -173,6 +175,12 @@ class CampaignWeather:
     def calendar(self, t: float) -> dt.datetime | None:
         """Campaign time ``t`` as a date and time, if the calendar is known."""
         return self.epoch + dt.timedelta(seconds=t) if self.epoch is not None else None
+
+    def tod_offset(self) -> float | None:
+        """Campaign time + this = the time of day (seconds after midnight, mod a day), if known."""
+        if self.epoch is None:
+            return None
+        return float(self.epoch.hour * 3600 + self.epoch.minute * 60 + self.epoch.second)
 
     def wet(self, t: float) -> bool:
         when = self.calendar(t)

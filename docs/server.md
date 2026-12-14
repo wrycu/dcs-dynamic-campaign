@@ -75,6 +75,16 @@ time, from the map's climate (Syria: fronts and rain from November to April, cle
 calendar is the first mission's date and time. The war map's panel shows it, and its next
 changes in the coming 12 h. It doesn't touch the AI war yet.
 
+**The calendar.** The campaign has one calendar: the first mission's date and time of day at
+campaign time 0, saved (with the weather). Session missions start at it (so fast time's lead is
+in them by itself), and the war map's and kneeboards' times of day are its. **A mission that
+comes up at another time** (the template after a server restart, or any mission more than
+15 min off the campaign's clock) is replaced as it connects: the server builds a session mission
+at the campaign's date, time and weather, with the committed flights' jets, announces it (FLASH)
+and loads it in 15 s, as Commit does. Not while a player is in a jet (it says so in the log and
+carries on), and once only: if the mission it loaded is off too, it warns (`TIME ...`) and
+carries on. A save from before the calendar takes it from the first mission it sees.
+
 ## The end of the war
 
 A scenario's `[victory]` ([scenarios](scenarios.md#how-the-war-ends)) says how its war ends; the

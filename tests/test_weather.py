@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from campaign.weather import SKIES, STEP_S, CampaignWeather, Conditions
-from tests import test_session
+from tests import test_server, test_session
 
 DAY = 86400.0
 
@@ -118,12 +118,87 @@ class BuildTests(test_session.SessionTests):
         self.assertEqual(self.s.mission_weather()["preset"], "Preset22")                 # the pages' weather
 
 
+class CalendarBuildTests(BuildTests):
+    async def test_the_session_mission_is_at_the_campaigns_time(self):
+        # The campaign's calendar, not the loaded mission's clock (the template after a restart).
+        self.e.calendar = lambda: dt.datetime(2024, 6, 3, 15, 20, 7, 500)
+        reply, build = await self.commit()
+        extra = build.call_args.args[9]
+        self.assertEqual((extra["date"], extra["start_time"]),
+                         ({"Year": 2024, "Month": 6, "Day": 3}, 15 * 3600 + 20 * 60 + 7))
+        self.assertEqual(extra["weather"], self.wx.patch(dt.datetime(2024, 6, 3, 15, 20, 7)))
+
+
+class Session:
+    """A stand-in for the server's Session: catching up loads a mission (or can't)."""
+
+    def __init__(self, block=""):
+        self.block, self.loaded = block, []
+
+    def rebuild_block(self):
+        return self.block
+
+    async def catch_up(self, when):
+        self.loaded.append(when)
+        return True
+
+
+class CatchUpTests(unittest.IsolatedAsyncioTestCase):
+    """A mission that comes up at another time than the campaign's is replaced, once."""
+
+    def setUp(self):
+        self.e = test_server.EngineTests.make(self)
+        self.e.wx.set_epoch({"Year": 2024, "Month": 6, "Day": 1}, 8 * 3600)
+        self.e.state.clock = 2 * DAY + 7 * 3600                    # day 3, 15:00
+        self.e.session = Session()
+
+    def info(self, day, hour):
+        return {"date": {"Year": 2024, "Month": 6, "Day": day}, "abs": hour * 3600}
+
+    async def test_a_mission_off_the_campaigns_time_is_reloaded_once(self):
+        self.assertEqual(self.e.time_off(self.info(1, 8)), 2 * DAY + 7 * 3600)   # the template, two days back
+        with self.assertLogs("campaign", "INFO"):
+            self.assertTrue(await self.e.catch_up(self.e.time_off(self.info(1, 8))))
+        self.assertEqual(self.e.session.loaded, [dt.datetime(2024, 6, 3, 15, 0)])
+        with self.assertLogs("campaign", "WARNING") as logs:          # loaded, and still off: carry on
+            self.assertFalse(await self.e.catch_up(3600))
+        self.assertIn("carrying on", logs.output[0])
+        self.assertEqual(len(self.e.session.loaded), 1)
+
+    async def test_close_enough_or_blocked_stays(self):
+        self.assertFalse(await self.e.catch_up(self.e.time_off(self.info(3, 15.1))))   # 6 min: fine
+        self.e.session.block = "Can't restart the mission while Tim (F-16C) is flying"
+        with self.assertLogs("campaign", "WARNING") as logs:
+            self.assertFalse(await self.e.catch_up(3 * 3600))
+        self.assertIn("Tim (F-16C) is flying", logs.output[0])
+        self.assertEqual(self.e.session.loaded, [])
+
+    async def test_a_new_mission_at_another_time_is_replaced(self):
+        e = self.e
+        async def mission_call(op, data, real=e._mission_call):
+            if op == "query" and data.get("what") == "mission":
+                return self.info(1, 8)                                # the template, after a restart
+            return await real(op, data)
+        e._mission_call = mission_call
+        with self.assertLogs("campaign", "INFO") as logs:
+            await test_server.EngineTests.connect(self, e)
+        self.assertEqual(e.session.loaded, [dt.datetime(2024, 6, 3, 15, 0)])
+        self.assertTrue(any("loading one at the campaign's time" in line for line in logs.output))
+
+    def test_no_calendar_yet(self):
+        e = test_server.EngineTests.make(self)
+        self.assertIsNone(e.time_off(self.info(1, 8)))
+        self.assertIsNone(e.wx.tod_offset())
+        self.assertEqual(self.e.wx.tod_offset(), 8 * 3600)
+
+
 def load_tests(loader, tests, pattern):
     """Only this module's own tests (BuildTests inherits the session tests')."""
     suite = unittest.TestSuite()
-    for case in (WeatherTests,):
+    for case in (WeatherTests, CatchUpTests):
         suite.addTests(loader.loadTestsFromTestCase(case))
     suite.addTest(BuildTests("test_the_session_mission_has_the_campaigns_weather"))
+    suite.addTest(CalendarBuildTests("test_the_session_mission_is_at_the_campaigns_time"))
     return suite
 
 
