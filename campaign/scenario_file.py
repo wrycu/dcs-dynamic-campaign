@@ -20,6 +20,7 @@ from .model import (CampaignState, GroundOrder, GroundUnit, ObjectiveDef, Object
 from .ground_war import garrison_for, garrison_unit
 from .templates import TEMPLATES
 from .theater import load_theater, theater_dir
+from .victory import WinRule
 
 ROOT = Path(__file__).resolve().parent.parent
 NM = 1852.0
@@ -68,6 +69,7 @@ class ScenarioDef:
     placements: list[Placement] = field(default_factory=list)
     rules: dict = field(default_factory=dict)
     description: str = ""
+    victory: dict[Side, WinRule] = field(default_factory=dict)   # [victory]: each side's ways to win (item 19)
 
 
 def _side(v: str, where: str) -> Side:
@@ -86,7 +88,7 @@ def load_scenario_def(path: Path) -> ScenarioDef:
     except (OSError, tomllib.TOMLDecodeError) as e:
         raise ScenarioError(f"{path}: {e}") from None
     known = {"name", "title", "description", "map", "magvar", "area", "sides", "owners", "squadrons", "formations",
-             "rules"}
+             "rules", "victory"}
     if set(d) - known:
         raise ScenarioError(f"{path.name}: unknown keys {sorted(set(d) - known)}")
     rules = dict(d.get("rules") or {})
@@ -94,7 +96,7 @@ def load_scenario_def(path: Path) -> ScenarioDef:
     if set(rules) - rule_keys:
         raise ScenarioError(f"{path.name}: unknown keys in [rules]: {sorted(set(rules) - rule_keys)}")
     for k, v in (d.get("sides") or {}).items():
-        extra = set(v) - {"name", "countries", "posture", "goal", "air", "replacements_per_day"}
+        extra = set(v) - {"name", "countries", "posture", "goal", "air", "replacements_per_day", "vehicles_per_day"}
         if extra:
             raise ScenarioError(f"{path.name}: unknown keys in [sides.{k}]: {sorted(extra)}")
         if v.get("posture", "defend") not in ("attack", "defend"):
@@ -111,6 +113,7 @@ def load_scenario_def(path: Path) -> ScenarioDef:
         for t in c.get("templates") or []:
             if t not in TEMPLATES:
                 raise ScenarioError(f"rules.city_defence.{side_key}: no template {t!r}")
+    victory = _victory(d.get("victory") or {}, path.name)
     try:
         area = d["area"]
         sides = {_side(k, "sides"): v for k, v in d["sides"].items()}
@@ -127,9 +130,34 @@ def load_scenario_def(path: Path) -> ScenarioDef:
                            radius_nm=float(area["radius_nm"]), magvar=float(d.get("magvar", 0.0)), sides=sides,
                            owners={k: _side(v, f"owners.{k}") for k, v in (d.get("owners") or {}).items()},
                            squadrons=list(d.get("squadrons") or []), placements=placements,
-                           rules=rules, description=d.get("description", ""))
+                           rules=rules, description=d.get("description", ""), victory=victory)
     except KeyError as e:
         raise ScenarioError(f"{path.name}: missing {e}") from None
+
+
+def _victory(d: dict, where: str) -> dict[Side, WinRule]:
+    """``[victory.blue]``, ``[victory.red]``: each side's ways to win (campaign/victory.py)."""
+    out = {}
+    for k, v in d.items():
+        side = _side(k, f"{where}: victory")
+        if not isinstance(v, dict):
+            raise ScenarioError(f"{where}: victory.{k} must be a table")
+        extra = set(v) - {"hold", "enemy_army_below", "after_days"}
+        if extra:
+            raise ScenarioError(f"{where}: unknown keys in [victory.{k}]: {sorted(extra)}")
+        hold = v.get("hold", [])
+        if not isinstance(hold, list) or not all(isinstance(o, str) for o in hold):
+            raise ScenarioError(f"{where}: victory.{k}.hold must be a list of objective ids")
+        below, days = v.get("enemy_army_below"), v.get("after_days")
+        if below is not None and (not isinstance(below, (int, float)) or not 0 < below < 1):
+            raise ScenarioError(f"{where}: victory.{k}.enemy_army_below must be a share between 0 and 1, e.g. 0.4")
+        if days is not None and (not isinstance(days, (int, float)) or days <= 0):
+            raise ScenarioError(f"{where}: victory.{k}.after_days must be a number of days above 0")
+        if not hold and below is None and days is None:
+            raise ScenarioError(f"{where}: [victory.{k}] gives no way to win (hold, enemy_army_below or after_days)")
+        out[side] = WinRule(hold=list(hold), enemy_army_below=None if below is None else float(below),
+                            after_days=None if days is None else float(days))
+    return out
 
 
 def _offset(p: Pos, brg_mag: float, nm: float, magvar: float) -> Pos:
@@ -158,7 +186,8 @@ def build_state(sd: ScenarioDef, theater: Theater | None = None, geo: Geography 
 
     st = CampaignState(theater_map=sd.map, clock=0.0,
                        sides={s: SideState(side=s, target_weights={},
-                                           aircraft_per_day=float(sd.sides.get(s, {}).get("replacements_per_day", 0.0)))
+                                           aircraft_per_day=float(sd.sides.get(s, {}).get("replacements_per_day", 0.0)),
+                                           vehicles_per_day=float(sd.sides.get(s, {}).get("vehicles_per_day", 0.0)))
                               for s in (Side.BLUE, Side.RED)})
     country_side = {country: s for s, v in sd.sides.items() for country in v.get("countries", [])}
     for oid in sorted(in_play):
@@ -176,6 +205,10 @@ def build_state(sd: ScenarioDef, theater: Theater | None = None, geo: Geography 
         goal = v.get("goal")
         if goal and goal not in in_play:
             raise ScenarioError(f"sides.{side.name.lower()}.goal: {goal!r} isn't an objective in play")
+    for side, r in sd.victory.items():
+        for oid in r.hold:
+            if oid not in in_play:
+                raise ScenarioError(f"victory.{side.name.lower()}.hold: {oid!r} isn't an objective in play")
 
     def owner(oid: str) -> Side:
         return st.objectives[oid].owner if oid in st.objectives else Side.NEUTRAL
@@ -287,6 +320,11 @@ def summary(sd: ScenarioDef, b: Built) -> str:
         lines.append(f"  {side.name.lower():7} {len(owned)} objectives {kinds}; {len(sq)} squadrons "
                      f"({sum(s.aircraft_ready for s in sq)} aircraft); {len(gu)} formations ({veh} vehicles)")
     lines.append(f"  front: {len(front_links(b))} links between blue and red objectives")
+    for side, r in sd.victory.items():
+        ways = ([f"holds {', '.join(r.hold)}"] if r.hold else []) + \
+            ([f"enemy army below {r.enemy_army_below:.0%}"] if r.enemy_army_below is not None else []) + \
+            ([f"after {r.after_days:g} days"] if r.after_days is not None else [])
+        lines.append(f"  {side.name.lower()} wins: {'; or '.join(ways)}")
     return "\n".join(lines + [f"  WARNING {w}" for w in b.warnings])
 
 

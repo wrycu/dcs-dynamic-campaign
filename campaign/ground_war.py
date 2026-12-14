@@ -16,9 +16,16 @@ Built from the P7 war sim (tools/war_sim.py), on the campaign state:
 - **Captures.** An objective changes hands when its defenders are gone; infrastructure in its
   area (``ObjectiveDef.area_of``) goes with it, air defences left there are overrun, and
   squadrons based there move back.
+- **Replacements.** Each side gets ``SideState.vehicles_per_day`` new vehicles (the scenario's
+  ``vehicles_per_day``), one at a time, each to its manoeuvre formation furthest below full
+  strength that can take it: at one of its own objectives, not fighting, moving or in DCS, and
+  supplied. It's the type the formation is shortest of. Nothing goes over full strength; with
+  nowhere to send them, at most ``VEHICLE_BANK`` wait.
 - **Commanders** set orders every ``COMMAND_S``. Attack posture (blue in the first scenario):
   attack front objectives where it has 2:1 (terrain included), gather for the best one it can't
-  yet, and move everyone else up. Defend posture: retake its own ground where it has 2:1, and send
+  yet, and move everyone else up. Formations too worn to be sent (``FRESH``) still take a target
+  where they have ``OVERWHELM_ODDS`` and are strong enough not to break at once, or one nobody
+  defends. Defend posture: retake its own ground where it has 2:1, and send
   the nearest reserves (no long detours) to threatened objectives until the defence matches the
   enemy next to it.
 
@@ -55,6 +62,8 @@ REINFORCE_DETOUR = 1.6       # ...and only by a road at most this times the stra
 COMMAND_S = 3 * 3600         # commanders give orders this often
 HOUR_S = 3600
 ATTACK_ODDS = 2.0            # attack only with this much power over the defence (terrain included)
+OVERWHELM_ODDS = 4.0         # worn formations (below FRESH) still attack with this much
+VEHICLE_BANK = 5.0           # new vehicles a side can have waiting with no formation to take them
 REST_S = 6 * 3600            # a formation regroups this long after an attack
 DISBAND_STRENGTH = 0.2       # below this a formation is destroyed as a unit
 FRESH = (0.7, 0.6, 0.4)      # strength, morale, supply a formation needs to be sent to attack
@@ -263,6 +272,8 @@ class GroundWar:
         for u in state.ground_units.values():
             if not u.full:
                 u.full = strength(u)
+            if not u.full_composition and strength(u) == u.full:
+                u.full_composition = {t: n for t, n in u.composition.items() if n > 0}
             if u.role is GroundRole.GARRISON and not u.ring_m and u.location_id in self.objs:
                 # Saved before garrisons stood on the edge: site them again on the next spawn.
                 u.ring_m = edge_m(self.objs[u.location_id])
@@ -591,6 +602,7 @@ class GroundWar:
         for at in sorted(self.state.battles):
             self._fight(at, random.Random(f"{self.seed}:{hour}:{at}"))
         self._recover()
+        self._replace()
         self._disband()
 
     def _fight(self, at: str, rng: random.Random) -> None:
@@ -785,6 +797,38 @@ class GroundWar:
             if u.role is GroundRole.GARRISON and u.location_id not in self.state.battles:
                 u.morale = min(1.0, u.morale + 0.02)
 
+    def _replace(self) -> None:
+        """An hour's new vehicles for each side's worn formations (see the module docstring)."""
+        for side, ss in self.state.sides.items():
+            if ss.vehicles_per_day <= 0:
+                continue
+            ss.vehicles_due += ss.vehicles_per_day / 24
+            while ss.vehicles_due >= 1 - 1e-9:
+                u = self._neediest(side)
+                if u is None:
+                    ss.vehicles_due = min(ss.vehicles_due, VEHICLE_BANK)
+                    break
+                kind = self._short_of(u)
+                u.composition[kind] = u.composition.get(kind, 0) + 1
+                ss.vehicles_due = max(0.0, ss.vehicles_due - 1)
+                log.info("SUPPLY %s gets a new %s (%d of %d)", u.name, kind, strength(u), u.full)
+
+    def _neediest(self, side: Side) -> GroundUnit | None:
+        """The side's manoeuvre formation furthest below full strength that can take a new vehicle."""
+        ok = [u for u in self.units(side) if u.role in MANEUVER and u.full and strength(u) < u.full
+              and u.location_id and self.owner(u.location_id) is side and not u.route and u.battle is None
+              and u.spawn is SpawnState.AGGREGATED and u.supply >= FRESH[2]]
+        return min(ok, key=lambda u: (strength(u) / u.full, u.id), default=None)
+
+    @staticmethod
+    def _short_of(u: GroundUnit) -> str:
+        """The DCS type a new vehicle for ``u`` is: the one it's furthest below full in, or (full
+        not known) the one it has most of."""
+        short = {t: n - u.composition.get(t, 0) for t, n in u.full_composition.items()}
+        if short and max(short.values()) > 0:
+            return max(sorted(short), key=lambda t: short[t])
+        return max(sorted(u.composition), key=lambda t: u.composition[t])
+
     def _disband(self) -> None:
         for u in self.units():
             if u.role in MANEUVER and u.role is not GroundRole.ARTILLERY and u.spawn is not SpawnState.SPAWNED \
@@ -833,6 +877,7 @@ class GroundWar:
                 busy.add(t)
                 log.info("%s attacks %s with %d formation(s) (%.0f vs %.0f)", self.side_name(side), self.oname(t), len(group),
                          power, need / ATTACK_ODDS)
+        self._overwhelm(side, targets, busy, free)
         # Gather for the best target it can't reach yet but could with everything free.
         total = sum(self.fighter(u).power() for u in free.values())
         for t in targets:
@@ -862,6 +907,43 @@ class GroundWar:
             p = self.path(u.location_id, goal, side)
             if p and len(p) > 1:
                 self.order(u, p, GroundOrder.MOVE)
+
+    def _overwhelm(self, side: Side, targets: list[str], busy: set[str], free: dict[str, GroundUnit]) -> None:
+        """Formations too worn to be sent (``FRESH`` strength), but rested, in good heart and supplied,
+        with the fresh ones not sent yet: they take a target where they have ``OVERWHELM_ODDS``.
+        Each must be strong enough not to break in its first hour (``break_strength``), unless nobody
+        defends the target: that falls without a fight."""
+        now = self.state.clock
+        _, mmin, supmin = FRESH
+        brk = combat.GroundConfig().break_strength
+        worn = {u.id: u for u in self.idle(side, fresh=False)
+                if u.role is not GroundRole.ARTILLERY and u.id not in free and u.morale >= mmin
+                and u.supply >= supmin and now >= u.rest_until}
+        if not worn:
+            return
+        for t in targets:
+            if t in busy:
+                continue
+            defence = self.defence(t)
+            need = OVERWHELM_ODDS * defence
+            pool = list(free.values()) + [u for u in worn.values() if not defence or strength(u) / (u.full or 1) >= brk]
+            near = sorted((u for u in pool if t in self.g.adj.get(u.location_id, {})),
+                          key=lambda u: (-self.fighter(u).power(), u.id))
+            group, power = [], 0.0
+            for u in near:
+                if power >= need and group:
+                    break
+                group.append(u)
+                power += self.fighter(u).power()
+            if not group or power < need or all(u.id in free for u in group):
+                continue   # not overwhelming, or the fresh ones alone could have (2:1, above)
+            for u in group:
+                self.order(u, [u.location_id, t], GroundOrder.ATTACK)
+                free.pop(u.id, None)
+                worn.pop(u.id, None)
+            busy.add(t)
+            log.info("%s overwhelms %s with %d worn formation(s) (%.0f vs %.0f)", self.side_name(side), self.oname(t),
+                     len(group), power, defence)
 
     def _defender(self, side: Side) -> None:
         enemy = _enemy(side)

@@ -3,7 +3,7 @@
     python3 -m campaign.war southern_syria --hours 168 [--seed 2] [--quiet]
 
 Prints a line per day (ground held, vehicles left, sorties, aircraft lost and why, vehicles killed
-from the air), and writes ``build/war/<scenario>-air-<hours>h.png`` and ``.log``.
+from the air), stops when a side has won (the scenario's ``[victory]``, campaign/victory.py), and writes ``build/war/<scenario>-air-<hours>h.png`` and ``.log``.
 """
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from .ground_war import MANEUVER, GroundWar, sides_from
 from .intel import Intel
 from .model import FlightState, GroundRole, Side, SpawnState
 from .planner import Planner
+from .victory import Victory
 
 
 @dataclass
@@ -33,6 +34,7 @@ class War:
     bubble: AirBubble
     spawner: AirSpawner
     intel: Intel
+    victory: Victory
 
     def step(self, dt: float) -> None:
         st = self.state
@@ -50,6 +52,7 @@ class War:
         self.air.advance(t0, t1)
         self.intel.advance(t0, t1)
         self.planner.advance(t0, t1)
+        self.victory.advance(t0, t1)
 
 
 def build(sd, built, seed: int = 1, notify=None) -> War:
@@ -69,7 +72,9 @@ def build(sd, built, seed: int = 1, notify=None) -> War:
     bubble = AirBubble(st, spawner, BubbleConfig(), base_pos=lambda sq: objs[sq.base_id].pos if sq.base_id in objs
                        else None, takeoff_for=no_dcs)
     bubble.on_waypoint = air.on_waypoint
-    return War(st, ground, air, planner, bubble, spawner, intel)
+    names = {s: v["name"] for s, v in sd.sides.items() if v.get("name")}
+    victory = Victory(st, built.theater, sd.victory, side_names=names)
+    return War(st, ground, air, planner, bubble, spawner, intel, victory)
 
 
 def main() -> None:
@@ -109,6 +114,8 @@ def main() -> None:
     launched: dict[Side, Counter] = defaultdict(Counter)
     seen: set[str] = set()
     for _ in range(int(a.hours * 60)):
+        if war.victory.over:
+            break
         war.step(60.0)
         for f in st.flights.values():
             if f.id not in seen and f.state is not FlightState.PLANNED:
@@ -130,6 +137,9 @@ def main() -> None:
                       f"{sum(lost[s].values())} {dict(lost[s])}; ready {ready[s]}; vehicles killed from the air "
                       f"{war.air.killed[s]}", flush=True)
             launched = defaultdict(Counter)
+    for line in war.victory.summary():
+        print(f"=== {line}", flush=True)
+        events.append(f"{stamp()}  {line}")
     from tools.draw_scenario import draw
     path = ROOT / "build" / "war" / f"{sd.name}-air-{int(a.hours)}h.png"
     draw(path, sd, built, title=f"{sd.title}: T+{int(a.hours)}h with the air war (seed {a.seed})")

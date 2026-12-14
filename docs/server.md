@@ -50,7 +50,8 @@ Each telemetry report (every 3 s) runs one tick, in this order:
    war map's speed (fast time, below). A paused mission stops the war; time acceleration speeds
    it up (D1). After a stall, at most 120 s of DCS time is applied at once (and 300 s of campaign
    time in fast time).
-3. **War:** each system's `advance(t0, t1)`. Flights that aren't in DCS fly their routes.
+3. **War:** each system's `advance(t0, t1)`. Flights that aren't in DCS fly their routes. Not
+   once the war is over (below): the clock holds.
 4. **Planning:** each system's `tick()`.
 5. **Bubbles:** flights recovered or aborted, then flights and formations put into or taken out
    of DCS.
@@ -62,6 +63,24 @@ tick is running doesn't start another; the clock catches up on the next one.
 
 Dwell times, combat pins and the taxi/shutdown watchdogs run on the campaign clock, so they
 pause with the mission.
+
+## The end of the war
+
+A scenario's `[victory]` ([scenarios](scenarios.md#how-the-war-ends)) says how its war ends; the
+`victory` system checks after each step of the war (backlog item 19). Once a side has won:
+
+- **The war stops:** the campaign clock holds, so nothing moves, fights or gets planned. Fast
+  time is off ("the war is over"); nobody can join a flight or commit one. Anything already in
+  DCS stays there, and players can fly on, but nothing they do counts for a war that's over.
+- **Everyone's told:** a FLASH message (DCS's message area too), and the log's `CAMPAIGN OVER`
+  line with the summary.
+- **The summary:** at the top of the war map's panel ("CAMPAIGN OVER: SYRIA WINS ON DAY 31") and
+  its War tab (why, objectives held against the start, armies left, aircraft lost), and in Status.
+  Until then Status says what ends the war and how close it is.
+- **Saved:** the result is in the save (`systems.victory`), so a restarted server stays at the
+  end. The next campaign: restart the server with `--new` (the old save is kept as `<save>.1`).
+
+`python3 -m campaign.war <scenario>` stops at the end too and prints the summary.
 
 ## Scenarios
 

@@ -14,7 +14,8 @@ Each telemetry report (every 3 s) runs one tick, always in this order:
 1. inputs: telemetry updates positions and players (events are applied as they arrive);
 2. clock: the campaign clock advances by the DCS model time since the last tick, so a paused
    mission stops the war and time acceleration speeds it up (D1);
-3. war: each system's ``advance(t0, t1)``, and the flights that aren't in DCS fly their routes;
+3. war: each system's ``advance(t0, t1)``, and the flights that aren't in DCS fly their routes
+   (not once the war is over, item 19: the clock holds and nothing moves);
 4. planning: each system's ``tick()``;
 5. bubbles: flights recovered or aborted, flights and formations put into or taken out of DCS;
 6. scenario: its ``tick()`` (displays and the like), and the war map's refresh (campaign/warmap.py);
@@ -51,6 +52,7 @@ from .protocol import Envelope, Hello, Src, as_list
 from .session import Session
 from .settings import Settings, SettingsError, load_settings
 from .spawner import GroundSpawner
+from .victory import Result
 from .warmap import WarMap
 
 log = logging.getLogger("campaign")
@@ -174,6 +176,8 @@ class Engine:
         self.messages = Messenger(self.hooks_call, self.mission_call, self.now, to_chat=settings.server.messages_to_chat,
                                   background=self.background)
         self.systems.append(self.messages)
+        # How the war ends (campaign/victory.py, item 19), if the scenario says.
+        self.victory = next((s for s in self.systems if s.name == "victory"), None)
         self.clock = WarClock()
         extra = snap.extra if snap else {}
         self.ready = bool(extra.get("scenario_ready"))
@@ -215,6 +219,7 @@ class Engine:
             self.warmap.intel = next((s for s in self.systems if s.name == "intel"), None)
             self.warmap.god_view = settings.server.god_view
             self.warmap.god_toggle = settings.server.god_view_toggle
+            self.warmap.victory = self.victory
 
     def news(self, text: str) -> None:
         """War news (battles, captures): on the war map's panel (NEWS for older client scripts, the
@@ -230,6 +235,24 @@ class Engine:
             bda = kind == "bda"
             self.messages.post(Message(Precedence.PRIORITY if bda else Precedence.ROUTINE,
                                        Station.INTEL if bda else Station.WING, text, side=side))
+
+    @property
+    def over(self) -> bool:
+        """The war has ended (item 19): the clock holds, and nothing more is planned or flown."""
+        return self.victory is not None and self.victory.over
+
+    def war_over(self, result: Result) -> None:
+        """A side has won (the ``Victory`` system's ``on_end``): back to real time, everyone told,
+        the war map's summary up, and saved."""
+        self.speed = 1
+        lines = self.victory.summary() if self.victory is not None else [result.why]
+        log.info("CAMPAIGN OVER %s: %s", self.clock_text(), " | ".join(lines))
+        log.info("The next campaign: restart the server with --new (this save is kept as <save>.1)")
+        self.messages.post(Message(Precedence.FLASH, Station.SERVER, ". ".join(lines[:2]), duration=60))
+        if self.warmap is not None:
+            self.warmap.add_news(". ".join(lines[:2]))
+            self.warmap.refresh_all()
+        self.save_if_due(force=True)
 
     # ---------- time and DCS ----------
 
@@ -495,6 +518,8 @@ class Engine:
         async with self.tick_lock:
             # 2-3: clock and war
             raw = self.clock.step(self.model_t) if self.model_t is not None else 0.0
+            if self.over:   # the war has ended: its clock holds
+                raw = 0.0
             if self.speed > 1 and (why := self.speed_block()):
                 self.set_speed(1, why=why)
             dt = min(raw * self.speed, max(raw, FAST_STEP_S))   # after a stall, not half an hour at once
@@ -535,6 +560,8 @@ class Engine:
         observer for the bubbles (a player in a unit, one waiting at their jet, a ghost), so every
         flight and formation is the engine's; and never past Fly opening for a flight with players in
         it, so the war stops for them ("skip to my flight")."""
+        if self.over:
+            return "the war is over"
         if len(self.speeds()) == 1:
             return "fast time is off on this server"
         if self.air_bubble.observers:

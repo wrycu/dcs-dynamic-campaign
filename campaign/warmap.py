@@ -506,11 +506,14 @@ class Picture:
                  terrain: Territory | None = None, tod_offset: float = 0.0, weather: str = "",
                  me: str | None = None, pilots: dict[str, str] | None = None,
                  flyable: set[str] | None = None, max_flight: int = MAX_FLIGHT,
-                 traffic: list[str] | None = None, intel: Any = None, god_view: bool = False) -> None:
+                 traffic: list[str] | None = None, intel: Any = None, god_view: bool = False,
+                 ended: list[str] | None = None) -> None:
         self.st, self.th, self.side, self.magvar = state, theater, side, magvar
         # Item 28: the side's beliefs about the enemy targets it struck (campaign/intel.py ``Intel``),
         # drawn instead of the truth; god_view: the truth, with the beliefs in the info.
         self.intel, self.god = intel, god_view
+        # Item 19: the war is over: its summary (campaign/victory.py), at the top of the panel; no flights.
+        self.ended = ended or []
         self.max_flight = max_flight  # player flights grow to this many jets for their players
         self.enemy = enemy_of(side)
         self.title = title
@@ -660,7 +663,7 @@ class Picture:
                 "flights_more": sec["more"],
                 "objects": self.objects, "detail_scale": round(DETAIL_SCALE_M), "flights": self.flight_buttons,
                 "packages": self.packages, "joins": self.joins, "actions": self.actions,
-                "flights_none": f"none in the next {PANEL_AHEAD_S // 3600} h"}
+                "flights_none": "none: the war is over" if self.ended else f"none in the next {PANEL_AHEAD_S // 3600} h"}
         c = center or self._centre()
         if c is not None:
             spec["center"] = xy(c)
@@ -906,7 +909,8 @@ class Picture:
         live = [f for f in sorted(st.flights.values(), key=lambda f: f.takeoff_time)
                 if f.squadron_id in st.squadrons and f.state not in DONE and f.aircraft > 0]
         ours = [f for f in live if st.squadrons[f.squadron_id].side is self.side]
-        coming = [f for f in ours if f.player_preferred and f.takeoff_time <= st.clock + PANEL_AHEAD_S]
+        coming = [] if self.ended else \
+            [f for f in ours if f.player_preferred and f.takeoff_time <= st.clock + PANEL_AHEAD_S]
         buttons = coming[:PANEL_FLIGHTS]
         # The flights one can select: the panel's, and ours in the air (their symbols).
         selectable = {f.id for f in buttons} | {f.id for f in ours if f.state in AIRBORNE and f.pos is not None}
@@ -1118,9 +1122,11 @@ class Picture:
         st = self.st
         # The campaign's day; the time of day as DCS has it.
         status = [f"Day {int(st.clock) // 86400 + 1}  {hhmm(st.clock + self.off)}" + ("   GOD VIEW" if self.god else "")]
+        if self.ended:
+            status.insert(0, self.ended[0].upper())
         if self.weather:
             status.append(self.weather[:1].upper() + self.weather[1:])
-        war = [f"{self.name(Side.BLUE)} {len(self.held(Side.BLUE))} objectives, "
+        war = list(self.ended[1:]) + ([""] if self.ended else []) + [f"{self.name(Side.BLUE)} {len(self.held(Side.BLUE))} objectives, "
                f"{self.name(Side.RED)} {len(self.held(Side.RED))}"]
         battles = sorted(st.battles.values(), key=lambda b: -b.hours)
         for b in battles[:4]:
@@ -1220,6 +1226,9 @@ class WarMap:
         self.god_view = False
         self.god_toggle = False
         self.gods: dict[str, bool] = {}
+        # Item 19: how the war ends (campaign/victory.py ``Victory``); set by the server. Once it's
+        # over, the panel shows its summary and nobody can join a flight.
+        self.victory: Any = None
 
     def wire(self, m: Any) -> None:
         """Message traffic (a ``messages.Messenger``) for this map's players: their client script
@@ -1262,7 +1271,8 @@ class WarMap:
                        weather=self.weather, me=self.ucids.get(player_id) if player_id is not None else None,
                        pilots=self.pilots, flyable=self.flyable(player_id), max_flight=self.max_flight,
                        traffic=msgs.panel_lines(player_id, TAB_TRAFFIC, chars=10_000) if msgs else None, intel=self.intel,
-                       god_view=self.god_for(player_id)).build()
+                       god_view=self.god_for(player_id),
+                       ended=self.victory.summary() if self.victory is not None else None).build()
         if self.god_toggle and self.intel is not None and player_id is not None:
             v = self.viewers.get(player_id)
             if v is not None and (v.version or 0) >= GOD_VERSION:
@@ -1447,6 +1457,8 @@ class WarMap:
             return "Can't tell who you are yet: try again in a moment"
         if f is None or sq is None or sq.side is not self.side or not f.player_preferred:
             return "That flight isn't one players can fly"
+        if what != "leave" and self.victory is not None and self.victory.over:
+            return "The war is over: no more flights"
         if what == "leave":
             seat = seat_of(f, ucid)
             if seat is None:

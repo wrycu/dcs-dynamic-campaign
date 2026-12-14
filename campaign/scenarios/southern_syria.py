@@ -20,6 +20,7 @@ from campaign.model import CampaignState, Side
 from campaign.planner import Planner
 from campaign.scenario_file import build_state, load_scenario_def, scenario_path, summary
 from campaign.server import Engine, Scenario, System
+from campaign.victory import Start, Victory
 
 NAME = "southern_syria"
 log = logging.getLogger(__name__)
@@ -37,6 +38,9 @@ class SouthernSyria(Scenario):
         self.magvar = self.sd.magvar
         self.title = self.sd.title
         self.side_names = {side: v["name"] for side, v in self.sd.sides.items() if v.get("name")}
+        # The starting armies and objectives, for how the war ends (item 19): taken before the
+        # campaign changes the state (a new campaign plays on this one).
+        self.start = Start.of(self.built.state)
 
     def new_state(self) -> CampaignState:
         return self.built.state
@@ -53,6 +57,7 @@ class SouthernSyria(Scenario):
         for side, v in self.sd.sides.items():
             if side in engine.state.sides:
                 engine.state.sides[side].aircraft_per_day = float(v.get("replacements_per_day", 0.0))
+                engine.state.sides[side].vehicles_per_day = float(v.get("vehicles_per_day", 0.0))
         for q in self.sd.squadrons:
             if q["id"] in engine.state.squadrons:
                 engine.state.squadrons[q["id"]].strength = int(q["aircraft"])
@@ -77,7 +82,10 @@ class SouthernSyria(Scenario):
         engine.air_bubble.on_waypoint = air.on_waypoint
         engine.air.on_passed = air.on_dcs_waypoint   # a RECON flight in DCS over its target (item 28)
         air.intel = Intel(engine.state, self.theater, report=engine.intel_report)
-        return [ground, air, air.intel, Planner(engine.state, self.theater, postures, ground, air)]
+        victory = Victory(engine.state, self.theater, self.sd.victory, start=self.start,
+                          side_names=self.side_names, on_end=engine.war_over)
+        # Victory last: it looks at the war after this step of it.
+        return [ground, air, air.intel, Planner(engine.state, self.theater, postures, ground, air), victory]
 
     async def setup(self, engine: Engine) -> None:
         for line in summary(self.sd, self.built).splitlines():

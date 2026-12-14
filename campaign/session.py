@@ -190,6 +190,8 @@ class Session:
         f = self.st.flights.get(flight_id)
         if f is None or not f.player_preferred:
             return "That flight isn't one players can fly"
+        if getattr(self.e, "over", False):
+            return "The war is over: no more flights"
         if seat_of(f, ucid) != 1:
             return f"Only {seat_name(f, 1)}, the lead, can commit {f.callsign}"
         if f.committed:

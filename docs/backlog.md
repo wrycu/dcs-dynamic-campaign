@@ -503,9 +503,20 @@ ground fight resolved in the engine.
 
 ## 19. Victory and defeat
 
-- End conditions per scenario: objectives held, enemy strength, time limit, or for COIN, area
-  control over time.
-- A campaign-over summary, and starting a new campaign from it.
+**Built (2026-12-13), DCS check to come:** campaign/victory.py; docs/scenarios.md ("How the war
+ends"), docs/server.md ("The end of the war"). A scenario's `[victory.blue]`/`[victory.red]` give
+each side's ways to win: `hold` (objectives), `enemy_army_below` (the enemy's manoeuvre vehicles
+below a share of their start), `after_days` (held out). Southern Syria: the coalition by taking
+Damascus; Syria by holding out 30 days, or if the coalition's army falls below 40%. At the end
+the war stops (the clock holds; no joins, commits or fast time), everyone gets a FLASH message,
+and the war map's panel and Status show the summary; the result is saved. The next campaign is
+`--new`. **To see in DCS:** with a short `after_days` (e.g. 0.01, about 15 min), the war map's
+panel shows CAMPAIGN OVER and the summary, the flights list is empty, the time buttons are off,
+and a restarted server stays at the end.
+
+Still to do:
+- For COIN scenarios: area control over time.
+- Starting the next campaign from the war map or by itself, instead of `--new`.
 
 ## 20. Commander priorities (BMS)
 
@@ -1507,7 +1518,7 @@ Steps:
 
 ## 59. The opening plan ready at the start (asked for 2026-12-09)
 
-**Built (2026-12-09), to see in DCS.** The start is where everything begins (nothing is airborne
+**Done (2026-12-09), seen in DCS.** The start is where everything begins (nothing is airborne
 at 0), but the side's leaders have planned the opening for a long time (campaign/planner.py,
 support.py ``all_on_station``; docs/planner.md, "The opening"):
 
@@ -1526,7 +1537,7 @@ and Sayqal at T+0:31 and T+0:40, CAS at El Taebah at T+0:49; red two CAPs and it
 Without the extra hours the first hour was CAPs only (blue's ~7 aircraft an hour), its first
 strike at T+1:34. The 120 h war, seeds 1-3, against the old start: blue 6-12 more sorties, the
 objectives held within 3, vehicles killed from the air noisy either way (86/69, 52/59, 48/75).
-**To see in DCS:** a new campaign's war map at 0 lists the opening's flights, Overlord and the
+Seen in DCS: a new campaign's war map at 0 lists the opening's flights, Overlord and the
 tankers first.
 
 ## Minor improvements

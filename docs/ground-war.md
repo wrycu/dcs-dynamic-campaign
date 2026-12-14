@@ -52,11 +52,24 @@ end: battles ringed, moving formations with a line to where they're going) and `
 - **Recovery.** Formations not fighting regain morale. Their supply comes back faster the
   nearer they are to one of their side's airbases or military sites. A formation below 20%
   strength is destroyed as a unit.
+- **Replacements** (2026-12-13): each side gets the scenario's `vehicles_per_day` new vehicles,
+  one at a time, each to its manoeuvre formation furthest below full strength that can take it:
+  standing on its own side's objective, not fighting or moving, not in DCS (its group is fixed
+  there), and supplied (40% or more). It gets the type it's shortest of (by what it had at full
+  strength). Nothing goes over full; with nowhere to send them, up to 5 wait. Without them, worn
+  formations never recovered, and once all of an attacker's were below 70% its push stopped for
+  good (a third of the 30-day wars, 2026-12-13). With them and the 4:1 rule below (6 a day
+  each side), Southern Syria's 30-day war, seeds 1-12 with no players: the coalition takes
+  Damascus in all 12, on days 7-12 (before: 8 of 12, days 9-21, the rest stalled).
 - **Commanders** give orders every 3 hours. A scenario sets each side's `posture`, and the
   attacker's `goal` ([scenarios](scenarios.md)).
   - **Attack:** attack front objectives where it has 2:1, terrain and garrison included. The
     most valuable go first: airbases, big towns, those nearer the goal. With everything free it
     gathers for the best target it can't take yet, and everyone else moves up to the front.
+    Formations are sent only fresh: 70% strength, 60% morale, 40% supply, rested. Worn ones
+    (below 70%, but in good heart, supplied and rested) still go where they have 4:1, if each is
+    at 60% or more (below that it would break in the first hour), or to an objective nobody
+    defends, which falls without a fight.
   - **Defend:** retake its own country's ground wherever it can get 2:1, leaving one formation
     on anything the enemy is next to. Reserves go to threatened objectives: a front objective
     whose defence (terrain included) is less than the enemy formations next to it or heading

@@ -4,7 +4,7 @@ import unittest
 from campaign.ground_war import (TOWN_EDGE_M, MARCH_MS, STANDOFF_M, GroundWar, SideOrders, garrison_for,
                                  garrison_unit, occupiers)
 from campaign.model import (CampaignState, GroundOrder, GroundRole, GroundUnit, Link, ObjectiveDef, ObjectiveState,
-                            ObjectiveType, Pos, Side, SpawnState, Squadron, Theater)
+                            ObjectiveType, Pos, Side, SideState, SpawnState, Squadron, Theater)
 from campaign.persist import Snapshot, decode, encode
 
 KM = 1000.0
@@ -197,6 +197,33 @@ class CommanderTests(unittest.TestCase):
         w2.war().command()
         self.assertEqual(weak.route, [])
 
+    def worn(self, n, full, garrisons=True):
+        w = World(garrisons=garrisons)
+        b = unit("b1", Side.BLUE, "mid", 20 * KM, {"M-1 Abrams": n})
+        b.full = full
+        w.state.ground_units["b1"] = b
+        return w, b
+
+    def test_worn_formations_attack_only_when_overwhelming(self):
+        w, b = self.worn(10, 15)                  # 67%: too worn to be sent at 2:1...
+        war = w.war()
+        self.assertEqual(war.idle(Side.BLUE), [])
+        self.assertGreaterEqual(war.fighter(b).power(), 4 * war.defence("front"))
+        war.command()
+        self.assertEqual((b.route, b.order), (["front"], GroundOrder.ATTACK))   # ...but 4:1 on the garrison
+        w, b = self.worn(10, 15)
+        b.morale = 0.5                            # shaken: not at all
+        w.war().command()
+        self.assertEqual(b.route, [])
+
+    def test_worn_below_breaking_point_take_only_what_nobody_defends(self):
+        w, b = self.worn(5, 10)                   # 50%: it would break in the first hour
+        w.war().command()
+        self.assertEqual(b.route, [])
+        w, b = self.worn(5, 10, garrisons=False)  # nobody holds the front: it falls without a fight
+        w.war().command()
+        self.assertEqual(b.route, ["front"])
+
     def test_hold_and_air_defence_never_move(self):
         w = World()
         held = unit("b1", Side.BLUE, "mid", 20 * KM, order=GroundOrder.HOLD)
@@ -293,6 +320,49 @@ class DefenceTests(unittest.TestCase):
         self.assertEqual(g.composition, full)
         self.assertTrue(any(n.startswith("Front, hour 1: Coalition attackers at") for n in w.news), w.news)
         self.assertIn("defenders", war.status_lines()[0])
+
+
+class ReplacementTests(unittest.TestCase):
+    def setUp(self):
+        self.w = World()
+        self.w.state.sides = {Side.BLUE: SideState(Side.BLUE, {}, vehicles_per_day=24),
+                              Side.RED: SideState(Side.RED, {})}
+        self.a = unit("a", Side.BLUE, "home", 0, {"M-1 Abrams": 6, "M-2 Bradley": 4})
+        self.b = unit("b", Side.BLUE, "mid", 20 * KM, {"M-1 Abrams": 10})
+        for u in (self.a, self.b):
+            self.w.state.ground_units[u.id] = u
+        self.war = self.w.war(blue="defend")      # takes their full strength as it is now
+        self.a.composition = {"M-1 Abrams": 3, "M-2 Bradley": 4}   # 70%
+        self.b.composition = {"M-1 Abrams": 6}                     # 60%
+
+    def test_the_most_worn_first_with_the_types_they_lack(self):
+        self.war._replace()                       # 24 a day: one an hour
+        self.assertEqual(self.b.composition, {"M-1 Abrams": 7})
+        self.war._replace()                       # both at 70%: they take turns
+        self.assertEqual(self.a.composition, {"M-1 Abrams": 4, "M-2 Bradley": 4})
+        self.war._replace()
+        self.assertEqual(self.b.composition, {"M-1 Abrams": 8})
+        for _ in range(20):
+            self.war._replace()
+        self.assertEqual(self.a.composition, {"M-1 Abrams": 6, "M-2 Bradley": 4})   # never over full
+        self.assertEqual(self.b.composition, {"M-1 Abrams": 10})
+        self.assertEqual(self.w.state.sides[Side.BLUE].vehicles_due, 5)            # waiting, at most 5
+
+    def test_not_while_fighting_moving_in_dcs_or_cut_off(self):
+        self.a.battle = "front"
+        self.b.spawn = SpawnState.SPAWNED
+        self.war._replace()
+        self.assertEqual(sum(self.a.composition.values()) + sum(self.b.composition.values()), 13)
+        self.a.battle, self.b.spawn = None, SpawnState.AGGREGATED
+        self.a.supply = self.b.supply = 0.3
+        self.war._replace()
+        self.assertEqual(sum(self.a.composition.values()) + sum(self.b.composition.values()), 13)
+
+    def test_full_composition_unknown_tops_up_what_it_has_most_of(self):
+        self.b.full_composition = {}
+        self.a.supply = 0.0
+        self.war._replace()
+        self.assertEqual(self.b.composition, {"M-1 Abrams": 7})
 
 
 class SaveTests(unittest.TestCase):

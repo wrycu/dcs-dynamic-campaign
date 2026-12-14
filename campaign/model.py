@@ -465,6 +465,9 @@ class GroundUnit:
     battle: str | None = None    # objective it is attacking or defending
     rest_until: float = 0.0      # campaign time it is ready to attack again
     full: int = 0                # vehicles at full strength (0: not yet known)
+    # What it had at full strength (DCS type -> count): new vehicles (campaign/ground_war.py,
+    # replacements) make up the types it's short of. Empty: not known (an older save's worn formation).
+    full_composition: dict[str, int] = field(default_factory=dict)
     post: Pos | None = None      # where it defends, on the edge of its objective facing the threat
     ring_m: float = 0.0          # garrison: its strongpoints are on a ring this far out (the town's edge)
 
@@ -488,6 +491,10 @@ class SideState:
     # towards the next one.
     aircraft_per_day: float = 0.0
     aircraft_due: float = 0.0
+    # New vehicles a day for its worn formations (campaign/ground_war.py, replacements), and what's
+    # built up towards the next one.
+    vehicles_per_day: float = 0.0
+    vehicles_due: float = 0.0
     reinforcements: list[GroundUnit] = field(default_factory=list)  # arrive over time
 
 

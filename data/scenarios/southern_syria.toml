@@ -22,6 +22,7 @@ posture = "attack"           # its ground commander attacks (campaign/ground_war
 goal = "town_damascus"       # ...towards this
 air = "offensive"            # its planner goes after targets everywhere (campaign/planner.py)
 replacements_per_day = 4     # new aircraft a day, to the squadrons furthest below strength (campaign/replacements.py)
+vehicles_per_day = 6         # new vehicles a day, to the formations furthest below strength (campaign/ground_war.py)
 
 [sides.red]
 name = "Syria"
@@ -29,7 +30,17 @@ countries = ["Syria"]
 posture = "defend"           # holds, reinforces, counterattacks
 air = "defensive"            # attrition: CAP at home, intercepts where blue is weak, its own counterattacks
 replacements_per_day = 1
+vehicles_per_day = 6
 # Everything else in the area (Lebanon, the Golan's Israeli side is Israel's) is neutral.
+
+# ---------- how the war ends (campaign/victory.py) ----------
+
+[victory.blue]               # the coalition wins...
+hold = ["town_damascus"]     # ...when it holds Damascus
+
+[victory.red]                # Syria wins...
+after_days = 30              # ...holding out this many campaign days
+enemy_army_below = 0.4       # ...or when the coalition's tanks, IFVs and guns fall below 40% of their start
 
 [owners]                     # hand overrides of who holds an objective at the start
 # town_x = "blue"

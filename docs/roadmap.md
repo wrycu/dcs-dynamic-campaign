@@ -60,7 +60,7 @@ In order. Items in brackets are only the part needed now; the rest comes later.
 9. **9** [replacements only, so the war doesn't run dry].
 10. **12** Date, time and weather between sessions, with scheduled restarts.
 11. **3** War overview UI [read-only].
-12. **19** Victory and defeat [one simple condition].
+12. **19** Victory and defeat [one simple condition]. **Built** (2026-12-13): hold, army broken, time limit; DCS check to come.
 13. Discord notifications [session start and end, flights needing players].
 
 **At this point the campaign is playable.**
