@@ -504,14 +504,13 @@ class Engine:
         return (now - dcs).total_seconds()
 
     def not_ours(self, info: dict[str, Any]) -> str:
-        """Why the loaded mission isn't this campaign's ("" if it is, or can't be told): another
-        campaign's (its marker), or, for a new campaign, any mission it didn't build."""
+        """Why the loaded mission isn't this campaign's ("" if it is): another campaign's (its
+        marker), or one no campaign built. Test missions (tools/build_test_missions.py) are for
+        any campaign; scenarios with no base mission (no ``start``) take what's loaded."""
         mark = info.get("campaign")
-        if mark == self.campaign_id:
+        if self.scenario.start is None or mark in (self.campaign_id, "any"):
             return ""
-        if mark:
-            return "another campaign's mission"
-        return "not the campaign's mission" if self.fresh else ""
+        return "another campaign's mission" if mark else "not the campaign's mission"
 
     async def catch_up(self, off_by: float, other: str = "") -> bool:
         """A new mission whose clock isn't the campaign's (the template after a server restart, say),
@@ -827,7 +826,7 @@ class Engine:
             self.bridge.restore_run(src, run_id, seq)
         await self.bridge.start()
         log.info("scenario %s; listening on %s:%d; waiting for DCS", self.scenario.name, cfg.host, self.bridge.port)
-        if self.fresh and self.session is not None:   # the new campaign's first mission, to host
+        if self.fresh and self.session is not None and self.scenario.start is not None:   # its first mission, to host
             try:
                 path = await self.session.build(self.session.base_name())
                 log.info("BASE the campaign's mission: %s. Host it in DCS (MULTIPLAYER > New server), or the "

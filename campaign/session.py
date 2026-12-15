@@ -153,6 +153,9 @@ class Session:
         self.build_weather: dict[str, Any] | None = None   # the campaign's weather in the mission being built
         self.closed: dict[str, str] = {}     # slot id -> why it's closed (its flight went to the AI)
         self._rules_sent: Any = None
+        # The mission file DCS has loaded (the Hooks' mission_load): never built over, or DCS
+        # restarting on it reads the new file through the old one's layout and fails (2026-12-14).
+        self.loaded_file = ""
         self.rides = Rides(engine)
         self.dressing = Dressing(engine, self.rides)   # the squadron parked round the jets (item 49)
 
@@ -181,6 +184,8 @@ class Session:
         template = Path(cfg.mission_template).expanduser() if cfg.mission_template else base_mission.skeleton_for(theater_map)
         out = Path(cfg.missions_dir).expanduser() if cfg.missions_dir else SAVED_GAMES / "Missions" / "campaign-dev"
         name = SESSION_FILES[self.st.session_builds % len(SESSION_FILES)]
+        if name.lower() == self.loaded_file.lower():   # DCS is running that one: the other
+            name = SESSION_FILES[(self.st.session_builds + 1) % len(SESSION_FILES)]
         try:
             rel = (out / name).resolve().relative_to((SAVED_GAMES / "Missions").resolve())
         except ValueError:
@@ -232,8 +237,8 @@ class Session:
         try:
             name = await self.build()
             await self.e.messages.send(Message(
-                Precedence.FLASH, Station.SERVER, f"The mission restarts in {RELOAD_DELAY_S} s with the campaign's "
-                f"(day {int(self.st.clock) // 86400 + 1}" + (f", {when:%H:%M}" if when else "") + ")",
+                Precedence.FLASH, Station.SERVER, f"The mission restarts in {RELOAD_DELAY_S} s as the campaign's "
+                f"(day {int(self.st.clock) // 86400 + 1}" + (f", {when:%H:%M}" if when else "") + "), with its weather",
                 duration=RELOAD_DELAY_S + 5))
             await self.e.hooks_call("load_mission", {"file": name, "delay": RELOAD_DELAY_S})
             log.info("SESSION loading %s in %d s: the campaign's time", name, RELOAD_DELAY_S)
@@ -329,7 +334,8 @@ class Session:
         mark = base_mission.marker(self.e.campaign_id) if getattr(self.e, "campaign_id", None) else ""
         try:
             path = await asyncio.to_thread(build, template, out, name, "lua/mission/campaign_bridge.lua", mark,
-                                           "Load campaign bridge", None, True, None, extra, files, None, False)
+                                           "Load campaign bridge", None, True, None, extra, files, None, False,
+                                           embed=True)
         except FileNotFoundError:
             if template.exists():
                 raise
@@ -581,7 +587,11 @@ class Session:
         log.info("SESSION %s is in DCS (%s in %s)", f.callsign, unit.get("player") or "AI", unit.get("name"))
 
     def on_player(self, data: dict[str, Any]) -> None:
-        """A player took a campaign slot from the slot list: a free seat is theirs now."""
+        """A player took a campaign slot from the slot list: a free seat is theirs now. Also the
+        Hooks' mission_load: the file DCS has loaded."""
+        if data.get("kind") == "mission_load" and data.get("file") and data.get("stage") in ("begin", "end", "start"):
+            self.loaded_file = str(data["file"]).replace("/", "\\").rsplit("\\", 1)[-1]
+            return
         self.rides.on_player(data, self.committed())
         if data.get("kind") != "player_slot" or not data.get("ucid") or not data.get("slot"):
             return

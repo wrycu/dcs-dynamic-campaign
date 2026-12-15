@@ -1603,15 +1603,20 @@ from the scenario and the campaign (docs/server.md, "The base mission").
   - a campaign marker.
 - A new campaign (`--new`, or no save) builds its first mission at start-up, before DCS is up, to
   host. Connected to any mission that isn't its own, it replaces it.
+- A campaign from a save replaces a mission that isn't its own too (2026-12-13). Test missions
+  are marked for any campaign (`CAMPAIGN_ID = "any"`) and left alone.
+- The bridge is in the .miz too (2026-12-13), for a server without the repo: the start trigger
+  runs the repo's copy if it's there, the mission's otherwise.
+- Per-type Client templates (2026-12-13): the base mission holds a Client group per type, with
+  its radios and settings; a flight is cloned from its type's (a type with none: the first, its
+  radios dropped).
 
-**Not yet seen in DCS.**
-
-**Still to do:**
-- Per-type Client templates: each type's radios and settings, in place of cloning the Hornet.
-- The bridge embedded in the .miz for a dedicated server (it loads from the repo through Wine's
-  `Z:` drive now).
-- A saved campaign that finds a mission which isn't its own (no marker): today only the time is
-  checked.
+**Seen in DCS (2026-12-13):** the date, weather, forced options, briefing and airbase sides. The embedded
+bridge (2026-12-14, a probe mission with no repo path: the server connected). Per-type templates
+checked offline on the real base mission (F-16C and F/A-18C templates; a Viper flight gets the
+Viper's radios); not flown (no F-16C module here). The save replacing other missions: it
+rebuilt, but over the file DCS was running (campaign-session-a.miz), and DCS failed to read it
+(2026-12-14); the build now skips the loaded file (the Hooks' mission_load). Not yet seen working.
 
 ## Minor improvements
 

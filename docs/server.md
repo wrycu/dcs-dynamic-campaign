@@ -80,20 +80,26 @@ the catch-up to the campaign's time) starts from the map's **base mission**,
   (`build/cache/airbases`);
 - the bullseye at the scenario's area centre; the briefing (title and description);
 - forced options: no labels, the F10 map shows only allies;
-- a marker (`CAMPAIGN_ID`, in the bridge loader) saying which campaign it's for.
+- a marker (`CAMPAIGN_ID`, in the bridge loader) saying which campaign it's for;
+- the bridge itself (`l10n/DEFAULT/campaign_bridge.lua`): the start trigger runs the repo's copy
+  when the repo is there (edits take effect at the next mission start, without a rebuild), or else
+  the mission's own (a server on another machine).
 
 **Making the base mission** (once per map): in the Mission Editor, a new mission on the map, with
-one F/A-18C group named `Client template` (skill Client, parked at any airbase): the pattern
-the committed flights' Client groups are cloned from (every built mission drops it). Nothing else:
-no other units, no triggers. Save it in Saved Games (the Mission Editor saves only under
+a one-ship group per aircraft type players fly, skill Client, parked at any airbase, named as you
+like (e.g. `Client template F-16`): set each one's radios and settings as the flights should have
+them. A flight's Client group is cloned from its type's template; a type with none is cloned from
+the first template, with its radios and type-specific settings dropped (DCS's defaults). Every
+built mission drops the templates. Nothing else: no other units, no triggers. Save it in Saved Games (the Mission Editor saves only under
 `Missions`) and copy it into the repo as `data/missions/campaign-base-syria.miz`. (Per-type
 templates, with each type's radios and settings, are to come.)
 
 **A new campaign** (`--new`, or no save yet) builds its first mission before DCS is up,
 `Missions/campaign-dev/campaign-<scenario>.miz`, and says so in the log (`BASE ...`): host it. If
-DCS is running another mission with the bridge (any mission this campaign didn't build, or one
-from another campaign), the server replaces it with the campaign's as it connects, as for the
-time (below). A campaign from a save only checks the time.
+DCS is running another mission with the bridge (one no campaign built, or another campaign's),
+the server replaces it with the campaign's as it connects, as for the time (below), whether the
+campaign is new or from a save. Test missions (`tools/build_test_missions.py`, marked
+`CAMPAIGN_ID = "any"`) are left alone: rebuild ones made before the marker.
 
 ## The weather
 

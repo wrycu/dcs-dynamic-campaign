@@ -29,6 +29,10 @@ PREFIX = Path.home() / "Games" / "dcs-world"
 SAVED_GAMES = PREFIX / "drive_c" / "users" / "tim" / "Saved Games" / "DCS"  # tim -> steamuser symlink in this prefix
 DEFAULT_TEMPLATE = SAVED_GAMES / "Missions" / "a2a.miz"   # the test missions' (the campaign's: data/missions)
 DICTIONARY = "l10n/DEFAULT/dictionary"
+MAP_RESOURCE = "l10n/DEFAULT/mapResource"
+# The campaign a mission is for (campaign/base_mission.py): a test mission is for any, so the
+# server doesn't replace it with the campaign's own.
+ANY_CAMPAIGN = 'CAMPAIGN_ID = "any"\n'
 
 # Syria / Khalkhalah: airdrome id 18; its parking area, and the tower's scenery id from
 # Mods/terrains/Syria/radio.lua (sceneObjects = {'t:27320578'}).
@@ -93,9 +97,25 @@ def wine_roots(repo_path: str | None = None) -> list[str]:
     return sorted("Z:" + p.replace("/", "\\") + "\\" for p in paths)
 
 
-def loader(rel_path: str, preamble: str = "", repo_path: str | None = None) -> str:
+def loader(rel_path: str, preamble: str = "", repo_path: str | None = None, embedded: bool = False) -> str:
+    """The start trigger's DO SCRIPT: ``preamble``, then the script from the repo (through Wine's Z:
+    drive). ``embedded``: the mission carries a copy the next action runs (DO SCRIPT FILE), used
+    when there's no repo here (a server on another machine); it skips itself if this one ran."""
     roots = ", ".join(f"[[{r}]]" for r in wine_roots(repo_path))
     rel = rel_path.replace("/", "\\")
+    if embedded:
+        return f"""{preamble}local rel = [[{rel}]]
+local roots = {{ {roots} }}
+for _, root in ipairs(roots) do
+  local chunk = loadfile(root .. rel)
+  if chunk then
+    env.info("[loader] running " .. root .. rel)
+    chunk()
+    return
+  end
+end
+env.info("[loader] no repo here: the mission's own copy of " .. rel .. " runs next")
+"""
     return f"""{preamble}local rel = [[{rel}]]
 local roots = {{ {roots} }}
 for _, root in ipairs(roots) do
@@ -115,8 +135,9 @@ trigger.action.outText("LOADER FAILED: could not load " .. rel .. " (see dcs.log
 def build(template: Path, out: Path, name: str, rel_script: str, preamble: str, comment: str,
           repo_path: str | None = None, clients: bool = False, dynamic: list[int] | None = None,
           extra: dict[str, Any] | None = None, files: dict[str, bytes] | None = None,
-          airdrome_id: int | None = AIRDROME_ID, move_player: bool = True) -> Path:
+          airdrome_id: int | None = AIRDROME_ID, move_player: bool = True, embed: bool = False) -> Path:
     """``extra``: more patcher params, e.g. ``date``, ``start_time``, ``weather`` (see patch_mission.lua).
+    ``embed``: put the script in the .miz too, run when the repo isn't there (``loader``).
     ``files``: more files to put in the .miz, by path inside it (e.g. kneeboard pages).
     ``airdrome_id``: the test airbase made BLUE (None: leave the warehouses as the template has them);
     ``move_player``: move the template's player group 8 km south of the test airbase."""
@@ -126,19 +147,26 @@ def build(template: Path, out: Path, name: str, rel_script: str, preamble: str, 
             z.extract("mission", tmpd / "in")
             z.extract("warehouses", tmpd / "in")
             has_dict = DICTIONARY in z.namelist()
+            has_res = MAP_RESOURCE in z.namelist()
+            if embed and has_res:
+                (tmpd / "in" / "mapResource").write_bytes(z.read(MAP_RESOURCE))
             if has_dict:   # the briefing's texts (``texts``) go in it
                 (tmpd / "in" / "dictionary").write_bytes(z.read(DICTIONARY))
             entries = [(i, z.read(i)) for i in z.infolist()
-                       if i.filename not in ("mission", "warehouses") and not (has_dict and i.filename == DICTIONARY)]
+                       if i.filename not in ("mission", "warehouses") and not (has_dict and i.filename == DICTIONARY)
+                       and not (embed and i.filename == MAP_RESOURCE)]
         params = tmpd / "params.lua"
         params.write_text("return {\n" + ",\n".join([
             f"mission_in = {lua_str(str(tmpd / 'in' / 'mission'))}",
             f"mission_out = {lua_str(str(tmpd / 'mission'))}",
             f"warehouses_in = {lua_str(str(tmpd / 'in' / 'warehouses'))}",
             f"warehouses_out = {lua_str(str(tmpd / 'warehouses'))}",
-            f"loader = {lua_str(loader(rel_script, preamble, repo_path))}",
+            f"loader = {lua_str(loader(rel_script, preamble if 'CAMPAIGN_ID' in preamble else ANY_CAMPAIGN + preamble, repo_path, embed))}",
             f"comment = {lua_str(comment)}",
-        ] + ([f"dictionary_in = {lua_str(str(tmpd / 'in' / 'dictionary'))}",
+        ] + ([f"embed = {lua_str(Path(rel_script).name)}",
+              f"mapresource_out = {lua_str(str(tmpd / 'mapResource'))}"] if embed else [])
+          + ([f"mapresource_in = {lua_str(str(tmpd / 'in' / 'mapResource'))}"] if embed and has_res else [])
+          + ([f"dictionary_in = {lua_str(str(tmpd / 'in' / 'dictionary'))}",
               f"dictionary_out = {lua_str(str(tmpd / 'dictionary'))}"] if has_dict else [])
           + ([f"airdrome_id = {airdrome_id}"] if airdrome_id is not None else []) + ([
             f"player_x = {AIRBASE_XY[0] - 8000}",  # 8 km south of the airbase
@@ -165,6 +193,9 @@ def build(template: Path, out: Path, name: str, rel_script: str, preamble: str, 
             if has_dict:
                 dict_out = tmpd / "dictionary"
                 z.write(dict_out if dict_out.exists() else tmpd / "in" / "dictionary", DICTIONARY)
+            if embed:
+                z.write(tmpd / "mapResource", MAP_RESOURCE)
+                z.write(ROOT / rel_script, "l10n/DEFAULT/" + Path(rel_script).name)
             for info, data in entries:
                 if info.filename not in (files or {}):
                     z.writestr(info, data)

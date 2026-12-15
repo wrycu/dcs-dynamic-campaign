@@ -1,8 +1,9 @@
 """The campaign's base mission: what every mission the campaign loads is built on.
 
 The skeleton is a mission saved once in the Mission Editor (``data/missions/campaign-base-<map>.miz``):
-the map, no units but one F/A-18C group named ``Client template`` (the pattern session Client
-groups are cloned from; every built mission drops it), no triggers. Each mission the server builds
+the map, no units but one Client group per aircraft type players fly (the patterns session Client
+groups are cloned from, by type, with their radios and settings; every built mission drops them),
+no triggers. Each mission the server builds
 (campaign/session.py: the base at a new campaign, session missions, the catch-up to the campaign's
 time) gets from here:
 

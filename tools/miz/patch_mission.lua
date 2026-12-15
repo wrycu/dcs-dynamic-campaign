@@ -23,7 +23,8 @@ params.lua returns a table:
   client_groups   list of { name =, airdrome_id =, x =, y =, start = "hot" or "cold" (default hot),
                   waypoints = { { x =, y =, alt = }, ... },
                   units = { { name =, skill =, dtc = <cartridge name> or nil }, ... } }: groups cloned from
-                  the first player group, parked at that airdrome (DCS picks the spots), engines
+                  the template's player group of their type (the first unit's; per-type templates:
+                  its radios and settings), else the first player group, parked at that airdrome (DCS picks the spots), engines
                   running (hot) or not (cold). Their airdromes get unlimited aircraft and are made
                   BLUE, or DCS greys the slots out. A unit
                   with skill "Client" is a player slot, any other skill is AI; ``dtc`` names a cartridge
@@ -47,6 +48,9 @@ params.lua returns a table:
                   are BLUE whatever this says
   texts           { sortie =, descriptionText =, descriptionBlueTask =, descriptionRedTask = }: into
                   the dictionary (dictionary_in, dictionary_out) where the mission names a DictKey
+  embed           a script file put in the .miz (l10n/DEFAULT/<embed>) that the start trigger runs
+                  after the loader (DO SCRIPT FILE): the bridge, for a server without the repo.
+                  Registered in mapResource (mapresource_in, mapresource_out)
 ]]
 
 local params = dofile(arg[1])
@@ -124,8 +128,24 @@ mission.trigrules = {
     },
   },
 }
+local start_actions = "a_do_script(" .. string.format("%q", params.loader) .. ");"
+local map_resource
+if params.embed then
+  map_resource = params.mapresource_in and load_table(params.mapresource_in, "mapResource") or {}
+  local n = 0
+  for k in pairs(map_resource) do
+    local i = tonumber(tostring(k):match("^ResKey_advancedFile_(%d+)$"))
+    if i and i > n then n = i end
+  end
+  local key = "ResKey_advancedFile_" .. (n + 1)
+  map_resource[key] = params.embed
+  local acts = mission.trigrules[1].actions
+  acts[#acts + 1] = { predicate = "a_do_script_file", file = key, readonly = false, start_delay = 0,
+                      seconds = 10, zone = "", meters = 1000 }
+  start_actions = start_actions .. " a_do_script_file(getValueResourceByKey(" .. string.format("%q", key) .. "));"
+end
 mission.trig = {
-  actions = { [1] = "a_do_script(" .. string.format("%q", params.loader) .. ");" },
+  actions = { [1] = start_actions },
   conditions = { [1] = "return(true)" },
   funcStartup = { [1] = "if mission.trig.conditions[1]() then mission.trig.actions[1]() end" },
   func = {},
@@ -243,15 +263,24 @@ local function point_defaults(p, first)
   p.task = p.task or { id = "ComboTask", params = { tasks = {} } }
   return p
 end
+-- The template's player group of a type (its first unit's), else the first one.
+local function template_for(t)
+  for _, g in ipairs(players) do
+    if t and g.units and g.units[1] and g.units[1].type == t then return g end
+  end
+  return players[1]
+end
+local by_type = 0
 for gi, cg in ipairs(params.client_groups or {}) do
-  local src = players[1]
+  local src = template_for(cg.units[1] and cg.units[1].type)
+  if src.units[1].type == (cg.units[1] and cg.units[1].type) then by_type = by_type + 1 end
   local ctry
   for _, side in pairs(mission.coalition) do
     for _, c in pairs(side.country or {}) do
       for _, g in pairs((c.plane or {}).group or {}) do if g == src then ctry = c end end
     end
   end
-  assert(ctry, "client_groups: the first player group is not a plane group")
+  assert(ctry, "client_groups: the template's player group is not a plane group")
   local gmax, umax = max_ids()
   local g = deep_copy(src)
   local proto = g.units[1]
@@ -442,6 +471,7 @@ end
 
 write_table(params.mission_out, "mission", mission)
 if dictionary and params.dictionary_out then write_table(params.dictionary_out, "dictionary", dictionary) end
+if map_resource then write_table(params.mapresource_out, "mapResource", map_resource) end
 
 -- ---------- warehouses ----------
 
@@ -480,7 +510,7 @@ write_table(params.warehouses_out, "warehouses", warehouses)
 
 print(string.format("patched: %d player group(s)%s, %s%s%s", #players, params.drop_players and " (dropped)" or "",
   params.airdrome_id and string.format("airport %d BLUE, limited aircraft", params.airdrome_id)
-    or string.format("%d client group(s)", #(params.client_groups or {})),
+    or string.format("%d client group(s), %d from their type's template", #(params.client_groups or {}), by_type),
   (params.dynamic and #params.dynamic > 0) and (", dynamic slots at " .. table.concat(params.dynamic, ", ")) or "",
   (pc and string.format(", parked Client %q at airdrome %d", pc.name, pc.airdrome_id) or "")
   .. (ca and string.format(", Combined Arms: %d blue slots, %d drivable units", ca.slots, #ca.units) or "")))

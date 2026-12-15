@@ -11,7 +11,7 @@ The engine is authoritative. The Lua side holds almost no state. It forwards eve
 
 ## Setup (dedicated server)
 
-1. **Mission bridge:** in the `.miz`, add a MISSION START trigger with a DO SCRIPT FILE action pointing at `campaign_bridge.lua`.
+1. **Mission bridge:** the missions the server builds (docs/server.md, "The base mission") carry their own copy of `campaign_bridge.lua`. Their MISSION START trigger runs the repo's copy through Wine's `Z:` drive when the repo is on that machine, or else the mission's copy (DO SCRIPT FILE). For any other mission, add a MISSION START trigger with a DO SCRIPT FILE action pointing at `campaign_bridge.lua`.
 2. **Hooks script:** copy `campaign_hooks.lua` to `Saved Games\DCS.<variant>\Scripts\Hooks\`.
 3. **Desanitize:** in `<DCS install>\Scripts\MissionScripting.lua`, comment out `_G['require'] = nil` and `_G['package'] = nil` (LuaSocket needs them). Re-apply this after every DCS update. See `docs/testing-in-dcs.md` for the exact command.
 4. **Disable pause-when-empty:** the mission-side network pump runs on model time and stops while the mission is paused.
