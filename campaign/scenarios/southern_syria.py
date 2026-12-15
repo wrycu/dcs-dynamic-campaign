@@ -52,8 +52,9 @@ class SouthernSyria(Scenario):
             bullseye=center.pos if center else None, title=self.title,
             description=" ".join(self.sd.description.split()))
 
-    def new_state(self) -> CampaignState:
-        return self.built.state
+    def new_state(self, seed: str = "") -> CampaignState:
+        # Each campaign its own staging areas, bases and deployments (data/scenarios/*.toml lists the options).
+        return build_state(self.sd, self.theater, seed=seed).state if seed else self.built.state
 
     def systems(self, engine: Engine) -> list[System]:
         def news(text: str) -> None:
@@ -86,16 +87,17 @@ class SouthernSyria(Scenario):
             log.info("New squadrons from the scenario: %s", ", ".join(added))
         sides = sides_from(self.sd)
         postures = {s: o.air_posture() for s, o in sides.items()}
-        ground = GroundWar(engine.state, self.theater, sides, notify=news, call=engine.mission_call,
+        seed = engine.state.seed or 1   # the war's dice and leanings: each campaign its own
+        ground = GroundWar(engine.state, self.theater, sides, seed=seed, notify=news, call=engine.mission_call,
                            in_play=self.built.in_play)
-        air = AirWar(engine.state, self.theater, postures, notify=air_news)
+        air = AirWar(engine.state, self.theater, postures, seed=seed, notify=air_news)
         engine.air_bubble.on_waypoint = air.on_waypoint
         engine.air.on_passed = air.on_dcs_waypoint   # a RECON flight in DCS over its target (item 28)
         air.intel = Intel(engine.state, self.theater, report=engine.intel_report)
         victory = Victory(engine.state, self.theater, self.sd.victory, start=self.armies,
                           side_names=self.side_names, on_end=engine.war_over)
         # Victory last: it looks at the war after this step of it.
-        return [ground, air, air.intel, Planner(engine.state, self.theater, postures, ground, air), victory]
+        return [ground, air, air.intel, Planner(engine.state, self.theater, postures, ground, air, seed=seed), victory]
 
     async def setup(self, engine: Engine) -> None:
         for line in summary(self.sd, self.built).splitlines():

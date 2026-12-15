@@ -36,6 +36,10 @@
   (catalog.COMBAT_RADIUS_NM), the cheapest way first among equals: a closer, lesser one only when
   the best can't make it. No clear way for the main flight, no squadron in range, or a target area
   too dangerous even with SEAD (``MAX_RISK``): no package.
+- **Each campaign its own (campaign/variety.py):** every task's score leans by up to ``LEAN``
+  either way, by the campaign's seed and the target, the same all campaign: the kind of work keeps
+  its place (CAS over battles before strikes on airbases), but which of the similar targets goes
+  first (which SAM site, which airbase, which column) differs from one campaign to the next.
 - **What it believes (backlog item 28, campaign/intel.py):** a target it has struck is "result
   unknown" until it's assessed: it isn't struck again (``Intel.held``, for ``BDA_BLIND_H``; then
   blind, on what was last known) and a RECON flight goes to look (``recon_tasks``, by squadrons
@@ -52,7 +56,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import combat, replacements, routing, support
+from . import combat, replacements, routing, support, variety
 from .air_war import AIRBORNE, AirWar, seg_dist
 from .bubble import strength
 from .catalog import combat_radius_m, cruise_ms
@@ -74,6 +78,7 @@ IP_M = 30_000
 EGRESS_M = 15_000
 ALERT = 2                    # a defensive side keeps this many fighters per CAP squadron for intercepts
 BORROW = 2                   # aircraft a package may take from the next hour's share
+LEAN = 0.2                   # a task's score leans this share either way, per campaign (variety.lean)
 DEAD_PER_SLOT = 2            # DEAD packages against the front's air defence per hour (and those in the way)
 DEAD_RADIUS_M = 3_000        # a DEAD flight attacks the site's units this close to it
 ESCORT_REACH_M = 250_000
@@ -414,7 +419,7 @@ class Planner:
             r = self.risk(side, t, sites)
             if r > MAX_RISK and t.mission != "DEAD":
                 self.block(side, t, sites)
-            t.score = -1 if r > MAX_RISK else t.score / (1 + RISK_WEIGHT * r)
+            t.score = -1 if r > MAX_RISK else t.score / (1 + RISK_WEIGHT * r) * self.lean(side, t)
         tasks = [t for t in tasks if t.score > 0]
         flown: list[str] = []
         skipped: list[str] = []
@@ -436,6 +441,10 @@ class Planner:
         if skipped:
             log.info("PLAN %s T+%dh: %s skipped (the fighters went to higher tasks, or none could go)",
                      side.name.lower(), int(s0 // 3600), ", ".join(skipped))
+
+    def lean(self, side: Side, task: Task) -> float:
+        """This campaign's preference for a task's target (the same all campaign), as a factor."""
+        return 1 + variety.lean(self.state.seed, f"plan:{side.name}:{task.mission}:{task.target_id}", LEAN)
 
     def _name(self, task: Task) -> str:
         if "escort_of" in task.params:
@@ -523,7 +532,8 @@ class Planner:
         if front is not None:
             dead += [(4 + combat.SAM_TYPES[cls].pk * 20, u) for u, cls in live.values()
                      if u.id not in blocked and _d(u.pos, front) <= combat.SAM_TYPES[cls].range_m + 20_000]
-        dead = [(score, u) for score, u in dead if not self.held(side, u.id)]
+        dead = [(score * self.lean(side, Task(score, "DEAD", u.pos, u.id)), u) for score, u in dead
+                if not self.held(side, u.id)]
         for score, u in sorted(dead, key=lambda p: (-p[0], p[1].id))[:DEAD_PER_SLOT]:
             tasks.append(Task(score, "DEAD", u.pos, u.id, sead=True, escort=escort,
                               params={"site": u.id, "radius_m": DEAD_RADIUS_M}))

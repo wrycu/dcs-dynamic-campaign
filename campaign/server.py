@@ -109,8 +109,9 @@ class Scenario:
         mission the server builds; none: the skeleton as it is."""
         return {}
 
-    def new_state(self) -> CampaignState:
-        return CampaignState(theater_map=self.theater_map, clock=0.0, sides={})
+    def new_state(self, seed: str = "") -> CampaignState:
+        """A new campaign's state; ``seed`` (its id) makes it unlike other campaigns (campaign/variety.py)."""
+        return CampaignState(theater_map=self.theater_map, clock=0.0, sides={}, seed=seed)
 
     def systems(self, engine: Engine) -> list[System]:
         return []
@@ -170,7 +171,14 @@ class Engine:
         self.settings = settings
         self.scenario = scenario
         self.ghosts = Ghosts(ghosts or [])   # test aid: fixed points the bubbles treat as players
-        self.state: CampaignState = snap.state if snap else scenario.new_state()
+        # This campaign, in every mission built for it (campaign/base_mission.py ``marker``), so its
+        # missions can be told from others'; a new campaign (no save) replaces any mission that isn't
+        # its. Also its seed (campaign/variety.py): where units start, which targets go first.
+        extra = snap.extra if snap else {}
+        self.campaign_id = str(extra.get("campaign_id") or uuid.uuid4().hex[:12])
+        self.state: CampaignState = snap.state if snap else scenario.new_state(seed=self.campaign_id)
+        if not self.state.seed:   # a save from before seeds
+            self.state.seed = self.campaign_id
         self.bridge: Bridge | None = None
         self._mission_call = mission_call
         self._hooks_call = hooks_call
@@ -196,7 +204,6 @@ class Engine:
         # How the war ends (campaign/victory.py, item 19), if the scenario says.
         self.victory = next((s for s in self.systems if s.name == "victory"), None)
         self.clock = WarClock()
-        extra = snap.extra if snap else {}
         self.ready = bool(extra.get("scenario_ready"))
         self.ground.restore(extra.get("ground") or {})
         self.air.restore(extra.get("air") or {})
@@ -220,9 +227,6 @@ class Engine:
         self.ahead_s = float((snap.extra if snap else {}).get("ahead_s") or 0.0)
         # The last mission loaded to catch DCS's clock up to the campaign's, if it's this run's.
         self.caught_up = False
-        # This campaign, in every mission built for it (campaign/base_mission.py ``marker``), so its
-        # missions can be told from others'; a new campaign (no save) replaces any mission that isn't its.
-        self.campaign_id = str(extra.get("campaign_id") or uuid.uuid4().hex[:12])
         self.comms.seed = self.campaign_id   # each campaign's frequencies its own
         self.fresh = snap is None
         if self.fresh and scenario.start is not None:

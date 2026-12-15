@@ -29,6 +29,9 @@ Built from the P7 war sim (tools/war_sim.py), on the campaign state:
   the nearest reserves (no long detours) to threatened objectives until the defence matches the
   enemy next to it.
 
+Which of the similar objectives a commander goes for first leans by ``LEAN`` priority points
+either way, per campaign (campaign/variety.py).
+
 Formations with order HOLD never move, and air defence (SAM, AAA) never does either. Neutral
 objectives are never entered. Each hour's dice come from a seed and the hour, so a saved war
 goes on the same way whatever ran before.
@@ -45,7 +48,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
-from . import combat
+from . import combat, variety
 from .bubble import strength
 from .combat import Fighter
 from .model import (AirframeState, Battle, CampaignState, GroundOrder, GroundRole, GroundUnit, Link, ObjectiveDef, ObjectiveType,
@@ -61,6 +64,7 @@ REINFORCE_MAX_M = 60_000     # reserves are sent at most this far by road (about
 REINFORCE_DETOUR = 1.6       # ...and only by a road at most this times the straight line (+10 km)
 COMMAND_S = 3 * 3600         # commanders give orders this often
 HOUR_S = 3600
+LEAN = 1.0                   # a campaign's preference for one objective over another, in priority points
 ATTACK_ODDS = 2.0            # attack only with this much power over the defence (terrain included)
 OVERWHELM_ODDS = 4.0         # worn formations (below FRESH) still attack with this much
 VEHICLE_BANK = 5.0           # new vehicles a side can have waiting with no formation to take them
@@ -848,6 +852,11 @@ class GroundWar:
             else:
                 self._defender(side)
 
+    def lean(self, side: Side, oid: str) -> float:
+        """This campaign's preference for an objective, in priority points (campaign/variety.py):
+        which of the similar ones its commander goes for first; the goal still pulls the same."""
+        return variety.lean(self.state.seed, f"ground:{side.name}:{oid}", LEAN)
+
     def _goal_dist(self, side: Side, oid: str) -> float:
         goal = self.sides[side].goal
         return self.dist(oid, goal) if goal and goal in self.objs else 0.0
@@ -856,7 +865,8 @@ class GroundWar:
         free = {u.id: u for u in self.idle(side) if u.role is not GroundRole.ARTILLERY}
         targets = sorted(self.front(side), key=lambda n: -(self.objs[n].priority
                                                             + (3 if self.objs[n].type is ObjectiveType.AIRBASE else 0)
-                                                            - self._goal_dist(side, n) / NM / 10))
+                                                            - self._goal_dist(side, n) / NM / 10
+                                                            + self.lean(side, n)))
         busy = {u.order_target for u in self.units(side) if u.route} | set(self.state.battles)
         for t in targets:
             if t in busy:
@@ -957,7 +967,7 @@ class GroundWar:
         # Counterattack: retake our own ground wherever we can get 2:1 on it, most valuable first.
         # A spearhead that left its rear to garrisons gets cut off this way.
         targets = sorted((o for o in self.front(side) if own_ground(o) and o not in busy),
-                         key=lambda o: (-self.objs[o].priority, o))
+                         key=lambda o: (-self.objs[o].priority - self.lean(side, o), o))
         for oid in targets:
             need = ATTACK_ODDS * self.defence(oid)
             near = sorted((u for u in free.values() if oid in self.g.adj.get(u.location_id, {})),

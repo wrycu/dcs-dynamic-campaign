@@ -4,6 +4,10 @@ A scenario is ``data/scenarios/<name>.toml``. It names the map and the area in p
 (each owning the objectives in its countries), the squadrons, and hand-placed formations; rules
 fill in the routine placements (units at military sites, airbase and city defences). See
 docs/scenarios.md. ``build_state`` turns it into a ``CampaignState``.
+
+A formation's ``at`` and a squadron's ``base`` may be a list: where it may start, one per
+campaign (campaign/variety.py, by the campaign's seed; the first with none). ``[[deployments]]``
+move some of a side's army from its military sites to one of a few places each, the same way.
 """
 from __future__ import annotations
 
@@ -21,6 +25,7 @@ from .model import (CampaignState, GroundOrder, GroundUnit, ObjectiveDef, Object
 from .ground_war import garrison_for, garrison_unit
 from .templates import TEMPLATES
 from .theater import load_theater, theater_dir
+from .variety import pick, sample
 from .victory import WinRule
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -54,6 +59,17 @@ class Placement:
     brg_nm: tuple[float, float] | None = None   # magnetic bearing, nm from ``at``
     name: str = ""
     order: GroundOrder = GroundOrder.DEFEND
+    options: list[str] = field(default_factory=list)   # where it may stage, one per campaign (``at``: the first)
+
+
+@dataclass
+class Deployment:
+    """``count`` of a side's army (``roles``) at its military sites, each moved to one of ``to``
+    (different ones while there are enough): which formations and where, per campaign."""
+    side: Side
+    count: int
+    to: list[str]
+    roles: frozenset[str] = frozenset({"ARMOR", "MECH"})
 
 
 @dataclass
@@ -71,6 +87,7 @@ class ScenarioDef:
     rules: dict = field(default_factory=dict)
     description: str = ""
     victory: dict[Side, WinRule] = field(default_factory=dict)   # [victory]: each side's ways to win (item 19)
+    deployments: list[Deployment] = field(default_factory=list)
     start: dt.datetime = dt.datetime(2024, 6, 1, 8, 0)           # the war's first date and time (local)
 
 
@@ -90,7 +107,7 @@ def load_scenario_def(path: Path) -> ScenarioDef:
     except (OSError, tomllib.TOMLDecodeError) as e:
         raise ScenarioError(f"{path}: {e}") from None
     known = {"name", "title", "description", "map", "magvar", "area", "sides", "owners", "squadrons", "formations",
-             "rules", "victory", "start"}
+             "rules", "victory", "start", "deployments"}
     if set(d) - known:
         raise ScenarioError(f"{path.name}: unknown keys {sorted(set(d) - known)}")
     rules = dict(d.get("rules") or {})
@@ -130,17 +147,42 @@ def load_scenario_def(path: Path) -> ScenarioDef:
                 if t not in TEMPLATES:
                     raise ScenarioError(f"formations[{i}]: no template {t!r}")
             brg = f.get("brg_nm")
-            placements.append(Placement(templates=list(f["templates"]), at=f["at"], side=_side(f["side"], f"formations[{i}]"),
+            options = _options(f["at"], f"formations[{i}].at")
+            placements.append(Placement(templates=list(f["templates"]), at=options[0], side=_side(f["side"], f"formations[{i}]"),
                                         brg_nm=(float(brg[0]), float(brg[1])) if brg else None, name=f.get("name", ""),
-                                        order=GroundOrder[f.get("order", "DEFEND").upper()]))
+                                        order=GroundOrder[f.get("order", "DEFEND").upper()], options=options))
+        deployments = []
+        for i, v in enumerate(d.get("deployments") or []):
+            where = f"deployments[{i}]"
+            extra = set(v) - {"side", "count", "to", "roles"}
+            if extra:
+                raise ScenarioError(f"{where}: unknown keys {sorted(extra)}")
+            roles = frozenset(r.upper() for r in v.get("roles", ["armor", "mech"]))
+            if roles - {"ARMOR", "MECH", "INFANTRY", "ARTILLERY"}:
+                raise ScenarioError(f"{where}.roles: armor, mech, infantry or artillery")
+            count = v["count"]
+            if not isinstance(count, int) or count < 1:
+                raise ScenarioError(f"{where}.count must be a whole number above 0")
+            deployments.append(Deployment(_side(v["side"], where), count, _options(v["to"], f"{where}.to"), roles))
+        for i, q in enumerate(d.get("squadrons") or []):
+            if "base" in q:
+                _options(q["base"], f"squadrons[{i}].base")
         return ScenarioDef(name=d["name"], title=d.get("title", d["name"]), map=d["map"], center=area["center"],
                            radius_nm=float(area["radius_nm"]), magvar=float(d.get("magvar", 0.0)), sides=sides,
                            owners={k: _side(v, f"owners.{k}") for k, v in (d.get("owners") or {}).items()},
                            squadrons=list(d.get("squadrons") or []), placements=placements,
                            rules=rules, description=d.get("description", ""), victory=victory,
-                           start=start.replace(tzinfo=None))
+                           start=start.replace(tzinfo=None), deployments=deployments)
     except KeyError as e:
         raise ScenarioError(f"{path.name}: missing {e}") from None
+
+
+def _options(v, where: str) -> list[str]:
+    """An objective id, or a list of them (one per campaign)."""
+    out = [v] if isinstance(v, str) else v
+    if not isinstance(out, list) or not out or not all(isinstance(o, str) for o in out):
+        raise ScenarioError(f"{where} must be an objective id or a list of them")
+    return list(out)
 
 
 def _victory(d: dict, where: str) -> dict[Side, WinRule]:
@@ -181,8 +223,10 @@ class Built:
     warnings: list[str]
 
 
-def build_state(sd: ScenarioDef, theater: Theater | None = None, geo: Geography | None = None) -> Built:
-    """The starting CampaignState of a scenario."""
+def build_state(sd: ScenarioDef, theater: Theater | None = None, geo: Geography | None = None, *,
+                seed: str = "") -> Built:
+    """The starting CampaignState of a scenario. ``seed`` (the campaign's id) picks among the
+    options it gives (campaign/variety.py); none: the first of each."""
     theater = theater or load_theater(theater_dir(sd.map) / "map.json")
     geo = geo if geo is not None else load_geography(theater_dir(sd.map))
     objs = theater.objectives
@@ -192,7 +236,7 @@ def build_state(sd: ScenarioDef, theater: Theater | None = None, geo: Geography 
     c = objs[sd.center].pos
     in_play = {oid for oid, o in objs.items() if math.dist((o.pos.x, o.pos.y), (c.x, c.y)) <= sd.radius_nm * NM}
 
-    st = CampaignState(theater_map=sd.map, clock=0.0,
+    st = CampaignState(theater_map=sd.map, clock=0.0, seed=seed,
                        sides={s: SideState(side=s, target_weights={},
                                            aircraft_per_day=float(sd.sides.get(s, {}).get("replacements_per_day", 0.0)),
                                            vehicles_per_day=float(sd.sides.get(s, {}).get("vehicles_per_day", 0.0)))
@@ -221,16 +265,18 @@ def build_state(sd: ScenarioDef, theater: Theater | None = None, geo: Geography 
     def owner(oid: str) -> Side:
         return st.objectives[oid].owner if oid in st.objectives else Side.NEUTRAL
 
-    # Squadrons.
+    # Squadrons: each at its base, or one of its bases (others may share it).
     for i, q in enumerate(sd.squadrons):
         where = f"squadrons[{i}] ({q.get('id')})"
         try:
             side = _side(q["side"], where)
-            base = q["base"]
-            if base not in objs or objs[base].type is not ObjectiveType.AIRBASE:
-                raise ScenarioError(f"{where}: base {base!r} isn't an airbase in the map layer")
-            if owner(base) is not side:
-                raise ScenarioError(f"{where}: base {base} belongs to {owner(base).name.lower()}, not {q['side']}")
+            bases = _options(q["base"], f"{where}.base")
+            for base in bases:
+                if base not in objs or objs[base].type is not ObjectiveType.AIRBASE:
+                    raise ScenarioError(f"{where}: base {base!r} isn't an airbase in the map layer")
+                if owner(base) is not side:
+                    raise ScenarioError(f"{where}: base {base} belongs to {owner(base).name.lower()}, not {q['side']}")
+            base = pick(seed, f"base:{q['id']}", bases)
             st.squadrons[q["id"]] = Squadron(
                 id=q["id"], side=side, name=q.get("name", q["id"]), aircraft_type=q["type"], base_id=base,
                 roles=set(q.get("roles") or []), aircraft=int(q["aircraft"]), damaged=0,
@@ -262,7 +308,17 @@ def build_state(sd: ScenarioDef, theater: Theater | None = None, geo: Geography 
 
     seq: dict[str, int] = {}
     per_site: dict[str, int] = {}
+    staged: dict[Side, set[str]] = {Side.BLUE: set(), Side.RED: set()}   # spread over their options
     for i, p in enumerate(placements):
+        for oid in p.options:
+            if oid not in objs:
+                raise ScenarioError(f"formation at {oid!r}: not an objective of the map layer")
+            if len(p.options) > 1 and owner(oid) is not p.side:
+                raise ScenarioError(f"formation {p.name or i} may stage at {oid}, which {p.side.name.lower()} "
+                                    f"doesn't hold")
+        if len(p.options) > 1:
+            p.at = pick(seed, f"stage:{i}:{p.name}", p.options, avoid=staged.setdefault(p.side, set()))
+            staged[p.side].add(p.at)
         if p.at not in objs:
             raise ScenarioError(f"formation at {p.at!r}: not an objective of the map layer")
         if p.at not in in_play:
@@ -282,6 +338,22 @@ def build_state(sd: ScenarioDef, theater: Theater | None = None, geo: Geography 
             st.ground_units[uid] = GroundUnit(id=uid, side=p.side, name=label, role=tpl.role,
                                               composition=dict(tpl.composition), pos=pos,
                                               location_id=p.at if not p.brg_nm else None, order=p.order)
+
+    # Deployments: some of the army out of its barracks, to one of a few places each.
+    for i, dp in enumerate(sd.deployments):
+        for oid in dp.to:
+            if oid not in in_play:
+                raise ScenarioError(f"deployments[{i}].to: {oid!r} isn't an objective in play")
+            if owner(oid) is not dp.side:
+                raise ScenarioError(f"deployments[{i}].to: {dp.side.name.lower()} doesn't hold {oid}")
+        army = sorted(u.id for u in st.ground_units.values() if u.side is dp.side and u.role.name in dp.roles
+                      and u.location_id in objs and objs[u.location_id].type is ObjectiveType.DEPOT)
+        to = sample(seed, f"deploy:{i}:to", dp.to, len(dp.to))
+        for k, uid in enumerate(sample(seed, f"deploy:{i}:who", army, dp.count)):
+            u, oid = st.ground_units[uid], to[k % len(to)]
+            n = per_site.get(oid + "None", 0)
+            per_site[oid + "None"] = n + 1
+            u.location_id, u.pos = oid, _ring(objs[oid].pos, n, geo)
     return Built(st, theater, in_play, warnings)
 
 

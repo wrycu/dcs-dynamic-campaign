@@ -47,13 +47,15 @@ enemy_army_below = 0.4       # ...or when the coalition's tanks, IFVs and guns f
 # town_x = "blue"
 
 # ---------- air ----------
+# base: an airbase, or a list of them: one per campaign (campaign/variety.py; the first when the
+# scenario is checked on its own). Squadrons may share a base.
 
 [[squadrons]]
 id = "blue_vipers"
 name = "Vipers (F-16C)"
 side = "blue"
 type = "F-16C_50"
-base = "ab_muwaffaq_salti"
+base = ["ab_muwaffaq_salti", "ab_king_abdullah_ii", "ab_prince_hassan"]
 aircraft = 16
 roles = ["CAP", "SEAD", "STRIKE", "CAS", "RECON"]   # RECON: targeting pod looks (item 28)
 player = true
@@ -63,7 +65,7 @@ id = "blue_hornets"
 name = "Hornets (F/A-18C)"
 side = "blue"
 type = "FA-18C_hornet"
-base = "ab_prince_hassan"
+base = ["ab_prince_hassan", "ab_muwaffaq_salti", "ab_marka"]
 aircraft = 12
 roles = ["CAP", "STRIKE", "CAS", "SEAD", "RECON"]
 player = true
@@ -73,7 +75,7 @@ id = "blue_hogs"
 name = "Hogs (A-10C)"
 side = "blue"
 type = "A-10C_2"
-base = "ab_king_hussein_air_college"
+base = ["ab_king_hussein_air_college", "ab_king_abdullah_ii", "ab_ramat_david"]
 aircraft = 12
 roles = ["CAS"]
 player = true
@@ -83,7 +85,7 @@ id = "blue_strike_eagles"
 name = "Strike Eagles (F-15E)"
 side = "blue"
 type = "F-15ESE"
-base = "ab_ramat_david"
+base = ["ab_ramat_david", "ab_muwaffaq_salti", "ab_king_abdullah_ii"]
 aircraft = 12
 roles = ["STRIKE"]
 player = true
@@ -93,7 +95,7 @@ id = "blue_eagles"
 name = "Eagles (F-15C)"
 side = "blue"
 type = "F-15C"
-base = "ab_ramat_david"
+base = ["ab_ramat_david", "ab_king_abdullah_ii", "ab_prince_hassan"]
 aircraft = 12
 roles = ["CAP"]
 
@@ -104,7 +106,7 @@ id = "blue_sentries"
 name = "Sentries (E-3A)"
 side = "blue"
 type = "E-3A"
-base = "ab_marka"
+base = ["ab_marka", "ab_muwaffaq_salti"]
 aircraft = 3
 roles = ["AWACS"]
 
@@ -113,7 +115,7 @@ id = "blue_stratotankers"
 name = "Stratotankers (KC-135)"
 side = "blue"
 type = "KC-135"
-base = "ab_muwaffaq_salti"
+base = ["ab_muwaffaq_salti", "ab_prince_hassan", "ab_marka"]
 aircraft = 4
 roles = ["TANKER"]
 
@@ -122,7 +124,7 @@ id = "blue_mprs"
 name = "Stratotankers (KC-135 MPRS)"
 side = "blue"
 type = "KC135MPRS"
-base = "ab_muwaffaq_salti"
+base = ["ab_muwaffaq_salti", "ab_prince_hassan", "ab_marka"]
 aircraft = 3
 roles = ["TANKER"]
 
@@ -131,7 +133,7 @@ id = "red_fulcrums"
 name = "MiG-29 squadron"
 side = "red"
 type = "MiG-29A"
-base = "ab_sayqal"
+base = ["ab_sayqal", "ab_al_dumayr", "ab_damascus"]
 aircraft = 8
 roles = ["CAP"]
 
@@ -140,7 +142,7 @@ id = "red_floggers"
 name = "MiG-23 squadron"
 side = "red"
 type = "MiG-23MLD"
-base = "ab_al_dumayr"
+base = ["ab_al_dumayr", "ab_shayrat", "ab_khalkhalah"]
 aircraft = 10
 roles = ["CAP"]
 
@@ -149,7 +151,7 @@ id = "red_fishbeds"
 name = "MiG-21 squadron"
 side = "red"
 type = "MiG-21Bis"
-base = "ab_khalkhalah"
+base = ["ab_khalkhalah", "ab_marj_ruhayyil", "ab_an_nasiriyah"]
 aircraft = 10
 roles = ["CAP"]
 
@@ -158,7 +160,7 @@ id = "red_fitters"
 name = "Su-22 squadron"
 side = "red"
 type = "Su-17M4"
-base = "ab_tha_lah"
+base = ["ab_tha_lah", "ab_khalkhalah", "ab_mezzeh"]
 aircraft = 8
 roles = ["STRIKE", "CAS"]
 
@@ -167,7 +169,7 @@ id = "red_fencers"
 name = "Su-24 squadron"
 side = "red"
 type = "Su-24M"
-base = "ab_shayrat"
+base = ["ab_shayrat", "ab_al_qusayr", "ab_sayqal"]
 aircraft = 6
 roles = ["STRIKE", "RECON"]   # the Su-24MR's work
 
@@ -234,20 +236,22 @@ at = "town_damascus"
 brg_nm = [90, 5]
 templates = ["red_sa11"]
 
-# The southern front: SA-6s along the Damascus-Daraa highway, an SA-2 at Shahba.
+# The southern front: SA-6s along the Damascus-Daraa highway and in the east, an SA-2 at Shahba.
+# at: an objective, or a list of them: one per campaign (different ones for a side's formations
+# where it can), so the war doesn't start the same way every time.
 [[formations]]
 side = "red"
-at = "town_as_sanamayn"
+at = ["town_as_sanamayn", "town_jasim", "town_ankhul"]
 templates = ["red_sa6"]
 
 [[formations]]
 side = "red"
-at = "town_ghabagheb"
+at = ["town_ghabagheb", "town_jabab", "town_kafr_shams"]
 templates = ["red_sa6"]
 
 [[formations]]
 side = "red"
-at = "ab_tha_lah"
+at = ["ab_tha_lah", "town_al_kafr", "town_busra"]
 templates = ["red_sa6"]
 
 [[formations]]
@@ -277,25 +281,25 @@ templates = ["red_ewr"]
 [[formations]]
 name = "1st BCT"
 side = "blue"
-at = "town_ramtha"
+at = ["town_ramtha", "town_et_turra", "town_irbid"]
 templates = ["blue_tank_bn", "blue_tank_bn", "blue_mech_bn", "blue_art_bn"]
 
 [[formations]]
 name = "2nd BCT"
 side = "blue"
-at = "town_irbid"
+at = ["town_irbid", "town_ramtha", "ab_king_hussein_air_college"]
 templates = ["blue_tank_bn", "blue_mech_bn", "blue_mech_bn", "blue_art_bn"]
 
 [[formations]]
 name = "3rd BCT"
 side = "blue"
-at = "ab_king_hussein_air_college"
+at = ["ab_king_hussein_air_college", "town_et_turra", "town_ramtha"]
 templates = ["blue_tank_bn", "blue_tank_bn", "blue_mech_bn", "blue_art_bn"]
 
 [[formations]]
 name = "IDF 7th Armoured Brigade"
 side = "blue"
-at = "town_qiryat_shemona"
+at = ["town_qiryat_shemona", "town_hatzor_haglilit"]
 templates = ["idf_tank_bn", "idf_tank_bn", "blue_mech_bn", "blue_art_bn"]
 
 [[formations]]
@@ -307,6 +311,15 @@ templates = ["blue_hawk"]
 side = "blue"
 at = "ab_ramat_david"
 templates = ["blue_hawk"]
+
+# Syria moves some of its army south before the war: this many of its tank and mechanised
+# battalions (from the military sites, by the rules below) to these towns, one each: which
+# battalions and which towns, per campaign.
+[[deployments]]
+side = "red"
+count = 4
+to = ["town_miarbah", "town_busra", "town_jasim", "town_as_sanamayn", "town_ankhul", "town_al_harah",
+      "town_kafr_shams", "town_eastern_garyiah"]
 
 # ---------- ground: rules for the routine placements ----------
 

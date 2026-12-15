@@ -309,6 +309,15 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(*e.tasks)
         self.assertTrue(any(m.startswith("CAMPAIGN") for m in self.dcs.messages))
 
+    async def test_a_new_campaign_its_own_seed(self):
+        e = Engine(settings(), load_scenario("southern_syria"), mission_call=FakeDCS().call)
+        self.assertEqual(e.state.seed, e.campaign_id)   # where its units start, which targets go first
+        again = Engine(settings(), load_scenario("southern_syria"), loads(dumps(e.snapshot())),
+                       mission_call=FakeDCS().call)
+        self.assertEqual((again.state.seed, again.campaign_id), (e.state.seed, e.campaign_id))
+        self.assertEqual({k: q.base_id for k, q in again.state.squadrons.items()},
+                         {k: q.base_id for k, q in e.state.squadrons.items()})
+
     async def test_scenario_with_its_systems_saves(self):
         e = Engine(settings(), load_scenario("southern_syria"), mission_call=FakeDCS().call)
         snap = loads(dumps(e.snapshot()))

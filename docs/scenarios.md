@@ -19,8 +19,9 @@ python3 -m campaign.server --new --scenario southern_syria   # play it
 | `[area]` | `center` (an objective id) and `radius_nm`: objectives within are in play; the rest of the map is outside the war. |
 | `[sides.blue]`, `[sides.red]` | `name`, and `countries`: each side holds the objectives in its countries (from the map layer). Objectives in any other country are neutral. `posture`: `"attack"` or `"defend"` (the ground commander, [ground war](ground-war.md)); `goal`: the objective an attacker drives towards. `air`: the air posture, `"offensive"`, `"defensive"` or `"cautious"` (the planner, [planner](planner.md)); by default offensive for an attacker and defensive for a defender. `replacements_per_day`: new aircraft a day for the side's squadrons, each to the one furthest below its starting strength (campaign/replacements.py; default 0). `vehicles_per_day`: new vehicles a day for its worn ground formations ([ground war](ground-war.md); default 0). Both read again each time the server starts, so it can be changed for a campaign under way. |
 | `[owners]` | Hand overrides: objective id = `"blue"` or `"red"`. |
-| `[[squadrons]]` | `id`, `name`, `side`, `type` (DCS aircraft type), `base` (an airbase objective id the side holds), `aircraft`, `pilots` (default: aircraft), `roles` (CAP, CAS, STRIKE, SEAD; AWACS or TANKER for support squadrons, campaign/support.py), `player`. A squadron added to the scenario later joins a running campaign at its next start, if its side still holds its base. |
-| `[[formations]]` | Hand-placed ground forces: `side`, `at` (an objective id), optionally `brg_nm = [magnetic bearing, nm]` from it, `templates` (one formation each, `campaign/templates.py`), `name`, `order` (default `DEFEND`). |
+| `[[squadrons]]` | `id`, `name`, `side`, `type` (DCS aircraft type), `base` (an airbase objective id the side holds, or a list of them: one per campaign; squadrons may share one), `aircraft`, `pilots` (default: aircraft), `roles` (CAP, CAS, STRIKE, SEAD; AWACS or TANKER for support squadrons, campaign/support.py), `player`. A squadron added to the scenario later joins a running campaign at its next start, if its side still holds its base. |
+| `[[formations]]` | Hand-placed ground forces: `side`, `at` (an objective id, or a list of the side's objectives: where it stages, one per campaign), optionally `brg_nm = [magnetic bearing, nm]` from it, `templates` (one formation each, `campaign/templates.py`), `name`, `order` (default `DEFEND`). |
+| `[[deployments]]` | Some of a side's army out of its military sites before the war: `side`, `count` (how many formations), `to` (objectives the side holds: one each, different ones while there are enough), `roles` (default `["armor", "mech"]`). Which formations and which places, per campaign. |
 | `[rules]` | Routine placements, below. |
 | `[victory.blue]`, `[victory.red]` | How the war ends (below). Without them it never ends. |
 
@@ -29,6 +30,24 @@ angles), and never on water. The map layer doesn't know where buildings stand, s
 vehicle moves before its first spawn to the nearest clear ground (up to 1 km away;
 `campaign/spawner.py`, siting): the picture shows where the scenario puts the formations, not
 those final spots.
+
+## Each campaign its own
+
+A new campaign's id is its seed (`CampaignState.seed`, `campaign/variety.py`), so two campaigns
+of one scenario don't start or open the same way:
+
+- **Where things start:** each list in `at` or `base` gives one option per campaign (a side's
+  formations take different staging areas while they can), and `[[deployments]]` pick their
+  formations and places. Not random placement: only the places the scenario lists. Checked or
+  drawn on its own (`python3 -m campaign.scenario_file`), a scenario takes the first of each.
+- **Which targets first:** the goal and the kind of work stay; among similar targets, each
+  campaign leans its own way, the same all campaign: the planner's task scores by up to 20%
+  either way (`planner.LEAN`: which SAM site, airbase or column first), the ground commander's
+  choice of objective by up to a priority point (`ground_war.LEAN`).
+- **The war's dice:** the ground fights, air combat and routes' sides roll from the seed too.
+
+A save from before seeds takes its campaign's id as its seed when it next starts (its units
+stay where they are).
 
 ## Rules
 
@@ -71,16 +90,18 @@ flying from Jordan and Israel against Syria, with the front at the borders.
 
 - 90 nm around Khalkhalah: southern Syria up to the Homs gap, northern Jordan, northern Israel,
   and Lebanon (neutral). 308 objectives in play: blue 120, red 140, neutral 48.
-- Blue: F-16C (Muwaffaq Salti), F/A-18C (Prince Hassan), A-10C (King Hussein Air College) and
-  F-15E (Ramat David) for players, F-15C (Ramat David); 64 aircraft. Three US brigade combat
-  teams on the Jordanian border (Ramtha, Irbid, King Hussein Air College) and the IDF 7th
-  Armoured Brigade (Merkavas) below the Golan; 12 manoeuvre and 4 artillery battalions. Hawks at
+- Blue: F-16C, F/A-18C, A-10C and F-15E for players, F-15C; 64 aircraft; each squadron at one of
+  two or three Jordanian and Israeli bases per campaign (by default Muwaffaq Salti, Prince
+  Hassan, King Hussein Air College, Ramat David, Ramat David). Three US brigade combat teams on
+  the Jordanian border (each at one of Ramtha, Et Turra, Irbid, King Hussein Air College) and the
+  IDF 7th Armoured Brigade (Merkavas) below the Golan (Qiryat Shemona or Hatzor HaGlilit); 12 manoeuvre and 4 artillery battalions. Hawks at
   the forward bases, Avengers at every airbase. 31 formations, 250 vehicles. It attacks towards
   Damascus.
-- Red: MiG-29 (Sayqal), MiG-23 (Al-Dumayr), MiG-21 (Khalkhalah), Su-22 (Tha'lah), Su-24
-  (Shayrat); 42 aircraft. Around Damascus three SA-2s, three SA-3s and an SA-11; SA-6s down the
-  Daraa highway; early warning on Mount Hermon, at Ad Dumayr and Busra; brigades at every SAA
-  site. 103 formations, 856 vehicles. It defends.
+- Red: MiG-29, MiG-23, MiG-21, Su-22, Su-24 (by default Sayqal, Al-Dumayr, Khalkhalah,
+  Tha'lah, Shayrat; each one of three per campaign); 42 aircraft. Around Damascus three SA-2s,
+  three SA-3s and an SA-11; three SA-6s in the south, each at one of three towns; early warning
+  on Mount Hermon, at Ad Dumayr and Busra; brigades at every SAA site, four of their battalions
+  sent south before the war (to four of eight towns behind the front). 103 formations, 856 vehicles. It defends.
 - The end: the coalition wins by taking Damascus; Syria wins by holding out 30 days, or if the
   coalition's army falls below 40% of its start (asked for 2026-12-13).
 - The front: 4 links (the Ramtha–Daraa crossings and Kiryat Shmona). The Golan has few towns big

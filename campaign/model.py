@@ -543,6 +543,9 @@ class CampaignState:
     # how many it has built (they alternate between two file names).
     session_mission: str | None = None
     session_builds: int = 0
+    # The campaign's id, which makes it unlike other campaigns of its scenario (campaign/variety.py):
+    # where units start, which targets go first, the war's dice.
+    seed: str = ""
 
     def __post_init__(self) -> None:
         # An older save: flights out on a sortie have no airframes; they get new ones.

@@ -1648,6 +1648,30 @@ their new frequencies.
 **Still to do:**
 - Frequencies on the war map (the flight's panel).
 
+## 63. Each campaign its own start (asked for 2026-12-15)
+
+Units always started in the same places and the war opened on the same targets. Asked: units
+stage at one of a few places each at the start (not random); squadrons may share airfields; the
+first targets differ where it makes sense, the goal and strategy staying. docs/scenarios.md,
+"Each campaign its own".
+
+**Done (2026-12-15):**
+- `campaign/variety.py`, from the campaign's id (`CampaignState.seed`, set by the server for a new
+  campaign and for an old save): `pick`, `sample`, `lean`.
+- Scenario files: `at` and `base` may be lists; `[[deployments]]`. Southern Syria: the BCTs, the
+  IDF brigade and the southern SA-6s stage at one of two or three places; every squadron but the
+  A-50s at one of two or three bases (sharing as it falls: there was nothing against sharing
+  before, two squadrons already shared Ramat David and three Muwaffaq Salti); four of Syria's
+  battalions sent south.
+- The planner's task scores and the ground commanders' choice of objective lean per campaign;
+  the ground war, air war and planner roll their dice from the seed instead of 1.
+- Checked offline: four seeds open with different first packages (DEAD on a different site or
+  none, strikes on Al-Dumayr, An Nasiriyah, Sayqal or none, BAI on different battalions), and
+  with the 3rd BCT at Et Turra the coalition also attacks Khirbet Ghazaleh on the first hour.
+
+**Not yet:** seen in DCS (a new campaign: `--new`). Red's air defence round Damascus and its
+military sites stay where the map puts them.
+
 ## Minor improvements
 
 Small additions that make the campaign easier to use; each can be done once the parts it
