@@ -43,7 +43,7 @@ from .dtc import VIPER, DtcWaypoint, MezThreat, hornet_dtc, viper_dtc
 from .flight_spawn import Takeoff, build_flight_spawn
 from .model import Flight, FlightState, Pos, Side, SpawnState, StartMode
 from .protocol import as_list
-from . import base_mission, kneeboard, navaids, taxi_brief
+from . import base_mission, comms, kneeboard, navaids, taxi_brief
 from .geography import Geography, load_geography
 from .theater import theater_dir
 from .dressing import Dressing
@@ -319,6 +319,10 @@ class Session:
             group, more = client_group(f, sq.aircraft_type, sq.side, takeoff, cold=cold, fuel_kg=fuel, ground_m=ground,
                                        cruise_ms=flight_cruise_ms(self.st, f), theatre=str(info.get("theatre") or ""),
                                        tails=[sq.tail(n) for n in f.airframes] or None, sa=sa)
+            pre = await self.radio_presets(f, str(info.get("theatre") or ""))
+            if pre:   # the flight's channels in its jets' UHF radios, starting on its own
+                group["frequency"] = pre[0].mhz
+                group["presets"] = [{"mhz": p.mhz, "name": p.name} for p in pre]
             groups.append(group)
             files.update(more)
             taxi = await self.taxi_plan(f, takeoff, str(info.get("theatre") or ""))
@@ -433,6 +437,21 @@ class Session:
         except (BridgeError, asyncio.TimeoutError, AttributeError, TypeError, ValueError) as e:
             log.warning("SESSION ground heights unknown (%s)", e)
             return {}
+
+    async def radio_presets(self, f: Flight, theatre: str) -> list[comms.Preset]:
+        """The flight's radio channels (campaign/comms.py), its frequencies given first if they
+        aren't yet; none if that fails."""
+        try:
+            c = getattr(self.e, "comms", None)
+            if c is not None:
+                c.assign(self.st)
+            from tools.extract_theater import DCS_DIR
+            fields = await asyncio.to_thread(navaids.load, self.rides.dcs_dir or DCS_DIR, theatre or "Syria")
+            return comms.flight_presets(self.st, getattr(self.e.scenario, "theater", None), f, fields,
+                                        getattr(self.e, "airbases", {}) or {})
+        except Exception as e:  # noqa: BLE001 - the jets keep the template's presets
+            log.warning("SESSION %s's radio presets failed: %s", f.callsign, e)
+            return []
 
     async def kneeboard_pages(self, f: Flight, aircraft_type: str, theatre: str,
                               taxi: tuple[Any, taxi_brief.Plan, list[str]] | None = None) -> dict[str, bytes]:

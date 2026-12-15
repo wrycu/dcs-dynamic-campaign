@@ -32,7 +32,7 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 
-from . import geo, navaids, payloads
+from . import comms, geo, navaids, payloads
 from .geography import Geography, Ring
 from .model import CampaignState, Flight, FlightState, GroundRole, ObjectiveType, Pos, Side, Theater, Waypoint
 from .catalog import RECEIVER_KIND
@@ -463,6 +463,7 @@ class Kneeboard:
         if self.c.taxi is not None:
             from .taxi_brief import page as taxi_page
             made.append(("taxi", taxi_page(*self.c.taxi)))
+        made.append(("comms", self.comms(f)))
         made += [("map", map_page(self, f)), ("route", self.route(f)), ("target", self.target(f))]
         if self.gps_aims(f):
             made.append(("gps", self.gps(f)))
@@ -795,6 +796,8 @@ class Kneeboard:
             main = self.pic.target_name(pkg.target_id)
             if main:
                 pg.line(f"Target: {main}", 26, bold=True)
+            if pkg.freq_mhz:
+                pg.line(f"Package {comms.mhz_text(pkg.freq_mhz)}", 24, bold=True)
         wx = weather_lines(self.c.weather, self.c.magvar)
         if wx:
             pg.section("Weather")
@@ -804,7 +807,8 @@ class Kneeboard:
         for g in [f] + sorted(self.others(f), key=lambda g: self.times(g).get("TGT", self.times(g).get("CAP", g.takeoff_time))):
             gsq = st.squadrons[g.squadron_id]
             mine = g is f
-            pg.section(f"{g.callsign} {g.mission}" + (" (you)" if mine else ""))
+            pg.section(f"{g.callsign} {g.mission}" + (f"  {comms.mhz_text(g.freq_mhz)}" if g.freq_mhz else "")
+                       + (" (you)" if mine else ""))
             base = self.c.theater.objectives.get(gsq.base_id)
             pg.line(f"{g.aircraft}x {short_type(gsq.aircraft_type)}, take-off {self.tod(g.takeoff_time)} "
                     f"from {base.name if base else gsq.base_id}", 22)
@@ -835,6 +839,28 @@ class Kneeboard:
                 near = self.place(station.pos) if station else ""
                 if near:
                     pg.line(f"station near {near}", 21, FAINT)
+        return pg.png()
+
+    def comms(self, f: Flight) -> bytes:
+        """The flight's radio channels as its jets have them (campaign/comms.py), and every other
+        flight of the package's frequency."""
+        st = self.c.state
+        pg = Page("COMMS")
+        pre = comms.flight_presets(st, self.c.theater, f, self.c.navaids, self.c.airbases)
+        pg.section("Presets (UHF, AM)")
+        if not pre:
+            pg.line("None given", 22, FAINT)
+        for p in pre:
+            mine = p.name in ("FLIGHT", "PACKAGE")
+            pg.line(f"{p.channel:>2}  {comms.mhz_text(p.mhz)}  {p.who}", 26 if mine else 24,
+                    RED if p.name == "FLIGHT" else INK, bold=mine)
+        others = [g for g in self.others(f) if g.freq_mhz]
+        if others:
+            pg.section("The package's flights")
+            for g in sorted(others, key=lambda g: g.callsign):
+                pg.line(f"{comms.mhz_text(g.freq_mhz)}  {g.callsign} {g.mission}", 24)
+        pg.section("Guard")
+        pg.line(f"{comms.mhz_text(comms.GUARD_MHZ)}", 24)
         return pg.png()
 
     def runway(self, oid: str) -> tuple[str, str] | None:

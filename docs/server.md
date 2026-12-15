@@ -122,6 +122,36 @@ and loads it in 15 s, as Commit does. Not while a player is in a jet (it says so
 carries on), and once only: if the mission it loaded is off too, it warns (`TIME ...`) and
 carries on. A save from before the calendar takes it from the first mission it sees.
 
+## Comms
+
+Blue's radio plan (`campaign/comms.py`): every blue flight gets its own frequency, every package
+one, and every support track (AWACS, the boom and basket tankers) one, which each jet flying the
+track uses, so reliefs keep it. All UHF AM, 225-400 MHz in 25 kHz steps. They're drawn at random
+from the campaign's id, so each campaign's differ, as the flights are planned (each tick). None is
+ever one in use: not another live flight's or package's, not a support track's (red's included),
+not guard (243.000) and not any airfield tower on the map (DCS's `radio.lua`). A finished flight's
+frequency, and a package's once none of its flights is still flying, is free again. Red has none
+(its support keeps `catalog.SUPPORT_COMMS`).
+
+A committed flight's jets get them as presets in every radio that takes UHF (its template's
+presets there are UHF, 225 MHz up: both of the Hornet's, the Viper's UHF; VHF-only radios keep the
+template's), and start on the first:
+
+| Preset | |
+|---|---|
+| 1 | the flight |
+| 2 | its package |
+| 3 | AWACS |
+| 4 | the boom tanker |
+| 5 | the basket tanker |
+| 6, 7 | the departure field's tower, the recovery field's (if another), their UHF |
+
+The rest keep the template's presets, so set those in the base mission as you like. A type with no
+template in the base mission gets none (its radios are DCS's defaults). The kneeboard's COMMS page
+(after the package page, and the taxi page) lists the presets, the other flights of the package and
+guard; the package page gives the package's and each flight's frequency, and the support page each
+AWACS's and tanker's.
+
 ## The end of the war
 
 A scenario's `[victory]` ([scenarios](scenarios.md#how-the-war-ends)) says how its war ends; the

@@ -89,7 +89,7 @@ class SupportTests(unittest.TestCase):
         aw.state = FlightState.ON_STATION
         self.planner.state.clock = self.sup.window(aw)[0] + 60
         line = next(l for l in self.planner.status_lines() if l.startswith("Support on station, blue"))
-        self.assertIn("Overlord 1 AWACS 251.0 FL300, until T+", line)
+        self.assertIn("Overlord 1 AWACS 251.000 FL300, until T+", line)
         self.assertTrue(line.endswith("escort none"), line)
 
     def test_one_shot_down_leaves_a_gap_until_the_next_plan(self):

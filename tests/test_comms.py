@@ -1,0 +1,158 @@
+"""The comms plan (campaign/comms.py): blue's frequencies, a player flight's presets, the jets'
+radios in the session mission and the kneeboard's COMMS page."""
+import shutil
+import subprocess
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from campaign import comms
+from campaign.model import FlightState, Package, Pos, Side, SideState, Waypoint
+from campaign.navaids import Airfield
+from tests.test_patch_mission import TEMPLATE_MISSION
+from tests.test_warmap import World
+from tools.build_test_missions import build
+
+
+def world():
+    w = World()
+    w.state.sides[Side.BLUE] = SideState(Side.BLUE, {})
+    w.state.sides[Side.RED] = SideState(Side.RED, {})
+    return w
+
+
+def khzs(values):
+    return {comms.khz(v) for v in values}
+
+
+class AssignTests(unittest.TestCase):
+    def setUp(self):
+        self.w = world()
+        self.a = self.w.flight("a", "blue_sq", FlightState.PLANNED)
+        self.b = self.w.flight("b", "blue_sq", FlightState.ENROUTE)
+        self.red = self.w.flight("r", "red_sq", FlightState.PLANNED)
+        self.w.state.packages["p_r"].side = Side.RED
+        self.awacs = self.w.flight("aw", "blue_sq", FlightState.PLANNED, mission="AWACS")
+        self.awacs.waypoints = [Waypoint(Pos(0, -50_000), 9000, action="ORBIT",
+                                         params={"support": "AWACS", "freq_mhz": 251.0})]
+        self.c = comms.Comms(self.w.state, seed="one", towers=lambda: (250.1,))
+
+    def test_every_flight_package_and_track_its_own(self):
+        self.c.assign(self.w.state)
+        st = self.w.state
+        flights = [self.a.freq_mhz, self.b.freq_mhz]
+        packages = [st.packages["p_a"].freq_mhz, st.packages["p_b"].freq_mhz]
+        support = list(st.sides[Side.BLUE].support_freqs.values())
+        self.assertEqual(sorted(st.sides[Side.BLUE].support_freqs), ["AWACS", "TANKER basket", "TANKER boom"])
+        every = flights + packages + support
+        self.assertEqual(len(khzs(every)), 7)                           # all different
+        for m in every:
+            self.assertTrue(225 <= m <= 399.975, m)
+            self.assertEqual(comms.khz(m) % 25, 0)                    # 25 kHz steps
+        self.assertFalse(khzs(every) & khzs([243.0, 250.1, 124.0, 125.0, 126.0]))   # guard, a tower, red support
+        self.assertEqual(self.red.freq_mhz, 0.0)                        # red: none
+        self.assertEqual(st.packages["p_r"].freq_mhz, 0.0)
+        # The AWACS flies its track's, and its station says so (its spawn and the kneeboard read it).
+        self.assertEqual(self.awacs.freq_mhz, st.sides[Side.BLUE].support_freqs["AWACS"])
+        self.assertEqual(self.awacs.waypoints[0].params["freq_mhz"], self.awacs.freq_mhz)
+        self.assertEqual(st.packages["p_aw"].freq_mhz, self.awacs.freq_mhz)
+
+    def test_kept_and_each_campaign_its_own(self):
+        self.c.assign(self.w.state)
+        first = self.a.freq_mhz
+        self.assertEqual(self.c.assign(self.w.state), 0)                # nothing new to give
+        self.assertEqual(self.a.freq_mhz, first)
+        other = world()
+        a2 = other.flight("a", "blue_sq", FlightState.PLANNED)
+        comms.Comms(other.state, seed="two", towers=lambda: ()).assign(other.state)
+        self.assertNotEqual(a2.freq_mhz, first)                         # another campaign: another
+
+    def test_a_finished_flights_is_free_again(self):
+        self.c.assign(self.w.state)
+        used = comms.in_use(self.w.state)
+        self.assertIn(comms.khz(self.b.freq_mhz), used)
+        self.b.state = FlightState.LANDED
+        used = comms.in_use(self.w.state)
+        self.assertNotIn(comms.khz(self.b.freq_mhz), used)
+        self.assertNotIn(comms.khz(self.w.state.packages["p_b"].freq_mhz), used)   # its package's too
+
+    def test_the_presets(self):
+        self.c.assign(self.w.state)
+        st = self.w.state
+        self.a.waypoints.append(Waypoint(Pos(0, 100_000), 0, action="LAND", params={"base": "red_ab"}))
+        for oid, name in (("blue_ab", "Blue AB"), ("red_ab", "Red AB")):
+            self.w.theater.objectives[oid].dcs_airbase = name
+        fields = {64: Airfield(252.95, 122.6), 65: Airfield(None, 118.1)}
+        ab = {"Blue AB": {"id": 64}, "Red AB": {"id": 65}}
+        pre = comms.flight_presets(st, self.w.theater, self.a, fields, ab)
+        self.assertEqual([(p.channel, p.name) for p in pre],
+                         [(1, "FLIGHT"), (2, "PACKAGE"), (3, "AWACS"), (4, "BOOM"), (5, "BASKET"), (6, "TOWER")])
+        self.assertEqual((pre[0].mhz, pre[1].mhz), (self.a.freq_mhz, st.packages["p_a"].freq_mhz))
+        self.assertEqual((pre[5].who, pre[5].mhz), ("Blue Ab tower", 252.95))   # the recovery field has no UHF
+
+
+VIPER = '''      [2] = {
+        ["groupId"] = 2, ["name"] = "Client template F-16", ["x"] = 0, ["y"] = 0, ["task"] = "CAP",
+        ["route"] = { ["points"] = { [1] = { ["x"] = 0, ["y"] = 0, ["alt"] = 0, ["type"] = "TakeOffParking",
+                                              ["action"] = "From Parking Area" } } },
+        ["units"] = { [1] = { ["unitId"] = 2, ["name"] = "V-1", ["type"] = "F-16C_50", ["skill"] = "Client",
+                              ["x"] = 0, ["y"] = 0, ["Radio"] = {
+                                [1] = { ["channels"] = { [1] = 305, [2] = 264, [3] = 265 }, ["modulations"] = { [1] = 0 } },
+                                [2] = { ["channels"] = { [1] = 127, [2] = 135, [3] = 136 }, ["modulations"] = { [1] = 0 } },
+                              } } },
+      },
+'''
+
+
+@unittest.skipUnless(shutil.which("luajit"), "needs luajit")
+class RadioTests(unittest.TestCase):
+    def test_the_presets_go_in_the_uhf_radios(self):
+        mission = TEMPLATE_MISSION.replace("    } } } } } },\n    [\"red\"]", "    },\n" + VIPER + "    } } } } },\n    [\"red\"]")
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            template = t / "template.miz"
+            with zipfile.ZipFile(template, "w") as z:
+                z.writestr("mission", mission)
+                z.writestr("warehouses", "warehouses = { airports = { [18] = {} }, warehouses = {} }\n")
+            group = {"name": "Viper", "airdrome_id": 18, "x": 0, "y": 0, "frequency": 287.35,
+                     "presets": [{"mhz": 287.35, "name": "FLIGHT"}, {"mhz": 311.775, "name": "PACKAGE"}],
+                     "units": [{"name": "Viper-1", "skill": "Client", "type": "F-16C_50"},
+                               {"name": "Viper-2", "skill": "Client", "type": "F-16C_50"}]}
+            p = build(template, t / "out", "s.miz", "lua/mission/campaign_bridge.lua", "", "x", None, True, None,
+                      {"client_groups": [group], "drop_players": True}, {}, None, False)
+            with zipfile.ZipFile(p) as z:
+                (t / "mission").write_bytes(z.read("mission"))
+            (t / "check.lua").write_text("""local f = assert(loadfile(arg[1])); f()
+local g = mission.coalition.blue.country[1].plane.group[1]
+print(g.frequency, g.modulation)
+for _, u in ipairs(g.units) do
+  local r1, r2 = u.Radio[1], u.Radio[2]
+  print(r1.channels[1], r1.channels[2], r1.channels[3], r1.channelsNames[1], r1.channelsNames[2],
+        r2.channels[1], r2.channels[2], r2.channelsNames)
+end""")
+            out = subprocess.run(["luajit", str(t / "check.lua"), str(t / "mission")], capture_output=True, text=True,
+                                 check=True).stdout.splitlines()
+        self.assertEqual(out[0], "287.35\t0")                          # the jets start on the flight's
+        for line in out[1:]:   # UHF: ours first, the template's after; VHF untouched
+            self.assertEqual(line, "287.35\t311.775\t265\tFLIGHT\tPACKAGE\t127\t135\tnil")
+
+
+class PageTests(unittest.TestCase):
+    def test_the_comms_page(self):
+        from PIL import Image
+        import io
+        from campaign import kneeboard
+        w = world()
+        f = w.flight("a", "blue_sq", FlightState.PLANNED)
+        w.flight("b", "blue_sq", FlightState.PLANNED)
+        w.state.packages["p_a"].flight_ids.append("b")
+        w.state.flights["b"].package_id = "p_a"
+        comms.Comms(w.state, seed="x", towers=lambda: ()).assign(w.state)
+        kb = kneeboard.Kneeboard(kneeboard.Context(w.state, w.theater, "Syria", magvar=5.0))
+        self.assertEqual(Image.open(io.BytesIO(kb.comms(f))).size, (768, 1024))
+        self.assertIn("comms", " ".join(kb.pages(f, "FA-18C_hornet")))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -54,6 +54,7 @@ from .session import Session
 from .settings import Settings, SettingsError, load_settings
 from .spawner import GroundSpawner
 from .victory import Result
+from . import comms as comms_mod
 from .weather import CampaignWeather, climate_for
 from .warmap import WarMap
 
@@ -188,6 +189,10 @@ class Engine:
         # The campaign's weather (campaign/weather.py, item 12): each session mission is built with it.
         self.wx = CampaignWeather(climate_for(scenario.theater_map or "Syria"))
         self.systems.append(self.wx)
+        # Blue's radio frequencies (campaign/comms.py): each flight, package and support track its own.
+        theatre = scenario.theater_map or "Syria"
+        self.comms = comms_mod.Comms(self.state, towers=lambda: comms_mod.map_towers(theatre))
+        self.systems.append(self.comms)
         # How the war ends (campaign/victory.py, item 19), if the scenario says.
         self.victory = next((s for s in self.systems if s.name == "victory"), None)
         self.clock = WarClock()
@@ -218,6 +223,7 @@ class Engine:
         # This campaign, in every mission built for it (campaign/base_mission.py ``marker``), so its
         # missions can be told from others'; a new campaign (no save) replaces any mission that isn't its.
         self.campaign_id = str(extra.get("campaign_id") or uuid.uuid4().hex[:12])
+        self.comms.seed = self.campaign_id   # each campaign's frequencies its own
         self.fresh = snap is None
         if self.fresh and scenario.start is not None:
             self.wx.epoch = scenario.start   # the calendar: the scenario's first date and time

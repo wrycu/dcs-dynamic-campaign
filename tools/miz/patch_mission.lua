@@ -34,6 +34,10 @@ params.lua returns a table:
                   instead of ``waypoints``), and per unit type, payload, callsign, onboard_num, x, y,
                   heading and parking (its stand's Term_Index). A unit of another type than the
                   template's loses the template's radio and type-specific settings.
+                  Its radios (campaign/comms.py): ``frequency`` (MHz, AM), the group's, and
+                  ``presets`` = { { mhz =, name = }, ... }: channels 1.. of each of the units' radios
+                  that takes UHF (the template's presets there are UHF, 225 MHz up); the rest of the
+                  channels, and VHF-only radios, stay the template's.
   drop_players    true: remove the template's own player groups (after cloning client_groups from
                   them), so the mission has only the slots it was built with
   combined_arms   { slots =, units = { { name =, type =, x =, y =, heading = }, ... } }: that many
@@ -318,6 +322,23 @@ for gi, cg in ipairs(params.client_groups or {}) do
       end
     end
   end
+  if cg.presets then
+    for _, u in ipairs(g.units) do
+      for _, radio in pairs(type(u.Radio) == "table" and u.Radio or {}) do
+        local ch = type(radio) == "table" and radio.channels
+        if type(ch) == "table" and type(ch[1]) == "number" and ch[1] >= 225 then
+          radio.modulations = radio.modulations or {}
+          radio.channelsNames = radio.channelsNames or {}
+          for k, pr in ipairs(cg.presets) do
+            if ch[k] ~= nil or k <= 20 then
+              ch[k], radio.modulations[k], radio.channelsNames[k] = pr.mhz, 0, pr.name
+            end
+          end
+        end
+      end
+    end
+  end
+  if cg.frequency then g.frequency, g.modulation = cg.frequency, 0 end
   g.groupId, g.name = gmax + 1, cg.name
   g.x, g.y = cg.x, cg.y
   g.task = cg.task or g.task

@@ -15,3 +15,8 @@ from campaign import base_mission as _base_mission, server as _server
 
 _server.AIRBASES_CACHE = _Path(_tempfile.mkdtemp(prefix="campaign-tests-airbases-"))
 _base_mission.AIRBASES_CACHE = _Path("/nonexistent/airbases")
+
+# The comms plan keeps clear of the map's airfield towers (campaign/comms.py): tests don't read DCS's files.
+from campaign import comms as _comms
+
+_comms.map_towers = lambda theatre: (250.1, 122.1)

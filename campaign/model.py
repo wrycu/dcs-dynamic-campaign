@@ -400,6 +400,8 @@ class Flight:
     # A player flight grown past its planned size for its players (campaign/seats.py): that size,
     # what it shrinks back to as they leave. 0: not grown.
     planned_size: int = 0
+    # Its radio frequency, MHz (campaign/comms.py; blue only). 0: none yet.
+    freq_mhz: float = 0.0
 
 
 @dataclass
@@ -409,6 +411,7 @@ class Package:
     target_id: str  # objective id or ground unit id
     tot: float
     flight_ids: list[str]
+    freq_mhz: float = 0.0   # its radio frequency, MHz (campaign/comms.py; blue only). 0: none yet
 
 
 @dataclass
@@ -496,6 +499,8 @@ class SideState:
     vehicles_per_day: float = 0.0
     vehicles_due: float = 0.0
     reinforcements: list[GroundUnit] = field(default_factory=list)  # arrive over time
+    # Each support track's radio frequency, MHz (campaign/comms.py; blue only), by ``Track.key``.
+    support_freqs: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass

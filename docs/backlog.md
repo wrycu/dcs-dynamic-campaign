@@ -1614,9 +1614,37 @@ from the scenario and the campaign (docs/server.md, "The base mission").
 **Seen in DCS (2026-12-13):** the date, weather, forced options, briefing and airbase sides. The embedded
 bridge (2026-12-14, a probe mission with no repo path: the server connected). Per-type templates
 checked offline on the real base mission (F-16C and F/A-18C templates; a Viper flight gets the
-Viper's radios); not flown (no F-16C module here). The save replacing other missions: it
-rebuilt, but over the file DCS was running (campaign-session-a.miz), and DCS failed to read it
-(2026-12-14); the build now skips the loaded file (the Hooks' mission_load). Not yet seen working.
+Viper's radios); not flown (no F-16C module here). The save replacing other missions
+(2026-12-14: an old session mission without a marker was replaced by campaign-session-a.miz; the
+first try had built over the file DCS was running, so the build now skips the loaded file, from the
+Hooks' mission_load). The embedded bridge skipping itself when the repo's copy ran (dcs.log:
+"bridge already loaded; skipping").
+
+## 62. Comms plan (asked for 2026-12-15)
+
+Each flight its own frequency (not used by any other aircraft, not in the same order every
+campaign), each package one, each support track one; in the jets' radio presets and on the
+kneeboard. docs/server.md, "Comms".
+
+**Done (2026-12-15):**
+- `campaign/comms.py`: blue's frequencies, UHF AM in 25 kHz steps, drawn from the campaign's id,
+  none in use (other live flights and packages, support, red's support, guard, the map's towers);
+  freed when the flight is done.
+- Support tracks: the campaign's instead of the fixed 251/252/253, on their stations (their
+  spawns' SetFrequency, the support page, the war map).
+- The session mission: presets 1-6/7 (flight, package, AWACS, boom, basket, towers) in every UHF
+  radio, named, the jets starting on the flight's.
+- The kneeboard: a COMMS page; frequencies on the package page.
+- Checked offline on the real save and base mission: 38 frequencies, all different, 162 tower
+  frequencies kept clear; a Hornet's two radios programmed.
+
+**Not yet seen in DCS:** the presets in the jet, whether the Hornet's cartridge leaves the
+mission's presets alone, the AWACS and tankers answering on their new frequencies.
+
+**Still to do:**
+- Blue AI flights' (other than support) DCS radios aren't set to their frequency, so players
+  don't hear them. Tune them to the package's?
+- Frequencies on the war map (the flight's panel).
 
 ## Minor improvements
 

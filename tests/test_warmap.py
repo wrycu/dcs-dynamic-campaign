@@ -317,15 +317,15 @@ class SupportTests(unittest.TestCase):
         tk.waypoints = [Waypoint(Pos(0, -45_000), 6400, action="ORBIT", params=params),
                         Waypoint(Pos(0, -60_000), 0, action="LAND", params={"base": "blue_ab"})]
         spec = w.picture()
-        self.assertIn("Texaco 1 253.0, TACAN 42Y", [o.get("text") for o in spec["objects"]])
+        self.assertIn("Texaco 1 253.000, TACAN 42Y", [o.get("text") for o in spec["objects"]])
         track = next(o for o in spec["objects"] if o["kind"] == "line" and o.get("info", "").startswith("Texaco 1"))
         self.assertEqual(track["style"], "dash")
         self.assertEqual(track["points"][0], track["points"][-1])   # closed
-        self.assertIn("  Texaco 1 tanker (basket): 253.0, TACAN 42Y, FL210", spec["panel"])
+        self.assertIn("  Texaco 1 tanker (basket): 253.000, TACAN 42Y, FL210", spec["panel"])
         tk.state = FlightState.LOST     # gone: neither
         spec = w.picture()
         self.assertNotIn("SUPPORT", spec["panel"])
-        self.assertNotIn("Texaco 1 253.0, TACAN 42Y", [o.get("text") for o in spec["objects"]])
+        self.assertNotIn("Texaco 1 253.000, TACAN 42Y", [o.get("text") for o in spec["objects"]])
         # An AWACS says who's escorting it.
         st.squadrons["blue_aw"] = Squadron("blue_aw", Side.BLUE, "Sentries", "E-3A", "blue_ab", {"AWACS"}, 3, 0, 3,
                                            False)
@@ -334,12 +334,12 @@ class SupportTests(unittest.TestCase):
         aw.waypoints = [Waypoint(Pos(0, -80_000), 9100, action="ORBIT", params={
             **params, "support": "AWACS", "kind": None, "freq_mhz": 251.0, "tacan": None,
             "race_to": {"x": 50_000, "y": -80_000}})]
-        self.assertIn("  Overlord 1 AWACS: 251.0, FL300, no escort", w.picture()["panel"])
+        self.assertIn("  Overlord 1 AWACS: 251.000, FL300, no escort", w.picture()["panel"])
         e = w.flight("esc", "blue_sq", FlightState.ON_STATION, Pos(0, -80_000), mission="ESCORT")
         e.callsign = "Colt 3"
         e.waypoints = [Waypoint(Pos(0, -80_000), 8500, action="ORBIT", params={"duration_s": 7200, "escort_of": "aw"})]
         st.packages[e.package_id].tot = st.clock - 60
-        self.assertIn("  Overlord 1 AWACS: 251.0, FL300, escort Colt 3", w.picture()["panel"])
+        self.assertIn("  Overlord 1 AWACS: 251.000, FL300, escort Colt 3", w.picture()["panel"])
 
 
 class SymbolTests(unittest.TestCase):

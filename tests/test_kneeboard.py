@@ -96,7 +96,7 @@ class PageTests(unittest.TestCase):
     def test_four_pages_for_the_type_named_for_the_flight(self):
         pages = kneeboard.Kneeboard(self.ctx).pages(self.f, "FA-18C_hornet")
         self.assertEqual(sorted(pages), [f"KNEEBOARD/FA-18C_hornet/IMAGES/campaign_uzi_4_{n}.png"
-                                         for n in ("1_package", "2_map", "3_route", "4_target", "5_airfields", "6_support")])
+                                         for n in ("1_package", "2_comms", "3_map", "4_route", "5_target", "6_airfields", "7_support")])
         for data in pages.values():
             self.assertEqual(Image.open(io.BytesIO(data)).size, (768, 1024))
 
@@ -108,7 +108,7 @@ class PageTests(unittest.TestCase):
         self.ctx.taxi = (net, pl, ["Uzi 4-1 (lead), AI", "Uzi 4-2, AI"])
         pages = kneeboard.Kneeboard(self.ctx).pages(self.f, "FA-18C_hornet")
         self.assertEqual([k.rsplit("_", 2)[-2:] for k in pages][:3], [["1", "package.png"], ["2", "taxi.png"],
-                                                                       ["3", "map.png"]])
+                                                                       ["3", "comms.png"]])
 
     def test_dcs_store_names_shortened_to_the_weapon(self):
         from campaign.payloads import short_name
@@ -198,7 +198,7 @@ class GpsPageTests(unittest.TestCase):
         self.assertEqual({(p.x, p.y) for *_, p in aims}, where)     # every vehicle, where DCS has it
         for *_, p in aims:
             self.assertIn(p, kb.ground_points(self.f))               # with its elevation asked for
-        self.assertIn("5_gps", " ".join(kb.pages(self.f, "FA-18C_hornet")))
+        self.assertIn("6_gps", " ".join(kb.pages(self.f, "FA-18C_hornet")))
 
     def test_a_strike_aims_every_station_at_its_target(self):
         self.f.loadout = self.DEAD
@@ -264,9 +264,9 @@ class SupportPageTests(unittest.TestCase):
     def test_support_page_radios_tacan_and_whether_it_fits(self):
         self.f.tanker = "tk"
         said = self.text("support_page")
-        self.assertIn("Your tanker: Texaco 1, 253.0, TACAN 42Y", said)
-        self.assertIn("E-3A  251.0", said)                       # AWACS first
-        self.assertLess(said.index("E-3A  251.0"), said.index("KC135MPRS  253.0, TACAN 42Y"))
+        self.assertIn("Your tanker: Texaco 1, 253.000, TACAN 42Y", said)
+        self.assertIn("E-3A  251.000", said)                       # AWACS first
+        self.assertLess(said.index("E-3A  251.000"), said.index("KC135MPRS  253.000, TACAN 42Y"))
         self.assertIn("Basket: fits your jets", said)            # a Hornet
         self.assertIn("Boom: not for your jets", said)
         self.assertTrue(any(t.startswith("Track near") and t.endswith("FL210") for t in said))
@@ -292,7 +292,7 @@ class SupportPageTests(unittest.TestCase):
     def test_the_package_page_names_the_flights_tanker(self):
         self.assertFalse(any(t.startswith("Tanker:") for t in self.text("package")))
         self.f.tanker = "tk"
-        self.assertTrue(any(t.startswith("Tanker: Texaco 1 253.0, TACAN 42Y, FL210") for t in self.text("package")))
+        self.assertTrue(any(t.startswith("Tanker: Texaco 1 253.000, TACAN 42Y, FL210") for t in self.text("package")))
 
     def test_tracks_on_the_map(self):
         from campaign import kneeboard_map
@@ -305,7 +305,7 @@ class SupportPageTests(unittest.TestCase):
             return orig(lb, rank, x, y, text, *a, **kw)
         with mock.patch.object(kneeboard_map.Labels, "add", add):
             kneeboard_map.map_page(kneeboard.Kneeboard(self.ctx), self.f)
-        self.assertIn("Texaco 1 253.0, TACAN 42Y", drawn)
+        self.assertIn("Texaco 1 253.000, TACAN 42Y", drawn)
 
     def test_racetrack_round_the_leg(self):
         from campaign.support import racetrack
@@ -379,7 +379,7 @@ class SessionKneeboardTests(unittest.IsolatedAsyncioTestCase):
         files = build.call_args.args[10]
         self.assertEqual(sorted(k for k in files if k.startswith("KNEEBOARD/")),
                          [f"KNEEBOARD/FA-18C_hornet/IMAGES/campaign_uzi_4_{n}.png"
-                          for n in ("1_package", "2_map", "3_route", "4_target", "5_airfields", "6_support")])
+                          for n in ("1_package", "2_comms", "3_map", "4_route", "5_target", "6_airfields", "7_support")])
 
 
 if __name__ == "__main__":

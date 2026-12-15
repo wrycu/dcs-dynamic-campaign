@@ -178,7 +178,7 @@ class Station:
 
     def radio(self) -> str:
         """"253.0, TACAN 42Y"; "251.0"."""
-        parts = ([f"{self.freq_mhz:.1f}"] if self.freq_mhz else []) + ([f"TACAN {self.tacan}"] if self.tacan else [])
+        parts = ([f"{self.freq_mhz:.3f}"] if self.freq_mhz else []) + ([f"TACAN {self.tacan}"] if self.tacan else [])
         return ", ".join(parts) or "no radio"
 
     def flight_level(self) -> str:
