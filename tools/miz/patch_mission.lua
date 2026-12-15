@@ -37,7 +37,8 @@ params.lua returns a table:
                   Its radios (campaign/comms.py): ``frequency`` (MHz, AM), the group's, and
                   ``presets`` = { { mhz =, name = }, ... }: channels 1.. of each of the units' radios
                   that takes UHF (the template's presets there are UHF, 225 MHz up); the rest of the
-                  channels, and VHF-only radios, stay the template's.
+                  channels, and VHF-only radios, stay the template's. ``presets2``, if given: the
+                  second such radio's (by radio number) instead.
   drop_players    true: remove the template's own player groups (after cloning client_groups from
                   them), so the mission has only the slots it was built with
   combined_arms   { slots =, units = { { name =, type =, x =, y =, heading = }, ... } }: that many
@@ -324,12 +325,21 @@ for gi, cg in ipairs(params.client_groups or {}) do
   end
   if cg.presets then
     for _, u in ipairs(g.units) do
-      for _, radio in pairs(type(u.Radio) == "table" and u.Radio or {}) do
+      local idx = {}
+      for i in pairs(type(u.Radio) == "table" and u.Radio or {}) do
+        if type(i) == "number" then idx[#idx + 1] = i end
+      end
+      table.sort(idx)
+      local uhf = 0
+      for _, i in ipairs(idx) do
+        local radio = u.Radio[i]
         local ch = type(radio) == "table" and radio.channels
         if type(ch) == "table" and type(ch[1]) == "number" and ch[1] >= 225 then
+          uhf = uhf + 1
+          local list = (uhf == 2 and cg.presets2) or cg.presets
           radio.modulations = radio.modulations or {}
           radio.channelsNames = radio.channelsNames or {}
-          for k, pr in ipairs(cg.presets) do
+          for k, pr in ipairs(list) do
             if ch[k] ~= nil or k <= 20 then
               ch[k], radio.modulations[k], radio.channelsNames[k] = pr.mhz, 0, pr.name
             end

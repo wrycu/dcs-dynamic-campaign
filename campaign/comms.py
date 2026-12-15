@@ -167,6 +167,17 @@ class Comms:
         return n
 
 
+def ai_radio(state: CampaignState, f: Flight) -> float | None:
+    """What a blue AI flight talks on (its DCS group's frequency): its package's, so players in the
+    package hear it on their second radio; its own if the package has none. Support flies its
+    track's (flight_spawn.comms_of); red: DCS's default."""
+    sq = state.squadrons.get(f.squadron_id)
+    if sq is None or sq.side is not SIDE or support_track([f]):
+        return None
+    p = state.packages.get(f.package_id)
+    return (p.freq_mhz if p is not None and p.freq_mhz else f.freq_mhz) or None
+
+
 def support_track(flights: list[Flight]) -> str:
     """The support track (``Track.key``) the flights fly, if any."""
     for f in flights:
@@ -177,6 +188,14 @@ def support_track(flights: list[Flight]) -> str:
 
 
 # ---------- a player flight's presets ----------
+
+def second_radio(pre: list["Preset"]) -> list["Preset"]:
+    """The second UHF radio's channels: the first two (flight, package) swapped."""
+    if len(pre) < 2 or (pre[0].name, pre[1].name) != ("FLIGHT", "PACKAGE"):
+        return list(pre)
+    a, b = pre[0], pre[1]
+    return [Preset(1, b.name, b.who, b.mhz), Preset(2, a.name, a.who, a.mhz)] + list(pre[2:])
+
 
 @dataclass(frozen=True)
 class Preset:

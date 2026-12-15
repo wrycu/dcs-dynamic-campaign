@@ -108,7 +108,13 @@ VIPER = '''      [2] = {
 @unittest.skipUnless(shutil.which("luajit"), "needs luajit")
 class RadioTests(unittest.TestCase):
     def test_the_presets_go_in_the_uhf_radios(self):
-        mission = TEMPLATE_MISSION.replace("    } } } } } },\n    [\"red\"]", "    },\n" + VIPER + "    } } } } },\n    [\"red\"]")
+        out = self.run_patch()
+        self.assertEqual(out[0], "287.35\t0")                          # the jets start on the flight's
+        for line in out[1:]:   # UHF: ours first, the template's after; VHF untouched
+            self.assertEqual(line, "287.35\t311.775\t265\tFLIGHT\tPACKAGE\t127\t135\tnil")
+
+    def run_patch(self, viper=VIPER):
+        mission = TEMPLATE_MISSION.replace("    } } } } } },\n    [\"red\"]", "    },\n" + viper + "    } } } } },\n    [\"red\"]")
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
             template = t / "template.miz"
@@ -117,6 +123,7 @@ class RadioTests(unittest.TestCase):
                 z.writestr("warehouses", "warehouses = { airports = { [18] = {} }, warehouses = {} }\n")
             group = {"name": "Viper", "airdrome_id": 18, "x": 0, "y": 0, "frequency": 287.35,
                      "presets": [{"mhz": 287.35, "name": "FLIGHT"}, {"mhz": 311.775, "name": "PACKAGE"}],
+                     "presets2": [{"mhz": 311.775, "name": "PACKAGE"}, {"mhz": 287.35, "name": "FLIGHT"}],
                      "units": [{"name": "Viper-1", "skill": "Client", "type": "F-16C_50"},
                                {"name": "Viper-2", "skill": "Client", "type": "F-16C_50"}]}
             p = build(template, t / "out", "s.miz", "lua/mission/campaign_bridge.lua", "", "x", None, True, None,
@@ -131,11 +138,39 @@ for _, u in ipairs(g.units) do
   print(r1.channels[1], r1.channels[2], r1.channels[3], r1.channelsNames[1], r1.channelsNames[2],
         r2.channels[1], r2.channels[2], r2.channelsNames)
 end""")
-            out = subprocess.run(["luajit", str(t / "check.lua"), str(t / "mission")], capture_output=True, text=True,
-                                 check=True).stdout.splitlines()
-        self.assertEqual(out[0], "287.35\t0")                          # the jets start on the flight's
-        for line in out[1:]:   # UHF: ours first, the template's after; VHF untouched
-            self.assertEqual(line, "287.35\t311.775\t265\tFLIGHT\tPACKAGE\t127\t135\tnil")
+            return subprocess.run(["luajit", str(t / "check.lua"), str(t / "mission")], capture_output=True,
+                                  text=True, check=True).stdout.splitlines()
+
+    def test_a_second_uhf_radio_starts_on_the_package(self):
+        out = self.run_patch(VIPER.replace("[1] = 127, [2] = 135, [3] = 136", "[1] = 305, [2] = 264, [3] = 265"))
+        for line in out[1:]:   # radio 2 too: the package's first, so it starts on it
+            self.assertTrue(line.startswith("287.35\t311.775\t265\tFLIGHT\tPACKAGE\t311.775\t287.35\ttable:"), line)
+
+
+class SecondRadioTests(unittest.TestCase):
+    def test_package_first_on_the_second_radio(self):
+        pre = [comms.Preset(1, "FLIGHT", "Uzi 4", 287.35), comms.Preset(2, "PACKAGE", "Package", 311.775),
+               comms.Preset(3, "AWACS", "AWACS", 383.5)]
+        self.assertEqual([(p.channel, p.name) for p in comms.second_radio(pre)],
+                         [(1, "PACKAGE"), (2, "FLIGHT"), (3, "AWACS")])
+        self.assertEqual(comms.second_radio(pre[:1]), pre[:1])    # no package: as it is
+
+    def test_ai_flights_talk_on_their_packages(self):
+        w = world()
+        a = w.flight("a", "blue_sq", FlightState.PLANNED)
+        r = w.flight("r", "red_sq", FlightState.PLANNED)
+        aw = w.flight("aw", "blue_sq", FlightState.PLANNED, mission="AWACS")
+        aw.waypoints = [Waypoint(Pos(0, -50_000), 9000, action="ORBIT", params={"support": "AWACS"})]
+        comms.Comms(w.state, seed="x", towers=lambda: ()).assign(w.state)
+        self.assertEqual(comms.ai_radio(w.state, a), w.state.packages["p_a"].freq_mhz)
+        self.assertIsNone(comms.ai_radio(w.state, r))             # red: DCS's default
+        self.assertIsNone(comms.ai_radio(w.state, aw))            # support: its track's, as before
+        from campaign.flight_spawn import build_flight_spawn
+        g = build_flight_spawn(a, "FA-18C_hornet", Side.BLUE, radio_mhz=comms.ai_radio(w.state, a)).data["group"]
+        self.assertEqual(g["frequency"], w.state.packages["p_a"].freq_mhz)
+        tasks = g["route"]["points"][0]["task"]["params"]["tasks"]
+        self.assertIn(round(g["frequency"] * 1e6), [t.get("params", {}).get("action", {}).get("params", {})
+                                                    .get("frequency") for t in tasks])
 
 
 class PageTests(unittest.TestCase):

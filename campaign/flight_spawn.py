@@ -192,7 +192,7 @@ def _point(wp: Waypoint, cruise: float, orbit_s: float | None = None) -> dict:
     return pt
 
 
-def _first_tasks(flight: Flight, side: Side | None = None) -> list[dict]:
+def _first_tasks(flight: Flight, side: Side | None = None, radio_mhz: float | None = None) -> list[dict]:
     # Fighters are weapons free. Everything else fires only at what its tasks name (open fire):
     # weapons free, Run 15's CAS lead left its attack to go after an SA-6 32 nm off its route.
     mission = flight.mission.upper()
@@ -210,7 +210,7 @@ def _first_tasks(flight: Flight, side: Side | None = None) -> list[dict]:
                   _task(4, "WrappedAction", {"action": {"id": "EPLRS", "params": {"value": True}}})]
     elif mission == "TANKER":
         tasks.append(_task(3, "Tanker", {}))
-    freq = comms_of(flight, side).get("freq_mhz")
+    freq = comms_of(flight, side).get("freq_mhz") or radio_mhz
     if freq:
         tasks.append(_task(len(tasks) + 1, "WrappedAction", {"action": {"id": "SetFrequency", "params": {
             "frequency": round(freq * 1_000_000), "modulation": 0, "power": 10}}}))
@@ -258,7 +258,8 @@ def beacon_commands(flight: Flight, side: Side, group: str, lead: str) -> list[d
 def build_flight_spawn(flight: Flight, aircraft_type: str, side: Side, *,
                        takeoff: Takeoff | None = None, uncontrolled: bool = False,
                        speed_ms: float | None = None, number: int | None = None,
-                       orbit_left_s: float | None = None, tails: list[str] | None = None) -> FlightSpawn:
+                       orbit_left_s: float | None = None, tails: list[str] | None = None,
+                       radio_mhz: float | None = None) -> FlightSpawn:
     """DCS spawn for ``flight``.
 
     AIR starts begin at the flight's last known position (``pos``/``alt_m``/``hdg``/``speed_ms``,
@@ -347,12 +348,12 @@ def build_flight_spawn(flight: Flight, aircraft_type: str, side: Side, *,
     if escort is not None:
         first.setdefault("task", {"id": "ComboTask", "params": {"tasks": []}})["params"]["tasks"].insert(
             0, _wp_tasks(escort, speed_ms, left)[0])
-    first["task"] = {"id": "ComboTask", "params": {"tasks": _first_tasks(flight, side) + [
+    first["task"] = {"id": "ComboTask", "params": {"tasks": _first_tasks(flight, side, radio_mhz) + [
         dict(t, number=t["number"] + 3) for t in (first.get("task") or {}).get("params", {}).get("tasks", [])]}}
 
     group = {"name": gname, "task": GROUP_TASK.get(flight.mission.upper(), "Nothing"),
              "route": {"points": points}, "units": units, "communication": True, "start_time": 0}
-    freq = comms_of(flight, side).get("freq_mhz")
+    freq = comms_of(flight, side).get("freq_mhz") or radio_mhz   # support: its track's; else as given
     if freq:
         group.update(frequency=freq, modulation=0)
     if uncontrolled:

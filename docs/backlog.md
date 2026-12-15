@@ -1635,15 +1635,17 @@ kneeboard. docs/server.md, "Comms".
 - The session mission: presets 1-6/7 (flight, package, AWACS, boom, basket, towers) in every UHF
   radio, named, the jets starting on the flight's.
 - The kneeboard: a COMMS page; frequencies on the package page.
+- Blue AI flights talk on their package's frequency; a jet's second UHF radio (Hornet, F-15E,
+  A-10C II) has the package first, so it starts there (2026-12-15). Seen in DCS
+  (2026-12-15); the kneeboard lists only the first radio's numbers.
 - Checked offline on the real save and base mission: 38 frequencies, all different, 162 tower
   frequencies kept clear; a Hornet's two radios programmed.
 
-**Not yet seen in DCS:** the presets in the jet, whether the Hornet's cartridge leaves the
-mission's presets alone, the AWACS and tankers answering on their new frequencies.
+**Seen in DCS (2026-12-15):** the presets in a Hornet (Pontiac 5), with its cartridge loaded:
+the cartridge leaves the mission's presets alone. Not yet: the AWACS and tankers answering on
+their new frequencies.
 
 **Still to do:**
-- Blue AI flights' (other than support) DCS radios aren't set to their frequency, so players
-  don't hear them. Tune them to the package's?
 - Frequencies on the war map (the flight's panel).
 
 ## Minor improvements

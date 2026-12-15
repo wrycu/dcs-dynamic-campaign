@@ -323,6 +323,7 @@ class Session:
             if pre:   # the flight's channels in its jets' UHF radios, starting on its own
                 group["frequency"] = pre[0].mhz
                 group["presets"] = [{"mhz": p.mhz, "name": p.name} for p in pre]
+                group["presets2"] = [{"mhz": p.mhz, "name": p.name} for p in comms.second_radio(pre)]
             groups.append(group)
             files.update(more)
             taxi = await self.taxi_plan(f, takeoff, str(info.get("theatre") or ""))

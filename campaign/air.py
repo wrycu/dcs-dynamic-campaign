@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
 from .catalog import flight_cruise_ms
+from .comms import ai_radio
 from .flight_spawn import (ATTACK_RADIUS_M, ESCORT_POS, ORBIT_DEFAULT_S, Takeoff, build_flight_spawn, escort_orbit,
                            flight_number_hint)
 from .model import CampaignState, Flight, FlightState, Pos, Side, SpawnState, StartMode
@@ -140,7 +141,8 @@ class AirSpawner:
         spec = build_flight_spawn(flight, sq.aircraft_type, sq.side, takeoff=takeoff, uncontrolled=uncontrolled,
                                   number=number, orbit_left_s=orbit_left,
                                   speed_ms=flight_cruise_ms(self.state, flight),
-                                  tails=[sq.tail(n) for n in frames] or None)
+                                  tails=[sq.tail(n) for n in frames] or None,
+                                  radio_mhz=ai_radio(self.state, flight))
         await self.call(Op.SPAWN_GROUP, spec.data)
         for cmd in spec.after:   # e.g. a tanker's TACAN: an extra, the flight is in DCS without it
             try:

@@ -146,10 +146,15 @@ template's), and start on the first:
 | 5 | the basket tanker |
 | 6, 7 | the departure field's tower, the recovery field's (if another), their UHF |
 
+A jet's second radio that takes UHF (the Hornet's, F-15E's, A-10C II's: the build looks at the
+template's radios) has the same presets there with 1 and 2 swapped, so it starts on the package's while the first radio
+starts on the flight's. Blue AI flights (but support, which keeps its track's) talk on their
+package's frequency (their DCS group's), so players in the package hear them on their second
+radio; on the Viper, its UHF preset 2.
+
 The rest keep the template's presets, so set those in the base mission as you like. A type with no
 template in the base mission gets none (its radios are DCS's defaults). The kneeboard's COMMS page
-(after the package page, and the taxi page) lists the presets, the other flights of the package and
-guard; the package page gives the package's and each flight's frequency, and the support page each
+(after the package page, and the taxi page) lists the presets (the first radio's numbers), the other flights of the package and guard; the package page gives the package's and each flight's frequency, and the support page each
 AWACS's and tanker's.
 
 ## The end of the war
