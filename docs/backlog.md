@@ -1011,6 +1011,24 @@ air defence. Not for AI flights: too much to spawn for nobody to see. Asked for 
 - In DCS while a player is at or near the base (taking off, landing, or diverting there), gone
   when they've left. The parking that flights need stays free.
 
+**Next part (asked for 2026-12-15):** at every airbase near players, either side: the works of a
+base at war (a camp behind HESCO walls, guard towers, sandbagged positions, a fuel farm, an
+ammunition dump, a fire station, a motor pool, soldiers; "not just a bunch of tarmac with some
+planes parked on it"), ground crew round every base's parked jets, the fuel and ammunition stores
+counting (destroyed: the base's stock and sortie rate), traffic in and out, and recon of
+airfields (counting parked aircraft and wrecks).
+- **Built and seen in DCS (2026-12-16):** campaign/airfield_works.py, the works and where they
+  go (beside the taxiways, 250 m clear of the runway and 800 m past its ends, clear of the
+  parking and the buildings; each kind its place; per campaign and base). Each work built from
+  the pieces' measured sizes (the gallery); looked over one by one in a row in DCS (the ring of
+  small sandbag stacks and most big sandbag shapes dropped: they didn't look right).
+  `python3 -m tools.works_preview <airbase>` draws them without DCS; `python3 -m
+  tools.works_mockup` lays them at the scenario's airbases in DCS (Next airbase), in a row, or
+  a gallery of the types (measured).
+- **Still to do:** in the campaign (at bases near players, with the parked lines); the stores
+  counting; crew at every base; air defence in the gun pits; recon of airfields; traffic in (AI
+  flights home near players are already spawned in DCS by the air bubble: to be seen).
+
 ## 44. A living battlefield
 
 Asked for 2026-11-24 after Run 21: Southern Syria in DCS is air defence and parked armour, which
@@ -1645,8 +1663,7 @@ kneeboard. docs/server.md, "Comms".
 the cartridge leaves the mission's presets alone. Not yet: the AWACS and tankers answering on
 their new frequencies.
 
-**Still to do:**
-- Frequencies on the war map (the flight's panel).
+**Dropped (2026-12-15):** frequencies on the war map.
 
 ## 63. Each campaign its own start (asked for 2026-12-15)
 
@@ -1676,24 +1693,6 @@ military sites stay where the map puts them.
 
 Small additions that make the campaign easier to use; each can be done once the parts it
 depends on exist.
-
-### Discord notifications
-
-Post to a Discord channel when a mission comes up that players should know about, mentioning the
-role for that kind of mission so the right people see it and can join. For example:
-"@recon BDA needed on the bridge at X (struck 14:20); takeoff from Y within the next hour".
-
-- What triggers a post (all configurable): a new player-preferred flight on the ATO (item 2),
-  a BDA request (item 28), a CSAR (item 30), a divert or an urgent mission request (items 21,
-  24), a ground offensive starting (item 22), a base under attack or captured, campaign news
-  (item 35), and session start and end.
-- Each kind of post maps to a Discord role to mention (e.g. `recon`, `sead`, `cas`, `helo`,
-  `csar`), set in `config/campaign.toml`. Posts can also be limited by side.
-- Uses a Discord webhook (no bot needed). The webhook URL is a secret: read it from an
-  environment variable or an untracked local file, not from the tracked config. Mentions use
-  role ids with `allowed_mentions`, so a post can't ping @everyone by accident.
-- Rate limits: merge bursts into one post and don't repeat the same request until it changes.
-- Later: a bot that also lets players claim a flight from Discord.
 
 ### SAM sites on the map's own revetments
 

@@ -1080,9 +1080,10 @@ function commands.query(d)
   elseif d.what == "clear_spots" then
     -- For each of d.points (a vehicle's spot), the nearest spot within d.max m with nothing in a
     -- circle of d.radius m: no scenery (buildings), statics or units, land or road under it (no
-    -- water or runway), not steep, and at least d.spacing m from the spots already given. Rings
-    -- outward, finer near the point. { none = true } where there is none.
+    -- water or runway; with d.no_roads, no road either), not steep, and at least d.spacing m from
+    -- the spots already given. Rings outward, finer near the point. { none = true } where there is none.
     local r, max_m, spacing = d.radius or 20, d.max or 1000, d.spacing or 15
+    local roads_ok = not d.no_roads
     local cats = { Object.Category.SCENERY, Object.Category.STATIC, Object.Category.UNIT }
     local taken, out = {}, {}
     local function clear(x, y)
@@ -1090,11 +1091,20 @@ function commands.query(d)
         if (q.x - x) ^ 2 + (q.y - y) ^ 2 < spacing * spacing then return false end
       end
       local lo, hi = math.huge, -math.huge
-      for k = 0, 4 do
-        local px, py = x, y
-        if k > 0 then px, py = x + r * math.cos(k * math.pi / 2), y + r * math.sin(k * math.pi / 2) end
+      -- The middle and 4 points round its edge; refusing roads, points every 5 m round rings at
+      -- the edge, two thirds and a third out (no road gets between them).
+      local pts = { { x, y } }
+      local function ring(rr, n)
+        for k = 1, n do pts[#pts + 1] = { x + rr * math.cos(k * 2 * math.pi / n), y + rr * math.sin(k * 2 * math.pi / n) } end
+      end
+      if roads_ok then ring(r, 4)
+      else
+        for k = 1, 3 do ring(r * k / 3, math.max(6, math.ceil(2 * math.pi * r * k / 3 / 5))) end
+      end
+      for _, q in ipairs(pts) do
+        local px, py = q[1], q[2]
         local s = land.getSurfaceType({ x = px, y = py })
-        if s ~= land.SurfaceType.LAND and s ~= land.SurfaceType.ROAD then return false end
+        if s ~= land.SurfaceType.LAND and not (roads_ok and s == land.SurfaceType.ROAD) then return false end
         local h = land.getHeight({ x = px, y = py })
         if h < lo then lo = h end
         if h > hi then hi = h end

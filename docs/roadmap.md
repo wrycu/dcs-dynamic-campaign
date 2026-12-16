@@ -61,7 +61,7 @@ In order. Items in brackets are only the part needed now; the rest comes later.
 10. **12** Date, time and weather between sessions, with scheduled restarts. Date, time and weather **done** (2026-12-13, seen in DCS); scheduled restarts not yet.
 11. **3** War overview UI [read-only].
 12. **19** Victory and defeat [one simple condition]. **Done** (2026-12-13, seen in DCS): hold, army broken, time limit.
-13. Discord notifications [session start and end, flights needing players].
+13. ~~Discord notifications~~ dropped (2026-12-15).
 
 **At this point the campaign is playable.**
 
@@ -92,7 +92,7 @@ Roughly in this order; proofs gate their items.
 3. **14** Support aircraft.
 4. **9** full: supply lines, repairs, munitions logistics (P13).
 5. **3** overview UI becomes interactive: picking flights, downloading cartridges and kneeboards.
-6. **16** full: debriefs and campaign history; **35** campaign news; Discord notifications in full.
+6. **16** full: debriefs and campaign history; **35** campaign news.
 7. **20** Commander priorities, **21** mission requests, **22** ground offensives.
 8. **13** Carriers (P10).
 9. **15** Lasting damage (P11).
@@ -154,7 +154,7 @@ warfare (P18), **37** scenario editor.
 | 39 Kneeboard pages | Prove (P5) + build | 1, 2 |
 | 40 Deeper abstract combat | Build | 4 |
 | 41 Briefing room in DCS | Prove (P19) + build | 1, 4 |
-| Discord notifications | Build | 2 (basic), 4 |
+| Discord notifications | Dropped (2026-12-15) | - |
 | Time-lapse replay | Build | 4 |
 | Stats page | Build | 4 |
 | SAM emission control | Prove (P9) + build | 3, 4 |
