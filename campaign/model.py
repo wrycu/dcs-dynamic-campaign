@@ -94,16 +94,29 @@ class Theater:
 
 # ---------- dynamic campaign state ----------
 
+STORES_WEIGHT = 0.6   # a base's fuel (or ammunition) all gone: its sorties x (1 - this)
+
+
 @dataclass
 class ObjectiveState:
     id: str
     owner: Side
     feature_damage: dict[str, float] = field(default_factory=dict)  # feature id -> 0.0 ok .. 1.0 destroyed
     repair_rate: float = 0.0  # per hour, scaled by supply
+    # An airbase's stores (its works' fuel farm and ammunition dump: campaign/base_works.py):
+    # "fuel", "ammo" -> the share destroyed, 0 to 1, restocked by the hour (air_war.STORES_RESTOCK_H).
+    stores: dict[str, float] = field(default_factory=dict)
+    # Its works' statics destroyed (DCS names): laid as wrecks while the stores are short.
+    wrecks: list[str] = field(default_factory=list)
 
     def function(self, d: ObjectiveDef) -> float:
         """0..1 operational capacity, e.g. runway availability or factory output."""
         return 1.0 - sum(f.value * self.feature_damage.get(f.id, 0.0) for f in d.features)
+
+    def supplies(self) -> float:
+        """How far its stores allow its squadrons' sorties: 1 full, down to 0.16 with no fuel and
+        no ammunition left."""
+        return (1 - STORES_WEIGHT * self.stores.get("fuel", 0.0)) * (1 - STORES_WEIGHT * self.stores.get("ammo", 0.0))
 
 
 @dataclass

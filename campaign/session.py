@@ -46,6 +46,7 @@ from .protocol import as_list
 from . import base_mission, comms, kneeboard, navaids, taxi_brief
 from .geography import Geography, load_geography
 from .theater import theater_dir
+from .base_works import BaseWorks
 from .dressing import Dressing
 from .warmap import Picture
 from .rides import Rides
@@ -158,6 +159,7 @@ class Session:
         self.loaded_file = ""
         self.rides = Rides(engine)
         self.dressing = Dressing(engine, self.rides)   # the squadron parked round the jets (item 49)
+        self.works = BaseWorks(engine, self.rides)     # camps, towers, fuel and ammunition at bases near players (item 43)
 
     @property
     def st(self):
@@ -551,6 +553,10 @@ class Session:
             await self.dressing.on_mission()
         except Exception as e:  # noqa: BLE001 - dressing is an extra too
             log.warning("DRESS setup failed: %s", e)
+        try:
+            await self.works.on_mission()
+        except Exception as e:  # noqa: BLE001 - and the works
+            log.warning("WORKS setup failed: %s", e)
         await self.push_rules()
 
     def release(self, f: Flight, why: str) -> None:
@@ -595,6 +601,7 @@ class Session:
         """A Client unit of a committed flight is born: the flight is in DCS."""
         self.rides.on_event(data)   # F10 marks mapping where rides start
         self.dressing.on_event(data)   # a parked aircraft destroyed
+        self.works.on_event(data)      # a base's works hit: its stores
         if data.get("kind") != "birth":
             return
         unit = data.get("unit") or {}
@@ -646,6 +653,7 @@ class Session:
                 f.committed, f.slots, f.client_group = False, {}, None
         self.rides.tick()
         await self.dressing.tick()
+        await self.works.tick()
         await self.rides.auto_board(self.committed(), lambda f: f.takeoff_time - FLY_OPEN_S, self.tod)
         await self.push_rules()
 

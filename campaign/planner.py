@@ -252,6 +252,11 @@ class Planner:
         os_ = self.state.objectives.get(sq.base_id)
         return os_.function(self.objs[sq.base_id]) if os_ and sq.base_id in self.objs else 1.0
 
+    def supplies(self, sq: Squadron) -> float:
+        """Its base's fuel and ammunition (the works' stores: campaign/base_works.py)."""
+        os_ = self.state.objectives.get(sq.base_id)
+        return os_.supplies() if os_ is not None else 1.0
+
     def reserved(self) -> dict[str, int]:
         out: dict[str, int] = defaultdict(int)
         for f in self.state.flights.values():
@@ -408,7 +413,7 @@ class Planner:
         if not squadrons:
             return
         factor = 1.0 if posture == "offensive" else self.air.attrition_ok(side)
-        hourly = factor * sum(self.size(sq) * rate / 24 * self.runway(sq) for sq in squadrons)
+        hourly = factor * sum(self.size(sq) * rate / 24 * self.runway(sq) * self.supplies(sq) for sq in squadrons)
         budget = self.carry[side] + hourly * (1 + (OPENING_EXTRA_H.get(posture, 0.0) if opening else 0.0))
         tasks = self.offensive_tasks(side) if posture == "offensive" else self.defensive_tasks(side)
         tasks += self.recon_tasks(side)

@@ -31,6 +31,7 @@ DCS by tools/works_mockup.py).
 from __future__ import annotations
 
 import math
+import re
 import random
 from dataclasses import dataclass, field
 from typing import Callable, Iterable, Sequence
@@ -254,6 +255,50 @@ def box_wall(t: str | Sequence[str], front: int, side: int,
     gap = (along - 1.0, along + 1.0) if gate else None
     return (wall(types, (f, -r), (f, r), gap=gap) + wall(types, (f, r), (-f, r))
             + wall(types, (-f, r), (-f, -r)) + wall(types, (-f, -r), (f, -r))), d, w, along - r
+
+
+# What a store work's stock is: these of its statics destroyed are its stores gone
+# (campaign/base_works.py), shared over all of the base's.
+STOCK = {"fuel": frozenset({"Tank", "Tank 2", "Fuel tank", "FARP Fuel Depot"}),
+         "ammo": frozenset({"FARP Ammo Dump Coating", "Bunker"})}
+
+
+# The airfield's own stores, DCS's map objects (scenery; their model names, lower case): fuel
+# tanks and earth-covered bunkers within SCENERY_STORE_M of its taxiways and runways (not the
+# town's). Guessed from Syria's model names (2026-12-16): to be seen in DCS.
+SCENERY_STOCK = {
+    "fuel": re.compile(r"^(airbase_tbilisi_tank_0\d|fuel_storage|fuel_storage_tanks|liq_tank|liq_tank_big"
+                       r"|us_afb_liq_tank_\d+)$"),
+    "ammo": re.compile(r"^bunkerhill$"),
+}
+SCENERY_STORE_M = 800.0
+# One destroyed in an earlier mission is blown up again as its base's works are laid, so DCS shows
+# its own wreck (a mound for a bunker): explosions of these in turn, until it's destroyed. Seen in
+# DCS (2026-12-17): a bunker or a tank takes 25 kg then 75 kg; a tank next to one goes with it.
+SCENERY_BLAST_KG = (25.0, 75.0, 200.0)
+SCENERY_BLAST_WAIT_S = 2.0   # after each round of blasts, before asking DCS what's left
+
+
+def scenery_store(type_name: str) -> str | None:
+    """Which store a map object is, if any: "fuel", "ammo" or None."""
+    t = type_name.lower()
+    return next((store for store, rx in SCENERY_STOCK.items() if rx.match(t)), None)
+
+
+def scenery_stores(g: "Ground", objects: Iterable[dict]) -> dict[str, tuple[str, str]]:
+    """The base's own stores among map objects (``footprints`` entries: id, type, pos): id ->
+    (store, type), those within SCENERY_STORE_M of a taxiway or runway."""
+    out = {}
+    for o in objects:
+        store = scenery_store(str(o.get("type") or ""))
+        pos = o.get("pos")
+        if store is None or o.get("id") is None or not isinstance(pos, dict):
+            continue
+        p = Pos(float(pos["x"]), float(pos["y"]))
+        if any(_seg(p, *(g.taxiways if k == 0 else g.runways)[i])[0] < SCENERY_STORE_M
+               for k, i, _ in g.near(p, SCENERY_STORE_M) if k in (0, 1)):
+            out[str(o["id"])] = (store, str(o.get("type")))
+    return out
 
 
 @dataclass(frozen=True)

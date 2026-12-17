@@ -1025,8 +1025,25 @@ airfields (counting parked aircraft and wrecks).
   `python3 -m tools.works_preview <airbase>` draws them without DCS; `python3 -m
   tools.works_mockup` lays them at the scenario's airbases in DCS (Next airbase), in a row, or
   a gallery of the types (measured).
-- **Still to do:** in the campaign (at bases near players, with the parked lines); the stores
-  counting; crew at every base; air defence in the gun pits; recon of airfields; traffic in (AI
+- **In the campaign (2026-12-16), not yet seen there:** campaign/base_works.py, `[server]
+  base_works` (on). Every airbase a side holds gets its works while a player is within
+  `parked_nm`, the same bubble as the parked aircraft; they go once everyone is 10 nm beyond.
+  One base at a time, nearest first, in the background. A base that changes hands gets its new
+  owner's. Its buildings asked of DCS once, then cached (build/cache/airfield_buildings).
+- **The stores count (2026-12-16), not yet seen in DCS:** the fuel farm's tanks or fuel pens
+  and the ammunition dump's dumps or bunkers are the base's stores. One destroyed is its share
+  gone, and the base's squadrons fly fewer sorties: x0.4 with no fuel, x0.16 with neither.
+  The airfield's own fuel tanks and ammunition bunkers on DCS's map count too (asked
+  2026-12-16): those within 800 m of its taxiways and runways, by their model names
+  (`airfield_works.SCENERY_STOCK`, from Syria's names: checked in DCS at Khalkhalah). They come
+  back whole in the next mission, so one destroyed before is blown up again before the base's
+  works are laid (25 kg, then 75 kg: seen in DCS 2026-12-17), and DCS shows its own wreck, the
+  mound of a bunker. A script can't spawn the map's models, and a DCS static in their place
+  looked nothing like them. The blasts also hit what's near: stores destroyed by them don't count.
+  Restocked over two days. Destroyed works stay wrecks, laid again as wrecks, until the base is
+  restocked. Only the players' hits count: the AI's abstract airfield strikes still hit the
+  runway and the parked aircraft only.
+- **Still to do:** the stores on the war map and in intel (what recon saw); crew at every base; air defence in the gun pits; recon of airfields; traffic in (AI
   flights home near players are already spawned in DCS by the air bubble: to be seen).
 
 ## 44. A living battlefield

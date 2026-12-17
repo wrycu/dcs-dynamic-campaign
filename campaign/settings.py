@@ -108,6 +108,9 @@ class ServerConfig:
     max_speed: int = 16
     # Ground crew round the committed flights' jets and the squadron's parked ones (campaign/ground_crew.py).
     ground_crew: bool = True
+    # Every airbase within parked_nm of a player has its works (camps, guard towers, gun pits, fuel,
+    # ammunition, a fire station, a motor pool: campaign/base_works.py), as the parked aircraft do.
+    base_works: bool = True
     # The players' jets' stand-ins as uncontrolled AI jets with the flight's loadout (campaign/rides.py);
     # off: statics, which show no weapons.
     armed_stand_ins: bool = True
@@ -151,7 +154,7 @@ class ServerConfig:
 SERVER_TYPES: dict[str, type | tuple[type, ...]] = {
     "host": str, "port": int, "save": str, "autosave_s": (int, float), "status_s": (int, float), "slot_sides": list,
     "player_start": str, "map_refresh_s": (int, float), "map_live_s": (int, float), "mission_template": str, "missions_dir": str,
-    "ride_to_jet": bool, "ride_kmh": (int, float), "squadron_statics": int, "ground_crew": bool, "armed_stand_ins": bool,
+    "ride_to_jet": bool, "ride_kmh": (int, float), "squadron_statics": int, "ground_crew": bool, "base_works": bool, "armed_stand_ins": bool,
     "max_flight_size": int, "parked_nm": (int, float), "max_speed": int, "messages_to_chat": bool,
     "god_view": bool, "god_view_toggle": bool,
 }

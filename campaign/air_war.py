@@ -52,6 +52,7 @@ COOLDOWN_S = 900            # a flight fights at most once in this long
 SUPPRESS_S = 1800           # a package is safer from SAMs this long after its SEAD flight attacks
 CAS_COVER_TOWN = 2.0        # formations standing in a town are harder to find and kill
 RUNWAY_REPAIR_H = 0.04      # runway damage repaired per hour (about a day from closed)
+STORES_RESTOCK_H = 0.02     # an airbase's fuel or ammunition restocked per hour (two days from none)
 STRIKE_RUNWAY = 0.15        # runway damage per striking aircraft
 STRIKE_PARKED = 0.015       # chance per striking aircraft to hit each parked aircraft (most are sheltered)
 DAMAGE_SHARE = 1 / 3        # of the aircraft hit (in the air or parked), the share damaged rather than destroyed
@@ -575,6 +576,12 @@ class AirWar:
                 os_.feature_damage[k] = max(0.0, os_.feature_damage[k] - RUNWAY_REPAIR_H)
                 if os_.feature_damage[k] == 0:
                     del os_.feature_damage[k]
+            for k in list(os_.stores):
+                os_.stores[k] = max(0.0, os_.stores[k] - STORES_RESTOCK_H)
+                if os_.stores[k] == 0:
+                    del os_.stores[k]
+            if os_.wrecks and not os_.stores:   # restocked: the works rebuilt
+                os_.wrecks.clear()
         cutoff = self.state.clock - 48 * 3600
         self.losses = [x for x in self.losses if x[0] >= cutoff]
 

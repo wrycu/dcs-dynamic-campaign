@@ -747,6 +747,60 @@ function commands.remove_static(d)
   return { removed = false }
 end
 
+-- A map object (scenery) destroyed for good in this mission: d.id (its map object id, as the
+-- footprints query gives it) near d.pos. d.how: "destroy" (Object.destroy; DCS may not do it for
+-- scenery), "explode" (an explosion of d.power kg at it), or "either" (destroy, then the explosion
+-- if it's still there). Says what was there before and after.
+local function scenery_at(d)
+  local found
+  local vol = { id = world.VolumeType.SPHERE,
+                params = { point = { x = d.pos.x, y = land.getHeight({ x = d.pos.x, y = d.pos.y }), z = d.pos.y },
+                           radius = d.radius or 30 } }
+  world.searchObjects(Object.Category.SCENERY, vol, function(o)
+    local ok, name = pcall(o.getName, o)
+    if ok and tostring(name) == tostring(d.id) then found = o; return false end
+    return true
+  end)
+  return found
+end
+
+local function life_of(o)
+  if not o then return nil end
+  local ok, life = pcall(o.getLife, o)
+  return ok and life or nil
+end
+
+function commands.destroy_scenery(d)
+  if not d.id or type(d.pos) ~= "table" then error("destroy_scenery needs id and pos") end
+  local how = d.how or "either"
+  local o = scenery_at(d)
+  if not o then return { found = false } end
+  local res = { found = true, life_before = life_of(o) }
+  pcall(function()   -- where it stands and which way it faces (to put a wreck there)
+    local ps = o:getPosition()
+    res.x, res.y, res.heading = ps.p.x, ps.p.z, math.atan2(ps.x.z, ps.x.x)
+  end)
+  if how ~= "none" then B.dead[tostring(d.id)] = true end   -- ours: not a kill to report
+  if how == "destroy" or how == "either" then
+    local ok, err = pcall(o.destroy, o)
+    res.destroy_ok, res.destroy_err = ok, (not ok) and tostring(err) or nil
+    local still = scenery_at(d)
+    res.after_destroy = still ~= nil
+    res.life_after_destroy = life_of(still)
+    if not still or (how == "either" and res.life_after_destroy ~= nil and res.life_after_destroy <= 0) then
+      res.gone = true
+      return res
+    end
+    o = still
+  end
+  if how == "explode" or how == "either" then
+    local p = o:getPoint()
+    trigger.action.explosion(p, d.power or 500)
+    res.exploded = true
+  end
+  return res
+end
+
 local function controller_of(name)
   local g = Group.getByName(name)
   if not g or not g:isExist() then error("no such group " .. tostring(name)) end
@@ -1085,10 +1139,12 @@ function commands.query(d)
     local r, max_m, spacing = d.radius or 20, d.max or 1000, d.spacing or 15
     local roads_ok = not d.no_roads
     local cats = { Object.Category.SCENERY, Object.Category.STATIC, Object.Category.UNIT }
-    local taken, out = {}, {}
-    local function clear(x, y)
+    local taken, out, why = {}, {}, nil
+    -- Each point's own spot, if it isn't clear: why not (the first thing found), in out[i].why.
+    local function clear(x, y, say)
+      local function no(reason) if say then why = reason end; return false end
       for _, q in ipairs(taken) do
-        if (q.x - x) ^ 2 + (q.y - y) ^ 2 < spacing * spacing then return false end
+        if (q.x - x) ^ 2 + (q.y - y) ^ 2 < spacing * spacing then return no("spacing") end
       end
       local lo, hi = math.huge, -math.huge
       -- The middle and 4 points round its edge; refusing roads, points every 5 m round rings at
@@ -1104,20 +1160,29 @@ function commands.query(d)
       for _, q in ipairs(pts) do
         local px, py = q[1], q[2]
         local s = land.getSurfaceType({ x = px, y = py })
-        if s ~= land.SurfaceType.LAND and not (roads_ok and s == land.SurfaceType.ROAD) then return false end
+        if s ~= land.SurfaceType.LAND and not (roads_ok and s == land.SurfaceType.ROAD) then
+          return no("surface " .. tostring(s) .. " at " .. math.floor(math.sqrt((px - x) ^ 2 + (py - y) ^ 2)) .. " m")
+        end
         local h = land.getHeight({ x = px, y = py })
         if h < lo then lo = h end
         if h > hi then hi = h end
       end
-      if hi - lo > 4 then return false end
-      local hit = false
+      if hi - lo > 4 then return no(string.format("slope %.1f m", hi - lo)) end
+      local hit = nil
       local vol = { id = world.VolumeType.SPHERE,
                     params = { point = { x = x, y = land.getHeight({ x = x, y = y }), z = y }, radius = r } }
-      world.searchObjects(cats, vol, function() hit = true; return false end)
-      return not hit
+      world.searchObjects(cats, vol, function(o)
+        local ok, t = pcall(o.getTypeName, o)
+        local nok, n = pcall(o.getName, o)
+        hit = (ok and t or "?") .. " " .. tostring(nok and n or "")
+        return false
+      end)
+      if hit then return no("object " .. hit) end
+      return true
     end
     local function find(cx, cy)
-      if clear(cx, cy) then return { x = cx, y = cy } end
+      why = nil
+      if clear(cx, cy, true) then return { x = cx, y = cy } end
       local ring, tried = 0, 0
       while tried < 1500 do
         local step = ring < 100 and 10 or (ring < 300 and 25 or 50)
@@ -1138,6 +1203,7 @@ function commands.query(d)
       local spot = find(q.x, q.y)
       if spot then taken[#taken + 1] = spot end
       out[i] = spot or { none = true }   -- the encoder has no null
+      out[i].why = why
     end
     return { spots = out }
   elseif d.what == "heights" then

@@ -44,11 +44,14 @@ ROOT = Path(__file__).resolve().parent.parent
 MISSION = "campaign-works.miz"
 DRAW_ID = 5300
 MENU = [{"label": "At the base", "key": "layout"}, {"label": "Next airbase", "key": "next"},
+        {"label": "Destroy own stores (destroy)", "key": "kill_destroy"},
+        {"label": "Destroy own stores (explosion)", "key": "kill_explode"},
         {"label": "Works row", "key": "row"}, {"label": "Gallery", "key": "gallery"}, {"label": "Clear", "key": "clear"}]
 # The scenario's airbases, red then blue (DCS's names).
 AIRBASES = ("Khalkhalah", "Shayrat", "Sayqal", "Al-Dumayr", "Damascus", "Mezzeh", "Marj Ruhayyil", "Tha'lah",
             "An Nasiriyah", "Al Qusayr", "Muwaffaq Salti", "King Abdullah II", "Prince Hassan", "Marka",
             "King Hussein Air College", "Ramat David")
+EXPLODE_KG = (25, 75, 200, 500, 1000)   # the explosion test: each store blown up with these in turn until it's gone
 ROW_WIDTH_M = 450.0         # the works row wraps at this width
 ROW_GAP_M = 20.0            # between works in the row
 ROW_OUT_M = 1800.0          # the row this far out from the airbase's middle, on clear ground
@@ -70,6 +73,7 @@ class Mockup:
         self.airbases = [a.strip() for a in args.airbases.split(",") if a.strip()]
         self.base_i = 0
         self.grounds: dict[str, aw.Ground] = {}
+        self.own_stores: dict[str, list[tuple[dict, tuple[str, str]]]] = {}
         self.boxes = model_boxes.load(model_boxes.path_for("Syria"))
         self.lock = asyncio.Lock()
 
@@ -115,6 +119,9 @@ class Mockup:
         elif key == "next":
             self.base_i = (self.base_i + 1) % len(self.airbases)
             await self.run(conn, self.layout, "layout")
+        elif key in ("kill_destroy", "kill_explode"):
+            async with self.lock:
+                await self.kill_stores(conn, "destroy" if key == "kill_destroy" else "explode")
         elif key == "gallery":
             await self.run(conn, self.gallery, "gallery")
         elif key == "clear":
@@ -128,6 +135,7 @@ class Mockup:
         async with self.lock:
             try:
                 await self.clear(conn, group)
+                await asyncio.sleep(1.5)   # DCS removes them a moment later: until then they're in the way of the new ones
                 self.group = group
                 await what(conn)
             except (BridgeError, asyncio.TimeoutError, KeyError, TypeError, ValueError) as e:
@@ -188,10 +196,20 @@ class Mockup:
         res = await conn.call("query", {"what": "footprints", "center": {"x": centre.x, "y": centre.y},
                                         "radius": GROUNDS_M, "scenery_only": True, "keep_unboxed": True,
                                         "limit": 6000}, timeout=180)
-        blds = plan_ride.footprints((o for o in as_list((res or {}).get("found")) if isinstance(o, dict)), self.boxes)
+        objs = [o for o in as_list((res or {}).get("found")) if isinstance(o, dict)]
+        blds = plan_ride.footprints(objs, self.boxes)
         print(f"BASE    {len(blds)} buildings and other scenery", flush=True)
-        self.grounds[name] = aw.Ground.of(found[0], stands, blds)
-        return self.grounds[name]
+        g = self.grounds[name] = aw.Ground.of(found[0], stands, blds)
+        # The airfield's own stores (map objects that count as its fuel and ammunition): marked.
+        self.own_stores[name] = [(o, aw.scenery_stores(g, [o])) for o in objs]
+        self.own_stores[name] = [(o, v[str(o["id"])]) for o, v in self.own_stores[name] if v]
+        counts: dict[str, int] = {}
+        for o in objs:
+            counts[str(o.get("type"))] = counts.get(str(o.get("type")), 0) + 1
+        print("SCENERY " + ", ".join(f"{t} {n}" for t, n in sorted(counts.items())), flush=True)
+        print(f"STORES  {name}'s own: " + (", ".join(f"{st} {t}" for _, (st, t) in self.own_stores[name]) or "none"),
+              flush=True)
+        return g
 
     async def layout(self, conn: Connection) -> None:
         g = await self.ground_of(conn)
@@ -208,7 +226,7 @@ class Mockup:
         n_items, kept = 0, 0
         for i, (w, spot) in enumerate(zip(works, checks), 1):
             if not isinstance(spot, dict) or spot.get("none"):
-                print(f"  work {i} {w.kind}: no clear ground, left out", flush=True)
+                print(f"  work {i} {w.kind}: no clear ground, left out ({spot.get('why') if isinstance(spot, dict) else ''})", flush=True)
                 await self.mark(conn, w.pos, f"{w.kind}: no clear ground")
                 continue
             moved = math.hypot(spot["x"] - w.pos.x, spot["y"] - w.pos.y)
@@ -221,11 +239,45 @@ class Mockup:
             n_items += len(made)
             kept += 1
             await self.mark(conn, w.pos, f"{i}. {w.kind}: {w.variant}" + (f" (moved {moved:.0f} m)" if moved > 0.5 else ""))
-            print(f"  work {i} {w.kind}: {w.variant}{f' moved {moved:.0f} m' if moved > 0.5 else ''}: {len(made)} of "
+            print(f"  work {i} {w.kind}: {w.variant}{f' moved {moved:.0f} m ({spot.get('why')})' if moved > 0.5 else ''}: {len(made)} of "
                   f"{len(w.items)} statics", flush=True)
+        for o, (store, t) in self.own_stores.get(self.airbase, []):
+            await self.mark(conn, Pos(float(o["pos"]["x"]), float(o["pos"]["y"])), f"its own {store}: {t}")
         await self.say(conn, f"Works at {self.airbase} (seed {self.seed}, {self.side.name.lower()}): {kept} of "
                              f"{len(works)} works, {n_items} statics. F10 marks name each. F10 > Other > Campaign: "
                              f"At the base (another layout), Next airbase, Works row, Gallery, Clear.")
+
+    async def kill_stores(self, conn: Connection, how: str) -> None:
+        """Each of the airbase's own stores destroyed by script (``how``): does DCS do it?"""
+        stores = self.own_stores.get(self.airbase, [])
+        if not stores:
+            await self.say(conn, f"No own stores known at {self.airbase}: At the base first.")
+            return
+        if how == "destroy":
+            for o, (store, t) in stores:
+                try:
+                    res = await conn.call("destroy_scenery", {"id": o["id"], "pos": o["pos"], "how": how})
+                except (BridgeError, asyncio.TimeoutError) as e:
+                    res = {"error": str(e)}
+                print(f"  {how} {store} {t} ({o['id']}): {res}", flush=True)
+        else:   # explosions, from small up, until each is destroyed
+            for o, (store, t) in stores:
+                for power in EXPLODE_KG:
+                    try:
+                        await conn.call("destroy_scenery", {"id": o["id"], "pos": o["pos"], "how": "explode",
+                                                            "power": power})
+                        await asyncio.sleep(2)
+                        res = await conn.call("destroy_scenery", {"id": o["id"], "pos": o["pos"], "how": "none"})
+                    except (BridgeError, asyncio.TimeoutError) as e:
+                        print(f"  {store} {t} ({o['id']}): {e}", flush=True)
+                        break
+                    life = res.get("life_before")
+                    print(f"  {store} {t} ({o['id']}): {power} kg -> {'gone' if not res.get('found') else f'life {life}'}",
+                          flush=True)
+                    if not res.get("found") or (life is not None and life <= 0):
+                        break
+        await self.say(conn, f"{how}: {len(stores)} of {self.airbase}'s own stores tried. Look at them; the "
+                             f"terminal says what DCS said.")
 
     # ----- the row -----
 
