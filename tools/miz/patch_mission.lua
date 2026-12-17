@@ -483,6 +483,36 @@ if params.coalitions then
     c.country[#c.country + 1] = m[2]
   end
 end
+-- Ground groups placed in the mission itself (the darkroom, campaign/darkroom.py: targets to
+-- photograph in a mission without the campaign bridge): { side, country (id), country_name, name,
+-- units = { { type, name, x, y, heading (radians) } } }. They stand still where they're put.
+for _, gg in ipairs(params.ground_groups or {}) do
+  local c = mission.coalition[gg.side]
+  assert(c, "ground_groups: no coalition " .. tostring(gg.side))
+  c.country = c.country or {}
+  local ctry
+  for _, x in ipairs(c.country) do if x.id == gg.country then ctry = x end end
+  if not ctry then
+    ctry = { id = gg.country, name = gg.country_name or tostring(gg.country) }
+    c.country[#c.country + 1] = ctry
+  end
+  ctry.vehicle = ctry.vehicle or {}
+  ctry.vehicle.group = ctry.vehicle.group or {}
+  local gmax, umax = max_ids()
+  local first = gg.units[1]
+  local g = { groupId = gmax + 1, name = gg.name, task = "Ground Nothing", taskSelected = true, visible = false,
+              hidden = false, lateActivation = false, uncontrollable = false, start_time = 0,
+              x = first.x, y = first.y, units = {},
+              route = { points = { { x = first.x, y = first.y, alt = 0, type = "Turning Point", action = "Off Road",
+                                     speed = 0, ETA = 0, ETA_locked = true, speed_locked = true, formation_template = "",
+                                     task = { id = "ComboTask", params = { tasks = {} } } } } } }
+  for i, u in ipairs(gg.units) do
+    g.units[i] = { unitId = umax + i, name = u.name, type = u.type, x = u.x, y = u.y, heading = u.heading or 0,
+                   skill = "Average", playerCanDrive = false }
+  end
+  local list = ctry.vehicle.group
+  list[#list + 1] = g
+end
 for side, b in pairs(params.bullseye or {}) do
   if mission.coalition[side] then mission.coalition[side].bullseye = { x = b.x, y = b.y } end
 end

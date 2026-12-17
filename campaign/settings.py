@@ -95,6 +95,12 @@ class ServerConfig:
     # it (version 24); at this speed.
     ride_to_jet: bool = True
     ride_kmh: float = 50.0
+    # Target photos (campaign/darkroom.py, backlog item 50): after a strike, BAI, SEAD or DEAD flight is
+    # committed, the host's DCS (client script 37) loads a darkroom mission and photographs the
+    # target for the kneeboard. Its camera's field of view across the screen (degrees; Run 77: 80
+    # after DCS's zoom reset, on a 3440x1440 screen).
+    darkroom: bool = True
+    darkroom_fov: float = 80.0
     # The rest of a committed flight's squadron parked round its jets as statics, at most this many
     # (campaign/dressing.py; with the ride). 0: none.
     squadron_statics: int = 12
@@ -159,7 +165,7 @@ class ServerConfig:
 SERVER_TYPES: dict[str, type | tuple[type, ...]] = {
     "host": str, "port": int, "save": str, "autosave_s": (int, float), "status_s": (int, float), "slot_sides": list,
     "player_start": str, "map_refresh_s": (int, float), "map_live_s": (int, float), "mission_template": str, "missions_dir": str,
-    "ride_to_jet": bool, "ride_kmh": (int, float), "squadron_statics": int, "ground_crew": bool, "crew_nm": (int, float), "base_works": bool, "armed_stand_ins": bool,
+    "ride_to_jet": bool, "ride_kmh": (int, float), "darkroom": bool, "darkroom_fov": (int, float), "squadron_statics": int, "ground_crew": bool, "crew_nm": (int, float), "base_works": bool, "armed_stand_ins": bool,
     "max_flight_size": int, "parked_nm": (int, float), "max_speed": int, "messages_to_chat": bool,
     "god_view": bool, "god_view_toggle": bool,
 }

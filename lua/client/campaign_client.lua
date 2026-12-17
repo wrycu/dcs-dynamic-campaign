@@ -34,6 +34,8 @@ RPC methods (server -> this client):
                         header, text, duration }
   campaignStrip(s)      version 33: the ride's strip at the top centre, s = { station, header, text },
                         updated in place; nil removes it (so does getting in a jet)
+  campaignPhoto(spec)   version 37, the host only (backlog item 50, the darkroom): take pictures of
+                        targets with DCS's free camera and its own screenshot; see photo_tick
 This client -> server:
   campaignClientHello(version, modules)   on each mission load, so the server knows the script is here;
                         modules (version 31): this PC's Mods/aircraft folders, comma separated.
@@ -50,7 +52,7 @@ network (DCS can't send RPC to itself).
 Lua 5.1 (DCS).
 ]]
 
-local VERSION = 36
+local VERSION = 37
 
 local function log_info(msg) log.write("CAMPAIGN-CLIENT", log.INFO, msg) end
 local function log_error(msg) log.write("CAMPAIGN-CLIENT", log.ERROR, msg) end
@@ -2109,10 +2111,13 @@ local function watch_slot()
   end
 end
 
+local darkroom   -- item 50's target photos (below)
+
 local function auto_open_map()
   if not auto_open or os.clock() < auto_open then return end
   auto_open = nil
   if ride then return end   -- riding to the jet (P22): the camera is the show
+  if darkroom.active() then return end  -- the darkroom (item 50): the camera is taking pictures
   if ride_soon_until and os.clock() < ride_soon_until then   -- and it's on its way
     held_open = true
     return
@@ -2126,6 +2131,169 @@ local function auto_open_map()
     auto_pending = true   -- the server's first map isn't here yet
   end
 end
+
+-- ---------- Item 50: the darkroom (target photos, proof P17 / Run 77) ----------
+-- The server loads a darkroom mission (campaign/darkroom.py: the targets in place, at their time on
+-- target) on the host's own DCS and sends campaignPhoto(spec). Once the host's slot screen is gone,
+-- this puts the free camera (F11) at each shot with Export.LoSetCameraPosition every frame (Run 77:
+-- it holds there), waits for it to settle and the terrain to load, presses DCS's "Make Screenshot"
+-- (iCommandScreenShot) and finds the new file in Saved Games/DCS/Screenshots. The info bar is
+-- turned off for the shots and back on after. Progress goes back as campaignWebEvent("photo", json).
+-- spec = { shots = { { name, p = {x, y, z}, x, y, z (the camera's axes: looking, up, right) }, ... },
+--          settle_s = 3, first_settle_s = 6, info_bar = true (toggle it off and back) }
+-- Export coordinates: x north, y up, z east.
+-- One local, its insides in a function of their own: the script's main function is at Lua's
+-- limit of 200 locals.
+darkroom = (function()
+local darkroom = {}
+local PHOTO_HOLD_M = 2.0       -- the camera read back this close to where it was put: it held
+local PHOTO_FILE_S = 8.0       -- after the screenshot key, look for the new file this long
+local PHOTO_VIEW_S = 120.0     -- the slot screen still up after this long: give up
+local PHOTO_SHOT_S = 30.0      -- a camera that doesn't hold in this long: skip the shot
+local photo = nil
+
+local function photo_event(t) to_server("campaignWebEvent", "photo", net.lua2json(t)) end
+
+local function photo_press(command)
+  local set = export_fn("LoSetCommand")
+  if not set then return "no LoSetCommand" end
+  local ok, Input = pcall(require, "Input")
+  local env = ok and type(Input) == "table" and type(Input.getEnvTable) == "function" and Input.getEnvTable()
+  local id = type(env) == "table" and type(env.Actions) == "table" and env.Actions[command]
+  if not id then return "no " .. command end
+  local ok2, err = pcall(set, id)
+  return ok2 and command or ("LoSetCommand: " .. tostring(err))
+end
+
+local function photo_files()
+  for _, d in ipairs({ "Screenshots", "ScreenShots" }) do
+    local dir = lfs.writedir() .. d
+    local files = {}   -- (Run 77: declared with the pcall, the function wrote a global and failed)
+    local ok = pcall(function()
+      for f in lfs.dir(dir) do
+        if f ~= "." and f ~= ".." then files[f] = true end
+      end
+    end)
+    if ok then return dir, files end
+  end
+  return nil, {}
+end
+
+local function photo_paused()
+  local paused = false
+  pcall(function() paused = Sim.getPause() end)
+  return paused
+end
+
+local function photo_finish(why)
+  if photo.info_off then photo_press("iCommandInfoOnOff") end
+  photo_event({ step = "done", why = why, taken = photo.taken, shots = #photo.shots })
+  log_info("photo: done (" .. why .. ")")
+  photo = nil
+end
+
+local function photo_start_shot()
+  photo.stage, photo.held_since, photo.give_up = "place", nil, os.clock() + PHOTO_SHOT_S
+end
+
+local function photo_tick()
+  local set, get = export_fn("LoSetCameraPosition"), export_fn("LoGetCameraPosition")
+  if not (set and get) then return photo_finish("no LoSetCameraPosition here") end
+  if photo.stage == "view" then
+    -- The host's game is paused while its slot screen is up (see watch_slot): wait for it to go.
+    if not photo_paused() then
+      photo.view = photo.view or os.clock()
+      if os.clock() - photo.view < 1.0 then return end   -- let the view come up
+      photo_event({ step = "view", after_s = os.clock() - photo.started, tried = photo.tried })
+      photo_press("iCommandViewFree")
+      photo_press("iCommandViewAngleDefault")   -- Run 77: 80 degrees across after this
+      if photo.want_info_off then photo.info_off = photo_press("iCommandInfoOnOff") == "iCommandInfoOnOff" end
+      pcall(close_map)
+      return photo_start_shot()
+    end
+    photo.view = nil
+    if not photo.tried and os.clock() - photo.started > 3 then
+      -- Out of the slot screen as a spectator, as Fly does for a slot (enter()); may not be enough
+      -- for the stock dialog: then the server asks the host to pick Spectators.
+      photo.tried = true
+      pcall(function() net.force_player_slot(net.get_my_player_id(), 0, "") end)
+      pcall(function() Sim.setViewPause(false) end)
+      pcall(function() Sim.setPause(false) end)
+      photo_event({ step = "waiting", why = "the slot screen is up" })
+    end
+    if os.clock() - photo.started > PHOTO_VIEW_S then return photo_finish("the slot screen never went") end
+    return
+  end
+  local s = photo.shots[photo.i]
+  local okc, c = pcall(get)
+  c = okc and type(c) == "table" and type(c.p) == "table" and c or nil
+  local d = c and math.sqrt((c.p.x - s.p.x) ^ 2 + (c.p.y - s.p.y) ^ 2 + (c.p.z - s.p.z) ^ 2) or math.huge
+  pcall(set, { p = s.p, x = s.x, y = s.y, z = s.z })
+  if photo.stage == "place" then
+    if d < PHOTO_HOLD_M then
+      photo.held_since = photo.held_since or os.clock()
+      local settle = photo.i == 1 and photo.first_settle_s or photo.settle_s
+      if os.clock() - photo.held_since >= settle then
+        photo.dir, photo.before = photo_files()
+        photo.pressed = photo_press("iCommandScreenShot")
+        photo.stage, photo.give_up, photo.cam = "snap", os.clock() + PHOTO_FILE_S, c
+      end
+    else
+      photo.held_since = nil
+      if os.clock() > photo.give_up then
+        photo_event({ step = "failed", i = photo.i, name = s.name, why = "the camera never held" })
+        photo.stage = "next"
+      end
+    end
+  elseif photo.stage == "snap" then
+    local dir, files = photo_files()
+    local new = nil
+    for f in pairs(files) do if not photo.before[f] then new = f end end
+    if new or os.clock() > photo.give_up then
+      if new then photo.taken = photo.taken + 1 end
+      photo_event({ step = new and "taken" or "failed", i = photo.i, name = s.name, file = new, dir = dir,
+                    cam = photo.cam, why = (not new) and ("no new screenshot (" .. tostring(photo.pressed) .. ")") or nil })
+      photo.stage = "next"
+    end
+  end
+  if photo.stage == "next" then
+    photo.i = photo.i + 1
+    if photo.i > #photo.shots then return photo_finish("all shots") end
+    photo_start_shot()
+  end
+end
+
+function RPC.method.campaignPhoto(sender_id, spec)
+  if not from_server(sender_id) or not Sim.isServer() then return end   -- the host renders: only it
+  spec = type(spec) == "table" and spec or {}
+  if type(spec.shots) ~= "table" or #spec.shots == 0 then
+    photo_event({ step = "done", why = "no shots", taken = 0, shots = 0 })
+    return
+  end
+  photo = { shots = spec.shots, i = 1, stage = "view", started = os.clock(), taken = 0,
+            settle_s = tonumber(spec.settle_s) or 3, first_settle_s = tonumber(spec.first_settle_s) or 6,
+            want_info_off = spec.info_bar ~= false }
+  auto_open, auto_pending = nil, false
+  pcall(close_map)
+  photo_event({ step = "start", shots = #photo.shots })
+  log_info("photo: " .. #photo.shots .. " shots")
+end
+
+function darkroom.active() return photo ~= nil end
+function darkroom.tick()
+  if not photo then return end
+  local ok, err = pcall(photo_tick)
+  if not ok then
+    pcall(photo_event, { step = "done", why = "error: " .. tostring(err) })
+    photo = nil
+  end
+end
+function darkroom.stop()
+  if photo then pcall(photo_event, { step = "done", why = "the mission stopped" }) end
+  photo = nil
+end
+return darkroom
+end)()
 
 -- The aircraft modules this PC has: its Mods/aircraft folders ("FA-18C,A-10C_2,..."), so the server
 -- offers only the flights it can fly (version 31: the host joined an F-16 flight without the F-16).
@@ -2175,6 +2343,7 @@ function callbacks.onSimulationFrame()
       slot_check = math.huge   -- once
     end
   end
+  darkroom.tick()
   if auto_open then
     local ok, err = pcall(auto_open_map)
     if not ok then log_error("map auto open: " .. tostring(err)) end
@@ -2183,6 +2352,7 @@ end
 
 function callbacks.onSimulationStop()
   ride = nil
+  darkroom.stop()
   auto_open, auto_pending = nil, false
   slot_key, slot_armed, slot_check = nil, false, 0
   close_web()

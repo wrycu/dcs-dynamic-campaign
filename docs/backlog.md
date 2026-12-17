@@ -1067,8 +1067,8 @@ airfields (counting parked aircraft and wrecks).
     three kinds: ZU-23s (open, closed, on a Ural), the ZSU-23-4, the ZSU-57-2, the S-60, and a
     pair of Strela-1s or Strela-10s at most; blue 2-6: Vulcan, Avenger, Gepard, Chaparral,
     Bofors, M45 Quadmount (blue had none before). The first kind is always a gun.
-- **Still to see:** traffic in (AI flights home near players are spawned in DCS by the air
-  bubble). Players flying recon is item 56.
+- **Still to see:** the stores and blow-up in a campaign mission, item 64 (the garrison and
+  traffic in seen 2026-12-17). Players flying recon is item 56.
 
 ## 44. A living battlefield
 
@@ -1313,6 +1313,28 @@ To find out:
 - **When:** pictures taken ahead of the flight (the target is planned well before take-off), and
   for moving targets (a ground formation) only where it was last seen.
 - **What's marked:** the aim points, north, the attack heading and a scale.
+
+**Proof P17, Run 77 (2026-12-17): DCS's own graphics work two ways** (`tools.target_photo_probe`,
+lua/devtools/photo_probe.lua):
+- **The war map's satellite view** zoomed on the target, our drawing over it: sharp well past
+  0.25 nm, our footprints in the right places, no new client code. The imagery is the editor's,
+  plainer than the 3D scene, and shows no units (we draw them).
+- **Photos from a DCS that renders** (the host's): the free camera placed with
+  `LoSetCameraPosition` holds, `LoSetCommand(iCommandScreenShot)` saves the picture, and with the
+  camera known and the field of view 80° (after `iCommandViewAngleDefault`) the vehicles, run-in,
+  north and scale drawn by projection sit on the real ones. Still to do: hide the status bar and
+  chat, a narrower view for the run-in (zoom), screenshots without the multiplayer announcement
+  (a single-player "darkroom" mission), and the time of day and weather at the time on target.
+
+**Built and seen in DCS (Run 78, 2026-12-17):** the darkroom after a commit (campaign/darkroom.py,
+client script 37, `[server] darkroom`). Committing a strike, BAI, SEAD or DEAD flight builds the
+session mission, then loads a darkroom mission on the host's DCS (the target's vehicles placed as
+the spawner will, at the time on target with its weather, labels off, no campaign bridge), takes an
+overhead and a run-in picture, draws on them and adds a TARGET PHOTOS kneeboard page, then loads the
+session mission; about 30 s on a commit. The host's slot screen goes by itself (the script moves it to
+spectators). After Run 78: the run-in picture has one ring round the target, the numbers only overhead (18 had
+piled up), and the commit's message goes before the darkroom loads. A target the side only believes is there (item 10) is photographed
+where it really is, as the target page places it.
 
 ## 51. DEAD apart from SEAD (asked for 2026-12-01)
 
@@ -1729,6 +1751,25 @@ first targets differ where it makes sense, the goal and strategy staying. docs/s
 
 **Not yet:** seen in DCS (a new campaign: `--new`). Red's air defence round Damascus and its
 military sites stay where the map puts them.
+
+## 64. Living airfields in a campaign mission (asked for 2026-12-17)
+
+Item 43 is seen in `tools.works_mockup` (2026-12-17); some of its campaign side is not yet seen
+in DCS.
+
+**Seen in a campaign mission (2026-12-17):** each base's air defence, varied, on its own posts
+with the rest of the garrison; the bubble; AI traffic landing and taking off near players.
+
+**Still to check** in a campaign mission:
+- **Ground crew at other bases:** crew appear round the parked aircraft of a base when a player
+  comes within `crew_nm` (10 nm), and go about 15 nm out.
+- **Stores hit by players:** bombing fuel or ammunition counts as a strike for the player's
+  side (struck, result unknown). After landing, the BDA message says "fuel stores N% gone".
+  The war map leaves the stores out except in god view.
+- **Stores hit by the AI:** after an AI strike on a base, its works show wrecks for the share
+  that's short.
+- **Blow-up:** a base whose stores are short when the works are laid shows the map's own
+  wrecks. Neighbours killed by the blasts don't count as losses.
 
 ## Minor improvements
 

@@ -12,7 +12,8 @@
    The mission's date, time and weather are the campaign's now (its calendar, ``Engine.calendar``,
    and campaign/weather.py; the kneeboard and taxi pages are made with that weather). A mission
    that comes up at another time (the template after a restart) is replaced by one built at the
-   campaign's (``catch_up``). The template's own player slots are dropped. The Hooks then load it, so everyone goes back to the
+   campaign's (``catch_up``). The template's own player slots are dropped. For a strike, BAI, SEAD or DEAD flight the darkroom first photographs its target
+   (campaign/darkroom.py) for a kneeboard page. The Hooks then load it, so everyone goes back to the
    slot screen. Refused while a player is in a jet: the reload would take it away.
 3. **Fly:** from ``FLY_OPEN_S`` before take-off, a seat's Fly button moves its player into their
    slot (``force_player_slot``; they must be blue) and the client script puts them in the
@@ -47,6 +48,7 @@ from . import base_mission, comms, kneeboard, navaids, taxi_brief
 from .geography import Geography, load_geography
 from .theater import theater_dir
 from .base_works import BaseWorks
+from .darkroom import Darkroom
 from .dressing import Dressing
 from .warmap import Picture
 from .rides import Rides
@@ -160,6 +162,7 @@ class Session:
         self.rides = Rides(engine)
         self.dressing = Dressing(engine, self.rides)   # the squadron parked round the jets (item 49)
         self.works = BaseWorks(engine, self.rides)     # camps, towers, fuel and ammunition at bases near players (item 43)
+        self.darkroom = Darkroom(engine, self)          # target photos for the kneeboard (item 50)
 
     @property
     def st(self):
@@ -256,10 +259,18 @@ class Session:
         try:
             f.committed = True
             name = await self.build()
+            # Item 50: a strike's target photographed first in the darkroom (a mission of its own on
+            # the host's DCS), the page added to the session mission just built. Said before the
+            # darkroom loads: it has no mission bridge for DCS's messages (Run 78).
+            photo = self.darkroom.plan(f)
+            restart = (f"The mission restarts into the darkroom to photograph its target, then (about "
+                       f"{RELOAD_DELAY_S + 30} s) with its jets." if photo is not None else
+                       f"The mission restarts in {RELOAD_DELAY_S} s with its jets.")
             await self.e.messages.send(Message(
-                Precedence.FLASH, Station.SERVER, f"{f.callsign} {f.mission} is committed. The mission restarts in "
-                f"{RELOAD_DELAY_S} s with its jets. Pick blue when it's loaded; Fly opens at "
-                f"{self.tod(f.takeoff_time - FLY_OPEN_S)}.", duration=RELOAD_DELAY_S + 5))
+                Precedence.FLASH, Station.SERVER, f"{f.callsign} {f.mission} is committed. {restart} Pick blue when "
+                f"it's loaded; Fly opens at {self.tod(f.takeoff_time - FLY_OPEN_S)}.", duration=RELOAD_DELAY_S + 5))
+            if photo is not None:   # never raises: without the page, the session goes ahead
+                await self.darkroom.develop(f, photo, name)
             await self.e.hooks_call("load_mission", {"file": name, "delay": RELOAD_DELAY_S})
             log.info("SESSION %s committed by player %s; loading %s in %d s", f.id, player_id, name, RELOAD_DELAY_S)
             self.e.save_if_due(force=True)
@@ -545,6 +556,7 @@ class Session:
             f.slots = {s: ids[seat_name(f, s)] for s in range(1, f.aircraft + 1) if seat_name(f, s) in ids}
             log.info("SESSION %s has its jets: %s", f.callsign,
                      ", ".join(f"{seat_name(f, s)} slot {i}" for s, i in sorted(f.slots.items())) or "no Client seats")
+        await self.push_rules()   # now, not after the extras below: they take seconds (Run 79)
         try:
             await self.rides.on_mission(groups, [f for f in self.committed() if f.slots])
         except Exception as e:  # noqa: BLE001 - stand-ins and rides are extras: Fly still works without them
@@ -616,6 +628,7 @@ class Session:
     def on_player(self, data: dict[str, Any]) -> None:
         """A player took a campaign slot from the slot list: a free seat is theirs now. Also the
         Hooks' mission_load: the file DCS has loaded."""
+        self.darkroom.on_player(data)   # the darkroom loaded, the host's photos
         if data.get("kind") == "mission_load" and data.get("file") and data.get("stage") in ("begin", "end", "start"):
             self.loaded_file = str(data["file"]).replace("/", "\\").rsplit("\\", 1)[-1]
             return

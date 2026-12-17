@@ -492,6 +492,8 @@ for cb, stage in pairs({ onMissionLoadBegin = "begin", onMissionLoadEnd = "end",
                          onSimulationStart = "start", onSimulationStop = "stop" }) do
   callbacks[cb] = safe(cb, function()
     if not Sim.isServer() then return end
+    -- slot ids belong to one mission: the last one's per-slot rules don't carry over
+    if stage == "begin" and H.rules then H.rules.slots = {} end
     emit("mission_load", { stage = stage, file = mission_file(), real_time = Sim.getRealTime() })
   end)
 end

@@ -293,12 +293,13 @@ class Engine:
         """The campaign clock: what dwell times, pins and watchdogs are measured on."""
         return self.state.clock
 
-    async def mission_call(self, op: str, data: dict[str, Any]) -> Any:
+    async def mission_call(self, op: str, data: dict[str, Any], timeout: float = 10.0) -> Any:
+        """``timeout``: seconds to wait for the answer (long surveys, e.g. a base's works, ask for more)."""
         if self._mission_call:
             return await self._mission_call(op, data)
         if self.bridge is None:
             raise BridgeError("no bridge")
-        return await self.bridge.call(Src.MISSION, op, data)
+        return await self.bridge.call(Src.MISSION, op, data, timeout=timeout)
 
     async def hooks_call(self, op: str, data: dict[str, Any]) -> Any:
         if self._hooks_call:

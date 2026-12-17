@@ -363,6 +363,19 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class MissionCallTests(unittest.IsolatedAsyncioTestCase):
+    async def test_a_long_survey_can_wait_longer(self):
+        # Run 78: the base works' surveys passed timeout= and every one failed with a TypeError.
+        from unittest import mock
+        from campaign.protocol import Src
+        e = Engine(settings(), TestScenario())
+        e.bridge = mock.Mock(call=mock.AsyncMock(return_value={"ok": 1}))
+        self.assertEqual(await e.mission_call("query", {"what": "footprints"}, timeout=180), {"ok": 1})
+        e.bridge.call.assert_awaited_with(Src.MISSION, "query", {"what": "footprints"}, timeout=180)
+        await e.mission_call("query", {})
+        self.assertEqual(e.bridge.call.await_args.kwargs["timeout"], 10.0)
+
+
 class FastTimeTests(unittest.IsolatedAsyncioTestCase):
     """The war map's time buttons (Engine.set_speed): fast only while nothing of the war is in DCS."""
     make, connect, report = EngineTests.make, EngineTests.connect, EngineTests.report

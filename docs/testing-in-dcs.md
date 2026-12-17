@@ -2128,3 +2128,113 @@ Host from your DCS, any save (campaign.json). Copy the new client script first (
 **Run 76 (2026-12-05): confirmed in game.** The time buttons work as above: the row shows, the war
 runs at the speed pressed, it drops to real time for Fly and for a player in DCS, and the session
 mission starts at the campaign's time.
+
+## Run 77: target pictures from DCS itself (`tools.target_photo_probe`), proof P17
+
+Can a target picture (backlog items 29 and 50) be made from DCS's own graphics? (a) The war map's
+satellite view, zoomed on the target, with our drawing over it; (b) photos the host's DCS takes
+from camera positions the server picks, with the drawing added afterwards. About 20 minutes.
+
+Copy the photo probe into the Hooks (delete it after the run), then restart DCS:
+`cp lua/devtools/photo_probe.lua ~/Games/dcs-world/drive_c/users/tim/"Saved Games"/DCS/Scripts/Hooks/`.
+The client script and the campaign Hooks are the ones you have.
+
+1. `python3 -m tools.target_photo_probe`. Host `campaign-dev/campaign-p20.miz` (MULTIPLAYER > New
+   server) and stay a spectator. The probe spawns a red SA-6 battery 1.5 nm north of Khalkhalah
+   and prints `TARGET SA-6 ... 5 vehicles found of 5 ... N buildings near`. Type `-help` in chat.
+2. **(a)** `-sat`: the war map opens on Satellite, 1.5 nm across, with the battery's vehicles in
+   red and numbered, building outlines in white, the run-in arrow, N and a scale bar. Then
+   `-sat 0.5`, `-sat 0.25` and zoom in with the wheel. Say: how close the imagery stays sharp,
+   whether the white outlines sit on the buildings in the imagery, and whether the drawing is
+   readable. Do `-sat 1.5 map` too, to compare.
+3. **(b)** `-keys`: the probe prints a `PHOTO {"step":"keys", ...}` line. Send it.
+4. `-place`: the view goes to the free camera and steps through four shots (straight down with
+   north up, straight down with the run-in up, 1.5 nm out on the run-in, 1 nm off to the side),
+   holding each one for 3 s. Did the camera go there and stay put?
+5. `-photo`: the same, with a screenshot of each. The probe saves them in `build/target_photos/`,
+   both the raw picture and one with the drawing (`<shot>_fov70.png`). Check whether the red boxes
+   sit on the vehicles. If they're off by a consistent zoom,
+   `python3 -m tools.target_photo_probe --overlay build/target_photos --fov 50,60,70,80,90`
+   redraws them; tell me which field of view lines up.
+6. `-at N E` moves the battery (for example somewhere with more buildings) and `-hdg 200` changes
+   the run-in; repeat 2 and 5 if it's worth it. Labels on screen (if the mission shows them)
+   will show in the photos; say so.
+
+Send the probe's output, the `PHOTO-PROBE` lines from dcs.log, and a couple of the drawn pictures.
+
+**Run 77 (2026-12-17): both work.**
+- **(a) Satellite view:** the war map opens on the battery in Satellite mode and stays sharp
+  zoomed in far past 0.25 nm (roads, lane markings, trees). The ground between the features is
+  flat colour: the editor's imagery has less detail than the 3D scene. The vehicles' footprints
+  sit where the photos show them (launcher 4 on the west edge of the highway). Problems in the
+  drawing: the footprints drew as open outlines with no fill, the numbers sit 35 m off their
+  vehicles (too far once zoomed in), and the N arrow's letter and the scale bar were off the
+  window (the map window is wide: `scale` is the width, so ±0.8 of half of it north or south is
+  out of view). No buildings near this spot, so their footprints weren't checked against the imagery.
+- **(b) Photos:** `-keys` found all three commands (screenshot 257, F11 16, zoom reset 177).
+  `-place` held every shot in F11 on the first try (`LoSetCameraPosition` every frame, read back
+  exactly). `-photo`: DCS took all four screenshots (3440x1440 .jpg in `Saved Games/DCS/Screenshots`)
+  but the probe reported "no new screenshot file": a bug in the folder listing (a `local` declared
+  with the `pcall`, so the function wrote a global). Fixed; the pictures were drawn offline.
+- **Field of view:** with the zoom reset, the free camera's horizontal field of view is **80°**
+  (on a 3440x1440 screen): at 80 the boxes sit on the vehicles to a few pixels in the straight-down
+  shot; at 70 they're about 15% too far out.
+- **In the pictures:** the bottom status bar (F11's position readout) and the chat window, if
+  open. In multiplayer DCS also tells everyone "BLUE player ... took a screenshot".
+- **The run-in shot** (1.5 nm, 1500 ft, 80°) shows the battery tiny in a wide landscape: a true
+  eye's-view, but too wide to pick out the vehicles. A narrower view needs a zoom (not yet tried).
+
+## Run 78: the darkroom after a commit (`campaign.server`), backlog item 50
+
+Committing a strike, BAI, SEAD or DEAD flight should now photograph its target before the session
+mission loads (campaign/darkroom.py). About 20 minutes. Copy the new client script (version 37) and
+remove the photo probe from the Hooks, then restart DCS:
+`cp lua/client/campaign_client.lua ~/Games/dcs-world/drive_c/users/tim/"Saved Games"/DCS/Scripts/Hooks/`
+`rm ~/Games/dcs-world/drive_c/users/tim/"Saved Games"/DCS/Scripts/Hooks/photo_probe.lua`
+
+1. Run the campaign server as usual and host its mission from your DCS. As a blue spectator, join
+   a **DEAD, SEAD, BAI or strike** flight on the war map (one due off in 20 to 30 minutes), and
+   Commit. The log says `DARKROOM Colt 1: loading ...campaign-darkroom.miz (N vehicles, run-in ...)`.
+   DCS says "Photographing Colt 1's target" and loads the darkroom.
+2. **The slot screen:** in the darkroom you land on the slot screen. Wait 5 s without touching
+   anything: does it go by itself (the script asks to be a spectator)? If not, the chat asks you
+   to pick Spectators: do. Say which happened.
+3. **The shots:** the view goes to the free camera above the target (no info bar at the bottom),
+   then out on the run-in, a few seconds each. Don't press anything. Log lines:
+   `DARKROOM {"step": "taken", ...}` twice, then `done`. Then the session mission loads as after
+   any commit.
+4. **The page:** in the jet, the kneeboard has **TARGET PHOTOS** after the target page: the target
+   from overhead with the run-in up and from the run-in, the vehicles ringed and numbered, the
+   run-in arrow, N and a scale. Do the rings sit on the vehicles? Is the light right for the time
+   on target? Is anything on screen in the pictures (chat, messages, the map)?
+5. A **CAP or CAS** commit goes straight to the session mission, as before (`DARKROOM ...: no
+   photos (a CAP flight)`).
+
+Send the server log's DARKROOM lines, and the page (or a screenshot of it). The raw pictures are in
+the save's `darkroom/` folder (`build/saves/darkroom/` by default).
+
+**Run 78 (2026-12-17): confirmed in game.** Committing Uzi 3 (BAI on an SA-A tank battalion, 18
+vehicles, in a town) built the session mission, loaded the darkroom, took both pictures and loaded
+the session mission with a TARGET PHOTOS page after the target page. The darkroom added 27 s to the
+commit (13:05:56 to 13:06:23). **The slot screen went by itself:** the script's move to spectators
+left it 1.4 s after the darkroom loaded (no "pick Spectators" in the chat). No info bar, chat or
+map in the pictures; the light was the time on target's. Seen:
+- In the run-in picture (1 nm out) the 18 rings and numbers pile up on one spot: there it should
+  be one ring round the target, numbers only overhead.
+- The commit's "restarts in 15 s" message went while the darkroom was loaded (no campaign bridge):
+  `message failed: mission` (the war map's notice still went).
+**After Run 78:** the run-in picture has one ring round the target (numbers only in the overhead
+picture), and the commit's message ("restarts into the darkroom ... then with its jets") goes before
+the darkroom loads. Also fixed: `Engine.mission_call` takes a `timeout`, so the base works' surveys
+(`WORKS <base>: what's there unknown: ... unexpected keyword argument 'timeout'`) run again.
+
+**Run 79 (2026-12-17): the Run 78 fixes confirmed.** Uzi 3 again: the commit's message went
+before the darkroom (no `message failed`), the darkroom took 23 s (14:39:50 to 14:40:13), the run-in
+picture has one ring round the target and the overhead one the numbers, and the works surveyed King
+Hussein Air College (55 spots, 4851 buildings, 17 works). Seen: **the player's own seat was refused
+for 10 s** after the session mission loaded (`slot_denied ... (Uzi 3 has gone to the AI)`, five
+times, then `player_slot`). Slot ids belong to one mission, but the last mission's closed slot (Uzi
+3 went to the AI there) stayed in the Hooks' rules until the session pushed new ones, at the end of
+`on_mission`, after the stand-ins, dressing and works (12 s). **After Run 79:** the Hooks drop the
+per-slot rules when a mission starts loading, and the session pushes its rules as soon as it knows
+the slots, before the extras. Copy the Hooks again.

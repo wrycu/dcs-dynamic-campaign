@@ -80,7 +80,7 @@ In order of value for the playable campaign, then risk.
 | P14 | DCS's built-in browser | 4 | (The F-4E's Virtual Browser, the same Chromium, doesn't open under Proton: 2026-11-19.) Does the CEF window render under Proton, open in-game with a key, work in VR, and load the engine's page? **Run 14l (2026-11-20): not under Proton.** The client script can open DCS's `WebViewWidget` and it fetches pages, but its renderer crashes on a Chromium check (CEF 106) as soon as it starts, so the window stays grey (the Start Here page too). The dxgui campaign window works instead. Not pursued: trying another Wine build would upgrade the shared DCS prefix. Decision: in-game UI = dxgui window; the full war map is a web page outside DCS. **Superseded 2026-11-26:** the war view lives inside DCS, and not on the F10 map; P21 tries DCS's own map widget in a dxgui window. |
 | P15 | Helicopter operations | 31 | Do AI transport and troop drops work well enough; can players carry campaign cargo? |
 | P16 | Spoken AWACS calls | 36 | Dropped with item 36 (2026-12-07). |
-| P17 | Target imagery | 29 | Can images be made automatically, or only descriptions? |
+| P17 | Target imagery | 29 | Can images be made automatically, or only descriptions? Yes, from DCS itself: the satellite map and host photos (Run 77, 2026-12-17). |
 | P18 | Electronic warfare | 33 | What does DCS model, and is it worth doing? |
 
 ## Phase 4: build depth

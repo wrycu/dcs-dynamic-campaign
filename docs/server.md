@@ -317,6 +317,16 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
     (56-70, with DCS's type, our range for it), and the front as HSD lines (up to 3 lines of 8
     points, steerpoints 31-55). Its steerpoints, DEST points and radios stay the mission's ("Do not
     upload tab data" on for those). Nothing known and no front near the route: no cartridge.
+  - **Target photos** (`darkroom`, campaign/darkroom.py): committing a strike, BAI, SEAD or DEAD
+    flight on a server hosted from DCS (the host's client script version 37 or later) first loads
+    a **darkroom** mission on the host's DCS: the target's vehicles where the spawner will put
+    them, at the time on target with its weather, no labels, no campaign bridge (the war holds
+    still). The host's camera takes two pictures (from overhead with the run-in up, and on the
+    run-in 1 nm out) with DCS's own screenshot; the server draws the vehicles' numbers, the
+    run-in, north and a scale on them and adds a **TARGET PHOTOS** kneeboard page after the
+    target page. Then the session mission loads as usual. About a minute or two longer than a
+    plain commit. The host has to be out of the slot screen: if the script can't leave it, the
+    chat asks the host to pick Spectators. The screenshots end up in the save's `darkroom/` folder.
   - **Fly** (`Fly Uzi 4-1 from 08:00`, greyed out until 20 min before take-off): the server moves
     the player into their slot (`force_player_slot`; they must be blue, spectators are fine) and
     the client script puts them in the cockpit, closing the map. Without the client script, take
@@ -385,6 +395,8 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
 
 | `ride_to_jet` | `true` | Fly as a ride in a Humvee to the jets, for players with client script 24 or later. |
 | `ride_kmh` | `50` | The Humvee's speed (5 to 80). |
+| `darkroom` | `true` | After a strike, BAI, SEAD or DEAD flight is committed, the host's DCS photographs its target in a darkroom mission for a kneeboard page (item 50; client script 37 on the host). |
+| `darkroom_fov` | `80` | The darkroom camera's field of view across the screen, in degrees, for drawing on the photos (Run 77: 80 after DCS's zoom reset). |
 | `god_view` | `false` | The war map and kneeboards show the enemy's struck targets as they are, not as blue believes them (item 28). With `god_view_toggle`, where each player starts. |
 | `god_view_toggle` | `false` | A God view button on the war map (client script 34) switches god view for each player. |
 

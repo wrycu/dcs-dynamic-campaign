@@ -287,6 +287,18 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         await self.s.seats_changed()
         self.assertEqual(self.e.hooks("slot_rules")[-1]["slots"], {})
 
+    async def test_the_rules_go_out_before_the_slow_extras(self):
+        """Run 79: the last mission's closed slots stayed in the Hooks for the ~12 s the stand-ins,
+        dressing and works took, refusing the player's own seat ("has gone to the AI")."""
+        self.s.closed = {"41": "Uzi 4 has gone to the AI"}   # the last mission's
+        seen = []
+
+        async def rides(*_a, **_k):
+            seen.append(self.e.hooks("slot_rules")[-1]["slots"] if self.e.hooks("slot_rules") else None)
+        with mock.patch.object(self.s.rides, "on_mission", side_effect=rides):
+            await self.loaded()
+        self.assertEqual(seen, [{"41": {"reason": "Uzi 4-1 opens at 02:15, 20 min before take-off"}}])
+
     async def test_a_mission_without_its_group_sends_it_to_the_ai(self):
         await self.commit()
         self.e.client_groups = []
