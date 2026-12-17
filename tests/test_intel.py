@@ -293,6 +293,22 @@ class MapTests(unittest.TestCase):
                       ab["info"])
         self.assertNotIn("Damaged", "\n".join(infos(self.picture(god_view=True))))
 
+    def test_an_airbases_stores_as_last_seen(self):
+        self.w.state.objectives["red_ab"].stores = {"fuel": 0.6}
+        self.intel.strike(Side.BLUE, "red_ab", "dead1", "Colt 4").hits = True   # seen full before
+        self.intel.looked(Side.BLUE, "red_ab", "recon")
+        b = self.intel.belief(Side.BLUE, "red_ab")
+        self.assertEqual(b.seen["fuel"], 0.4)
+        self.assertNotIn("ammo", b.seen)
+        self.assertIn("runway open, 8 aircraft on the ground, fuel stores 60% gone", Intel.bda_text(b))
+        ab = next(o for o in self.picture()["objects"] if o.get("sym") == "airbase" and o["label"].startswith("Red Ab"))
+        self.assertNotIn("Stores left", ab["info"])   # not on the map...
+        self.assertNotIn("fuel stores", ab["info"])
+        ab = next(o for o in self.picture(god_view=True)["objects"]
+                  if o.get("sym") == "airbase" and o["label"].startswith("Red Ab"))
+        self.assertIn("Stores left: fuel 40%", ab["info"])   # ...but in god view
+        self.assertIn("fuel stores 60% gone", ab["info"])
+
     def test_the_flights_target_shows_its_bda(self):
         self.intel.strike(Side.BLUE, "east_town", "dead1", "Colt 4")
         f = self.w.flight("bai2", "blue_sq", FlightState.PLANNED, mission="BAI", takeoff=self.w.state.clock + 1800,

@@ -22,7 +22,8 @@ stand-in for item 10, what each side knows).
 
 Kinds and what's measured (``measure``):
 - ``sam``: launchers, radars, can it fire (``sam_class``);
-- ``airbase``: the runway (``ObjectiveState.function``), aircraft on the ground;
+- ``airbase``: the runway (``ObjectiveState.function``), aircraft on the ground, its fuel and
+  ammunition stores (item 43: what's left, when short);
 - ``formation``: vehicles.
 """
 from __future__ import annotations
@@ -49,6 +50,7 @@ ABOUT_ROUND = 5            # ground contact counts to the nearest this
 BDA_BLIND_H = 10.0         # struck, unknown this long: the planner may strike it again without BDA (6 h: half went blind)
 
 SAM, AIRBASE, FORMATION = "sam", "airbase", "formation"
+STORES = {"fuel": "fuel", "ammo": "ammunition"}   # an airbase's stores (ObjectiveState.stores), as said
 
 
 @dataclass
@@ -254,7 +256,11 @@ class Intel:
             os_ = self.state.objectives[target_id]
             parked = sum(len(sq.parked()) for sq in self.state.squadrons.values()
                          if sq.base_id == target_id and sq.side is os_.owner)
-            return {"runway": round(os_.function(self.objs[target_id]), 2), "aircraft": parked}
+            out = {"runway": round(os_.function(self.objs[target_id]), 2), "aircraft": parked}
+            for store in STORES:   # its fuel and ammunition stores, shown short (item 43)
+                if os_.stores.get(store, 0.0) >= 0.005:
+                    out[store] = round(1 - os_.stores[store], 2)
+            return out
         u = self.state.ground_units.get(target_id)
         if u is None:
             return {}
@@ -371,8 +377,9 @@ class Intel:
         return f"BDA {b.name}: {Intel.seen_text(b)}" + (f" ({how})" if how else "")
 
     @staticmethod
-    def seen_text(b: Belief) -> str:
-        """What the side last saw there: ``runway 60% out, 3 aircraft on the ground``."""
+    def seen_text(b: Belief, stores: bool = True) -> str:
+        """What the side last saw there: ``runway 60% out, 3 aircraft on the ground`` (and an
+        airbase's stores short, unless not ``stores``)."""
         v, src = b.seen, (b.look.source if b.look else "")
         if b.kind == SAM:
             if src == "fired":
@@ -385,6 +392,8 @@ class Intel:
         elif b.kind == AIRBASE:
             out = round(100 * (1 - float(v.get("runway", 1.0))))
             what = (f"runway {out}% out" if out else "runway open") + f", {v.get('aircraft', 0)} aircraft on the ground"
+            if stores:
+                what += "".join(f", {STORES[k]} stores {round(100 * (1 - float(v[k])))}% gone" for k in STORES if k in v)
         else:
             n = int(v.get("vehicles", 0))
             what = "destroyed" if n <= 0 else (f"about {n} vehicles" if src == "contact" else plural(n, "vehicle"))

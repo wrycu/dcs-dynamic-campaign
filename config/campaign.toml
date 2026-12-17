@@ -31,6 +31,9 @@ parked_nm = 40
 max_speed = 16
 # Ground crew and equipment round the flight's jets and the squadron's parked ones (with the ride).
 ground_crew = true
+# ...and round the parked aircraft at every other airbase while a player is within this many nm of
+# it. 0: only at the players' own.
+crew_nm = 10
 # Every airbase within parked_nm of a player has the works of a base at war (camps, guard towers,
 # gun pits, a fuel farm, an ammunition dump, a fire station, a motor pool), the side's that holds it.
 base_works = true

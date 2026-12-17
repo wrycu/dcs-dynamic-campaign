@@ -247,7 +247,7 @@ def build_state(sd: ScenarioDef, theater: Theater | None = None, geo: Geography 
         owner = sd.owners.get(oid) or country_side.get(o.country or "", Side.NEUTRAL)
         st.objectives[oid] = ObjectiveState(id=oid, owner=owner)
         if sd.rules.get("garrisons", True) and o.area_of is None:
-            g = garrison_for(o, owner)
+            g = garrison_for(o, owner, seed)
             if g:
                 garrison_unit(st, o, owner, g)
     for oid in sd.owners:

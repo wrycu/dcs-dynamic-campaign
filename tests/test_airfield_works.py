@@ -71,11 +71,30 @@ class PlanTests(unittest.TestCase):
         works = aw.plan(ground(), Side.RED, "s", "ab")
         self.assertEqual({w.store for w in works if w.store}, {"fuel", "ammo"})
 
+    def test_the_garrisons_posts(self):
+        works = aw.plan(ground(), Side.RED, "s", "Ab")
+        for w in works:
+            for p in w.posts:   # in the work's ground
+                self.assertLessEqual(math.dist((p.pos.x, p.pos.y), (w.pos.x, w.pos.y)), aw.KINDS[w.kind].radius, w.variant)
+        roles = [p.role for w in works for p in w.posts]
+        self.assertGreaterEqual(roles.count("gun"), 4)
+        self.assertGreaterEqual(roles.count("vehicle"), 4)
+        self.assertGreaterEqual(roles.count("man"), 10)
+        for kind in aw.KINDS.values():   # every variant, every post
+            for v in kind.variants:
+                posts = aw.posts_of(v(), Pos(0, 0), 0.0)
+                for p in posts:
+                    self.assertLessEqual(math.hypot(p.pos.x, p.pos.y), kind.radius, aw.variant_name(v))
+                if kind.name == "gun pit":
+                    self.assertEqual([p.role for p in posts][0], "gun")
+
     def test_every_type_known(self):
         for kind in aw.KINDS.values():
             for v in kind.variants:
                 for p in v():
                     for t in p.types:
+                        if t in aw.POST_ROLES:
+                            continue
                         if t.startswith("@"):
                             self.assertIn(t, aw.SIDE_TYPES)
                         else:
@@ -104,7 +123,7 @@ class BaseWorksTests(unittest.IsolatedAsyncioTestCase):
                 "far": SimpleNamespace(type=ObjectiveType.AIRBASE, dcs_airbase="Far")}
         from campaign.model import ObjectiveState
         state = SimpleNamespace(seed="s", objectives={"ab": ObjectiveState("ab", Side.RED),
-                                                       "far": ObjectiveState("far", Side.BLUE)})
+                                                       "far": ObjectiveState("far", Side.BLUE)}, ground_units={})
         self.news = []
         pos = {"Ab": Pos(0, 0), "Far": Pos(500_000, 0)}
 
@@ -208,6 +227,69 @@ class BaseWorksTests(unittest.IsolatedAsyncioTestCase):
         os_.stores.clear()
         self.assertEqual(self.bw.BaseWorks.shown_dead(os_, works, key), set())
 
+    def test_stores_hit_outside_dcs_show_wrecks_too(self):
+        from campaign.model import ObjectiveState
+        works = aw.plan(ground(), Side.RED, "s", "Ab")
+        stock = [f"st:works_Ab_{i}#{k}" for i, w in enumerate(works, 1) if w.store == "ammo"
+                 for k, it in enumerate(w.items, 1) if it.type in aw.STOCK["ammo"]]
+        os_ = ObjectiveState("ab", Side.RED, stores={"ammo": 0.5})   # an AI strike: nothing named
+        dead = self.bw.BaseWorks.shown_dead(os_, works, "Ab", {"9": ("ammo", "BUNKERHILL")})
+        self.assertEqual(len(dead), round(0.5 * (len(stock) + 1)))
+        self.assertTrue(dead <= set(stock) | {"9"})
+        self.assertEqual(dead, self.bw.BaseWorks.shown_dead(os_, works, "Ab", {"9": ("ammo", "BUNKERHILL")}))
+
+    async def test_a_players_hit_is_a_strike_for_their_intel(self):
+        from types import SimpleNamespace
+        self.e.air_bubble.observers = [self.Observer(Pos(0, 0))]
+        await self.tick()
+        name = next(iter(self.w.laid["Ab"].types))
+        struck = []
+        strike = SimpleNamespace(hits=False)
+        self.e.warmap = SimpleNamespace(intel=SimpleNamespace(strike=lambda *a: struck.append(a) or strike))
+        self.e.state.flights = {"f1": SimpleNamespace(id="f1", squadron_id="sq", callsign="Colt 4")}
+        self.e.state.squadrons = {"sq": SimpleNamespace(side=Side.BLUE)}
+        self.w.on_event({"kind": "kill", "killer": {"name": "fl:f1#1"}, "victim": {"name": name}})
+        self.assertEqual(struck, [(Side.BLUE, "ab", "f1", "Colt 4")])
+        self.assertTrue(strike.hits)
+        self.w.on_event({"kind": "kill", "killer": {"name": "fl:f1#1"}, "victim": {"name": "st:other#1"}})
+        self.assertEqual(len(struck), 1)
+
+    async def test_the_garrison_at_its_posts(self):
+        from types import SimpleNamespace
+        from campaign.ground_spawn import build_ground_spawn
+        from campaign.model import GroundOrder, GroundRole, GroundUnit, ObjectiveType, SpawnState
+        comp = {"Infantry AK": 24, "Paratrooper AKS-74": 8, "Soldier RPG": 8, "BTR-80": 4, "ZU-23 Emplacement": 4,
+                "ZSU-23-4 Shilka": 2}
+        u = GroundUnit("gar_ab_1", Side.RED, "Ab garrison", GroundRole.GARRISON, dict(comp), Pos(0, 0), "ab",
+                       GroundOrder.HOLD, full_composition=dict(comp), ring_m=1500, spawn=SpawnState.SPAWNED)
+        self.e.state.ground_units[u.id] = u
+        respawned = []
+
+        async def respawn(uid):
+            respawned.append(uid)
+            return True
+        self.e.ground = SimpleNamespace(respawn=respawn)
+        self.e.air_bubble.observers = [self.Observer(Pos(0, 0))]
+        await self.tick()
+        works = self.w.laid["Ab"].works
+        guns = [p.pos for w in works for p in w.posts if p.role == "gun"]
+        vehicles = [p.pos for w in works for p in w.posts if p.role == "vehicle"]
+        ad = (guns + vehicles)[:6]   # the air defence to the gun posts first
+        self.assertEqual(u.posts["ZSU-23-4 Shilka"] + u.posts["ZU-23 Emplacement"], ad)
+        self.assertEqual(u.posts["BTR-80"], (guns + vehicles)[6:10])
+        self.assertTrue(u.posts["Infantry AK"])
+        self.assertEqual(respawned, ["gar_ab_1"])   # it was in DCS already: put back on its posts
+        # A gun lost: the others keep their posts.
+        u.composition["ZU-23 Emplacement"] -= 1
+        units = build_ground_spawn(u).data["group"]["units"]
+        zus = [(x["x"], x["y"]) for x in units if x["type"] == "ZU-23 Emplacement"]
+        self.assertEqual(zus, [(round(p.x, 1), round(p.y, 1)) for p in u.posts["ZU-23 Emplacement"][:3]])
+        # Laid again, the same posts: not moved again.
+        await self.w.on_mission()
+        if self.w.task is not None:
+            await self.w.task
+        self.assertEqual(respawned, ["gar_ab_1"])
+
     async def test_the_airfields_own_stores_count_too(self):
         self.w.scenery_stock["Ab"] = {"777": ("fuel", "FUEL_STORAGE_TANKS")}
         self.e.air_bubble.observers = [self.Observer(Pos(0, 0))]
@@ -219,24 +301,6 @@ class BaseWorksTests(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(os_.stores["fuel"], 1 / (len(fuel) + 1))
         self.w.on_event({"kind": "scenery_destroyed", "object": {"name": "778", "type": "SYRIA_HOUSE_02"}})
         self.assertEqual(os_.wrecks, ["777"])
-
-
-class SceneryStoreTests(unittest.TestCase):
-    def test_which_map_objects_are_stores(self):
-        self.assertEqual(aw.scenery_store("FUEL_STORAGE_TANKS"), "fuel")
-        self.assertEqual(aw.scenery_store("airbase_tbilisi_tank_01"), "fuel")
-        self.assertEqual(aw.scenery_store("BUNKERHILL"), "ammo")
-        self.assertIsNone(aw.scenery_store("fuel_storage_crash"))
-        self.assertIsNone(aw.scenery_store("TANKER_01"))
-        self.assertIsNone(aw.scenery_store("SYRIA_HOUSE_02"))
-
-    def test_only_the_airfields_not_the_towns(self):
-        g = ground()
-        objs = [{"id": 1, "type": "LIQ_TANK", "pos": {"x": 1500, "y": 700}},     # 400 m off the taxiway
-                {"id": 2, "type": "LIQ_TANK", "pos": {"x": 1500, "y": 3000}},    # the town's
-                {"id": 3, "type": "BUNKERHILL", "pos": {"x": 500, "y": -400}},
-                {"id": 4, "type": "HANGARCOVERED", "pos": {"x": 1500, "y": 500}}]
-        self.assertEqual(aw.scenery_stores(g, objs), {"1": ("fuel", "LIQ_TANK"), "3": ("ammo", "BUNKERHILL")})
 
     async def test_the_airfields_own_stores_destroyed_before_are_blown_up_again(self):
         self.w.scenery_stock["Ab"] = {"777": ("fuel", "FUEL_STORAGE_TANKS"), "888": ("ammo", "BUNKERHILL")}
@@ -268,3 +332,21 @@ class SceneryStoreTests(unittest.TestCase):
         self.assertEqual(os_.wrecks, ["777"])
         self.assertNotIn("ammo", os_.stores)
         self.assertEqual(self.w.blasting, set())
+
+
+class SceneryStoreTests(unittest.TestCase):
+    def test_which_map_objects_are_stores(self):
+        self.assertEqual(aw.scenery_store("FUEL_STORAGE_TANKS"), "fuel")
+        self.assertEqual(aw.scenery_store("airbase_tbilisi_tank_01"), "fuel")
+        self.assertEqual(aw.scenery_store("BUNKERHILL"), "ammo")
+        self.assertIsNone(aw.scenery_store("fuel_storage_crash"))
+        self.assertIsNone(aw.scenery_store("TANKER_01"))
+        self.assertIsNone(aw.scenery_store("SYRIA_HOUSE_02"))
+
+    def test_only_the_airfields_not_the_towns(self):
+        g = ground()
+        objs = [{"id": 1, "type": "LIQ_TANK", "pos": {"x": 1500, "y": 700}},     # 400 m off the taxiway
+                {"id": 2, "type": "LIQ_TANK", "pos": {"x": 1500, "y": 3000}},    # the town's
+                {"id": 3, "type": "BUNKERHILL", "pos": {"x": 500, "y": -400}},
+                {"id": 4, "type": "HANGARCOVERED", "pos": {"x": 1500, "y": 500}}]
+        self.assertEqual(aw.scenery_stores(g, objs), {"1": ("fuel", "LIQ_TANK"), "3": ("ammo", "BUNKERHILL")})

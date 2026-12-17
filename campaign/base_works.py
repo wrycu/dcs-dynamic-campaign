@@ -37,6 +37,7 @@ import asyncio
 import json
 import logging
 import math
+import random
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -48,11 +49,13 @@ from . import ride as plan_ride
 from . import taxinet
 from .bridge import BridgeError
 from .bubble import nearest
-from .catalog import COUNTRY_FOR_SIDE
+from .catalog import COUNTRY_FOR_SIDE, THREAT_RANGE_M
 from .dressing import NM, PARKED_OUT_M
 from .ground_crew import Placed
-from .model import ObjectiveType, Pos, Side
-from .protocol import PREFIX_STATIC, as_list, unit_name
+from .bubble import strength
+from .ground_war import GARRISON_TYPES
+from .model import GroundRole, ObjectiveType, Pos, Side, SpawnState
+from .protocol import PREFIX_FLIGHT, PREFIX_STATIC, as_list, parse_dcs_name, unit_name
 
 if TYPE_CHECKING:
     from .rides import Rides
@@ -77,6 +80,38 @@ class Laid:
 
 def _key(airbase: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "_", airbase).strip("_")
+
+
+def free_posts(works: list[aw.Work]) -> dict[str, list[Pos]]:
+    """The works' posts for the garrison, by role."""
+    return {role: [p.pos for w in works for p in w.posts if p.role == role] for role in ("gun", "vehicle", "man")}
+
+
+def take_posts(free: dict[str, list[Pos]], full: dict[str, int], side: Side) -> dict[str, list[Pos]]:
+    """Posts for a garrison of ``full`` (DCS type -> its full strength), taken from ``free``: guns
+    to the gun posts (then the vehicles'), soldiers to the soldiers', anything else to the
+    vehicles' (then the guns')."""
+    kinds = GARRISON_TYPES.get(side)
+    if kinds is None:
+        return {}
+    men = {t for t in (kinds.rifle, kinds.rifle2, kinds.at, kinds.mg, kinds.manpads) if t}
+    posts: dict[str, list[Pos]] = {}
+    guns = {t for t in full if t == kinds.gun or t in THREAT_RANGE_M}   # its air defence
+    for t in sorted((t for t in full if t not in men), key=lambda t: (t not in guns, t)):   # guns first
+        roles = ("gun", "vehicle") if t in guns else ("vehicle", "gun")
+        got: list[Pos] = []
+        for role in roles:
+            take = min(full[t] - len(got), len(free[role]))
+            got += free[role][:take]
+            free[role] = free[role][take:]
+        if got:
+            posts[t] = got
+    soldiers = sorted(t for t in full if t in men)
+    while free["man"] and any(len(posts.get(t, [])) < full[t] for t in soldiers):   # the soldiers' types in turn
+        for t in soldiers:
+            if free["man"] and len(posts.get(t, [])) < full[t]:
+                posts.setdefault(t, []).append(free["man"].pop(0))
+    return posts
 
 
 class BaseWorks:
@@ -198,6 +233,29 @@ class BaseWorks:
         log.info("WORKS %s (%s): %d works, %d statics%s%s", airbase, side.name.lower(), len(laid.works),
                  len(laid.names), f", {len(dead)} wrecked" if dead else "",
                  f"; {left_out} left out (no clear ground)" if left_out else "")
+        await self.post_garrison(airbase, laid)
+
+    async def post_garrison(self, airbase: str, laid: Laid) -> None:
+        """The base's garrison (campaign/ground_war.py) to its posts in the works: its guns in the
+        gun pits and by the stores, its armoured cars at the motor pool and the camps' gates (and,
+        with no guns, in the gun pits), its soldiers in front of the camps, at the towers and the
+        pits. Each type's full strength gets posts (``GroundUnit.posts``), so a loss leaves its
+        post empty rather than moving the rest; what doesn't get one stands as before. A garrison
+        in DCS already is put back on its posts."""
+        free = free_posts(laid.works)
+        for u in sorted(self.st.ground_units.values(), key=lambda u: u.id):
+            if u.role is not GroundRole.GARRISON or u.location_id != laid.oid or u.side is not laid.side \
+                    or strength(u) <= 0:
+                continue
+            full = {t: max(n, u.full_composition.get(t, 0)) for t, n in u.composition.items()}
+            posts = take_posts(free, full, laid.side)
+            if posts == u.posts:
+                continue
+            u.posts = posts
+            log.info("WORKS %s: %s posted (%s)", airbase, u.id, ", ".join(f"{len(v)} {t}" for t, v in posts.items()))
+            ground = getattr(self.e, "ground", None)
+            if ground is not None and u.spawn is SpawnState.SPAWNED and await ground.respawn(u.id):
+                log.info("WORKS %s: %s put back on its posts", airbase, u.id)
 
     async def blow_up(self, airbase: str, dead: set[str]) -> None:
         """The airfield's own stores destroyed before, blown up again: small blasts first, bigger
@@ -238,26 +296,32 @@ class BaseWorks:
     @staticmethod
     def shown_dead(os_: Any, works: list[aw.Work], key: str,
                    own: dict[str, tuple[str, str]] | None = None) -> set[str]:
-        """The works' statics (and the airfield's own stores, ``own``) to lay as wrecks: those
-        destroyed, while the stores are short; of each store's stock, only as many as it's still
-        short of (the rest restocked)."""
-        if os_ is None or not os_.wrecks:
+        """The works' statics (and the airfield's own stores, ``own``) to lay as wrecks: of each
+        store's stock, as many as it's short of (``ObjectiveState.stores``): those destroyed first,
+        then others (hit by strikes that weren't in DCS), picked by the base; and whatever else of
+        the works was destroyed, while the stores are short."""
+        if os_ is None:
             return set()
         wrecked = set(os_.wrecks)
         out = set()
         for store in aw.STOCK:
             stock = [unit_name(PREFIX_STATIC, f"works_{key}_{i}", k) for i, w in enumerate(works, 1) if w.store == store
                      for k, it in enumerate(w.items, 1) if it.type in aw.STOCK[store]]
-            stock += [i for i, (s, _) in (own or {}).items() if s == store]
+            stock += sorted(i for i, (s, _) in (own or {}).items() if s == store)
             short = round(os_.stores.get(store, 0.0) * len(stock))
-            out |= set([n for n in os_.wrecks if n in set(stock)][:short])
+            rest = [n for n in stock if n not in wrecked]
+            random.Random(f"{key}:{store}").shuffle(rest)
+            out |= set(([n for n in os_.wrecks if n in set(stock)] + rest)[:short])
             wrecked -= set(stock)
-        return out | wrecked
+        return out | (wrecked if any(v >= 0.005 for v in os_.stores.values()) else set())
 
     def on_event(self, data: dict[str, Any]) -> None:
         """A works static or one of the airfield's own stores destroyed: a wreck, and if it was
         stock, its share of the base's stores gone."""
         kind = data.get("kind")
+        if kind == "kill":
+            self.struck(data)
+            return
         if kind == "unit_killed":
             name = str((data.get("unit") or {}).get("name") or "")
             if not name.startswith(f"{PREFIX_STATIC}:works_"):
@@ -285,14 +349,33 @@ class BaseWorks:
             return
         stock = [n for n, (tt, ss) in laid.types.items() if ss == store and tt in aw.STOCK[store]]
         stock += [i for i, (ss, _) in self.scenery_stock.get(airbase, {}).items() if ss == store]
-        gone = sum(1 for n in stock if n in os_.wrecks)
         before = os_.stores.get(store, 0.0)
-        os_.stores[store] = max(before, gone / len(stock))
+        os_.stores[store] = min(1.0, before + 1 / len(stock))   # its share, on top of what other strikes did
         what = {"fuel": "fuel", "ammo": "ammunition"}[store]
         log.info("WORKS %s's %s hit (%s): %.0f%% of its %s gone, its sorties x%.2f", airbase, what, t,
                  100 * os_.stores[store], what, os_.supplies())
         if os_.stores[store] > before:
             self.e.news(f"{airbase}'s {what} stores hit: {100 * os_.stores[store]:.0f}% gone")
+
+    def struck(self, data: dict[str, Any]) -> None:
+        """A campaign flight destroying part of a base's works or one of its stores: a strike on
+        the base for its side's intel (campaign/intel.py: struck, result unknown, until recon)."""
+        name = str((data.get("victim") or {}).get("name") or "")
+        airbase = next((ab for ab, laid in self.laid.items()
+                        if name in laid.types or name in self.scenery_stock.get(ab, {})), None)
+        killer = parse_dcs_name((data.get("killer") or {}).get("name"))
+        intel = getattr(getattr(self.e, "warmap", None), "intel", None)
+        if airbase is None or killer is None or killer.prefix != PREFIX_FLIGHT or intel is None:
+            return
+        f = self.st.flights.get(killer.model_id)
+        sq = self.st.squadrons.get(f.squadron_id) if f is not None else None
+        oid = self.laid[airbase].oid
+        os_ = self.st.objectives.get(oid)
+        if sq is None or os_ is None or sq.side is os_.owner:
+            return
+        s = intel.strike(sq.side, oid, f.id, f.callsign or f.id)
+        if s is not None:
+            s.hits = True
 
     async def clear_ground(self, w: aw.Work) -> bool:
         """DCS's check of the ground under ``w``: moved to the nearest clear ground within
@@ -313,6 +396,7 @@ class BaseWorks:
             w.items = [Placed(it.type, it.category, Pos(it.pos.x + dx, it.pos.y + dy), it.heading,
                               tuple((Pos(c.x + dx, c.y + dy), rr) for c, rr in it.circles)) for it in w.items]
             w.pos = Pos(w.pos.x + dx, w.pos.y + dy)
+            w.posts = [aw.Post(p.role, Pos(p.pos.x + dx, p.pos.y + dy)) for p in w.posts]
         return True
 
     async def remove(self, airbase: str) -> None:

@@ -46,7 +46,7 @@ from . import messages as msg
 from .bubble import strength
 from .catalog import THREAT_RANGE_M, flight_cruise_ms, flyable_types, module_for, threat_range
 from .combat import SAM_LAUNCHERS, sam_class
-from .intel import Intel
+from .intel import STORES, Intel
 from .model import (CampaignState, Flight, FlightState, GroundOrder, GroundRole, GroundUnit, ObjectiveType, Pos,
                     Side, SpawnState, Theater, Waypoint)
 from .seats import FLY_OPEN_S, MAX_FLIGHT, free_seats, grow, grow_block, leave_seat, seat_name, seat_of
@@ -109,7 +109,8 @@ AD_NAME = {"Tor 9A331": "SA-15", "Osa 9A33 ln": "SA-8", "2S6 Tunguska": "SA-19",
            "Strela-1 9P31": "SA-9", "SA-18 Igla manpad": "SA-18", "Roland ADS": "Roland", "M1097 Avenger": "Avenger",
            "M48 Chaparral": "Chaparral", "Patriot ln": "Patriot", "NASAMS_LN_C": "NASAMS", "NASAMS_LN_B": "NASAMS",
            "ZSU-23-4 Shilka": "ZSU-23-4", "ZSU_57_2": "ZSU-57-2", "ZU-23 Emplacement": "ZU-23", "Gepard": "Gepard",
-           "Vulcan": "Vulcan"}
+           "Vulcan": "Vulcan", "ZU-23 Emplacement Closed": "ZU-23", "Ural-375 ZU-23": "ZU-23",
+           "S-60_Type59_Artillery": "S-60", "bofors40": "Bofors", "M45_Quadmount": "Quadmount"}
 FIGHTER_MISSIONS = {"CAP", "BARCAP", "TARCAP", "ESCORT", "SWEEP", "INTERCEPT"}
 HELO_TYPES = {"AH-64D_BLK_II", "Ka-50", "Ka-50_3", "Mi-24P", "Mi-8MT", "UH-1H", "SA342M", "CH-47Fbl1", "UH-60A",
               "OH58D", "AH-1W", "Mi-28N"}
@@ -627,7 +628,7 @@ class Picture:
         if b.look is not None:
             src = {"recon": " (recon)", "contact": " (ground contact)"}.get(b.look.source, "")
             out.append(f"{'Last BDA' if b.strikes else 'BDA'} {hhmm(b.look.t + self.off)}, "
-                       f"{age(self.st.clock - b.look.t)}{src}: {Intel.seen_text(b)}")
+                       f"{age(self.st.clock - b.look.t)}{src}: {Intel.seen_text(b, stores=self.god)}")
         if self.god:
             out = [f"{self.name(self.side).capitalize()} believes: {decap(x)}" for x in out]
         return out
@@ -707,6 +708,10 @@ class Picture:
             func = os_.function(o) if b is None else float(b.seen.get("runway", 1.0))
             if func < 0.99:
                 lines.append(f"Damaged: working at {func:.0%}")
+            if self.god:   # testing: the stores (the sortie rate's), the truth
+                short = [f"{STORES[k]} {1 - os_.stores.get(k, 0.0):.0%}" for k in STORES if os_.stores.get(k, 0.0) >= 0.005]
+                if short:
+                    lines.append("Stores left: " + ", ".join(short))
             if owner is not self.side:
                 lines += self.bda_lines(oid)
             struck = self.belief(oid) if owner is not self.side else None

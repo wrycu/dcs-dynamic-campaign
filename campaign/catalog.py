@@ -45,6 +45,11 @@ THREAT_RANGE_M: dict[str, float] = {
     "ZU-23 Emplacement": 2_500,
     "Gepard": 4_000,
     "Vulcan": 2_000,
+    "ZU-23 Emplacement Closed": 2_500,
+    "Ural-375 ZU-23": 2_500,
+    "S-60_Type59_Artillery": 5_000,
+    "bofors40": 3_000,
+    "M45_Quadmount": 1_500,
 }
 
 # Radars and command posts that belong in the middle of a SAM site rather than on its ring.

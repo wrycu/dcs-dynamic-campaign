@@ -108,6 +108,9 @@ class ServerConfig:
     max_speed: int = 16
     # Ground crew round the committed flights' jets and the squadron's parked ones (campaign/ground_crew.py).
     ground_crew: bool = True
+    # ...and round the parked aircraft at every other airbase while a player is within this many nm of
+    # it, gone again once they're all 5 nm further off (dressing.CREW_OUT_M). 0: only the players' own.
+    crew_nm: float = 10.0
     # Every airbase within parked_nm of a player has its works (camps, guard towers, gun pits, fuel,
     # ammunition, a fire station, a motor pool: campaign/base_works.py), as the parked aircraft do.
     base_works: bool = True
@@ -143,6 +146,8 @@ class ServerConfig:
             raise ValueError("squadron_statics must be 0-40")
         if not 0 <= self.parked_nm <= 200:
             raise ValueError("parked_nm must be 0-200")
+        if not 0 <= self.crew_nm <= 200:
+            raise ValueError("crew_nm must be 0-200")
         if not 1 <= self.max_speed <= 64:
             raise ValueError("max_speed must be 1-64")
         if not 1 <= self.max_flight_size <= 4:
@@ -154,7 +159,7 @@ class ServerConfig:
 SERVER_TYPES: dict[str, type | tuple[type, ...]] = {
     "host": str, "port": int, "save": str, "autosave_s": (int, float), "status_s": (int, float), "slot_sides": list,
     "player_start": str, "map_refresh_s": (int, float), "map_live_s": (int, float), "mission_template": str, "missions_dir": str,
-    "ride_to_jet": bool, "ride_kmh": (int, float), "squadron_statics": int, "ground_crew": bool, "base_works": bool, "armed_stand_ins": bool,
+    "ride_to_jet": bool, "ride_kmh": (int, float), "squadron_statics": int, "ground_crew": bool, "crew_nm": (int, float), "base_works": bool, "armed_stand_ins": bool,
     "max_flight_size": int, "parked_nm": (int, float), "max_speed": int, "messages_to_chat": bool,
     "god_view": bool, "god_view_toggle": bool,
 }

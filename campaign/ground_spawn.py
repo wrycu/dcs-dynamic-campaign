@@ -3,7 +3,9 @@
 The layout is deterministic per formation id, so a unit that despawns and respawns in the
 same place looks the same. Before a formation's first spawn the spawner moves each vehicle of
 this layout to clear ground nearby (the mission's ``clear_spots`` query, see spawner.py) and keeps
-the spots in ``GroundUnit.spots``; from then on vehicles spawn on those spots.
+the spots in ``GroundUnit.spots``; from then on vehicles spawn on those spots. An airbase
+garrison's units with a post in the base's works (``GroundUnit.posts``, campaign/base_works.py)
+stand there instead: the first of a type on its type's first post, and so on.
 """
 from __future__ import annotations
 
@@ -108,9 +110,14 @@ def build_ground_spawn(unit: GroundUnit, heading_deg: float | None = None) -> Gr
     spots = unit.spots if unit.sited and len(unit.spots) >= len(types) else []
 
     units, unit_types = [], {}
+    posted: dict[str, int] = {}
     for i, (t, (fwd, right)) in enumerate(zip(types, offsets), start=1):
         name = unit_name(PREFIX_GROUND, unit.id, i)
-        if i <= len(spots):
+        k = posted[t] = posted.get(t, -1) + 1
+        post = unit.posts.get(t, [])[k] if k < len(unit.posts.get(t, [])) else None
+        if post is not None:   # its post in the base's works, whoever of its type was lost
+            x, y = post.x, post.y
+        elif i <= len(spots):
             x, y = spots[i - 1].x, spots[i - 1].y
         else:
             # Rotate (forward, right) by the heading: forward is north (+x), right is east (+y).

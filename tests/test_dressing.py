@@ -363,6 +363,26 @@ class NearTests(DressingTests):
         self.assertEqual(self.red_parked(), [1, 2, 3, 4, 5, 6])
         self.assertEqual(self.s.dressing.parked("Red", "red_sq")[0]["term"], 1)
 
+    async def test_crew_at_another_base_while_a_player_is_close(self):
+        self.e.settings.server.ground_crew = True
+        self.e.settings.server.crew_nm = 10
+        await self.s.on_mission()
+        self.player_at(200_000.0 - 35 * 1852)        # 35 nm from Red: parked, no crew
+        await self.s.dressing.tick()
+        self.assertEqual(len(self.red_parked()), 6)
+        self.assertFalse([k for k, c in self.s.dressing.crews.items() if "red_sq" in k and c.names])
+        self.player_at(200_000.0 - 5 * 1852)         # 5 nm: crew round some
+        await self.s.dressing.tick()
+        crewed = [k for k, c in self.s.dressing.crews.items() if "red_sq" in k and c.names]
+        self.assertTrue(crewed)
+        self.player_at(200_000.0 - 12 * 1852)        # 12 nm: inside the margin, they stay
+        await self.s.dressing.tick()
+        self.assertEqual([k for k, c in self.s.dressing.crews.items() if "red_sq" in k and c.names], crewed)
+        self.player_at(200_000.0 - 20 * 1852)        # 20 nm: they go, the aircraft stay
+        await self.s.dressing.tick()
+        self.assertFalse([k for k, c in self.s.dressing.crews.items() if "red_sq" in k and c.names])
+        self.assertEqual(len(self.red_parked()), 6)
+
     async def test_the_players_base_stays_with_nobody_seen(self):
         await self.s.on_mission()                    # no telemetry yet: nobody seen
         await self.s.dressing.tick()

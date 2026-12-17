@@ -486,6 +486,9 @@ class GroundUnit:
     full_composition: dict[str, int] = field(default_factory=dict)
     post: Pos | None = None      # where it defends, on the edge of its objective facing the threat
     ring_m: float = 0.0          # garrison: its strongpoints are on a ring this far out (the town's edge)
+    # An airbase garrison's posts in its base's works (campaign/base_works.py, item 43): DCS type ->
+    # where its vehicles of that type stand, in turn; the rest stand as before (``spots``).
+    posts: dict[str, list[Pos]] = field(default_factory=dict)
 
 
 @dataclass

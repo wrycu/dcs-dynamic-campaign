@@ -186,6 +186,24 @@ class GroundSpawner:
                 await asyncio.gather(*jobs)
             return plan
 
+    async def respawn(self, unit_id: str) -> bool:
+        """A formation in DCS taken out and put back (where it stands now changed: an airbase
+        garrison's posts, campaign/base_works.py). Not while it's fighting or being moved."""
+        u = self.state.ground_units.get(unit_id)
+        if u is None or u.spawn is not SpawnState.SPAWNED or unit_id in self.busy \
+                or self.engaged_until.get(unit_id, 0.0) > self.clock():
+            return False
+        async with self._tick_lock:
+            if u.spawn is not SpawnState.SPAWNED or unit_id in self.busy:
+                return False
+            self.busy.add(unit_id)
+            await self._despawn(u)
+            if u.spawn is not SpawnState.AGGREGATED or strength(u) <= 0:
+                return False
+            self.busy.add(unit_id)
+            await self._spawn(u)
+        return u.spawn is SpawnState.SPAWNED
+
     # ---------- commands ----------
 
     async def _site(self, u: GroundUnit) -> None:

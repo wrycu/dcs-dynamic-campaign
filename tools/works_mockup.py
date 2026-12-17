@@ -27,6 +27,7 @@ import json
 import logging
 import math
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from campaign import airfield_works as aw
@@ -35,7 +36,10 @@ from campaign import ride as plan_ride
 from campaign.bridge import Bridge, BridgeError, Connection
 from campaign.catalog import COUNTRY_FOR_SIDE
 from campaign.ground_crew import Placed, outline
-from campaign.model import Pos, Side
+from campaign.base_works import free_posts, take_posts
+from campaign.ground_spawn import build_ground_spawn
+from campaign.ground_war import garrison_for
+from campaign.model import GroundOrder, GroundRole, GroundUnit, ObjectiveType, Pos, Side
 from campaign.protocol import Envelope, Hello, Src, as_list
 from tools.build_test_missions import DEFAULT_TEMPLATE, SAVED_GAMES, build
 from tools.extract_theater import DCS_DIR
@@ -68,6 +72,7 @@ class Mockup:
         # What each action put in DCS (row, layout, gallery): an action replaces only its own.
         self.statics: dict[str, list[str]] = {}
         self.marks: dict[str, list[int]] = {}
+        self.groups: dict[str, list[str]] = {}   # ...and its live groups (the garrison)
         self.group = "row"
         self.next_mark = DRAW_ID
         self.airbases = [a.strip() for a in args.airbases.split(",") if a.strip()]
@@ -85,7 +90,7 @@ class Mockup:
     def on_hello(self, conn: Connection, hello: Hello, new_run: bool) -> None:
         print(f"HELLO   {conn.src} new_run={new_run}", flush=True)
         if conn.src == Src.MISSION:
-            self.statics, self.marks = {}, {}
+            self.statics, self.marks, self.groups = {}, {}, {}
             asyncio.create_task(self.setup(conn))
 
     def on_disconnect(self, conn: Connection) -> None:
@@ -126,7 +131,7 @@ class Mockup:
             await self.run(conn, self.gallery, "gallery")
         elif key == "clear":
             async with self.lock:
-                for g in list(self.statics) + list(self.marks):
+                for g in list(self.statics) + list(self.marks) + list(self.groups):
                     await self.clear(conn, g)
             await self.say(conn, "Mockup cleared.")
 
@@ -142,6 +147,11 @@ class Mockup:
                 await self.say(conn, f"Mockup failed: {e}")
 
     async def clear(self, conn: Connection, group: str) -> None:
+        for name in self.groups.pop(group, []):
+            try:
+                await conn.call("despawn_group", {"group": name})
+            except (BridgeError, asyncio.TimeoutError):
+                pass
         for name in self.statics.pop(group, []):
             try:
                 await conn.call("remove_static", {"name": name})
@@ -224,6 +234,7 @@ class Mockup:
             spot = (as_list(one.get("spots")) or [{"none": True}])[0]
             checks.append(spot)
         n_items, kept = 0, 0
+        laid: list[aw.Work] = []
         for i, (w, spot) in enumerate(zip(works, checks), 1):
             if not isinstance(spot, dict) or spot.get("none"):
                 print(f"  work {i} {w.kind}: no clear ground, left out ({spot.get('why') if isinstance(spot, dict) else ''})", flush=True)
@@ -235,6 +246,8 @@ class Mockup:
                 w.items = [Placed(it.type, it.category, Pos(it.pos.x + dx, it.pos.y + dy), it.heading,
                                   tuple((Pos(c.x + dx, c.y + dy), r) for c, r in it.circles)) for it in w.items]
                 w.pos = Pos(spot["x"], spot["y"])
+                w.posts = [aw.Post(p.role, Pos(p.pos.x + dx, p.pos.y + dy)) for p in w.posts]
+            laid.append(w)
             made = [it.type for k, it in enumerate(w.items, 1) if await self.spawn(conn, f"Works {i}-{k}", it)]
             n_items += len(made)
             kept += 1
@@ -243,9 +256,33 @@ class Mockup:
                   f"{len(w.items)} statics", flush=True)
         for o, (store, t) in self.own_stores.get(self.airbase, []):
             await self.mark(conn, Pos(float(o["pos"]["x"]), float(o["pos"]["y"])), f"its own {store}: {t}")
+        await self.garrison(conn, laid, g.centre())
         await self.say(conn, f"Works at {self.airbase} (seed {self.seed}, {self.side.name.lower()}): {kept} of "
                              f"{len(works)} works, {n_items} statics. F10 marks name each. F10 > Other > Campaign: "
                              f"At the base (another layout), Next airbase, Works row, Gallery, Clear.")
+
+    async def garrison(self, conn: Connection, works: list[aw.Work], centre: Pos) -> None:
+        """The base's garrison (the campaign's, for an airbase of the side) on its posts in the works,
+        as the campaign posts it: live units, but on the player's side (they'd shoot otherwise).
+        Those without a post (the campaign stands them on a ring 1.5 km out) are left out."""
+        comp = garrison_for(SimpleNamespace(type=ObjectiveType.AIRBASE, id=self.airbase), self.side, str(self.seed))
+        u = GroundUnit("works_garrison", self.side, "garrison", GroundRole.GARRISON, dict(comp), centre, None,
+                       GroundOrder.HOLD, full_composition=dict(comp), ring_m=1500)
+        u.posts = take_posts(free_posts(works), comp, self.side)
+        data = build_ground_spawn(u).data
+        on_posts = {(round(p.x, 1), round(p.y, 1)) for v in u.posts.values() for p in v}
+        data["group"]["units"] = [x for x in data["group"]["units"] if (x["x"], x["y"]) in on_posts]
+        data["country"] = COUNTRY_FOR_SIDE[Side.BLUE]
+        posted = {t: len(v) for t, v in u.posts.items()}
+        print("GARRISON " + ", ".join(f"{posted.get(t, 0)} of {n} {t}" for t, n in sorted(comp.items())) + " on posts",
+              flush=True)
+        if not data["group"]["units"]:
+            return
+        try:
+            await conn.call("spawn_group", data)
+            self.groups.setdefault(self.group, []).append(data["group"]["name"])
+        except (BridgeError, asyncio.TimeoutError) as e:
+            print(f"  garrison refused: {e}", flush=True)
 
     async def kill_stores(self, conn: Connection, how: str) -> None:
         """Each of the airbase's own stores destroyed by script (``how``): does DCS do it?"""

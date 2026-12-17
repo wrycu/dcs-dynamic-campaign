@@ -39,7 +39,9 @@ is parked the same way at its airfield while a player (or one waiting at their j
 on big ones), grouped round the best free one. The aircraft go once every player is
 ``PARKED_OUT_M`` further off (never at a base with the players' jets on it); the line stays
 (its wrecks, and the stands kept), and the aircraft come back when a player does. Flights from there take their parked airframes' spots as
-the players' squadron's do. Ground crew only where the players' own jets are (the object count).
+the players' squadron's do. Ground crew where the players' own jets are, and at every other base
+while a player is within ``[server] crew_nm`` of it (10 nm: close enough to see them), going once
+they're all ``CREW_OUT_M`` further off (the object count).
 
 The players' squadrons' lines need the ride's jets (``Rides.jets``): only with ``ride_to_jet``.
 
@@ -87,6 +89,7 @@ TURN_FUEL_S = 40 * 60     # a turnaround: fuelled for this long after it lands..
 TURN_ARM_S = 60 * 60      # ...then armed for this long, then checked until it's ready
 HEAVY_DAMAGE = 0.25       # from this much damage, a heavy repair crew
 CREW_PARKED = 0.6         # this share of the squadron's ready parked jets have crew round them
+CREW_OUT_M = 5 * 1852.0   # crew at a base not the players' goes once they're all this much beyond ``crew_nm``
 OLD_PARKED = 4            # after an engine restart, parked aircraft up to this times the cap are looked for
 MOVED_M = 3.0             # a jet this far from its spot is taxiing: its crew goes
 TAXI_LOOK_M = 80.0        # taxiways this close to a jet are kept clear by its crew
@@ -144,7 +147,7 @@ class Line:
     spots: list[Spot] = field(default_factory=list)   # the spots it may use, best first
     net: Any = None                                   # the base's taxiways (headings)
     next_n: int = 1
-    crew: bool = True                                 # ground crew round them (the players' bases only)
+    crew: bool = True                                 # ground crew round them (the players' bases; others' while a player is close)
     active: bool = True                               # parked now (a player near); else its aircraft are gone
 
     @property
@@ -296,6 +299,7 @@ class Dressing:
             return
         players = self.players_near()
         crew_at = self.ride_bases()
+        crew_reach = float(getattr(self.e.settings.server, "crew_nm", 0) or 0) * NM
         for sq in list(self.st.squadrons.values()):
             airbase = self.e.dcs_airbase(sq.base_id) if hasattr(self.e, "dcs_airbase") else sq.base_id
             pos = self.e.airbase_pos(airbase) if hasattr(self.e, "airbase_pos") else None
@@ -305,10 +309,15 @@ class Dressing:
             line = self.lines.get(sq.id)
             if line is not None and line.airbase != airbase:
                 continue   # the players' line, elsewhere (it moved base): leave it
+            if line is not None and airbase not in crew_at:   # crew while a player is close (``tick`` dresses them)
+                if d <= crew_reach:
+                    line.crew = True
+                elif d > crew_reach + CREW_OUT_M:
+                    line.crew = False
             if d <= reach:
                 if line is None:
                     if sq.on_base() and self.retry_at.get(sq.id, -math.inf) <= self.st.clock:
-                        await self.add_line(sq.id, airbase, None, 0.0, crew=airbase in crew_at)
+                        await self.add_line(sq.id, airbase, None, 0.0, crew=airbase in crew_at or d <= crew_reach)
                 elif not line.active:
                     await self.wake(line)
             elif (line is not None and line.active and d > reach + PARKED_OUT_M

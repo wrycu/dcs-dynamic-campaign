@@ -124,6 +124,8 @@ class AtTargetTests(unittest.TestCase):
         s.air.on_waypoint(f, 0)
         rab = s.state.objectives["rab"]
         self.assertAlmostEqual(rab.function(s.theater.objectives["rab"]), 0.4)
+        # Its stores too (item 43): fewer sorties until restocked.
+        self.assertTrue(0.1 <= rab.stores["fuel"] <= 0.3 and 0.1 <= rab.stores["ammo"] <= 0.3, rab.stores)
         for h in range(1, 4):
             s.state.clock = h * 3600.0
             s.air.advance(s.state.clock - 3600, s.state.clock)

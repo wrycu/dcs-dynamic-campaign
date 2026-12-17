@@ -14,7 +14,8 @@ A flight in DCS fights in DCS. A flight that isn't is moved along its route by t
     the air defence round it fires first (``shorad_losses``), then the flight destroys its
     launchers and radars (``dead_kills``). Destroyed, not knocked out: they're gone until
     replaced.
-  - ``BOMB`` on an airbase: runway damage (fewer sorties until repaired) and parked aircraft.
+  - ``BOMB`` on an airbase: runway damage (fewer sorties until repaired), parked aircraft, and its
+    fuel and ammunition stores (fewer sorties until restocked; item 43).
 - **Air to air:** a fighter flight (CAP, escort, intercept, sweep) within ``ENGAGE_M`` of an enemy
   flight fights it (``air_battle``). An escort or CAP near the flight that's jumped takes the fight
   instead. A strike flight that's jumped jettisons and goes home; fighters that lose half go home.
@@ -54,6 +55,7 @@ CAS_COVER_TOWN = 2.0        # formations standing in a town are harder to find a
 RUNWAY_REPAIR_H = 0.04      # runway damage repaired per hour (about a day from closed)
 STORES_RESTOCK_H = 0.02     # an airbase's fuel or ammunition restocked per hour (two days from none)
 STRIKE_RUNWAY = 0.15        # runway damage per striking aircraft
+STRIKE_STORES = 0.05        # an airbase's fuel and ammunition stores destroyed per striking aircraft (about; item 43)
 STRIKE_PARKED = 0.015       # chance per striking aircraft to hit each parked aircraft (most are sheltered)
 DAMAGE_SHARE = 1 / 3        # of the aircraft hit (in the air or parked), the share damaged rather than destroyed
 CANCEL_LATE_S = 1200        # a planned flight that couldn't take off by then is cancelled
@@ -391,6 +393,9 @@ class AirWar:
         strike = self._strike(f, ab)
         for feat in self.objs[ab].features:
             os_.feature_damage[feat.id] = min(1.0, os_.feature_damage.get(feat.id, 0.0) + STRIKE_RUNWAY * f.aircraft)
+        for store in ("fuel", "ammo"):
+            hit = STRIKE_STORES * f.aircraft * rng.uniform(0.5, 1.5)
+            os_.stores[store] = min(1.0, os_.stores.get(store, 0.0) + hit)
         parked = damaged = 0
         for sq in self.state.squadrons.values():
             pool = sq.parked()
@@ -408,8 +413,10 @@ class AirWar:
         if strike is not None:
             strike.killed += parked
             strike.hits = strike.hits or bool(self.objs[ab].features) or damaged > 0
-        log.info("AIR %s strikes %s: runway %.0f%% down, %d aircraft destroyed and %d damaged on the ground",
-                 f.callsign, self.objs[ab].name, 100 * (1 - os_.function(self.objs[ab])), parked, damaged)
+        log.info("AIR %s strikes %s: runway %.0f%% down, %d aircraft destroyed and %d damaged on the ground, "
+                 "fuel %.0f%% and ammunition %.0f%% gone", f.callsign, self.objs[ab].name,
+                 100 * (1 - os_.function(self.objs[ab])), parked, damaged, 100 * os_.stores["fuel"],
+                 100 * os_.stores["ammo"])
         self.notify(f"{f.callsign} strikes {self.objs[ab].name}"
                     + (f": {parked} aircraft destroyed on the ground" if parked else "")
                     + (f"{',' if parked else ':'} {damaged} damaged" if damaged else ""))

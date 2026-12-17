@@ -1,6 +1,8 @@
 import asyncio
 import unittest
 
+from campaign import combat
+
 from campaign.ground_war import (TOWN_EDGE_M, MARCH_MS, STANDOFF_M, GroundWar, SideOrders, garrison_for,
                                  garrison_unit, occupiers)
 from campaign.model import (CampaignState, GroundOrder, GroundRole, GroundUnit, Link, ObjectiveDef, ObjectiveState,
@@ -418,6 +420,29 @@ class GarrisonMixTests(unittest.TestCase):
         b = garrison_for(obj("t", 0, prio=2), Side.BLUE)
         self.assertEqual(b, {"Soldier M4": 18, "Soldier M249": 2, "M1043 HMMWV Armament": 2})
         self.assertNotIn("SA-18 Igla manpad", occupiers(Side.RED))
+
+    def test_each_airbases_air_defence_its_own(self):
+        from campaign import ground_war as gw
+        from campaign.catalog import THREAT_RANGE_M
+        mixes = set()
+        for side in (Side.RED, Side.BLUE):
+            lo, hi = gw.AIRBASE_AD_COUNT[side]
+            for i in range(30):
+                ab = obj(f"ab{i}", 0, t=ObjectiveType.AIRBASE)
+                ad = gw.airbase_ad(ab, side, "camp")
+                self.assertEqual(ad, gw.airbase_ad(ab, side, "camp"))   # the same all campaign
+                self.assertTrue(lo <= sum(ad.values()) <= hi, ad)
+                self.assertTrue(1 <= len(ad) <= 3)
+                self.assertTrue(all(t in gw.AIRBASE_AD[side] and t in THREAT_RANGE_M and t in combat.GROUND_TYPES
+                                    for t in ad))
+                self.assertTrue(all(n <= gw.AIRBASE_SAM_MAX for t, n in ad.items() if t in gw.AIRBASE_SAMS))
+                self.assertGreater(sum(n for t, n in ad.items() if t not in gw.AIRBASE_SAMS), 0)   # guns, mostly
+                mixes.add(tuple(sorted(ad.items())))
+                g = garrison_for(ab, side, "camp")
+                self.assertTrue(set(ad.items()) <= set(g.items()))
+        self.assertGreater(len(mixes), 30)
+        self.assertNotEqual(gw.airbase_ad(obj("ab0", 0, t=ObjectiveType.AIRBASE), Side.RED, "camp"),
+                            gw.airbase_ad(obj("ab0", 0, t=ObjectiveType.AIRBASE), Side.RED, "other"))
 
     def test_old_all_rifle_garrison_is_mixed_when_loaded(self):
         w = World()

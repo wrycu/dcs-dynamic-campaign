@@ -113,13 +113,49 @@ Notify = Callable[[str], None]
 Call = Callable[[str, dict[str, Any]], Awaitable[Any]]
 
 
-def garrison_for(o: ObjectiveDef, side: Side) -> dict[str, int]:
-    """What holds a town or airbase with no formation in it: more in bigger towns."""
+# An airbase's air defence at the start (``airbase_ad``): DCS type -> how likely it's one of the
+# base's kinds, and how many of each side's a base has. Each base its own, per campaign.
+AIRBASE_AD = {
+    Side.RED: {"ZU-23 Emplacement": 3, "ZU-23 Emplacement Closed": 2, "Ural-375 ZU-23": 1, "ZSU-23-4 Shilka": 2,
+               "ZSU_57_2": 1, "S-60_Type59_Artillery": 1, "Strela-1 9P31": 1, "Strela-10M3": 1},
+    Side.BLUE: {"Vulcan": 2, "M1097 Avenger": 2, "Gepard": 1, "M48 Chaparral": 1, "bofors40": 1, "M45_Quadmount": 1},
+}
+AIRBASE_AD_COUNT = {Side.RED: (4, 9), Side.BLUE: (2, 6)}
+
+
+AIRBASE_SAMS = {"Strela-1 9P31", "Strela-10M3", "M1097 Avenger", "M48 Chaparral"}   # at most AIRBASE_SAM_MAX of each
+AIRBASE_SAM_MAX = 2
+
+
+def airbase_ad(o: ObjectiveDef, side: Side, seed: str = "") -> dict[str, int]:
+    """An airbase's air defence: how many (``AIRBASE_AD_COUNT``) and of which one to three kinds
+    (``AIRBASE_AD``, weighted), by the campaign and the base. Mostly guns: the first kind is one,
+    and a short range SAM is a pair at most (``AIRBASE_SAM_MAX``)."""
+    pool = AIRBASE_AD.get(side)
+    if not pool:
+        return {}
+    rng = variety.rng(seed, f"airbase_ad:{getattr(o, 'id', '')}:{side.name}")
+    n = rng.randint(*AIRBASE_AD_COUNT[side])
+    kinds: list[str] = []
+    for k in range(min(rng.choice((1, 2, 2, 3)), n)):
+        left = [t for t in pool if t not in kinds and (k > 0 or t not in AIRBASE_SAMS)]
+        kinds.append(rng.choices(left, weights=[pool[t] for t in left])[0])
+    out = {t: 0 for t in kinds}
+    for i in range(n):   # the first kind most, the others in turn; SAMs a pair at most
+        order = [kinds[1 + (i // 2 + m) % (len(kinds) - 1)] for m in range(len(kinds) - 1)] if i % 2 else []
+        t = next((t for t in order if t not in AIRBASE_SAMS or out[t] < AIRBASE_SAM_MAX), kinds[0])
+        out[t] += 1
+    return {t: k for t, k in out.items() if k}
+
+
+def garrison_for(o: ObjectiveDef, side: Side, seed: str = "") -> dict[str, int]:
+    """What holds a town or airbase with no formation in it: more in bigger towns. An airbase's
+    air defence is its own (``airbase_ad``)."""
     if side not in GARRISON_TYPES or o.type not in (ObjectiveType.CITY, ObjectiveType.AIRBASE):
         return {}
     t = GARRISON_TYPES[side]
     if o.type is ObjectiveType.AIRBASE:
-        n_inf, vehicles = 40, {t.apc: 4, t.gun: 6}
+        n_inf, vehicles = 40, {t.apc: 4, **airbase_ad(o, side, seed)}
     else:
         n_inf, vehicles = 10 + 5 * o.priority, {t.apc: o.priority, t.gun: 1 + o.priority // 2}
     comp = infantry(side, n_inf)

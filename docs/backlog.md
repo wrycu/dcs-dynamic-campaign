@@ -1043,8 +1043,32 @@ airfields (counting parked aircraft and wrecks).
   Restocked over two days. Destroyed works stay wrecks, laid again as wrecks, until the base is
   restocked. Only the players' hits count: the AI's abstract airfield strikes still hit the
   runway and the parked aircraft only.
-- **Still to do:** the stores on the war map and in intel (what recon saw); crew at every base; air defence in the gun pits; recon of airfields; traffic in (AI
-  flights home near players are already spawned in DCS by the air bubble: to be seen).
+- **The rest (2026-12-17), not yet seen in DCS:**
+  - *The stores in intel and on the war map:* an airbase's measure (campaign/intel.py) has its
+    fuel and ammunition left when short, so recon and BDA report them ("fuel stores 60% gone")
+    in their messages. The war map leaves the stores out (the user: not worth showing,
+    2026-12-17), except in god view ("Stores left", the truth). A player's hit on a base's
+    works or stores is a strike on it for their side (struck, result unknown, until recon).
+  - *The AI's abstract airfield strikes hit the stores too* (``air_war.STRIKE_STORES``, about 5%
+    of each per aircraft). The works show as many of their stock wrecked as the stores are
+    short, picked by the base, whatever destroyed them; a player's hit is its share on top.
+  - *The garrison in the works:* each work has posts (``airfield_works.Post``): the gun pits and
+    the stores a gun's, the motor pool and the camps' gates an armoured car's, the camps, towers
+    and pits soldiers'. The base's garrison (campaign/ground_war.py: 40 soldiers, 4 armoured
+    cars and its air defence) stands on them
+    (``GroundUnit.posts``); a loss leaves its post empty. Big bases post all the guns and
+    vehicles and 32 of the soldiers, small ones about half; the rest keep their ring 1.5 km out.
+    A garrison already in DCS is put back on its posts (``GroundSpawner.respawn``).
+    `python3 -m tools.works_mockup` spawns it on its posts (on the player's side).
+  - *Ground crew at every base:* round the parked aircraft of every base within ``[server]
+    crew_nm`` (10) of a player, the same crew by each airframe's state; gone 5 nm further off.
+  - *Each airbase's air defence its own* (asked 2026-12-17; new campaigns: a saved one keeps its
+    garrisons): ``ground_war.airbase_ad``, by the campaign's seed and the base. Red 4-9 of one to
+    three kinds: ZU-23s (open, closed, on a Ural), the ZSU-23-4, the ZSU-57-2, the S-60, and a
+    pair of Strela-1s or Strela-10s at most; blue 2-6: Vulcan, Avenger, Gepard, Chaparral,
+    Bofors, M45 Quadmount (blue had none before). The first kind is always a gun.
+- **Still to see:** traffic in (AI flights home near players are spawned in DCS by the air
+  bubble). Players flying recon is item 56.
 
 ## 44. A living battlefield
 

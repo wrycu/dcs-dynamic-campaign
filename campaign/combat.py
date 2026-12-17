@@ -67,6 +67,16 @@ GROUND_TYPES: dict[str, GroundType] = {
     "Soldier RPG": GroundType(1.0, 0.4),     # anti-tank
     "SA-18 Igla manpad": GroundType(0.1, 0.4, shorad_pk=0.004),
     "ZU-23 Emplacement": GroundType(0.6, 0.8, shorad_pk=0.002),
+    # airbases' air defence (ground_war.AIRBASE_AD)
+    "ZU-23 Emplacement Closed": GroundType(0.6, 0.9, shorad_pk=0.002),
+    "Ural-375 ZU-23": GroundType(0.6, 0.5, shorad_pk=0.002),
+    "ZSU_57_2": GroundType(1.0, 0.8, shorad_pk=0.002),
+    "S-60_Type59_Artillery": GroundType(0.4, 0.6, shorad_pk=0.002),
+    "Vulcan": GroundType(0.8, 0.8, shorad_pk=0.002),
+    "Gepard": GroundType(1.0, 1.0, shorad_pk=0.003),
+    "M48 Chaparral": GroundType(0.2, 0.7, shorad_pk=0.004),
+    "bofors40": GroundType(0.4, 0.6, shorad_pk=0.002),
+    "M45_Quadmount": GroundType(0.4, 0.5, shorad_pk=0.001),
 }
 DEFAULT_GROUND = GroundType(1, 1)
 

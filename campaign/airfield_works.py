@@ -27,6 +27,12 @@ revetments, tents, containers, camouflage nets and cargo, and DCS's own fuel tan
 dumps and vehicles; each side its own soldiers and trucks (``SIDE_TYPES``). Sizes are for
 spacing, from the types' boxes (``TYPES``; first guesses for the asset pack's, to be measured in
 DCS by tools/works_mockup.py).
+
+**The garrison's posts** (``Work.posts``): places in the works for the base's garrison (its live
+units, campaign/ground_war.py), a ``#`` part: ``#gun`` an air defence gun's (the gun pits, and
+one each by the stores), ``#vehicle`` an armoured car's (the motor pool, the camps' gates),
+``#man`` a soldier's (in front of the camps, at the towers and the gun pits). Laid by
+campaign/base_works.py; not statics.
 """
 from __future__ import annotations
 
@@ -208,6 +214,21 @@ class Part:
     same: str = ""      # parts with the same name here are all the same pick (a wall's sections)
 
 
+POST_ROLES = ("#gun", "#vehicle", "#man")
+
+
+def post(role: str, fwd: float, right: float) -> Part:
+    """A place for one of the garrison's units (see the module docstring)."""
+    assert role in POST_ROLES
+    return Part((role,), fwd, right)
+
+
+@dataclass(frozen=True)
+class Post:
+    role: str      # gun, vehicle or man
+    pos: Pos
+
+
 # A wall section's run where its box is longer than the wall itself: a HESCO section's box takes
 # in the sand spilt at its ends, and laid box to box they left gaps (seen in DCS, 2026-12-15).
 WALL_RUN = {"HESCO_wallperimeter_1": 12.2}
@@ -323,6 +344,8 @@ def _hesco_camp() -> list[Part]:
               Part(("@soldier",), f + 3, g - 4, 0), Part(("@soldier",), f + 3, g + 4, 0),
               Part(("@soldier",), 2, -6, 90), Part(("@soldier",), 2, 5, -60, chance=0.6),
               Part(("Oil Barrel",), -12, -20), Part(("Oil Barrel",), -12, -19, chance=0.7)]
+    parts += [post("#vehicle", f + 8, g - 9), post("#vehicle", f + 8, g + 9)]
+    parts += [post("#man", f + 5, r) for r in (-21, -17, -13, 13, 17, 21)]
     return parts
 
 
@@ -334,25 +357,29 @@ def _twall_camp() -> list[Part]:
               Part(("Container_office",), 8, -10, 90), Part(("@car",), 8, 6, 0),
               Part(("@soldier",), f + 3, -3, 0), Part(("@soldier",), f + 3, 3, 0, chance=0.7),
               Part(("@soldier",), 6, 0, 30)]
+    parts += [post("#vehicle", f + 12, -8), post("#vehicle", f + 12, 8)]
+    parts += [post("#man", f + 7, r) for r in (-18, -14, -10, 10, 14, 18)]
     return parts
 
 
 def _hesco_tower() -> list[Part]:
     """A HESCO watchtower (its own walls), its guards and their car."""
     return [Part(HESCO_TOWERS, 0, 0, 0), Part(("@soldier",), 9, -3, 0), Part(("@soldier",), 9, 3, 20, chance=0.6),
-            Part(("@car",), 4, 11, 0, chance=0.6)]
+            Part(("@car",), 4, 11, 0, chance=0.6), post("#man", 10, -8), post("#man", 10, 8)]
 
 
 def _container_tower() -> list[Part]:
     """A container watchtower behind a low sandbag wall."""
     return [Part(("Container_watchtower", "Container_watchtower_lights"), 0, 0, 0),
             *wall(LOW_BAGS, (5.5, -5.1), (5.5, 5.1)),
-            Part(("@soldier",), 3.8, -2, 0), Part(("@car",), -1, 7, 0, chance=0.5)]
+            Part(("@soldier",), 3.8, -2, 0), Part(("@car",), -1, 7, 0, chance=0.5),
+            post("#man", 7.5, -6), post("#man", 7.5, 6)]
 
 
 def _hesco_post() -> list[Part]:
     """A HESCO post (its own walls), a guard and a car."""
-    return [Part(("HESCO_post_1",), 0, 0, 0), Part(("@soldier",), 7, 0, 0), Part(("@car",), 0, 9, 0, chance=0.6)]
+    return [Part(("HESCO_post_1",), 0, 0, 0), Part(("@soldier",), 7, 0, 0), Part(("@car",), 0, 9, 0, chance=0.6),
+            post("#man", 8, -5), post("#man", 8, 5)]
 
 
 def _fuel_tanks() -> list[Part]:
@@ -362,7 +389,8 @@ def _fuel_tanks() -> list[Part]:
     parts += wall("Revetment_x4", (-19, -34), (-3, -34)) + wall("Revetment_x4", (-19, 34), (-3, 34))
     parts += [Part(("@fueller",), 13, -6, 0), Part(("@fueller",), 13, 6, 0, chance=0.8),
               Part(("Oil Barrel",), 10, -22), Part(("Oil Barrel",), 10.9, -22), Part(("Oil Barrel",), 10, -21.1, chance=0.7),
-              Part(("FireExtinguisher02",), 9, 20), Part(("@soldier",), 15, 18, 0)]
+              Part(("FireExtinguisher02",), 9, 20), Part(("@soldier",), 15, 18, 0),
+              post("#gun", 18, -30), post("#gun", 18, 30)]
     return parts
 
 
@@ -371,7 +399,8 @@ def _fuel_pens() -> list[Part]:
     refuellers in front."""
     parts = [Part(("FARP Fuel Depot",), f, r, 0) for f in (-5, 4) for r in (-9, 0, 9)]
     parts += [Part(("@fueller",), 16, -5, 0), Part(("@fueller",), 16, 5, 0, chance=0.7),
-              Part(("FireExtinguisher02",), 9, -15), Part(("@soldier",), 10, 15, 0)]
+              Part(("FireExtinguisher02",), 9, -15), Part(("@soldier",), 10, 15, 0),
+              post("#gun", 24, -20), post("#gun", 24, 20)]
     return parts
 
 
@@ -384,7 +413,7 @@ def _ammo_bays() -> list[Part]:
     parts += [Part(("FARP Ammo Dump Coating",), -5, -8.1, 0), Part(("FARP Ammo Dump Coating",), -5, 8.1, 0),
               Part(CARGO, 2, -10), Part(CARGO, 2, -8.5), Part(CARGO, 2, 8.5), Part(CARGO, 2, 10),
               Part(("MJ-1_01",), 9, -4, 90), Part(("m117_cargo",), 9, 2), Part(("@truck",), 14, 9, 90),
-              Part(("@soldier",), 10, -12, 0)]
+              Part(("@soldier",), 10, -12, 0), post("#gun", 18, -18)]
     return parts
 
 
@@ -394,7 +423,7 @@ def _ammo_bunkers() -> list[Part]:
     f = d / 2
     parts += [Part(("Bunker",), -4, -9, 0), Part(("Bunker",), -4, 9, 0),
               Part(CARGO, 7, -3), Part(CARGO, 7, -1.5), Part(("ammo_cargo",), 7, 2),
-              Part(("@truck",), f + 6, -8, 90), Part(("@soldier",), f + 3, 4, 0)]
+              Part(("@truck",), f + 6, -8, 90), Part(("@soldier",), f + 3, 4, 0), post("#gun", f + 8, 14)]
     return parts
 
 
@@ -411,6 +440,7 @@ def _motor_pool() -> list[Part]:
     parts += [Part(("@truck", "@truck", "@fueller"), -2, r + d, 0) for r in (-8.5, 8.5) for d in (-2.3, 2.3)]
     parts += [Part(("@car",), 11, r, 0) for r in (-6, -2.5, 1)]
     parts += [Part(("Container_40ft",), -13, 0, 90), Part(("Pile of Woods",), -13, 12), Part(("@soldier",), 10, 8, -30)]
+    parts += [post("#vehicle", 17, r) for r in (-7, 0, 7)]
     return parts
 
 
@@ -418,12 +448,12 @@ def _low_bag_pit() -> list[Part]:
     """Low sandbag walls (10 m each) on three sides, open at the back; soldiers and ammunition inside."""
     h = TYPES[LOW_BAGS][1] / 2
     parts = wall(LOW_BAGS, (h, -h), (h, h)) + wall(LOW_BAGS, (h, h), (-h, h)) + wall(LOW_BAGS, (-h, -h), (h, -h))
-    return parts + [Part(("@soldier",), 2, -1.5, 0), Part(("@soldier",), 1, 2, 10), Part(("ammo_cargo",), -2, 3)]
+    return parts + [Part(("ammo_cargo",), -3.5, 3.5), post("#gun", 0.5, 0), post("#man", -3, -3), post("#man", -7, 2)]
 
 
 def _bag_shape(t: str) -> Callable[[], list[Part]]:
     def shape() -> list[Part]:
-        return [Part((t,), 0, 0, 0), Part(("@soldier",), 1, -1, 0), Part(("@soldier",), 0, 1.5, 20)]
+        return [Part((t,), 0, 0, 0), post("#gun", 0, 0), post("#man", -5, -3), post("#man", -5, 3)]
     shape.__name__ = f"_{t.lower()}"
     return shape
 
@@ -514,6 +544,7 @@ class Work:
     items: list[Placed]
     store: str | None = None
     variant: str = ""           # which of its kind's layouts
+    posts: list[Post] = field(default_factory=list)   # the garrison's places in it
 
 
 def _cell(p: Pos) -> tuple[int, int]:
@@ -675,8 +706,9 @@ def plan(g: Ground, side: Side, seed: str, key: str, kinds: Sequence[str] | None
             continue
         s = spots[min(len(spots) - 1, int(rng.random() ** 2 * min(len(spots), 6)))]   # one of the best few
         variant = kind.variants[rng.randrange(len(kind.variants))]
-        done.append(Work(name, s.pos, s.heading, lay(variant(), s.pos, s.heading, side, rng), kind.store,
-                         variant_name(variant)))
+        parts = variant()
+        done.append(Work(name, s.pos, s.heading, lay(parts, s.pos, s.heading, side, rng), kind.store,
+                         variant_name(variant), posts_of(parts, s.pos, s.heading)))
     return done
 
 
@@ -696,6 +728,8 @@ def lay(parts: Sequence[Part], at: Pos, heading: float, side: Side, rng: random.
     out = []
     picked: dict[str, str] = {}
     for p in parts:
+        if p.types[0] in POST_ROLES:
+            continue   # the garrison's (posts_of)
         if not full and p.chance < 1 and rng.random() >= p.chance:
             continue
         if p.same and p.same in picked:
@@ -711,3 +745,11 @@ def lay(parts: Sequence[Part], at: Pos, heading: float, side: Side, rng: random.
         origin = Pos(pos.x - math.cos(h) * of + math.sin(h) * orr, pos.y - math.sin(h) * of - math.cos(h) * orr)
         out.append(Placed(t, cat, origin, h, outline(pos, h, ln, wd)))
     return out
+
+
+def posts_of(parts: Sequence[Part], at: Pos, heading: float) -> list[Post]:
+    """The garrison's places in a work laid at ``at``, facing ``heading``."""
+    fx, fy = math.cos(heading), math.sin(heading)
+    rx, ry = -fy, fx
+    return [Post(p.types[0][1:], Pos(at.x + fx * p.fwd + rx * p.right, at.y + fy * p.fwd + ry * p.right))
+            for p in parts if p.types[0] in POST_ROLES]

@@ -2,7 +2,7 @@ import unittest
 
 from campaign.bubble import BubbleConfig
 from campaign.bridge import Disconnected
-from campaign.model import CampaignState, SpawnState
+from campaign.model import CampaignState, Pos, SpawnState
 from campaign.protocol import Hello
 from campaign.spawner import GroundSpawner
 from tests.test_bubble import gu
@@ -109,6 +109,17 @@ class SpawnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sum(a.composition.values()), 2)
         await self.step((0, 0))
         self.assertEqual(len(self.dcs.groups["gu:a"]), 2)
+
+    async def test_respawn_puts_it_on_its_posts(self):
+        await self.step((0, 0))
+        a = self.state.ground_units["a"]
+        a.posts = {"T-72B": [Pos(5_100, 0), Pos(5_200, 0)]}
+        self.assertTrue(await self.sp.respawn("a"))
+        self.assertIs(a.spawn, SpawnState.SPAWNED)
+        tanks = [(u["x"], u["y"]) for u in self.dcs.groups["gu:a"] if u["type"] == "T-72B"]
+        self.assertEqual(tanks, [(5_100, 0), (5_200, 0)])
+        self.sp.on_event({"kind": "kill", "killer": {"name": "gu:a#1"}, "victim": {"name": "Player"}})
+        self.assertFalse(await self.sp.respawn("a"))   # fighting: left alone
 
     async def test_combat_pins_formation(self):
         await self.step((0, 0))
