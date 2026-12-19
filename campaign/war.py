@@ -55,11 +55,11 @@ class War:
         self.victory.advance(t0, t1)
 
 
-def build(sd, built, seed: int = 1, notify=None) -> War:
+def build(sd, built, seed: int = 1, notify=None, convoys: bool = True) -> War:
     st = built.state
     sides = sides_from(sd)
     postures = {s: o.air_posture() for s, o in sides.items()}
-    ground = GroundWar(st, built.theater, sides, seed=seed, notify=notify, in_play=built.in_play)
+    ground = GroundWar(st, built.theater, sides, seed=seed, notify=notify, in_play=built.in_play, convoys=convoys)
     air = AirWar(st, built.theater, postures, seed=seed, notify=notify)
     planner = Planner(st, built.theater, postures, ground, air, seed=seed)
     air.intel = intel = Intel(st, built.theater, seed=seed)
@@ -85,6 +85,7 @@ def main() -> None:
     ap.add_argument("--hours", type=float, default=72)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--quiet", action="store_true", help="only the daily summary")
+    ap.add_argument("--no-convoys", action="store_true", help="supply at once, not by road (as before item 44)")
     a = ap.parse_args()
     sd = load_scenario_def(scenario_path(a.name))
     built = build_state(sd)
@@ -110,7 +111,7 @@ def main() -> None:
     root.addHandler(Collect())
     root.propagate = False
 
-    war = build(sd, built, a.seed, note)
+    war = build(sd, built, a.seed, note, convoys=not a.no_convoys)
     launched: dict[Side, Counter] = defaultdict(Counter)
     seen: set[str] = set()
     for _ in range(int(a.hours * 60)):

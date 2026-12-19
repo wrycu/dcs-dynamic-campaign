@@ -36,6 +36,9 @@ AIRBASES_CACHE = ROOT / "build" / "cache" / "airbases"   # the server's (campaig
 # side's own picture is the war map). ``labels``: 0 none (the options' list: none, full,
 # abbreviated, dot only, neutral dot).
 FORCED_OPTIONS: dict[str, Any] = {"labels": 0, "optionsView": "optview_onlyallies"}
+# Test aid ([server] see_all, --see-all): the F10 map shows everything, both sides, statics too,
+# with full labels, and external views of any unit, to find what the campaign put where.
+SEE_ALL_OPTIONS: dict[str, Any] = {"labels": 1, "optionsView": "optview_all", "externalViews": True}
 
 # DCS country ids (Scripts/Database/db_countries.lua order) for the countries scenarios name (the
 # map layer's, from Natural Earth).

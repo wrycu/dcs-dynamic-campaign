@@ -2238,3 +2238,42 @@ times, then `player_slot`). Slot ids belong to one mission, but the last mission
 `on_mission`, after the stand-ins, dressing and works (12 s). **After Run 79:** the Hooks drop the
 per-slot rules when a mission starts loading, and the session pushes its rules as soon as it knows
 the slots, before the extras. Copy the Hooks again.
+
+## Run 80: camps, depots and supply columns (`campaign.server`), backlog item 44
+
+What's new in DCS: each formation standing near a player has a camp behind it, each army depot
+near a player has a yard, and supply columns of trucks drive the roads to formations. All server
+side: no new client or mission script. The Hooks from Run 79 (slot rules dropped on a mission
+load) still need copying if that wasn't done.
+
+1. **Start** the server as usual (`python3 -m campaign.server --scenario southern_syria`) and
+   join. Commit a flight against a red formation (BAI or CAS) and fly towards its target, or any
+   flight and fly towards the front. The server log says what's laid as it goes:
+   `CAMP <formation>: N statics, x of y stock (supply z%)` and
+   `DEPOT <depot> (red): k of 8 pieces, N statics, w of s stock wrecked`. The war map shows the
+   depots ("SAA 121th Brigade" and so on) and the supply columns (a truck symbol).
+2. **A camp:** about 300 m behind a red formation (away from what it attacks, or back towards
+   its town): tents, a command post, a generator, trucks, a fuel truck, fuel pens and an
+   ammunition dump (a SAM battery: a tent, a generator, two trucks). Is it on clear ground, clear
+   of the formation's vehicles and the road? Does it look like a camp? Bomb or strafe its trucks,
+   fuel pens or dump: `CAMP ...'s <type> destroyed: supply 100% -> 86%`, and a news line.
+3. **A depot yard:** round an SAA brigade's base: container yards behind T-walls, a fuel farm,
+   an ammunition dump, crate stacks under nets, a truck park, guard posts. Anything on a
+   building, a road or another piece? Hit its stock: `DEPOT ...'s <type> destroyed: N% of its
+   stock gone`. Fly off past 25 nm and back: the yard is laid again with what was destroyed as
+   wrecks.
+4. **A supply column:** `SUPPLY <source>: a supply column for <formation>` every 6 h of campaign
+   time (fast time helps), and `GROUND <source>: supply column: spawned, 5 vehicles` near a
+   player. Does it drive on the road towards its formation? Destroy some trucks: its delivery
+   (`SUPPLY ... delivers N% to ...`) is less by that share. On arrival its trucks go from DCS.
+5. **Frame rate:** laying a camp is about 20 statics, a yard 80-100, one at a time. Any hitch?
+
+Send the server log (the CAMP, DEPOT, SUPPLY and GROUND lines) and screenshots of a camp, a yard
+and a column.
+
+**Result (2026-12-19, partial):** with `--see-all` (it works: `SESSION see_all` on each build), a
+new campaign. The Shahba SA-2 battery's camp was laid when it spawned near the player
+(`CAMP Shahba: SA-2 battery: 9 statics, 2 of 2 stock`) and seen in DCS. Not seen yet: an army
+formation's camp (the target battalion was still on the road), a depot yard, a supply column
+(the first goes at campaign hour 6), and destroying stock. The `WORKS ... : mission` warnings at
+the end are the mission closing while the works were being cleared.

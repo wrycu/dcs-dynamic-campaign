@@ -189,6 +189,7 @@ SIDE_TYPES: dict[str, dict[Side, tuple[str, ...]]] = {
     "@truck": {Side.BLUE: ("M 818",), Side.RED: ("Ural-375",)},
     "@car": {Side.BLUE: ("Hummer",), Side.RED: ("UAZ-469",)},
     "@fueller": {Side.BLUE: ("M978 HEMTT Tanker", "r11_volvo"), Side.RED: ("ATZ-10",)},
+    "@cp": {Side.BLUE: ("Container_office",), Side.RED: ("Tent05", "Container_office")},   # a field camp's command post
 }
 HESCO_WALL = "HESCO_wallperimeter_1"          # a straight section, 15.7 m
 HESCO_TOWERS = ("HESCO_watchtower_1", "HESCO_watchtower_2", "HESCO_watchtower_3")   # each a walled tower, 16 x 14 m

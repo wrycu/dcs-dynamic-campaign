@@ -512,6 +512,127 @@ class BdaPlannerTests(unittest.TestCase):
         self.assertNotIn("rab", [t.target_id for t in self.planner.offensive_tasks(Side.BLUE) if t.mission == "STRIKE"])
 
 
+class DepotTests(unittest.TestCase):
+    """Item 44: a supply depot's stock, struck, feeds its side's formations less well."""
+
+    def setUp(self):
+        from campaign.intel import Intel
+        self.s = Sky()
+        th, st = self.s.theater, self.s.state
+        th.objectives["dep"] = obj("dep", 55 * KM, ObjectiveType.DEPOT, "Syria")
+        th.links.append(Link("front", "dep", "road", length_m=15 * KM))
+        st.objectives["dep"] = ObjectiveState("dep", Side.RED)
+        self.s.air.objs = th.objectives
+        self.gw = GroundWar(st, th, {Side.BLUE: SideOrders("attack", "rab", "Coalition"),
+                                     Side.RED: SideOrders("defend", None, "Syria", frozenset({"Syria"}))})
+        self.s.air.intel = self.intel = Intel(st, th)
+        self.planner = Planner(st, th, {Side.BLUE: "offensive", Side.RED: "defensive"}, self.gw, self.s.air)
+        self.red = self.s.unit("r1", Side.RED, 40 * KM, {"T-72B": 10}, at="front")
+
+    def test_an_ai_strike_destroys_its_stock_and_it_restocks(self):
+        f = self.s.flight("str1", "vipers", "STRIKE", [Waypoint(Pos(55 * KM, 0), 7000, action="BOMB")], n=4)
+        self.s.air.on_waypoint(f, 0)
+        short = self.s.state.objectives["dep"].stores["supply"]
+        self.assertTrue(0.15 <= short <= 0.5, short)
+        self.assertEqual(self.intel.belief(Side.BLUE, "dep").kind, "depot")
+        self.assertAlmostEqual(self.gw.stock("dep"), 1 - short)
+        self.s.state.clock = 3600.0
+        self.s.air.advance(0, 3600)
+        self.assertLess(self.s.state.objectives["dep"].stores["supply"], short)
+
+    def test_resupply_from_the_best_source_and_less_from_a_struck_one(self):
+        src, q = self.gw.supplier("front", self.gw.sources(Side.RED))
+        self.assertEqual(src, "dep")   # nearer than the airbase
+        self.s.state.objectives["dep"].stores["supply"] = 0.9
+        src2, q2 = self.gw.supplier("front", self.gw.sources(Side.RED))
+        self.assertEqual(src2, "rab")  # the depot's nearly empty: the airbase is better now
+        self.assertLess(q2, q)
+        self.red.supply = 0.5
+        self.gw._recover()
+        self.assertAlmostEqual(self.red.supply, 0.5 + 0.03 * q2)
+
+    def test_the_planner_strikes_a_depot_feeding_the_front_while_it_believes_its_stocked(self):
+        task = next(t for t in self.planner.offensive_tasks(Side.BLUE) if t.target_id == "dep")
+        self.assertEqual((task.mission, task.target), ("STRIKE", Pos(55 * KM, 0)))
+        self.intel.strike(Side.BLUE, "dep", "str1", "Colt 4")
+        self.assertNotIn("dep", [t.target_id for t in self.planner.offensive_tasks(Side.BLUE)])   # held for BDA
+        self.intel.looked(Side.BLUE, "dep", "recon", {"stock": 0.2})
+        self.assertNotIn("dep", [t.target_id for t in self.planner.offensive_tasks(Side.BLUE)])   # not worth it
+        self.assertEqual(self.intel.seen_text(self.intel.belief(Side.BLUE, "dep")), "stock 20%")
+
+    def test_a_depot_feeding_nobody_isnt_struck(self):
+        self.red.location_id = "rab"
+        self.assertNotIn("dep", [t.target_id for t in self.planner.offensive_tasks(Side.BLUE)])
+
+
+class ConvoyTests(unittest.TestCase):
+    """Item 44: supply by road, in supply columns."""
+
+    def setUp(self):
+        from campaign.intel import Intel
+        self.s = Sky()
+        th, st = self.s.theater, self.s.state
+        th.objectives["dep"] = obj("dep", 55 * KM, ObjectiveType.DEPOT, "Syria")
+        th.links.append(Link("front", "dep", "road", length_m=15 * KM))
+        st.objectives["dep"] = ObjectiveState("dep", Side.RED)
+        self.s.air.objs = th.objectives
+        self.gw = GroundWar(st, th, {Side.BLUE: SideOrders("attack", "rab", "Coalition"),
+                                     Side.RED: SideOrders("defend", None, "Syria", frozenset({"Syria"}))}, convoys=True)
+        self.s.air.intel = Intel(st, th)
+        self.planner = Planner(st, th, {Side.BLUE: "offensive", Side.RED: "defensive"}, self.gw, self.s.air)
+        self.red = self.s.unit("r1", Side.RED, 40 * KM, {"T-72B": 10}, at="front")
+        self.red.order = GroundOrder.HOLD
+        self.red.supply = 0.5
+
+    def columns(self):
+        return [u for u in self.s.state.ground_units.values() if u.role is GroundRole.SUPPLY]
+
+    def test_a_column_takes_its_supply_by_road(self):
+        self.gw._recover()
+        self.assertEqual(self.red.supply, 0.5)          # 15 km from its depot: by road, not at once
+        self.gw._convoys(1)
+        self.assertEqual(self.columns(), [])             # every 6 h
+        self.gw._convoys(6)
+        c, = self.columns()
+        self.assertEqual((c.convoy_for, c.side, c.route, c.composition), ("r1", Side.RED, ["front"],
+                                                                          {"Ural-375": 4, "ATZ-10": 1}))
+        self.assertAlmostEqual(c.load, 0.03 * self.gw.supplier("front", self.gw.sources(Side.RED))[1] * 6, 3)
+        self.assertAlmostEqual(self.gw.eta(c), 2160)     # 15 km at 25 km/h
+        self.gw._convoys(12)
+        self.assertEqual(len(self.columns()), 1)         # one on its way: no other
+        load = c.load
+        self.gw._move(self.gw.eta(c) + 60)
+        self.assertAlmostEqual(self.red.supply, 0.5 + load, 3)
+        self.assertEqual(c.composition, {})
+        self.gw._convoys(13)
+        self.assertEqual(self.columns(), [])             # gone
+
+    def test_trucks_lost_are_supply_lost(self):
+        self.gw._convoys(6)
+        c, = self.columns()
+        load = c.load
+        c.composition = {"Ural-375": 2}                  # 3 of 5 trucks destroyed
+        self.gw._move(self.gw.eta(c) + 60)
+        self.assertAlmostEqual(self.red.supply, 0.5 + load * 2 / 5, 3)
+
+    def test_near_its_source_its_resupplied_at_once(self):
+        self.red.location_id, self.red.pos = "dep", Pos(55 * KM, 0)
+        self.gw._recover()
+        self.assertGreater(self.red.supply, 0.5)
+        self.gw._convoys(6)
+        self.assertEqual(self.columns(), [])
+
+    def test_a_column_is_a_target_while_its_on_the_road_long_enough(self):
+        self.gw._convoys(6)
+        c, = self.columns()
+        self.assertEqual([t for t in self.planner.convoy_tasks(Side.BLUE)], [])   # there within the hour
+        self.s.theater.links[-1].length_m = 150 * KM                            # a long way
+        self.gw = GroundWar(self.s.state, self.s.theater, self.gw.sides, convoys=True)
+        self.planner.gw = self.gw
+        t, = self.planner.convoy_tasks(Side.BLUE)
+        self.assertEqual((t.mission, t.target_id, t.params), ("BAI", c.id, {"moving": True}))
+
+
 class WaypointHookTests(unittest.TestCase):
     def test_air_bubble_reports_each_waypoint_reached(self):
         from campaign.air import AirSpawner

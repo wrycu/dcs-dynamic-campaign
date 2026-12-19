@@ -41,6 +41,7 @@ from . import combat
 from .bubble import strength
 from .catalog import AWACS_RANGE_NM
 from .combat import AirSide
+from .ground_war import DEPOT_STORE
 from .flight_spawn import assign_number, callsign_of
 from .model import (MINOR_DAMAGE, WRITE_OFF, AirframeState, CampaignState, Flight, FlightState, GroundRole, GroundUnit, ObjectiveType, Pos, Side,
                     SpawnState, StartMode, Theater, Waypoint)
@@ -53,7 +54,8 @@ COOLDOWN_S = 900            # a flight fights at most once in this long
 SUPPRESS_S = 1800           # a package is safer from SAMs this long after its SEAD flight attacks
 CAS_COVER_TOWN = 2.0        # formations standing in a town are harder to find and kill
 RUNWAY_REPAIR_H = 0.04      # runway damage repaired per hour (about a day from closed)
-STORES_RESTOCK_H = 0.02     # an airbase's fuel or ammunition restocked per hour (two days from none)
+STRIKE_DEPOT = 0.08         # a supply depot's stock destroyed per striking aircraft (about; item 44)
+STORES_RESTOCK_H = 0.02     # an airbase's fuel or ammunition, or a depot's stock, restocked per hour (two days from none)
 STRIKE_RUNWAY = 0.15        # runway damage per striking aircraft
 STRIKE_STORES = 0.05        # an airbase's fuel and ammunition stores destroyed per striking aircraft (about; item 43)
 STRIKE_PARKED = 0.015       # chance per striking aircraft to hit each parked aircraft (most are sheltered)
@@ -379,6 +381,12 @@ class AirWar:
         ab = next((oid for oid, o in self.objs.items() if o.type is ObjectiveType.AIRBASE and _d(o.pos, wp.pos) < 3_000
                    and self.state.objectives.get(oid) and self.state.objectives[oid].owner is _enemy(side)), None)
         if ab is None:
+            depot = next((oid for oid, o in self.objs.items() if o.type is ObjectiveType.DEPOT
+                          and _d(o.pos, wp.pos) < 1_500 and self.state.objectives.get(oid)
+                          and self.state.objectives[oid].owner is _enemy(side)), None)
+            if depot is not None:
+                self._bomb_depot(f, depot, rng)
+                return
             # Not an airbase: bomb whatever formation is at the point.
             targets = self._targets(side, wp, 3_000)
             if targets:
@@ -420,6 +428,18 @@ class AirWar:
         self.notify(f"{f.callsign} strikes {self.objs[ab].name}"
                     + (f": {parked} aircraft destroyed on the ground" if parked else "")
                     + (f"{',' if parked else ':'} {damaged} damaged" if damaged else ""))
+
+    def _bomb_depot(self, f: Flight, depot: str, rng: random.Random) -> None:
+        """A strike on a supply depot (item 44): its stock, by the aircraft that got there."""
+        os_ = self.state.objectives[depot]
+        strike = self._strike(f, depot)
+        before = os_.stores.get(DEPOT_STORE, 0.0)
+        os_.stores[DEPOT_STORE] = min(1.0, before + STRIKE_DEPOT * f.aircraft * rng.uniform(0.5, 1.5))
+        if strike is not None:
+            strike.hits = True
+        name = self.objs[depot].name
+        log.info("AIR %s strikes %s: %.0f%% of its stock gone", f.callsign, name, 100 * os_.stores[DEPOT_STORE])
+        self.notify(f"{f.callsign} strikes {name}: {100 * (os_.stores[DEPOT_STORE] - before):.0f}% of its stock destroyed")
 
     def _strike(self, f: Flight, target_id: str):
         """The attack on ``target_id`` in the side's intel (before its damage): the ``Strike`` to

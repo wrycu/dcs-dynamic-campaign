@@ -36,8 +36,9 @@ from typing import Any, Callable
 
 from . import combat
 from .bubble import strength
+from .ground_war import DEPOT_STORE
 from .protocol import PREFIX_FLIGHT, PREFIX_GROUND, parse_dcs_name
-from .model import CampaignState, FlightState, GroundRole, GroundUnit, Side, Theater
+from .model import CampaignState, FlightState, GroundRole, GroundUnit, ObjectiveType, Side, Theater
 
 log = logging.getLogger(__name__)
 
@@ -49,7 +50,7 @@ PHANTOM_HITS = 0.3         # a strike that killed nothing: the chance its pilots
 ABOUT_ROUND = 5            # ground contact counts to the nearest this
 BDA_BLIND_H = 10.0         # struck, unknown this long: the planner may strike it again without BDA (6 h: half went blind)
 
-SAM, AIRBASE, FORMATION = "sam", "airbase", "formation"
+SAM, AIRBASE, FORMATION, DEPOT = "sam", "airbase", "formation", "depot"
 STORES = {"fuel": "fuel", "ammo": "ammunition"}   # an airbase's stores (ObjectiveState.stores), as said
 
 
@@ -233,7 +234,7 @@ class Intel:
 
     def kind_of(self, target_id: str) -> str | None:
         if target_id in self.objs and target_id in self.state.objectives:
-            return AIRBASE
+            return DEPOT if self.objs[target_id].type is ObjectiveType.DEPOT else AIRBASE
         u = self.state.ground_units.get(target_id)
         if u is None:
             return None
@@ -252,6 +253,8 @@ class Intel:
                 finally:
                     u.composition = was
         kind = self.kind_of(target_id)
+        if kind == DEPOT:
+            return {"stock": round(max(0.0, 1 - self.state.objectives[target_id].stores.get(DEPOT_STORE, 0.0)), 2)}
         if kind == AIRBASE:
             os_ = self.state.objectives[target_id]
             parked = sum(len(sq.parked()) for sq in self.state.squadrons.values()
@@ -329,7 +332,7 @@ class Intel:
         if s.hits:
             return {"killed": 0, "hits": True}
         if rng.random() < PHANTOM_HITS:
-            return {"killed": rng.randint(1, 3) if kind != AIRBASE else 0, "hits": True}
+            return {"killed": rng.randint(1, 3) if kind not in (AIRBASE, DEPOT) else 0, "hits": True}
         return {"killed": 0, "hits": False}
 
     @staticmethod
@@ -337,7 +340,7 @@ class Intel:
         c = s.claim or {}
         n = int(c.get("killed") or 0)
         what = {SAM: ("launcher or radar", "launchers and radars"), AIRBASE: ("aircraft on the ground",) * 2,
-                FORMATION: ("vehicle", "vehicles")}[kind][n != 1]
+                FORMATION: ("vehicle", "vehicles"), DEPOT: ("stores", "stores")}[kind][n != 1]
         if n:
             said = f"claims {n} {what} destroyed at {name}"
         elif c.get("hits"):
@@ -389,6 +392,8 @@ class Intel:
             else:
                 what = (f"can't fire: {plural(v.get('launchers', 0), 'launcher')}, "
                         f"{plural(v.get('radars', 0), 'radar')} left" if v.get("vehicles") else "destroyed")
+        elif b.kind == DEPOT:
+            what = f"stock {round(100 * float(v.get('stock', 1.0)))}%"
         elif b.kind == AIRBASE:
             out = round(100 * (1 - float(v.get("runway", 1.0))))
             what = (f"runway {out}% out" if out else "runway open") + f", {v.get('aircraft', 0)} aircraft on the ground"
@@ -432,7 +437,7 @@ class Intel:
     def _contact(self, now: float) -> None:
         """Our formations near a struck enemy formation or site see roughly what's left."""
         for (side, tid), b in list(self.beliefs.items()):
-            if b.kind == AIRBASE or not b.unknown:
+            if b.kind in (AIRBASE, DEPOT) or not b.unknown:
                 continue
             u = self.state.ground_units.get(tid)
             if u is None:

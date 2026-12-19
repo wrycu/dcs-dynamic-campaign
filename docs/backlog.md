@@ -1098,6 +1098,26 @@ What shows comes from the campaign state, so it is also worth hitting: a target 
   formations), live units only for what has to act (air defence, convoys). Dressing spawns
   after the formations that can shoot, so it never crowds them out of the vehicle cap.
 
+**Built (2026-12-17; not yet seen in DCS):** the rest of it, after the airbases (items 43, 53, 64).
+- **Formation camps** (campaign/camps.py, `[server] field_camps`): behind each manoeuvre
+  formation and SAM battery standing in DCS near a player, its stock its supply.
+- **Depots** (campaign/depots.py, `[server] depot_yards`): each army depot's yard near players.
+  Depots matter to the war now: their stock (`ObjectiveState.stores["supply"]`) feeds the
+  formations round them (the best source by stock and distance), strikes destroy some of it
+  (AI ones out of DCS too), it restocks in about two days, the planner strikes the enemy's
+  depots that feed its formations (`Planner.depot_tasks`), and intel tracks what's believed
+  ("stock 20%").
+- **Supply columns** (campaign/ground_war.py `_convoys`, `[server] supply_convoys`): supply by
+  road to formations more than 10 km from their source, every 6 h; in DCS near players; trucks
+  lost are supply lost; the AI strikes those still on the road at the time on target.
+- Seen offline (72-96 h of Southern Syria): the war goes much as before; about 50 columns, most
+  delivered; one depot struck by the AI in 96 h. **The planner rarely gets to STRIKE at all
+  after day 1** (blue's sortie budget goes to CAP, escort, BAI and SEAD; its F-15Es sit idle):
+  older than this item, and it keeps depot strikes rare.
+- Not done: factories, ports, fuel depots and refineries (their stock, and what it does);
+  convoys from ports or factories to depots; the planner planning road interdiction (armed
+  reconnaissance along a supply road) rather than a column it has to catch.
+
 ## 45. Routes that avoid the air defence (asked for after Run 27)
 
 **Built (2026-12-01):** campaign/routing.py: the enemy's SAM sites as rings (range, pk); a route's
@@ -1770,6 +1790,49 @@ with the rest of the garrison; the bubble; AI traffic landing and taking off nea
   that's short.
 - **Blow-up:** a base whose stores are short when the works are laid shows the map's own
   wrecks. Neighbours killed by the blasts don't count as losses.
+
+## 65. Targets that could be in one of several places (asked for 2026-12-17)
+
+Some targets aren't at one known spot. In the Gulf War, SCUD launchers had several surveyed launch
+sites (hides, pre-surveyed pads, culverts), and strike flights searched them to find where the
+launchers were that day. The campaign should support this where it fits: the side knows a **set
+of candidate sites**, and the target is at one of them (or moving between them).
+
+- **What it applies to:** ballistic missile launchers (SCUD TELs) first. Also mobile SAMs (item
+  25: relocated batteries with a few likely sites), headquarters and command posts, and perhaps
+  supply dumps or reserves. A scenario or unit type says whether its targets are "known" or
+  "one of several sites".
+- **The truth and the belief:** the engine knows where the launcher is and moves it between its
+  sites on its own schedule: after firing, after being seen, or at random. The enemy side holds
+  a belief per site (likely, searched empty, seen there at a given time), which ages like the
+  other beliefs (items 10, 28). A recent launch, a recon pass or a sighting by another flight
+  makes a site more likely.
+- **The planner:** for these targets it plans a search: a route through the likeliest sites, in
+  order, with time on each. It might hand the sites to several flights, or tell a flight to
+  divert onto the next site when the first is empty (item 24). Package size matches the target
+  as now; the search adds fuel and time.
+- **The players:** the kneeboard target page lists the candidate sites in order, with their
+  coordinates, what's known about each and when it was last searched. Each site gets its own
+  darkroom photo (item 29). The war map shows the set (one ring per site, the likeliest
+  strongest). The flight's waypoints run through the sites.
+- **Found and lost:** when a flight (AI or player) finds the launcher, the side's belief moves
+  there and other flights are told, as PRIORITY INTEL. A site searched and found empty is marked
+  "empty at HH:MM". Any SCUD launch shows where it came from, roughly.
+- **AI flights:** in DCS they fly the search route. Outside DCS, the abstract model rolls for
+  each site they pass.
+- **Why it matters:** a launcher that isn't found keeps firing: SCUD launches at bases or cities
+  in the scenario (damage, a hit to morale or victory points, item 19). That makes the hunt worth
+  the sorties.
+
+To find out:
+- **What counts as "found":** a player hitting the launcher is exact (hit events). Seeing it
+  without attacking isn't readable: time spent within some distance of the site, under some
+  height? An F10 mark the player drops? Reports on landing (item 57)?
+- **What DCS's launchers can do:** can a SCUD launcher in a spawned group fire at a point
+  (`fireAtPoint`) reliably? What does the launch look like to players, and to the other side's
+  sensors?
+- **Hides:** can a launcher be hidden in DCS, under a bridge, in a building or under nets
+  (statics)? Otherwise a site needs some cover so the search isn't trivial from altitude.
 
 ## Minor improvements
 

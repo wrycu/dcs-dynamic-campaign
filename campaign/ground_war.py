@@ -72,6 +72,11 @@ REST_S = 6 * 3600            # a formation regroups this long after an attack
 DISBAND_STRENGTH = 0.2       # below this a formation is destroyed as a unit
 FRESH = (0.7, 0.6, 0.4)      # strength, morale, supply a formation needs to be sent to attack
 SUPPLY_REACH_M = 150_000     # resupply fades to a fifth this far from the nearest supply source
+DEPOT_STORE = "supply"       # a depot's stock short (ObjectiveState.stores): its resupply weaker (item 44)
+CONVOY_EVERY_H = 6           # a formation away from its supply gets a supply column this often (item 44)...
+CONVOY_MIN_M = 10_000        # ...when its source is further than this; nearer, it's resupplied each hour as before
+CONVOY_MIN_LOAD = 0.02       # a column carries at least this much, or it doesn't go
+CONVOY_TYPES = {Side.BLUE: {"M 818": 4, "M978 HEMTT Tanker": 1}, Side.RED: {"Ural-375": 4, "ATZ-10": 1}}
 OFF_ROAD_FACTOR = 1.4        # a link without a DCS road route: this times the straight line
 MANEUVER = {GroundRole.ARMOR, GroundRole.MECH, GroundRole.INFANTRY, GroundRole.ARTILLERY}
 FRONTLINE = {GroundRole.ARMOR, GroundRole.MECH, GroundRole.INFANTRY}   # take a defensive post
@@ -299,8 +304,9 @@ class GroundWar:
 
     def __init__(self, state: CampaignState, theater: Theater, sides: dict[Side, SideOrders], *,
                  seed: int = 1, notify: Notify | None = None, call: Call | None = None,
-                 in_play: set[str] | None = None) -> None:
+                 in_play: set[str] | None = None, convoys: bool = False) -> None:
         self.state = state
+        self.convoys = convoys   # supply goes by road in supply columns (item 44), not at once
         self.g = Graph(theater, in_play if in_play is not None else set(state.objectives))
         self.objs = theater.objectives
         self.sides = sides
@@ -375,7 +381,7 @@ class GroundWar:
 
     def _dcs_route(self, u: GroundUnit) -> tuple[list[Pos], str] | None:
         """Where a spawned formation should drive, and how (None: nowhere)."""
-        if u.role not in MANEUVER:
+        if u.role not in MANEUVER and u.role is not GroundRole.SUPPLY:
             return None
         if u.route and u.leg_from:
             nxt = u.route[0]
@@ -505,6 +511,18 @@ class GroundWar:
             frm, m = nxt, 0.0
         return u.pos
 
+    def eta(self, u: GroundUnit) -> float:
+        """Seconds until a marching formation reaches the end of its route (0: not marching)."""
+        if not u.route or not u.leg_from or u.battle:
+            return 0.0
+        left, frm = -u.leg_m, u.leg_from
+        for nxt in u.route:
+            if nxt not in self.g.adj.get(frm, {}):
+                break
+            left += self.g.length(frm, nxt)
+            frm = nxt
+        return max(0.0, left) / MARCH_MS
+
     def _leg_end(self, u: GroundUnit, nxt: str) -> float:
         """Where the leg to nxt ends: at it, or short of it if it's the enemy's."""
         length = self.g.length(u.leg_from, nxt)
@@ -545,6 +563,9 @@ class GroundWar:
     def _arrive(self, u: GroundUnit, nxt: str) -> None:
         prev = u.leg_from
         owner = self.owner(nxt)
+        if u.role is GroundRole.SUPPLY and (owner is not u.side or len(u.route) == 1):
+            self._deliver(u, owner is u.side)
+            return
         if owner is u.side:
             u.route.pop(0)
             if u.route:
@@ -642,6 +663,7 @@ class GroundWar:
         for at in sorted(self.state.battles):
             self._fight(at, random.Random(f"{self.seed}:{hour}:{at}"))
         self._recover()
+        self._convoys(hour)
         self._replace()
         self._disband()
 
@@ -820,10 +842,31 @@ class GroundWar:
                 self.notify(f"{sq.name} has no base left: {sq.on_base()} aircraft lost")
                 sq.lose_on_base(sq.on_base())
 
+    def sources(self, side: Side) -> list[str]:
+        """Where the side's formations draw supply from: its airbases and depots on the roads."""
+        return [o for o, os_ in self.state.objectives.items() if os_.owner is side and o in self.g.adj
+                and self.objs[o].type in (ObjectiveType.AIRBASE, ObjectiveType.DEPOT)]
+
+    def stock(self, oid: str) -> float:
+        """A supply source's stock, 0 to 1: a depot's what strikes have left of it (its
+        ``stores["supply"]`` short, item 44); an airbase's always full."""
+        os_ = self.state.objectives.get(oid)
+        if os_ is None or self.objs[oid].type is not ObjectiveType.DEPOT:
+            return 1.0
+        return max(0.0, 1.0 - os_.stores.get(DEPOT_STORE, 0.0))
+
+    def supplier(self, here: str, sources: list[str]) -> tuple[str | None, float]:
+        """The source a formation at ``here`` is resupplied from, and how well (1: in full): the
+        best of their stock times their reach (a fifth at SUPPLY_REACH_M)."""
+        best: tuple[str | None, float] = (None, 0.0)
+        for s in sources:
+            q = self.stock(s) * max(0.2, 1 - self.dist(here, s) * 1.3 / SUPPLY_REACH_M)
+            if q > best[1] or (q == best[1] and best[0] is not None and s < best[0]):
+                best = (s, q)
+        return best
+
     def _recover(self) -> None:
-        sources = {s: [o for o, os_ in self.state.objectives.items() if os_.owner is s and o in self.g.adj
-                       and self.objs[o].type in (ObjectiveType.AIRBASE, ObjectiveType.DEPOT)]
-                   for s in (Side.BLUE, Side.RED)}
+        sources = {s: self.sources(s) for s in (Side.BLUE, Side.RED)}
         for u in self.units():
             if u.role not in MANEUVER or u.battle or u.route:
                 continue
@@ -831,11 +874,66 @@ class GroundWar:
             src = sources.get(u.side) or []
             here = u.location_id
             if here and src:
-                d = min(self.dist(here, s) for s in src)
-                u.supply = min(1.0, u.supply + 0.03 * max(0.2, 1 - d * 1.3 / SUPPLY_REACH_M))
+                s, q = self.supplier(here, src)
+                if self.by_road(u, s):
+                    continue   # its supply comes in supply columns (``_convoys``)
+                u.supply = min(1.0, u.supply + 0.03 * q)
         for u in self.units():
             if u.role is GroundRole.GARRISON and u.location_id not in self.state.battles:
                 u.morale = min(1.0, u.morale + 0.02)
+
+    # ---------- supply columns (item 44) ----------
+
+    def by_road(self, u: GroundUnit, source: str | None) -> bool:
+        """Whether a formation's supply comes by road from ``source`` in supply columns: it's
+        further than CONVOY_MIN_M from it, and there's a road there through the side's ground."""
+        if not self.convoys or source is None or not u.location_id or self.dist(u.location_id, source) <= CONVOY_MIN_M:
+            return False
+        path = self.path(source, u.location_id, u.side)
+        return bool(path) and len(path) >= 2
+
+    def _convoys(self, hour: int) -> None:
+        """Every CONVOY_EVERY_H, a supply column from each formation's source to each formation
+        supplied by road that hasn't one on its way: as much as the hours since would have given
+        it (``_recover``'s rate) and it can take. The delivered and the destroyed go once they're
+        out of DCS."""
+        for cid, c in list(self.state.ground_units.items()):
+            if c.role is GroundRole.SUPPLY and c.convoy_for is not None and strength(c) == 0 \
+                    and c.spawn is not SpawnState.SPAWNED:
+                del self.state.ground_units[cid]
+        if not self.convoys or hour % CONVOY_EVERY_H:
+            return
+        going = {c.convoy_for for c in self.units() if c.role is GroundRole.SUPPLY and c.convoy_for}
+        sources = {s: self.sources(s) for s in (Side.BLUE, Side.RED)}
+        for u in sorted(self.units(), key=lambda u: u.id):
+            if u.role not in MANEUVER or u.battle or u.route or not u.location_id or u.id in going:
+                continue
+            s, q = self.supplier(u.location_id, sources.get(u.side) or [])
+            if not self.by_road(u, s):
+                continue
+            load = min(1.0 - u.supply, 0.03 * q * CONVOY_EVERY_H)
+            if load < CONVOY_MIN_LOAD:
+                continue
+            comp = dict(CONVOY_TYPES[u.side])
+            c = GroundUnit(f"convoy_{u.id}_{hour}", u.side, f"{self.oname(s)}: supply column", GroundRole.SUPPLY,
+                           comp, self.objs[s].pos, s, GroundOrder.MOVE, convoy_for=u.id, load=round(load, 3),
+                           full=sum(comp.values()), full_composition=dict(comp))
+            self.state.ground_units[c.id] = c
+            self.order(c, self.path(s, u.location_id, u.side), GroundOrder.MOVE)
+            log.info("SUPPLY %s: a supply column for %s (%.0f%% of its supply, %d km)", self.oname(s), u.name,
+                     100 * c.load, self.dist(s, u.location_id) / 1000)
+
+    def _deliver(self, c: GroundUnit, there: bool) -> None:
+        """A supply column at its end: its load, less the share of its trucks lost, to its
+        formation (``there``: it got to it; else its way was cut and it's lost)."""
+        u = self.state.ground_units.get(c.convoy_for or "")
+        got = c.load * strength(c) / (c.full or 1)
+        if there and u is not None and strength(u) > 0:
+            u.supply = min(1.0, u.supply + got)
+            log.info("SUPPLY %s delivers %.0f%% to %s (supply now %.0f%%)", c.name, 100 * got, u.name, 100 * u.supply)
+        else:
+            log.info("SUPPLY %s can't get through: lost", c.name)
+        c.composition, c.route, c.leg_from, c.load = {}, [], None, 0.0
 
     def _replace(self) -> None:
         """An hour's new vehicles for each side's worn formations (see the module docstring)."""

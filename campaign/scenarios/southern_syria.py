@@ -89,7 +89,8 @@ class SouthernSyria(Scenario):
         postures = {s: o.air_posture() for s, o in sides.items()}
         seed = engine.state.seed or 1   # the war's dice and leanings: each campaign its own
         ground = GroundWar(engine.state, self.theater, sides, seed=seed, notify=news, call=engine.mission_call,
-                           in_play=self.built.in_play)
+                           in_play=self.built.in_play,
+                           convoys=bool(getattr(engine.settings.server, "supply_convoys", True)))
         air = AirWar(engine.state, self.theater, postures, seed=seed, notify=air_news)
         engine.air_bubble.on_waypoint = air.on_waypoint
         engine.air.on_passed = air.on_dcs_waypoint   # a RECON flight in DCS over its target (item 28)

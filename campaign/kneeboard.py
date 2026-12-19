@@ -680,6 +680,9 @@ class Kneeboard:
         else:
             pos, what = tgt
             pg.line(what or f.mission, 26, bold=True)
+            o = self.c.theater.objectives.get(pkg.target_id) if pkg is not None else None
+            if o is not None and o.type is ObjectiveType.DEPOT:   # item 44
+                pg.line("Supply depot: fuel, ammunition and trucks for the army round it", 22, FAINT)
             pg.line(self.ll(pos), 24)
             near = self.place(pos)
             gnd = self.ground(pos)

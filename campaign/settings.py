@@ -120,6 +120,15 @@ class ServerConfig:
     # Every airbase within parked_nm of a player has its works (camps, guard towers, gun pits, fuel,
     # ammunition, a fire station, a motor pool: campaign/base_works.py), as the parked aircraft do.
     base_works: bool = True
+    # Each formation standing in DCS near players has its camp behind it: tents, a command post,
+    # its supply trucks, fuel and ammunition, as much as its supply (campaign/camps.py, item 44).
+    field_camps: bool = True
+    # Each army depot near players has its yard: containers, fuel, ammunition, trucks, guard posts;
+    # its stock destroyed shows as wrecks and costs the depot's stock (campaign/depots.py, item 44).
+    depot_yards: bool = True
+    # Formations away from their supply depot get it by road, in supply columns of trucks (in DCS
+    # near players, and targets): one destroyed is that supply lost (campaign/ground_war.py, item 44).
+    supply_convoys: bool = True
     # The players' jets' stand-ins as uncontrolled AI jets with the flight's loadout (campaign/rides.py);
     # off: statics, which show no weapons.
     armed_stand_ins: bool = True
@@ -134,6 +143,9 @@ class ServerConfig:
     # Each player can switch god view on and off for themselves (the war map's button, client script
     # version 34); god_view is where everyone starts.
     god_view_toggle: bool = False
+    # Test aid: the F10 map shows every unit and static of both sides, labelled, and external views
+    # of any unit (campaign/base_mission.py SEE_ALL_OPTIONS), from the next mission. Also --see-all.
+    see_all: bool = False
 
     def __post_init__(self) -> None:
         if not 0 < self.port < 65536:
@@ -165,9 +177,9 @@ class ServerConfig:
 SERVER_TYPES: dict[str, type | tuple[type, ...]] = {
     "host": str, "port": int, "save": str, "autosave_s": (int, float), "status_s": (int, float), "slot_sides": list,
     "player_start": str, "map_refresh_s": (int, float), "map_live_s": (int, float), "mission_template": str, "missions_dir": str,
-    "ride_to_jet": bool, "ride_kmh": (int, float), "darkroom": bool, "darkroom_fov": (int, float), "squadron_statics": int, "ground_crew": bool, "crew_nm": (int, float), "base_works": bool, "armed_stand_ins": bool,
+    "ride_to_jet": bool, "ride_kmh": (int, float), "darkroom": bool, "darkroom_fov": (int, float), "squadron_statics": int, "ground_crew": bool, "crew_nm": (int, float), "base_works": bool, "field_camps": bool, "depot_yards": bool, "supply_convoys": bool, "armed_stand_ins": bool,
     "max_flight_size": int, "parked_nm": (int, float), "max_speed": int, "messages_to_chat": bool,
-    "god_view": bool, "god_view_toggle": bool,
+    "god_view": bool, "god_view_toggle": bool, "see_all": bool,
 }
 
 

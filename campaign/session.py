@@ -48,6 +48,8 @@ from . import base_mission, comms, kneeboard, navaids, taxi_brief
 from .geography import Geography, load_geography
 from .theater import theater_dir
 from .base_works import BaseWorks
+from .camps import Camps
+from .depots import Depots
 from .darkroom import Darkroom
 from .dressing import Dressing
 from .warmap import Picture
@@ -162,6 +164,8 @@ class Session:
         self.rides = Rides(engine)
         self.dressing = Dressing(engine, self.rides)   # the squadron parked round the jets (item 49)
         self.works = BaseWorks(engine, self.rides)     # camps, towers, fuel and ammunition at bases near players (item 43)
+        self.camps = Camps(engine)                     # each formation's camp near players (item 44)
+        self.depots = Depots(engine)                   # each army depot's yard near players (item 44)
         self.darkroom = Darkroom(engine, self)          # target photos for the kneeboard (item 50)
 
     @property
@@ -346,6 +350,9 @@ class Session:
         scenario = getattr(self.e, "scenario", None)
         if scenario is not None and hasattr(scenario, "base_mission"):   # sides, airbases, briefing, options
             extra.update(scenario.base_mission(self.e))
+        if getattr(self.e.settings.server, "see_all", False):   # test aid: the F10 map shows everything
+            extra["forced_options"] = {**(extra.get("forced_options") or {}), **base_mission.SEE_ALL_OPTIONS}
+            log.info("SESSION see_all: the F10 map shows every unit, labelled")
         if wx is not None:
             extra["weather"] = wx.patch(stamp)
             log.info("SESSION weather: %s", wx.text(stamp))
@@ -569,6 +576,11 @@ class Session:
             await self.works.on_mission()
         except Exception as e:  # noqa: BLE001 - and the works
             log.warning("WORKS setup failed: %s", e)
+        try:
+            await self.camps.on_mission()
+            await self.depots.on_mission()
+        except Exception as e:  # noqa: BLE001 - and the camps and depots
+            log.warning("CAMP/DEPOT setup failed: %s", e)
         await self.push_rules()
 
     def release(self, f: Flight, why: str) -> None:
@@ -614,6 +626,8 @@ class Session:
         self.rides.on_event(data)   # F10 marks mapping where rides start
         self.dressing.on_event(data)   # a parked aircraft destroyed
         self.works.on_event(data)      # a base's works hit: its stores
+        self.camps.on_event(data)      # a formation's camp hit: its supply
+        self.depots.on_event(data)     # a depot's yard hit: its stock
         if data.get("kind") != "birth":
             return
         unit = data.get("unit") or {}
@@ -667,6 +681,8 @@ class Session:
         self.rides.tick()
         await self.dressing.tick()
         await self.works.tick()
+        await self.camps.tick()
+        await self.depots.tick()
         await self.rides.auto_board(self.committed(), lambda f: f.takeoff_time - FLY_OPEN_S, self.tod)
         await self.push_rules()
 

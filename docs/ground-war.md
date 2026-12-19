@@ -50,8 +50,21 @@ end: battles ringed, moving formations with a line to where they're going) and `
   side that is more than 25 nm from the enemy. The loser's formations retreat to a neighbour
   they hold, away from the enemy. With no neighbour left, they surrender.
 - **Recovery.** Formations not fighting regain morale. Their supply comes back faster the
-  nearer they are to one of their side's airbases or military sites. A formation below 20%
+  nearer they are to one of their side's airbases or military sites (depots), from whichever
+  serves them best, a depot by what strikes have left of its stock. A formation below 20%
   strength is destroyed as a unit.
+- **Supply by road** (item 44, `[server] supply_convoys`): a formation more than 10 km from its
+  source gets its supply in a **supply column** (a `SUPPLY` formation: four trucks and a fuel
+  truck) every 6 h, carrying what the 6 hours would have given it, along the roads through its
+  side's ground. It's delivered when the column gets there, less the share of trucks lost. One
+  that finds its way cut is lost. Columns are formations like the others in DCS near players
+  (driving the road), targets for players, and BAI targets for the AI when they'll still be on
+  the road at the time on target (most get there within two hours: targets of opportunity).
+  Offline (`--no-convoys` for the old way), 72 h of Southern Syria: about 50 columns, 46
+  delivered, 2 cut off; the war goes much as before.
+- **Depots** (item 44): a strike on an army depot destroys some of its stock
+  (`ObjectiveState.stores["supply"]`), which restocks over about two days. The planner strikes
+  the enemy's depots that feed its formations, while it believes they have stock left.
 - **Replacements** (2026-12-13): each side gets the scenario's `vehicles_per_day` new vehicles,
   one at a time, each to its manoeuvre formation furthest below full strength that can take it:
   standing on its own side's objective, not fighting or moving, not in DCS (its group is fixed

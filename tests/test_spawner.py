@@ -94,6 +94,16 @@ class SpawnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(a.composition, {"T-72B": 2, "BMP-2": 2})
         self.assertEqual(self.changes, [("a", SpawnState.SPAWNED), ("a", SpawnState.AGGREGATED)])
 
+    async def test_one_the_engine_emptied_leaves_dcs_and_stays_empty(self):
+        # A supply column delivered (item 44): its trucks go from DCS, and don't come back as survivors.
+        await self.step((0, 0))
+        a = self.state.ground_units["a"]
+        a.composition = {}
+        await self.step((0, 0))
+        self.assertEqual(self.dcs.groups, {})
+        self.assertIs(a.spawn, SpawnState.AGGREGATED)
+        self.assertEqual(a.composition, {})
+
     async def test_kills_persist_and_are_not_double_counted(self):
         await self.step((0, 0))
         ev = self.dcs.kill("gu:a", 1)

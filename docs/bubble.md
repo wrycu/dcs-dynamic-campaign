@@ -30,6 +30,44 @@ The campaign state is the truth. A DCS group is a temporary projection of a `Gro
 - On despawn, DCS's `survivors` replace the composition. Every unit name not in `alive` counts as already dead, so a kill event queued behind the despawn ack is ignored rather than counted twice.
 - A formation with no vehicles left is destroyed. DCS removes the group itself.
 
+## Field camps
+
+`campaign/camps.py` (backlog item 44, `[server] field_camps`). Each manoeuvre formation (armour,
+mechanised, infantry, artillery) and SAM battery that's in DCS and standing still, with a player
+within its ground spawn distance, has its camp behind it as statics (`st:camp_<id>#<n>`). For
+the army it's tents, a command post, a generator, supply trucks, a fuel truck, fuel pens and an
+ammunition dump, in one of two layouts. A SAM battery gets a tent, a generator, a fuel truck and
+a supply truck.
+
+- **Where:** beyond the formation's outermost vehicle, away from the objective it's attacking;
+  for a formation deployed on its objective's edge, back towards the objective's middle; else a
+  way picked by the campaign's seed. DCS checks the ground (`clear_spots`). If there's none
+  clear, it tries half right, half left, right and left, then leaves the camp out.
+- **Goes** when the formation leaves DCS, moves off (a route, or its middle 300 m away), or every
+  player is past the ground despawn distance. Laid one at a time, nearest a player first.
+- **Its stock is the formation's supply** (`GroundUnit.supply`): only that share of the fuel
+  pens, ammunition dump and trucks is laid. Each one destroyed costs the formation 1/N of its
+  supply (N: the full stock), with a news line. A campaign flight's kill there is a strike on
+  the formation for its side's intel (struck, result unknown).
+
+## Depot yards
+
+`campaign/depots.py` (item 44, `[server] depot_yards`). Each army depot (a `DEPOT` objective: the
+map's military bases) with a player within the ground spawn distance has its yard laid round it
+as statics of the side holding it (`st:depot_<id>_<n>#<k>`): a fuel farm, two container yards,
+an ammunition dump, crate stacks, a truck park and two guard posts. Each piece is put on clear
+ground (`clear_spots`, at most six checks), on rings out to 290 m round the depot's middle;
+one that finds none is left out. The yard goes once every player is past the despawn distance,
+or when the depot changes hands.
+
+- **Its stock** (the containers, fuel tanks and pens, ammunition dumps and bunkers, trucks) is
+  the depot's: as much of it as the depot is short of is laid as wrecks, those destroyed in DCS
+  first. Each one destroyed costs the depot 1/N of its stock, with a news line; a campaign
+  flight's kill there is a strike on the depot for its side's intel.
+
+Supply columns (`SUPPLY` formations, [ground war](ground-war.md)) spawn and drive like any
+formation. A delivered one goes from DCS at its destination.
+
 ## Reconciliation
 
 - **New run** (mission restarted): every SPAWNED formation becomes AGGREGATED. The next tick respawns what's in range, with its losses.

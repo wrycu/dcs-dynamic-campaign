@@ -18,6 +18,7 @@ The log goes to the console and is appended to `build/logs/server.log`. Don't pi
 | `--save PATH` | Save file. Default `[server] save`. |
 | `--new` | Start the scenario over. |
 | `--port N` | Bridge port. Default `[server] port`. |
+| `--see-all` | Test aid: the F10 map shows every unit and static of both sides, labelled, and external views of any unit, from the next mission (as `[server] see_all`). |
 | `--ghost BRG/NM\|AIRBASE` | Test aid: a ghost player the bubbles treat as real, at a magnetic bearing and range from the scenario's home airbase, or on an airbase. Repeat for more. Drawn as `GHOST n`; Status ignores it. |
 | `--log PATH` | Also append the log here. Default `build/logs/server.log`. |
 | `-v` | Debug logging. |
@@ -31,7 +32,11 @@ second Ctrl-C quits at once.
   Hooks connect it sends the slot rules (`[server] slot_sides`, default spectators and blue).
 - **The ground bubble:** formations spawn near players ([bubble](bubble.md)), and near AI flights
   in DCS that are attacking them: the target spawns when the flight is as close as a player
-  would need to be, and stays until the flight has left its attack waypoint behind.
+  would need to be, and stays until the flight has left its attack waypoint behind. A formation
+  standing in DCS near a player has its camp behind it, its stock its supply
+  ([bubble](bubble.md#field-camps)); an army depot near a player has its yard
+  ([bubble](bubble.md#depot-yards)); supply columns drive the roads
+  ([ground war](ground-war.md)).
 - **AI flights:** in DCS near players, flown by the engine everywhere else ([air](air.md)).
 - **Systems:** the war simulation and the planner plug in here (items 8 and 2), as
   `campaign.server.System` subclasses that a scenario returns from `systems()`.
@@ -395,6 +400,9 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
 
 | `ride_to_jet` | `true` | Fly as a ride in a Humvee to the jets, for players with client script 24 or later. |
 | `ride_kmh` | `50` | The Humvee's speed (5 to 80). |
+| `field_camps` | `true` | Each formation standing in DCS near players has its camp behind it: tents, a command post, trucks, fuel and ammunition, as much as its supply (item 44). |
+| `depot_yards` | `true` | Each army depot near players has its yard: containers, fuel, ammunition, trucks, guard posts. Stock it's short of shows as wrecks; destroying more costs it stock (item 44). |
+| `supply_convoys` | `true` | Formations more than 10 km from their supply get it by road in supply columns of trucks, every 6 h: in DCS near players, and targets (item 44). |
 | `darkroom` | `true` | After a strike, BAI, SEAD or DEAD flight is committed, the host's DCS photographs its target in a darkroom mission for a kneeboard page (item 50; client script 37 on the host). |
 | `darkroom_fov` | `80` | The darkroom camera's field of view across the screen, in degrees, for drawing on the photos (Run 77: 80 after DCS's zoom reset). |
 | `god_view` | `false` | The war map and kneeboards show the enemy's struck targets as they are, not as blue believes them (item 28). With `god_view_toggle`, where each player starts. |

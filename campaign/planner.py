@@ -62,7 +62,7 @@ from .bubble import strength
 from .catalog import combat_radius_m, cruise_ms
 from .flight_spawn import assign_number, callsign_of
 from .ground_war import MANEUVER, GroundWar
-from .model import (CampaignState, Flight, FlightState, GroundRole, GroundUnit, Package, Pos, Side, SpawnState,
+from .model import (CampaignState, Flight, FlightState, GroundRole, GroundUnit, ObjectiveType, Package, Pos, Side, SpawnState,
                     Squadron, StartMode, Theater, Waypoint)
 from .payloads import air_to_air_score, loadouts
 
@@ -95,7 +95,11 @@ ALT_M = {"CAP": 26_000 * FT, "ESCORT": 24_000 * FT, "CAS": 16_000 * FT, "BAI": 1
          "STRIKE": 22_000 * FT, "SEAD": 20_000 * FT, "DEAD": 20_000 * FT, "RECON": 18_000 * FT}
 ROLE = {"CAP": "CAP", "ESCORT": "CAP", "CAS": "CAS", "BAI": "CAS", "STRIKE": "STRIKE", "SEAD": "SEAD", "DEAD": "STRIKE",
         "RECON": "RECON"}
-RECON_SCORE = {"sam": 7.0, "airbase": 6.0, "formation": 5.0}   # a struck target's recon (item 28), by its kind
+CONVOY_BAI_MIN_S = 4 * 3600   # a supply column is struck only if it's on the road this much longer (the plan's lead)
+CONVOY_SCORE = 3.5       # BAI on a supply column on the road, plus 10 x its load (item 44)
+DEPOT_SCORE = 3.5        # a depot strike's worth, before the formations it supplies (item 44)
+DEPOT_MIN_STOCK = 0.35   # a depot believed to have less stock than this isn't worth a strike (item 44)
+RECON_SCORE = {"sam": 7.0, "airbase": 6.0, "formation": 5.0, "depot": 4.0}   # a struck target's recon (item 28), by its kind
 ON_STATION_S = {"CAP": 3600}
 
 # Loadout names (data/payloads.json) are scored by these words; the best name is used.
@@ -507,6 +511,7 @@ class Planner:
                                   params={"moving": True}))
             elif not u.route and u.location_id in self.gw.front(side) and u.battle is None:
                 tasks.append(Task(5.5 + min(3, self.gw.fighter(u).power() / 100), "BAI", u.pos, u.id, sead=True))
+        tasks += self.convoy_tasks(side)
         # Their airbases with aircraft: worth more the more aircraft there are.
         by_base: dict[str, int] = defaultdict(int)
         for sq in self.state.squadrons.values():
@@ -526,6 +531,7 @@ class Planner:
                 continue
             tasks.append(Task(3 + min(3, n / 4), "STRIKE", self.objs[b].pos, b, n=2, sead=True,
                               escort=bool(self.enemy_fighters(side))))
+        tasks += self.depot_tasks(side)
         # DEAD: the air defences that stopped a package (worth what they stopped, and first), then
         # those covering the front: the most dangerous few.
         live = {u.id: (u, cls) for u, cls in self.enemy_sites(side)}
@@ -543,6 +549,41 @@ class Planner:
             tasks.append(Task(score, "DEAD", u.pos, u.id, sead=True, escort=escort,
                               params={"site": u.id, "radius_m": DEAD_RADIUS_M}))
         return self._dedupe(tasks)
+
+    def convoy_tasks(self, side: Side, near_only: bool = False) -> list[Task]:
+        """BAI on the enemy's supply columns on the road (item 44), worth what they carry, if they'll
+        still be on it by the time on target (``near_only``: only those over the side's own ground).
+        Most are on the road an hour or two: targets of opportunity, not of plans."""
+        tasks = []
+        for c in self.state.ground_units.values():
+            if c.side is side or c.role is not GroundRole.SUPPLY or not c.route or strength(c) <= 0 \
+                    or self.held(side, c.id) or (near_only and self.air.owner_near(c.pos) is not side) \
+                    or self.gw.eta(c) < CONVOY_BAI_MIN_S:   # it'd be there before the strike
+                continue
+            tasks.append(Task(CONVOY_SCORE + 10 * c.load, "BAI", c.pos, c.id, sead=not near_only,
+                              params={"moving": True}))
+        return tasks
+
+    def depot_tasks(self, side: Side) -> list[Task]:
+        """STRIKEs on the enemy's supply depots (item 44): each worth the formations it supplies
+        (those it's the best source for), while the side believes it has stock left."""
+        enemy = _enemy(side)
+        sources = self.gw.sources(enemy)
+        fed: dict[str, float] = defaultdict(float)
+        for u in self.gw.maneuver(enemy):
+            if u.location_id and not u.route:
+                src, _ = self.gw.supplier(u.location_id, sources)
+                if src is not None and self.objs[src].type is ObjectiveType.DEPOT:
+                    fed[src] += self.gw.fighter(u).power()
+        tasks = []
+        for oid in sorted(fed):
+            seen = self.intel.believed(side, oid) if self.intel is not None else None
+            stock = float(seen.get("stock", 1.0)) if seen is not None else self.gw.stock(oid)
+            if stock < DEPOT_MIN_STOCK or self.held(side, oid):
+                continue
+            tasks.append(Task((DEPOT_SCORE + min(2.0, fed[oid] / 150)) * stock, "STRIKE", self.objs[oid].pos, oid, n=2,
+                              sead=True, escort=bool(self.enemy_fighters(side))))
+        return tasks
 
     def block(self, side: Side, task: Task, sites: list, ring: "routing.Ring | None" = None) -> None:
         """A package wasn't flown because of the enemy's air defence: the site to DEAD first
@@ -585,6 +626,7 @@ class Planner:
             elif not own or self.objs[at].country in own:
                 exposed = not self.covered(enemy, where)
                 tasks.append(Task(6 if exposed else 3, "CAS", where, at, escort=not exposed))
+        tasks += [t for t in self.convoy_tasks(side, near_only=True)]
         for u in self.gw.maneuver(enemy):
             if self.held(side, u.id):
                 continue

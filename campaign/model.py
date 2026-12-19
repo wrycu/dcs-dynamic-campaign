@@ -489,6 +489,10 @@ class GroundUnit:
     # An airbase garrison's posts in its base's works (campaign/base_works.py, item 43): DCS type ->
     # where its vehicles of that type stand, in turn; the rest stand as before (``spots``).
     posts: dict[str, list[Pos]] = field(default_factory=dict)
+    # A supply column (role SUPPLY, campaign/ground_war.py ``_convoys``, item 44): the formation
+    # it's taking supply to, and how much (of that formation's supply, 0 to 1), less what's lost.
+    convoy_for: str | None = None
+    load: float = 0.0
 
 
 @dataclass

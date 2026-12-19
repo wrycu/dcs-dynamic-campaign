@@ -868,6 +868,8 @@ def main() -> None:
     ap.add_argument("--ghost", action="append", default=[], metavar="BRG/NM|AIRBASE",
                     help="test aid: a ghost player the bubbles treat as real, at a magnetic bearing/range (nm) from "
                          "the scenario's home airbase (e.g. 090/100) or on an airbase by name; repeat for more")
+    ap.add_argument("--see-all", action="store_true",
+                    help="test aid: the F10 map shows every unit of both sides, labelled (as [server] see_all)")
     ap.add_argument("--log", type=Path, default=DEFAULT_LOG,
                     help=f"also append the log to this file (default {DEFAULT_LOG}); no need for tee")
     ap.add_argument("-v", "--verbose", action="store_true", help="debug logging")
@@ -883,6 +885,8 @@ def main() -> None:
         settings = load_settings(config)
         if args.port is not None:
             settings.server.port = args.port
+        if args.see_all:
+            settings.server.see_all = True
     except (SettingsError, OSError) as e:
         raise SystemExit(f"bad settings: {e}")
     save_path = args.save or Path(settings.server.save)

@@ -266,6 +266,7 @@ class GroundSpawner:
         self._changed(u)
 
     async def _despawn(self, u: GroundUnit) -> None:
+        emptied = strength(u) == 0   # by the engine (a supply column delivered, a site overrun): it stays empty
         try:
             res = await self.call(Op.DESPAWN_GROUP, {"group": u.dcs_group})
         except Exception as e:  # noqa: BLE001 - leave it spawned; retried next tick
@@ -274,7 +275,7 @@ class GroundSpawner:
         finally:
             self.busy.discard(u.id)
         res = res or {}
-        if not res.get("gone"):
+        if not res.get("gone") and not emptied:
             survivors = res.get("survivors") or {}
             u.composition = {t: int(n) for t, n in survivors.items() if int(n) > 0}
             alive = set(as_list(res.get("alive")))
