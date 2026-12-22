@@ -1,0 +1,156 @@
+"""Item 15: lasting damage. Bridges cut their roads until repaired; destroyed map objects are put
+back down in DCS near players."""
+import time
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from campaign import damage
+from campaign.bubble import BubbleConfig, Observer
+from campaign.ground_war import GroundWar, SideOrders
+from campaign.intel import Intel
+from campaign.model import Feature, GroundOrder, GroundRole, Link, ObjectiveState, ObjectiveType, Pos, Side, Waypoint
+from campaign.planner import Planner
+from tests.test_air_war import KM, Sky, obj
+
+
+class BridgeWar(unittest.TestCase):
+    """Sky's front - rab road goes over bridge br1; a longer way round goes by alt."""
+
+    def setUp(self):
+        self.s = Sky()
+        th, st = self.s.theater, self.s.state
+        th.objectives["br1"] = obj("br1", 70 * KM, ObjectiveType.BRIDGE, "Syria", [Feature("span", "777", 1.0)])
+        th.objectives["alt"] = obj("alt", 75 * KM, country="Syria")
+        next(ln for ln in th.links if {ln.a, ln.b} == {"front", "rab"}).via = ["br1"]
+        th.links += [Link("front", "alt", "road", length_m=50 * KM), Link("alt", "rab", "road", length_m=50 * KM)]
+        st.objectives["br1"] = ObjectiveState("br1", Side.RED)
+        st.objectives["alt"] = ObjectiveState("alt", Side.RED)
+        self.s.air.objs = th.objectives
+        self.news = []
+        self.gw = GroundWar(st, th, {Side.BLUE: SideOrders("attack", "rab", "Coalition"),
+                                     Side.RED: SideOrders("defend", None, "Syria", frozenset({"Syria"}))},
+                            notify=self.news.append)
+        self.s.air.intel = self.intel = Intel(st, th)
+        self.planner = Planner(st, th, {Side.BLUE: "offensive", Side.RED: "defensive"}, self.gw, self.s.air)
+
+    def drop(self):
+        self.s.state.objectives["br1"].feature_damage["span"] = 1.0
+        self.gw.bridges()
+
+    def test_a_bridge_down_cuts_its_road_and_the_way_round_is_taken(self):
+        self.assertEqual(self.gw.path("rab", "front", Side.RED), ["rab", "front"])
+        self.drop()
+        self.assertEqual(self.gw.path("rab", "front", Side.RED), ["rab", "alt", "front"])
+        damage.repair(self.s.state, self.s.theater.objectives, hours=47)
+        self.gw.bridges()
+        self.assertEqual(self.gw.path("rab", "front", Side.RED), ["rab", "alt", "front"])   # two days
+        self.assertEqual(damage.repair(self.s.state, self.s.theater.objectives, hours=1), ["br1"])
+        self.gw.bridges()
+        self.assertEqual(self.gw.path("rab", "front", Side.RED), ["rab", "front"])
+
+    def test_a_formation_on_a_cut_road_turns_back_and_goes_round(self):
+        u = self.s.unit("r1", Side.RED, 100 * KM, {"T-72B": 10}, at="rab")
+        self.gw.order(u, ["rab", "front"], GroundOrder.MOVE)
+        self.gw._move(1800)
+        self.assertEqual((u.leg_from, u.route), ("rab", ["front"]))
+        self.drop()
+        self.assertEqual((u.leg_from, u.route), ("rab", ["alt", "front"]))
+        self.assertIn("goes round", self.news[-1])
+
+    def test_a_supply_column_on_a_cut_road_is_lost(self):
+        u = self.s.unit("c1", Side.RED, 100 * KM, {"Ural-375": 4}, role=GroundRole.SUPPLY, at="rab")
+        u.convoy_for, u.load = "nobody", 0.1
+        self.gw.order(u, ["rab", "front"], GroundOrder.MOVE)
+        self.gw._move(600)
+        self.drop()
+        self.assertEqual((u.composition, u.route), ({}, []))
+
+    def test_an_ai_strike_can_drop_a_bridge(self):
+        f = self.s.flight("str1", "vipers", "STRIKE", [Waypoint(Pos(70 * KM, 0), 7000, action="BOMB")], n=2)
+        with mock.patch("campaign.air_war.STRIKE_BRIDGE", 1.0):
+            self.s.air.on_waypoint(f, 0)
+        self.assertEqual(self.s.state.objectives["br1"].feature_damage, {"span": 1.0})
+        self.assertEqual(self.intel.belief(Side.BLUE, "br1").kind, "bridge")
+        self.assertEqual(damage.cut_bridges(self.s.state, self.s.theater.objectives), {"br1"})
+
+    def test_the_planner_strikes_a_bridge_the_enemy_marches_over_while_its_standing(self):
+        u = self.s.unit("r1", Side.RED, 100 * KM, {"T-72B": 10}, at="rab")
+        self.gw.order(u, ["rab", "front"], GroundOrder.MOVE)
+        task = next(t for t in self.planner.offensive_tasks(Side.BLUE) if t.target_id == "br1")
+        self.assertEqual((task.mission, task.target), ("STRIKE", Pos(70 * KM, 0)))
+        self.drop()
+        self.assertNotIn("br1", [t.target_id for t in self.planner.bridge_tasks(Side.BLUE)])
+
+    def test_a_bridge_down_is_on_the_war_map(self):
+        from campaign.warmap import Picture
+        self.drop()
+        pic = Picture(self.s.state, self.s.theater, Side.BLUE)
+        pic.build()
+        b = [o for o in pic.objects if o.get("label") == "bridge down"]
+        self.assertEqual(len(b), 1)
+        self.assertIn("repaired in about 48 h", b[0]["info"])
+
+    def test_nobody_marching_over_it_no_strike(self):
+        self.assertEqual(self.planner.bridge_tasks(Side.BLUE), [])
+
+
+class DamageInDcs(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.calls, self.news, self.life = [], [], 100.0
+        objs = {"br1": obj("br1", 0, ObjectiveType.BRIDGE, "Syria", [Feature("span", "777", 1.0)]),
+                "fac": obj("fac", 30 * KM, ObjectiveType.FACTORY, "Syria",
+                           [Feature("obj_1", "1", 0.5), Feature("obj_2", "2", 0.5)])}
+        state = SimpleNamespace(objectives={"br1": ObjectiveState("br1", Side.RED), "fac": ObjectiveState("fac", Side.RED)},
+                                flights={}, squadrons={})
+
+        async def mission_call(op, data, timeout=None):
+            self.calls.append((op, data))
+            if op == "destroy_scenery":
+                if data["how"] == "explode" and data["power"] >= 1000:
+                    self.life = 0.0
+                return {"found": True, "life_before": self.life, "x": 5.0, "y": 6.0}
+            return {}
+        self.e = SimpleNamespace(state=state, scenario=SimpleNamespace(theater=SimpleNamespace(objectives=objs)),
+                                 settings=SimpleNamespace(bubble=BubbleConfig()), mission_call=mission_call,
+                                 air_bubble=SimpleNamespace(observers=[]), news=self.news.append)
+        self.d = damage.Damage(self.e)
+
+    async def test_a_bridge_destroyed_in_dcs_is_kept_and_put_back_down_near_players(self):
+        self.d.on_event({"kind": "scenery_destroyed", "object": {"name": "777"}})
+        self.assertEqual(self.e.state.objectives["br1"].feature_damage, {"span": 1.0})
+        self.assertEqual(self.news, ["Br1 destroyed: the road over it is cut"])
+        await self.d.on_mission()   # the next mission: it's whole again in DCS
+        await self.d.tick()
+        self.assertEqual(self.calls, [])                       # nobody near
+        self.e.air_bubble.observers = [Observer(Pos(10 * KM, 0))]
+        with mock.patch.object(damage, "BLAST_WAIT_S", 0):
+            await self.d.tick()
+            await self.d.task
+        blasts = [d["power"] for op, d in self.calls if d.get("how") == "explode"]
+        self.assertEqual(blasts, [250.0, 500.0, 1000.0])       # bigger until it's down
+        self.assertTrue(all(d["pos"] == {"x": 5.0, "y": 6.0} for op, d in self.calls if d.get("how") == "explode"))
+        self.calls.clear()
+        await self.d.tick()
+        self.assertEqual(self.calls, [])                       # once a mission
+
+    async def test_whats_destroyed_this_mission_isnt_put_back_down_in_it(self):
+        self.e.air_bubble.observers = [Observer(Pos(30 * KM, 0))]
+        self.d.on_event({"kind": "scenery_destroyed", "object": {"name": "1"}})
+        await self.d.tick()
+        self.assertIsNone(self.d.task)
+        self.d.on_event({"kind": "scenery_destroyed", "object": {"name": "2"}})   # the next bomb counts too
+        self.assertEqual(self.e.state.objectives["fac"].feature_damage, {"obj_1": 1.0, "obj_2": 1.0})
+
+    async def test_our_own_blasts_kills_dont_count(self):
+        self.d.quiet["fac"] = time.monotonic() + 10
+        self.d.on_event({"kind": "scenery_destroyed", "object": {"name": "1"}})
+        self.assertEqual(self.e.state.objectives["fac"].feature_damage, {})
+        self.d.quiet.clear()
+        self.d.on_event({"kind": "scenery_destroyed", "object": {"name": "1"}})
+        self.assertEqual(self.e.state.objectives["fac"].feature_damage, {"obj_1": 1.0})
+        self.assertEqual(self.news, ["Fac: 50% destroyed"])
+
+
+if __name__ == "__main__":
+    unittest.main()

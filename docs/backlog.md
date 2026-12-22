@@ -499,6 +499,20 @@ support flights as real campaign flights, from real squadrons, that can be lost.
   back as wrecks, runway damage from the campaign state.
 - Damage feeds the war: a cut bridge breaks a link (item 8), a damaged runway stops takeoffs.
 
+**Built (2026-12-19; a bridge destroyed in DCS, its road cut, and put back down in the next mission: seen 2026-12-22):** campaign/damage.py.
+- Bridges and industrial sites' buildings (factories, refineries, power plants, substations,
+  fuel depots, dams) destroyed in DCS are kept (`ObjectiveState.feature_damage`) and repaired by
+  the hour (bridges and substations 2 days, the rest 4, dams 10). Put back down in DCS when a
+  player first comes within 20 nm, once a mission: blasts, smallest first, until they're down
+  (buildings 25-500 kg, as the airfields' stores; bridges 250-4000 kg: the crater
+  probe dropped a two-lane one with 250). A player's kill there is a strike on it for intel ("bridge: down", "site: 30% destroyed").
+- A bridge down cuts its roads (the ground war goes round, or turns back), shows on the war map
+  ("bridge down"), and is in the news. The planner strikes the enemy's bridges (see
+  docs/ground-war.md); AI strikes drop a span (30% a jet) or a site's buildings out of DCS.
+- **Still to do:** the campaign's runway damage
+  shown as craters in DCS (nothing sets off blasts on runways yet); destroyed statics as wrecks are done for the works,
+  depots and camps (items 43, 44). Sites' damage doesn't feed the war (no production yet).
+
 ## 16. Briefings and debriefs
 
 - Per-flight briefing: mission, target, threats known to the side, package and support

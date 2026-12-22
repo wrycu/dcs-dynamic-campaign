@@ -72,6 +72,47 @@ end end
                 self.assertEqual(members, units, name)   # the group's own units, in seat order
                 self.assertEqual(donors, "0", name)
 
+    def test_an_air_start_puts_the_jets_in_the_air(self):
+        # Test aid [server] air_start (campaign/session.py air_start).
+        import math
+        from campaign.model import Pos
+        from campaign.session import air_start
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            template = t / "template.miz"
+            with zipfile.ZipFile(template, "w") as z:
+                z.writestr("mission", TEMPLATE_MISSION)
+                z.writestr("warehouses", "warehouses = { airports = { [24] = {} }, warehouses = {} }\n")
+            cg = {"name": "Colt 4 SEAD", "x": 100.0, "y": 100.0, "airdrome_id": 24, "start": "hot",
+                  "points": [{"x": 100.0, "y": 100.0, "alt": 0, "type": "TakeOffParkingHot",
+                              "action": "From Parking Area Hot", "airdromeId": 24, "speed": 0},
+                             {"x": 9000.0, "y": 100.0, "alt": 3000, "type": "Turning Point",
+                              "action": "Turning Point", "speed": 220}],
+                  "units": [{"name": f"Colt 4-{i}", "skill": "Client", "type": "FA-18C_hornet",
+                             "x": 100.0, "y": 100.0, "heading": 0.0, "parking": i} for i in (1, 2)]}
+            air_start(cg, Pos(50_000, 20_000), 1829.0, math.pi / 2)
+            p = build(template, t / "out", "s.miz", "lua/mission/campaign_bridge.lua", "", "x", None, True, None,
+                      {"client_groups": [cg], "drop_players": True}, {}, None, False)
+            with zipfile.ZipFile(p) as z:
+                (t / "mission").write_bytes(z.read("mission"))
+            check = t / "check.lua"
+            check.write_text("""
+local f = assert(loadfile(arg[1])); f()
+for _, c in pairs(mission.coalition.blue.country) do for _, g in pairs((c.plane or {}).group or {}) do
+  local p = g.route.points[1]
+  print("P", p.type, p.action, p.x, p.y, p.alt, p.speed, tostring(p.airdromeId), #g.route.points)
+  for _, u in ipairs(g.units) do print("U", u.x, u.y, u.alt, u.speed, tostring(u.parking)) end
+end end
+""")
+            out = subprocess.run(["luajit", str(check), str(t / "mission")], capture_output=True, text=True, check=True)
+            rows = [line.split("\t") for line in out.stdout.strip().splitlines()]
+            self.assertEqual(rows[0], ["P", "Turning Point", "Turning Point", "50000", "20000", "1829", "150", "nil", "2"])
+            (_, x1, y1, a1, s1, p1), (_, x2, y2, a2, s2, p2) = rows[1:]
+            self.assertEqual((x1, y1, a1, s1, p1), ("50000", "20000", "1829", "150", "nil"))
+            self.assertEqual((a2, s2, p2), ("1829", "150", "nil"))
+            self.assertLess(float(y2), 20_000)   # heading east: the wingman behind (west), and to the right (south)
+            self.assertLess(float(x2), 50_000)
+
     def test_weather_merges_but_clouds_are_replaced(self):
         # Item 12: a clear sky has no preset, so the template's must go, not be merged into.
         with tempfile.TemporaryDirectory() as tmp:

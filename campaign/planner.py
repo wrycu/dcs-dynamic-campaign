@@ -95,11 +95,12 @@ ALT_M = {"CAP": 26_000 * FT, "ESCORT": 24_000 * FT, "CAS": 16_000 * FT, "BAI": 1
          "STRIKE": 22_000 * FT, "SEAD": 20_000 * FT, "DEAD": 20_000 * FT, "RECON": 18_000 * FT}
 ROLE = {"CAP": "CAP", "ESCORT": "CAP", "CAS": "CAS", "BAI": "CAS", "STRIKE": "STRIKE", "SEAD": "SEAD", "DEAD": "STRIKE",
         "RECON": "RECON"}
+BRIDGE_SCORE = 3.0       # a bridge strike's worth, before the enemy formations that need it (item 15)
 CONVOY_BAI_MIN_S = 4 * 3600   # a supply column is struck only if it's on the road this much longer (the plan's lead)
 CONVOY_SCORE = 3.5       # BAI on a supply column on the road, plus 10 x its load (item 44)
 DEPOT_SCORE = 3.5        # a depot strike's worth, before the formations it supplies (item 44)
 DEPOT_MIN_STOCK = 0.35   # a depot believed to have less stock than this isn't worth a strike (item 44)
-RECON_SCORE = {"sam": 7.0, "airbase": 6.0, "formation": 5.0, "depot": 4.0}   # a struck target's recon (item 28), by its kind
+RECON_SCORE = {"sam": 7.0, "airbase": 6.0, "formation": 5.0, "depot": 4.0, "bridge": 4.0, "site": 3.0}   # a struck target's recon (item 28), by its kind
 ON_STATION_S = {"CAP": 3600}
 
 # Loadout names (data/payloads.json) are scored by these words; the best name is used.
@@ -532,6 +533,7 @@ class Planner:
             tasks.append(Task(3 + min(3, n / 4), "STRIKE", self.objs[b].pos, b, n=2, sead=True,
                               escort=bool(self.enemy_fighters(side))))
         tasks += self.depot_tasks(side)
+        tasks += self.bridge_tasks(side)
         # DEAD: the air defences that stopped a package (worth what they stopped, and first), then
         # those covering the front: the most dangerous few.
         live = {u.id: (u, cls) for u, cls in self.enemy_sites(side)}
@@ -562,6 +564,43 @@ class Planner:
                 continue
             tasks.append(Task(CONVOY_SCORE + 10 * c.load, "BAI", c.pos, c.id, sead=not near_only,
                               params={"moving": True}))
+        return tasks
+
+    def bridge_tasks(self, side: Side, defending: bool = False) -> list[Task]:
+        """STRIKEs on the bridges the enemy needs (item 15): on the roads its formations are
+        marching, and on its supply roads to formations supplied by road. Each worth the
+        formations that need it, while the side believes it's standing. ``defending``: only those
+        on its marching formations' roads, over the side's own ground (to slow an attack)."""
+        enemy = _enemy(side)
+        need: dict[str, float] = defaultdict(float)
+
+        def over(path: list[str], power: float) -> None:
+            for a, b in zip(path, path[1:]):
+                ln = self.gw.g.links.get((a, b)) or self.gw.g.links.get((b, a))
+                for br in (ln.via if ln else ()):
+                    need[br] += power
+        sources = self.gw.sources(enemy)
+        for u in self.gw.units(enemy):
+            if u.role not in MANEUVER:
+                continue
+            power = self.gw.fighter(u).power()
+            if u.route and u.leg_from:
+                over([u.leg_from] + u.route, power)
+            elif u.location_id and not defending:
+                src, _ = self.gw.supplier(u.location_id, sources)
+                if self.gw.by_road(u, src):
+                    over(self.gw.path(src, u.location_id, enemy) or [], power / 2)
+        tasks = []
+        for oid in sorted(need):
+            if oid not in self.state.objectives or oid not in self.objs or self.held(side, oid) \
+                    or (defending and self.air.owner_near(self.objs[oid].pos) is not side):
+                continue
+            seen = self.intel.believed(side, oid) if self.intel is not None else None
+            down = bool(seen.get("down")) if seen is not None else oid in self.gw.g.cut
+            if down:
+                continue
+            tasks.append(Task(BRIDGE_SCORE + min(3.0, need[oid] / 150), "STRIKE", self.objs[oid].pos, oid, n=2,
+                              sead=True, escort=bool(self.enemy_fighters(side))))
         return tasks
 
     def depot_tasks(self, side: Side) -> list[Task]:
@@ -627,6 +666,7 @@ class Planner:
                 exposed = not self.covered(enemy, where)
                 tasks.append(Task(6 if exposed else 3, "CAS", where, at, escort=not exposed))
         tasks += [t for t in self.convoy_tasks(side, near_only=True)]
+        tasks += self.bridge_tasks(side, defending=True)
         for u in self.gw.maneuver(enemy):
             if self.held(side, u.id):
                 continue

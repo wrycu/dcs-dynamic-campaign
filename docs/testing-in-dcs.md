@@ -2277,3 +2277,46 @@ new campaign. The Shahba SA-2 battery's camp was laid when it spawned near the p
 formation's camp (the target battalion was still on the road), a depot yard, a supply column
 (the first goes at campaign hour 6), and destroying stock. The `WORKS ... : mission` warnings at
 the end are the mission closing while the works were being cleared.
+
+**Result (2026-12-19, second flight):** with `--air-start` (works: started at 6,000 ft over Ramtha,
+then over Netafim). Camps laid and seen for the 1st and 3rd BCTs, the IDF 7th Armoured Brigade
+and two Hawk batteries. The IDF mechanised battalion had no clear ground behind it (no camp;
+acceptable). **Netafim's yard: only 2 of 8 pieces**: the base is crowded, and pieces only got 6
+checks on rings out to 290 m. Fixed: rings to 560 m, 12 checks with at most two on each ring
+(`campaign/depots.py`), so a piece gets out to open ground. Still to see: the full yard, destroying
+stock, and a supply column.
+
+## Run 81: lasting damage (backlog item 15)
+
+Two parts. The probe first: its answers set how hard the campaign hits a bridge to put it back
+down, and whether runway damage can show in DCS.
+
+**Part 1, the crater probe** (standalone; delete it when done):
+
+```bash
+cp lua/devtools/crater_probe.lua "$SG/Scripts/Hooks/"
+```
+
+Start any mission (the campaign's is fine), get in a jet on the ramp, and type in chat:
+
+1. `-crater` (three 250 kg blasts along the nearest airfield's runway, orange smoke on each), then
+   `-crater 50 500 2000`. Is there a crater at each? Look from the F11 free camera or taxi out.
+   Does a jet taxiing or taking off over one get damaged or stopped?
+2. Fly to a bridge (any road bridge over a river or wadi) and type `-bridge` within 3 km of it:
+   blasts of 250, 500, 1000, 2000, 4000 and 8000 kg on it, 5 s apart, until it's down (red smoke
+   on it). Note the size it fell at, and whether it looks destroyed. Try two or three bridges.
+
+Each blast is on screen and in dcs.log (`CRATER-PROBE`). Then `rm "$SG/Scripts/Hooks/crater_probe.lua"`.
+
+**Part 2, the campaign** (`python3 -m campaign.server --scenario southern_syria --see-all`): bomb
+a bridge on a road (with `--air-start` near one). Expect `DAMAGE Bridge NNN's span (NNN) destroyed`,
+a news line, and "bridge down" on the war map. In the next mission, fly near it again:
+`DAMAGE Bridge NNN: 1 of 1 destroyed put back down`. Is it down in DCS?
+
+**Result (2026-12-22):** the probe's `-bridge` dropped Bridge 95117748 (`CAR_BRIDGE_2LINE`, life 50)
+with its first blast, 250 kg, and the campaign recorded the span beside it, Bridge 95117747, as
+destroyed and cut its road. Bridge blasts now start at 250 kg. `-crater` ran on King Abdullah II's
+runway (2026-12-19, three 250 kg blasts). **Fixed:** the campaign "put back down" a bridge a second
+after it was destroyed, in the same mission; harmless for a bridge, but at a site it would have
+ignored the player's next kills for some 10 s. **Confirmed** the
+same day: the bridge was down again in the next mission.

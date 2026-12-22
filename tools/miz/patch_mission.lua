@@ -297,7 +297,8 @@ for gi, cg in ipairs(params.client_groups or {}) do
       u.type = spec.type
     end
     u.unitId, u.name, u.skill = umax + i, spec.name, spec.skill
-    u.x, u.y, u.alt, u.speed, u.heading = spec.x or cg.x, spec.y or cg.y, 0, 0, spec.heading or 0
+    u.x, u.y, u.alt, u.speed, u.heading = spec.x or cg.x, spec.y or cg.y, spec.alt or 0, spec.speed or 0, spec.heading or 0
+    if spec.alt then u.alt_type = "BARO" end   -- an air start (test aid: [server] air_start)
     u.parking, u.parking_id = spec.parking, nil
     if spec.payload then u.payload = spec.payload end
     if spec.callsign then

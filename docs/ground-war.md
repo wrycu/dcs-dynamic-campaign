@@ -62,6 +62,13 @@ end: battles ringed, moving formations with a line to where they're going) and `
   the road at the time on target (most get there within two hours: targets of opportunity).
   Offline (`--no-convoys` for the old way), 72 h of Southern Syria: about 50 columns, 46
   delivered, 2 cut off; the war goes much as before.
+- **Bridges down** (item 15, campaign/damage.py): a bridge destroyed (by a player in DCS, or an
+  AI strike) cuts the roads over it until it's repaired, in two days. Formations go the next way
+  round, or can't get there; one on a cut road turns back to where it set off and goes round
+  (a supply column on it is lost). The planner strikes the bridges on the enemy's marching
+  formations' roads and its supply roads (defending: only those on its marching roads over its
+  own ground). The war map shows each bridge down. Offline, 96 h of Southern Syria: red planned
+  a few bridge strikes on blue's approach and blue's CAP shot them all down.
 - **Depots** (item 44): a strike on an army depot destroys some of its stock
   (`ObjectiveState.stores["supply"]`), which restocks over about two days. The planner strikes
   the enemy's depots that feed its formations, while it believes they have stock left.
@@ -130,7 +137,7 @@ Gains are objectives held beyond the coalition's starting 120.
   good ground (backlog item 8).
 - **Stuck in DCS:** a group that DCS can't drive (e.g. no road) never finishes its leg. It
   needs a watchdog that falls back to the abstract march.
-- **Bridges:** a bridge's owner doesn't change, and a destroyed bridge doesn't cut its link.
+- **Bridges:** a bridge's owner doesn't change.
 - **Commanders** are still the P7 ones, slightly improved. There's no real front line to hold,
   no reserves kept back, and no use of the scenario's victory goal (item 1).
 - **How they move in DCS:** whole battalions as single road columns in no set order (artillery

@@ -48,7 +48,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
-from . import combat, variety
+from . import combat, damage, variety
 from .bubble import strength
 from .combat import Fighter
 from .model import (AirframeState, Battle, CampaignState, GroundOrder, GroundRole, GroundUnit, Link, ObjectiveDef, ObjectiveType,
@@ -240,6 +240,10 @@ class Graph:
         self.objs = theater.objectives
         self.links: dict[tuple[str, str], Link] = {}
         self.adj: dict[str, dict[str, float]] = defaultdict(dict)
+        # Every link between two objectives, shortest first: one over a bridge that's down is cut,
+        # and the next one round is used (item 15).
+        self.options: dict[frozenset[str], list[tuple[float, Link]]] = defaultdict(list)
+        self.cut: set[str] = set()
         for ln in theater.links:
             if ln.a not in in_play or ln.b not in in_play or ln.a == ln.b:
                 continue
@@ -247,11 +251,29 @@ class Graph:
                 continue
             a, b = self.objs[ln.a].pos, self.objs[ln.b].pos
             length = ln.length_m or OFF_ROAD_FACTOR * math.hypot(a.x - b.x, a.y - b.y)
-            if ln.b in self.adj[ln.a] and self.adj[ln.a][ln.b] <= length:
+            self.options[frozenset((ln.a, ln.b))].append((length, ln))
+        for opts in self.options.values():
+            opts.sort(key=lambda o: o[0])
+        self._build()
+
+    def _build(self) -> None:
+        self.links.clear()
+        self.adj = defaultdict(dict)
+        for opts in self.options.values():
+            best = next(((length, ln) for length, ln in opts if not self.cut.intersection(ln.via)), None)
+            if best is None:
                 continue
+            length, ln = best
             self.links[(ln.a, ln.b)] = ln
-            self.links.pop((ln.b, ln.a), None)
             self.adj[ln.a][ln.b] = self.adj[ln.b][ln.a] = length
+
+    def set_cut(self, bridges: set[str]) -> bool:
+        """The bridges that are down: links over them are cut. True if that changed anything."""
+        if bridges == self.cut:
+            return False
+        self.cut = set(bridges)
+        self._build()
+        return True
 
     def node(self, oid: str) -> bool:
         o = self.objs.get(oid)
@@ -341,10 +363,41 @@ class GroundWar:
     def on_event(self, data: dict[str, Any]) -> None:
         pass
 
+    def bridges(self) -> None:
+        """The bridges down now (item 15): their roads cut; formations on a cut road turn back."""
+        cut = damage.cut_bridges(self.state, self.objs)
+        before = set(self.g.cut)
+        if not self.g.set_cut(cut):
+            return
+        if cut - before:
+            log.info("WAR bridges down: %s", ", ".join(self.oname(b) for b in sorted(cut - before)))
+        for u in sorted(self.units(), key=lambda u: u.id):
+            if u.route and u.leg_from and u.route[0] not in self.g.adj.get(u.leg_from, {}):
+                self._cut_off(u)
+
+    def _cut_off(self, u: GroundUnit) -> None:
+        """A formation on a road that's been cut: back to where it set off from (a supply column
+        is lost), and from there on its way round if there is one."""
+        frm, dest = u.leg_from, u.route[-1]
+        if u.role is GroundRole.SUPPLY:
+            self._deliver(u, False)
+            return
+        if self.owner(frm) is not u.side:
+            u.route, u.leg_from = [], None
+            return
+        order = u.order
+        self._settle(u, frm)
+        way = self.path(frm, dest, u.side) if dest != frm else None
+        if way and len(way) >= 2:
+            self.order(u, way, order)
+        self.notify(f"{u.name}'s road to {self.oname(dest)} is cut: "
+                    + (f"it goes round ({len(way) - 1} legs)" if way and len(way) >= 2 else f"it stays at {self.oname(frm)}"))
+
     def advance(self, t0: float, t1: float) -> None:
         t = t0
         while t < t1:
             step = min(t1 - t, 300.0)
+            self.bridges()
             self._move(step)
             self._deploy()
             self._undefended()

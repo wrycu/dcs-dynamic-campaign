@@ -37,7 +37,7 @@ import random
 from collections import defaultdict
 from typing import Any, Callable
 
-from . import combat
+from . import combat, damage
 from .bubble import strength
 from .catalog import AWACS_RANGE_NM
 from .combat import AirSide
@@ -57,6 +57,8 @@ RUNWAY_REPAIR_H = 0.04      # runway damage repaired per hour (about a day from 
 STRIKE_DEPOT = 0.08         # a supply depot's stock destroyed per striking aircraft (about; item 44)
 STORES_RESTOCK_H = 0.02     # an airbase's fuel or ammunition, or a depot's stock, restocked per hour (two days from none)
 STRIKE_RUNWAY = 0.15        # runway damage per striking aircraft
+STRIKE_BRIDGE = 0.3         # chance per striking aircraft to drop a bridge's span (item 15)
+STRIKE_SITE = 1.5           # an industrial site's buildings destroyed per striking aircraft (about; item 15)
 STRIKE_STORES = 0.05        # an airbase's fuel and ammunition stores destroyed per striking aircraft (about; item 43)
 STRIKE_PARKED = 0.015       # chance per striking aircraft to hit each parked aircraft (most are sheltered)
 DAMAGE_SHARE = 1 / 3        # of the aircraft hit (in the air or parked), the share damaged rather than destroyed
@@ -381,6 +383,15 @@ class AirWar:
         ab = next((oid for oid, o in self.objs.items() if o.type is ObjectiveType.AIRBASE and _d(o.pos, wp.pos) < 3_000
                    and self.state.objectives.get(oid) and self.state.objectives[oid].owner is _enemy(side)), None)
         if ab is None:
+            place = next((oid for oid, o in self.objs.items() if o.type in damage.LASTING and o.features
+                          and _d(o.pos, wp.pos) < (500 if o.type is ObjectiveType.BRIDGE else 1_500)
+                          and oid in self.state.objectives), None)
+            if place is not None and self.objs[place].type is ObjectiveType.BRIDGE:
+                self._bomb_bridge(f, place, rng)
+                return
+            if place is not None:
+                self._bomb_site(f, place, rng)
+                return
             depot = next((oid for oid, o in self.objs.items() if o.type is ObjectiveType.DEPOT
                           and _d(o.pos, wp.pos) < 1_500 and self.state.objectives.get(oid)
                           and self.state.objectives[oid].owner is _enemy(side)), None)
@@ -428,6 +439,33 @@ class AirWar:
         self.notify(f"{f.callsign} strikes {self.objs[ab].name}"
                     + (f": {parked} aircraft destroyed on the ground" if parked else "")
                     + (f"{',' if parked else ':'} {damaged} damaged" if damaged else ""))
+
+    def _bomb_bridge(self, f: Flight, oid: str, rng: random.Random) -> None:
+        """A strike on a bridge (item 15): each aircraft that got there may drop its span."""
+        o, os_ = self.objs[oid], self.state.objectives[oid]
+        strike = self._strike(f, oid)
+        hit = any(rng.random() < STRIKE_BRIDGE for _ in range(f.aircraft))
+        if strike is not None:
+            strike.hits = hit
+        if hit and damage.destroy(self.state, self.objs, oid, "span"):
+            log.info("AIR %s strikes %s: down", f.callsign, o.name)
+            self.notify(f"{f.callsign} strikes {damage.what_happened(o, os_)}")
+        else:
+            log.info("AIR %s strikes %s: %s", f.callsign, o.name, "already down" if hit else "missed, still standing")
+
+    def _bomb_site(self, f: Flight, oid: str, rng: random.Random) -> None:
+        """A strike on an industrial site (item 15): some of its buildings destroyed."""
+        o, os_ = self.objs[oid], self.state.objectives[oid]
+        strike = self._strike(f, oid)
+        standing = [ft for ft in o.features if not damage.down(os_, ft)]
+        n = min(len(standing), combat.binomial(rng, f.aircraft * 2, STRIKE_SITE / 2))
+        for ft in rng.sample(standing, n):
+            damage.destroy(self.state, self.objs, oid, ft.id)
+        if strike is not None:
+            strike.hits = n > 0
+        log.info("AIR %s strikes %s: %d buildings destroyed", f.callsign, o.name, n)
+        if n:
+            self.notify(f"{f.callsign} strikes {damage.what_happened(o, os_)}")
 
     def _bomb_depot(self, f: Flight, depot: str, rng: random.Random) -> None:
         """A strike on a supply depot (item 44): its stock, by the aircraft that got there."""
@@ -598,11 +636,13 @@ class AirWar:
     # ---------- upkeep ----------
 
     def _hour(self) -> None:
+        for oid in damage.repair(self.state, self.objs, default=RUNWAY_REPAIR_H):   # runways, bridges, sites (item 15)
+            o = self.objs.get(oid)
+            if o is not None and o.type in damage.LASTING:
+                log.info("REPAIR %s repaired", o.name)
+                if o.type is ObjectiveType.BRIDGE:
+                    self.notify(f"{o.name} repaired: the road over it is open again")
         for oid, os_ in self.state.objectives.items():
-            for k in list(os_.feature_damage):
-                os_.feature_damage[k] = max(0.0, os_.feature_damage[k] - RUNWAY_REPAIR_H)
-                if os_.feature_damage[k] == 0:
-                    del os_.feature_damage[k]
             for k in list(os_.stores):
                 os_.stores[k] = max(0.0, os_.stores[k] - STORES_RESTOCK_H)
                 if os_.stores[k] == 0:

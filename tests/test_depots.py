@@ -30,7 +30,8 @@ class PieceTests(unittest.TestCase):
     def test_candidates_start_at_the_middle(self):
         c = dp.candidates(Pos(100, 200), "s", "d")
         self.assertEqual(c[0], Pos(100, 200))
-        self.assertEqual(len(c), 1 + 8 + 12 + 16)
+        self.assertEqual(len(c), 1 + 8 + 12 + 16 + 20 + 24 + 28)
+        self.assertEqual([dp.ring_of(Pos(100, 200), p) for p in (c[0], c[1], c[-1])], [0, 1, 6])
 
 
 class DepotsTests(unittest.IsolatedAsyncioTestCase):
@@ -130,6 +131,19 @@ class DepotsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.spawned(), [])
         checks = sum(1 for op, d in self.calls if op == "query")
         self.assertLessEqual(checks, dp.TRIES * len(dp.PIECES))
+
+    async def test_a_crowded_middle_sends_the_pieces_out_to_open_ground(self):
+        # Run 80: a real base's middle is buildings and roads (Netafim: 2 of 8 pieces).
+        async def mission_call(op, data, timeout=None):
+            self.calls.append((op, data))
+            if op == "query" and data["what"] == "clear_spots":
+                p = data["points"][0]
+                return {"spots": [{"none": True} if math.hypot(p["x"], p["y"]) < 300 else {"x": p["x"], "y": p["y"]}]}
+            return {}
+        self.e.mission_call = mission_call
+        self.e.air_bubble.observers = [Observer(Pos(10_000, 0))]
+        await self.tick()
+        self.assertEqual(len({s["name"].split("#")[0] for s in self.spawned()}), len(dp.PIECES))
 
 
 if __name__ == "__main__":

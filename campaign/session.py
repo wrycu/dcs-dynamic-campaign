@@ -33,6 +33,7 @@ import dataclasses
 import datetime as dt
 import json
 import logging
+import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -49,6 +50,7 @@ from .geography import Geography, load_geography
 from .theater import theater_dir
 from .base_works import BaseWorks
 from .camps import Camps
+from .damage import Damage
 from .depots import Depots
 from .darkroom import Darkroom
 from .dressing import Dressing
@@ -77,6 +79,45 @@ def _hhmm(t: float) -> str:
 
 def cartridge_name(f: Flight, seat: int) -> str:
     return seat_name(f, seat).lower().replace(" ", "_").replace("-", "_")
+
+
+AIR_START_FT = 6000
+AIR_START_MS = 150       # about 300 kt
+AIR_START_SPACING_M = 400
+
+
+def parse_air_start(spec: str) -> tuple[str, tuple[float, float] | None, float]:
+    """``[server] air_start``: ``WHERE[@FT]``, WHERE an objective's name or ``BRG/NM`` (magnetic,
+    from the flight's base). Returns (name, (brg, nm) or None, altitude in metres)."""
+    where, _, ft = spec.partition("@")
+    alt = float(ft or AIR_START_FT) * 0.3048
+    brg, sep, rng = where.partition("/")
+    if sep:
+        try:
+            return where, (float(brg), float(rng)), alt
+        except ValueError:
+            pass
+    return where.strip(), None, alt
+
+
+def air_start(group: dict[str, Any], pos: Pos, alt_m: float, heading: float) -> None:
+    """Make a client group start in the air at ``pos`` (test aid: [server] air_start): its first
+    point a turning point there, its jets in echelon behind the lead, at speed, on ``heading``
+    (radians, true)."""
+    first = dict(group["points"][0])
+    for k in ("airdromeId", "helipadId", "linkUnit"):
+        first.pop(k, None)
+    first.update({"x": pos.x, "y": pos.y, "alt": alt_m, "alt_type": "BARO", "type": "Turning Point",
+                  "action": "Turning Point", "speed": AIR_START_MS})
+    group["points"] = [first] + list(group["points"][1:])
+    group["x"], group["y"] = pos.x, pos.y
+    back = (-math.cos(heading), -math.sin(heading))
+    right = (-math.sin(heading), math.cos(heading))
+    for i, u in enumerate(group["units"]):
+        d = AIR_START_SPACING_M * i
+        u.update({"x": pos.x + d * (back[0] + right[0]), "y": pos.y + d * (back[1] + right[1]),
+                  "alt": alt_m, "speed": AIR_START_MS, "heading": heading})
+        u.pop("parking", None)
 
 
 def client_group(f: Flight, aircraft_type: str, side: Side, takeoff: Takeoff, *, cold: bool = False,
@@ -166,6 +207,7 @@ class Session:
         self.works = BaseWorks(engine, self.rides)     # camps, towers, fuel and ammunition at bases near players (item 43)
         self.camps = Camps(engine)                     # each formation's camp near players (item 44)
         self.depots = Depots(engine)                   # each army depot's yard near players (item 44)
+        self.damage = Damage(engine)                   # bridges and sites destroyed, put back down near players (item 15)
         self.darkroom = Darkroom(engine, self)          # target photos for the kneeboard (item 50)
 
     @property
@@ -289,6 +331,25 @@ class Session:
         """The new campaign's first mission's file: the one to host."""
         return f"campaign-{getattr(self.e.scenario, 'name', 'campaign')}.miz"
 
+    def place_air_start(self, group: dict[str, Any], base: Pos) -> None:
+        """Test aid ([server] air_start, --air-start): the group starts in the air where it says."""
+        spec = self.e.settings.server.air_start
+        where, brg_nm, alt = parse_air_start(spec)
+        if brg_nm is not None:
+            magvar = float(getattr(getattr(self.e, "scenario", None), "magvar", 0.0) or 0.0)
+            t = math.radians(brg_nm[0] + magvar)
+            pos = Pos(base.x + brg_nm[1] * 1852 * math.cos(t), base.y + brg_nm[1] * 1852 * math.sin(t))
+        else:
+            th = getattr(getattr(self.e, "scenario", None), "theater", None)
+            o = next((o for o in (th.objectives.values() if th else []) if o.name.lower() == where.lower()), None)
+            if o is None:
+                log.warning("SESSION air_start %r: no objective of that name; on the ground as usual", spec)
+                return
+            pos = o.pos
+        heading = math.atan2(pos.y - base.y, pos.x - base.x) if (pos.x, pos.y) != (base.x, base.y) else 0.0
+        air_start(group, pos, alt, heading)
+        log.info("SESSION air_start: %s starts in the air at %s, %.0f ft", group["name"], spec, alt / 0.3048)
+
     async def build(self, name: str | None = None) -> str:
         """Write the session mission for every committed flight still on the ground (``name``: to
         that file instead of the next session file); returns the file name the Hooks load."""
@@ -336,6 +397,8 @@ class Session:
             group, more = client_group(f, sq.aircraft_type, sq.side, takeoff, cold=cold, fuel_kg=fuel, ground_m=ground,
                                        cruise_ms=flight_cruise_ms(self.st, f), theatre=str(info.get("theatre") or ""),
                                        tails=[sq.tail(n) for n in f.airframes] or None, sa=sa)
+            if getattr(self.e.settings.server, "air_start", ""):   # test aid: start in the air somewhere
+                self.place_air_start(group, takeoff.pos)
             pre = await self.radio_presets(f, str(info.get("theatre") or ""))
             if pre:   # the flight's channels in its jets' UHF radios, starting on its own
                 group["frequency"] = pre[0].mhz
@@ -579,6 +642,7 @@ class Session:
         try:
             await self.camps.on_mission()
             await self.depots.on_mission()
+            await self.damage.on_mission()
         except Exception as e:  # noqa: BLE001 - and the camps and depots
             log.warning("CAMP/DEPOT setup failed: %s", e)
         await self.push_rules()
@@ -628,6 +692,7 @@ class Session:
         self.works.on_event(data)      # a base's works hit: its stores
         self.camps.on_event(data)      # a formation's camp hit: its supply
         self.depots.on_event(data)     # a depot's yard hit: its stock
+        self.damage.on_event(data)     # a bridge or a site's building destroyed: lasting (item 15)
         if data.get("kind") != "birth":
             return
         unit = data.get("unit") or {}
@@ -683,6 +748,7 @@ class Session:
         await self.works.tick()
         await self.camps.tick()
         await self.depots.tick()
+        await self.damage.tick()
         await self.rides.auto_board(self.committed(), lambda f: f.takeoff_time - FLY_OPEN_S, self.tod)
         await self.push_rules()
 

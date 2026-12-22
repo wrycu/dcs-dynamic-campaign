@@ -47,10 +47,13 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("campaign")
 
-RINGS_M = (0.0, 110.0, 200.0, 290.0)   # where pieces are tried, round the depot's middle
+# Where pieces are tried, round the depot's middle: out to 560 m, as a real base is crowded with
+# buildings and roads (Run 80: Netafim got 2 of 8 pieces with rings to 290 m and 6 checks each).
+RINGS_M = (0.0, 110.0, 200.0, 290.0, 380.0, 470.0, 560.0)
 PIECE_GAP_M = 15.0                     # pieces keep this far apart
-TRIES = 6                              # ground checks a piece gets before it's left out
-CHECK_MOVE_M = 60.0                    # DCS may move a piece this far to clear ground
+TRIES = 12                             # ground checks a piece gets before it's left out...
+TRIES_PER_RING = 2                     # ...at most this many on each ring, so it gets out to the open ground
+CHECK_MOVE_M = 100.0                   # DCS may move a piece this far to clear ground
 
 # What counts as the depot's stock (see the module docstring).
 STOCK = frozenset(aw.STOCK["fuel"] | aw.STOCK["ammo"] | {"Container_20ft", "Container_40ft", "M 818", "Ural-375",
@@ -108,8 +111,8 @@ PIECES = (
 
 
 def candidates(centre: Pos, seed: str, key: str) -> list[Pos]:
-    """Where pieces are tried: the middle, then round each ring (8, 12, 16 places), each ring
-    turned by the seed."""
+    """Where pieces are tried: the middle, then round each ring (8, 12, 16, ... places), each
+    ring turned by the seed."""
     rng = variety.rng(seed, f"depot-rings:{key}")
     out = []
     for i, r in enumerate(RINGS_M):
@@ -118,6 +121,12 @@ def candidates(centre: Pos, seed: str, key: str) -> list[Pos]:
         out += [Pos(centre.x + r * math.cos(start + 2 * math.pi * k / n), centre.y + r * math.sin(start + 2 * math.pi * k / n))
                 for k in range(n)]
     return out
+
+
+def ring_of(centre: Pos, p: Pos) -> int:
+    """Which of RINGS_M a candidate is on."""
+    d = math.hypot(p.x - centre.x, p.y - centre.y)
+    return min(range(len(RINGS_M)), key=lambda i: abs(RINGS_M[i] - d))
 
 
 def shown_dead(names: list[str], short: float, wrecks: list[str], key: str) -> set[str]:
@@ -211,13 +220,16 @@ class Depots:
         placed: list[tuple[Pos, float]] = []
         laid: list[tuple[int, list]] = []
         for i, piece in enumerate(PIECES, 1):
-            tries = 0
+            tries, on_ring = 0, [0] * len(RINGS_M)
             for want in spots:
                 if tries >= TRIES:
                     break
-                if any(math.hypot(want.x - p.x, want.y - p.y) < piece.radius + r + PIECE_GAP_M for p, r in placed):
+                ring = ring_of(centre, want)
+                if on_ring[ring] >= TRIES_PER_RING or \
+                        any(math.hypot(want.x - p.x, want.y - p.y) < piece.radius + r + PIECE_GAP_M for p, r in placed):
                     continue
                 tries += 1
+                on_ring[ring] += 1
                 at = await self.clear(want, piece.radius)
                 if self.yards.get(oid) is not yard:
                     return   # gone meanwhile

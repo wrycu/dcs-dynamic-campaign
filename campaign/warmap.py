@@ -42,6 +42,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Iterable
 
+from . import damage
 from . import messages as msg
 from .bubble import strength
 from .catalog import THREAT_RANGE_M, flight_cruise_ms, flyable_types, module_for, threat_range
@@ -732,6 +733,15 @@ class Picture:
                 info += f"\nDamaged: working at {func:.0%}"
             self.objects.append({"kind": "icon", "sym": INFRA_SYM[o.type], "color": SIDE_COLOR[os_.owner],
                                  **xy(o.pos), "info": info})
+        # Bridges down (item 15): their roads cut until they're repaired; anyone can see a span in the river.
+        for oid, os_ in self.st.objectives.items():
+            o = self.th.objectives.get(oid)
+            if o is None or o.type is not ObjectiveType.BRIDGE or os_.feature_damage.get("span", 0.0) <= 0:
+                continue
+            hours = os_.feature_damage["span"] / damage.REPAIR_H[ObjectiveType.BRIDGE]
+            self.objects.append({"kind": "icon", "sym": "target", "color": SIDE_COLOR[os_.owner], **xy(o.pos),
+                                 "label": "bridge down",
+                                 "info": f"{o.name}: down, the road over it cut (repaired in about {hours:.0f} h)"})
 
     def _air_defence(self, ours_ground: list[Pos]) -> None:
         """Air defence sites, in three layers (see the module docstring); keeps the enemy's sites for

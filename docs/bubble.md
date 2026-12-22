@@ -56,7 +56,7 @@ a supply truck.
 map's military bases) with a player within the ground spawn distance has its yard laid round it
 as statics of the side holding it (`st:depot_<id>_<n>#<k>`): a fuel farm, two container yards,
 an ammunition dump, crate stacks, a truck park and two guard posts. Each piece is put on clear
-ground (`clear_spots`, at most six checks), on rings out to 290 m round the depot's middle;
+ground (`clear_spots`, at most 12 checks, two a ring), on rings out to 560 m round the depot's middle;
 one that finds none is left out. The yard goes once every player is past the despawn distance,
 or when the depot changes hands.
 

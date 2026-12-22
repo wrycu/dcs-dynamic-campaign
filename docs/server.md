@@ -18,6 +18,7 @@ The log goes to the console and is appended to `build/logs/server.log`. Don't pi
 | `--save PATH` | Save file. Default `[server] save`. |
 | `--new` | Start the scenario over. |
 | `--port N` | Bridge port. Default `[server] port`. |
+| `--air-start WHERE[@FT]` | Test aid: players' flights start in the air at an objective (its name, e.g. `"Et Turra@4000"`) or `BRG/NM` (magnetic, from their base), at FT (default 6000), about 300 kt, heading away from their base (as `[server] air_start`). |
 | `--see-all` | Test aid: the F10 map shows every unit and static of both sides, labelled, and external views of any unit, from the next mission (as `[server] see_all`). |
 | `--ghost BRG/NM\|AIRBASE` | Test aid: a ghost player the bubbles treat as real, at a magnetic bearing and range from the scenario's home airbase, or on an airbase. Repeat for more. Drawn as `GHOST n`; Status ignores it. |
 | `--log PATH` | Also append the log here. Default `build/logs/server.log`. |

@@ -870,6 +870,9 @@ def main() -> None:
                          "the scenario's home airbase (e.g. 090/100) or on an airbase by name; repeat for more")
     ap.add_argument("--see-all", action="store_true",
                     help="test aid: the F10 map shows every unit of both sides, labelled (as [server] see_all)")
+    ap.add_argument("--air-start", metavar="WHERE[@FT]",
+                    help="test aid: players' flights start in the air at an objective (by name) or BRG/NM from "
+                         "their base, at FT (default 6000) (as [server] air_start)")
     ap.add_argument("--log", type=Path, default=DEFAULT_LOG,
                     help=f"also append the log to this file (default {DEFAULT_LOG}); no need for tee")
     ap.add_argument("-v", "--verbose", action="store_true", help="debug logging")
@@ -887,6 +890,8 @@ def main() -> None:
             settings.server.port = args.port
         if args.see_all:
             settings.server.see_all = True
+        if args.air_start:
+            settings.server.air_start = args.air_start
     except (SettingsError, OSError) as e:
         raise SystemExit(f"bad settings: {e}")
     save_path = args.save or Path(settings.server.save)
