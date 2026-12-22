@@ -52,6 +52,7 @@ from .persist import Autosave, SaveError, Snapshot, load
 from .protocol import Envelope, Hello, Src, as_list
 from .session import Session
 from .settings import Settings, SettingsError, load_settings
+from .wrecks import clear_of
 from .spawner import GroundSpawner
 from .victory import Result
 from . import comms as comms_mod
@@ -185,6 +186,7 @@ class Engine:
         cfg = settings.bubble
         self.ground = GroundSpawner(self.state, self.mission_call, cfg, clock=self.now, on_change=self._ground_changed,
                                     targets=self.flight_targets)
+        self.mission_run = ""   # the DCS mission running (its bridge's run id)
         self.air = AirSpawner(self.state, self.mission_call, clock=self.now, notify=self._flight_note)
         self.air_bubble = AirBubble(self.state, self.air, cfg, base_pos=self.base_pos, takeoff_for=self.takeoff_for)
         self.air_bubble.prepare = self.prepare_flight
@@ -399,7 +401,8 @@ class Engine:
             raise ValueError(f"no airbase {name!r} in DCS")
         res = await self.mission_call("query", {"what": "parking", "airbase": name, "free_only": True})
         skip = set(skip)
-        spots = usable_spots([s for s in as_list(res.get("spots")) if s.get("term") not in skip],
+        spots = usable_spots([s for s in clear_of(self.state.vehicle_wrecks, as_list(res.get("spots")))
+                              if s.get("term") not in skip],
                              await self.stands_at(int(ab["id"])), await self.type_size(sq.aircraft_type))
         spots.sort(key=lambda s: (FIGHTER_SPOTS.index(s["type"]), s.get("dist_rw") or 0))
         dressing = self.session.dressing if self.session is not None and take_dressing else None
@@ -442,6 +445,7 @@ class Engine:
                 log.warning("slot rules failed: %s", e)
 
     async def mission_connected(self, hello: Hello, new_run: bool) -> None:
+        self.mission_run = hello.run_id
         self.ground.on_hello(hello, new_run)
         self.air.on_hello(hello, new_run)
         for s in self.systems:

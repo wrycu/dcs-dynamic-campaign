@@ -77,6 +77,7 @@ from .parking import FIGHTER_SPOTS, MATCH_M, SHELTER, stand_name, usable_spots
 from .payloads import UnknownPayload, dcs_payload
 from .protocol import PREFIX_STATIC, as_list, group_name, parse_dcs_name, unit_name
 from .seats import seat_name
+from .wrecks import clear_of
 
 if TYPE_CHECKING:
     from .rides import Rides
@@ -364,7 +365,7 @@ class Dressing:
         if hasattr(self.e, "type_size"):
             size = await self.e.type_size(aircraft_type)
         out = []
-        for s in usable_spots(as_list((res or {}).get("spots")), stands, size):
+        for s in usable_spots(clear_of(self.st.vehicle_wrecks, as_list((res or {}).get("spots"))), stands, size):
             p = Pos(float(s["pos"]["x"]), float(s["pos"]["y"]))
             if s.get("term") in taken or any(_d(p, j) < MATCH_M for j in jets):
                 continue
@@ -441,7 +442,8 @@ class Dressing:
         except (BridgeError, asyncio.TimeoutError) as e:
             log.warning("DRESS parking at %s unknown: %s", airbase, e)
             return set()
-        return {int(s["term"]) for s in as_list((res or {}).get("spots")) if isinstance(s, dict) and "term" in s}
+        spots = [s for s in as_list((res or {}).get("spots")) if isinstance(s, dict) and "term" in s]
+        return {int(s["term"]) for s in clear_of(self.st.vehicle_wrecks, spots)}
 
     async def park(self, line: Line, spot: Spot, airframe: int | None = None) -> bool:
         sq = self.st.squadrons[line.squadron_id]
@@ -748,6 +750,9 @@ class Dressing:
             return
         sq = self.st.squadrons[line.squadron_id]
         spot.wreck = True
+        session = getattr(self.e, "session", None)
+        if session is not None:   # and in the missions after
+            session.wrecks.parked(sq, spot.pos, spot.heading if spot.heading is not None else line.heading)
         a = sq.airframe(spot.airframe) if spot.airframe is not None else None
         if a is not None and a.state in ON_BASE:
             sq.lose([a.n])

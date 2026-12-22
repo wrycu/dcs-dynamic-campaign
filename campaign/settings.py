@@ -126,6 +126,10 @@ class ServerConfig:
     # Each army depot near players has its yard: containers, fuel, ammunition, trucks, guard posts;
     # its stock destroyed shows as wrecks and costs the depot's stock (campaign/depots.py, item 44).
     depot_yards: bool = True
+    # Vehicles destroyed in DCS leave their wrecks in the missions after: about a day near airfields and
+    # other major sites, longer (but not all of them) elsewhere; so do aircraft on the ground at an
+    # airfield (campaign/wrecks.py, item 15).
+    vehicle_wrecks: bool = True
     # Formations away from their supply depot get it by road, in supply columns of trucks (in DCS
     # near players, and targets): one destroyed is that supply lost (campaign/ground_war.py, item 44).
     supply_convoys: bool = True
@@ -180,7 +184,7 @@ class ServerConfig:
 SERVER_TYPES: dict[str, type | tuple[type, ...]] = {
     "host": str, "port": int, "save": str, "autosave_s": (int, float), "status_s": (int, float), "slot_sides": list,
     "player_start": str, "map_refresh_s": (int, float), "map_live_s": (int, float), "mission_template": str, "missions_dir": str,
-    "ride_to_jet": bool, "ride_kmh": (int, float), "darkroom": bool, "darkroom_fov": (int, float), "squadron_statics": int, "ground_crew": bool, "crew_nm": (int, float), "base_works": bool, "field_camps": bool, "depot_yards": bool, "supply_convoys": bool, "armed_stand_ins": bool,
+    "ride_to_jet": bool, "ride_kmh": (int, float), "darkroom": bool, "darkroom_fov": (int, float), "squadron_statics": int, "ground_crew": bool, "crew_nm": (int, float), "base_works": bool, "field_camps": bool, "depot_yards": bool, "vehicle_wrecks": bool, "supply_convoys": bool, "armed_stand_ins": bool,
     "max_flight_size": int, "parked_nm": (int, float), "max_speed": int, "messages_to_chat": bool,
     "god_view": bool, "god_view_toggle": bool, "see_all": bool, "air_start": str,
 }

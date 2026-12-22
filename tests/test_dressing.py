@@ -169,6 +169,57 @@ class DressingTests(unittest.IsolatedAsyncioTestCase):
         offer = self.s.dressing.offer("Base", "red_sq", free)
         self.assertEqual([s["term"] for s in offer[:4]], [16, 17, 18, 19])
 
+    async def next_mission(self, run):
+        self.e.mission_run = run
+        self.e.calls.clear()
+        await self.s.on_mission()
+
+    async def wrecks(self):
+        """Player at the base: the wrecks laid, (type, x, y)."""
+        from types import SimpleNamespace
+        from campaign.bubble import Observer
+        self.e.air_bubble = SimpleNamespace(observers=[Observer(Pos(1000.0, 0.0))])
+        await self.s.wrecks.tick()
+        if self.s.wrecks.task is not None:
+            await self.s.wrecks.task
+        return [(d["static"]["type"], d["static"]["x"], d["static"]["y"]) for d in self.mission("spawn_static")
+                if d["static"]["name"].startswith("st:wreck_")]
+
+    async def test_a_parked_jets_wreck_is_on_its_spot_in_the_next_mission_and_nobody_parks_there(self):
+        self.e.session = self.s
+        await self.next_mission("1")
+        spot = next(s for s in self.s.dressing.lines["blue_sq"].spots if s.term == 11)
+        self.s.on_event({"kind": "unit_killed", "unit": {"name": spot.static, "category": "unit"}})
+        self.assertEqual(await self.wrecks(), [])              # DCS's own is there
+        await self.next_mission("2")
+        self.assertNotIn(11, [s.term for s in self.s.dressing.lines["blue_sq"].spots])
+        self.assertEqual(len(self.parked()), 6)
+        self.assertEqual(await self.wrecks(), [("FA-18C_hornet", spot.pos.x, spot.pos.y)])
+        self.w.state.clock += 25 * 3600                        # cleared away
+        await self.next_mission("3")
+        self.assertIn(11, [s.term for s in self.s.dressing.lines["blue_sq"].spots])
+
+    async def test_a_jet_lost_in_a_simulated_strike_gets_its_spot_or_a_free_one(self):
+        self.e.session, self.e.airbase_pos = self.s, lambda ab: Pos(1000.0, 0.0)
+        sq = self.sq
+        with_spot, without = [a for a in sq.airframes if a.state.name == "READY"][:2]
+        with_spot.stand = ("Base", 12)
+        for a in (with_spot, without):
+            self.s.wrecks.struck(sq, a)
+            sq.lose([a.n])
+        self.assertFalse(any(w.placed for w in self.w.state.vehicle_wrecks))
+        self.sq.lose([a.n for a in self.sq.airframes])          # nobody else parked: spots to choose from
+        await self.next_mission("1")
+        laid = await self.wrecks()
+        at = {s["term"]: (s["pos"]["x"], s["pos"]["y"]) for s in self.e.spots}
+        self.assertEqual(len(laid), 2)
+        self.assertEqual(laid[0][1:], at[12])
+        self.assertIn(laid[1][1:], [p for t, p in at.items() if t != 12])
+        jets = [(j.pos.x, j.pos.y) for js in self.s.rides.jets.values() for j in js]
+        self.assertFalse(set(jets) & {p[1:] for p in laid})     # not where the players' jets are
+        await self.next_mission("2")
+        self.assertEqual(sorted(await self.wrecks()), sorted(laid))   # the same spots after
+
     async def test_a_destroyed_static_costs_the_squadron_and_stays_a_wreck(self):
         await self.s.on_mission()
         self.s.on_event({"kind": "unit_killed", "unit": {"name": "st:blue_sq#1", "category": "static"}})

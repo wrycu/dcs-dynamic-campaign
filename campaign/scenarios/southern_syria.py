@@ -93,6 +93,7 @@ class SouthernSyria(Scenario):
                            convoys=bool(getattr(engine.settings.server, "supply_convoys", True)))
         air = AirWar(engine.state, self.theater, postures, seed=seed, notify=air_news)
         engine.air_bubble.on_waypoint = air.on_waypoint
+        air.wrecked = lambda sq, a: engine.session.wrecks.struck(sq, a) if engine.session is not None else None
         engine.air.on_passed = air.on_dcs_waypoint   # a RECON flight in DCS over its target (item 28)
         air.intel = Intel(engine.state, self.theater, report=engine.intel_report)
         victory = Victory(engine.state, self.theater, self.sd.victory, start=self.armies,

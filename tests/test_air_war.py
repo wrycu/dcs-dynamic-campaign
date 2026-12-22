@@ -413,8 +413,14 @@ class PlannerTests(unittest.TestCase):
         sq = self.s.state.squadrons["fulcrums"]
         f = self.s.flight("str1", "vipers", "STRIKE", [Waypoint(Pos(100 * KM, 0), 5000, action="BOMB",
                                                                  params={"target": "rab"})], n=4)
+        wrecked = []
+        self.s.air.wrecked = lambda q, a: wrecked.append((q.id, a.n, a.stand))
+        for a in sq.airframes:
+            a.stand = ("Rab", a.n)
         with mock.patch("campaign.air_war.STRIKE_PARKED", 1.0), mock.patch("campaign.air_war.DAMAGE_SHARE", 0.5):
             self.s.air.on_waypoint(f, 0)
+        self.assertEqual(sorted(wrecked), [("fulcrums", a.n, ("Rab", a.n)) for a in sq.airframes
+                                           if a.state is AirframeState.LOST])   # their wrecks, where they stood
         states = [a.state for a in sq.airframes]
         self.assertIn(AirframeState.DAMAGED, states)
         self.assertIn(AirframeState.LOST, states)

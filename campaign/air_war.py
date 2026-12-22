@@ -35,6 +35,7 @@ import logging
 import math
 import random
 from collections import defaultdict
+from dataclasses import replace
 from typing import Any, Callable
 
 from . import combat, damage
@@ -43,8 +44,8 @@ from .catalog import AWACS_RANGE_NM
 from .combat import AirSide
 from .ground_war import DEPOT_STORE
 from .flight_spawn import assign_number, callsign_of
-from .model import (MINOR_DAMAGE, WRITE_OFF, AirframeState, CampaignState, Flight, FlightState, GroundRole, GroundUnit, ObjectiveType, Pos, Side,
-                    SpawnState, StartMode, Theater, Waypoint)
+from .model import (MINOR_DAMAGE, WRITE_OFF, Airframe, AirframeState, CampaignState, Flight, FlightState, GroundRole,
+                    GroundUnit, ObjectiveType, Pos, Side,SpawnState, StartMode, Theater, Waypoint)
 
 log = logging.getLogger(__name__)
 
@@ -111,6 +112,8 @@ class AirWar:
         self.suppressed: dict[str, float] = {}      # package id -> safer from SAMs until
         self.cooldown: dict[str, float] = {}        # flight id -> can't fight again before
         self.hunted: set[str] = set()               # enemy flights an intercept is already after
+        # A parked aircraft lost in a strike (as it was: its spot): its wreck stays (campaign/wrecks.py).
+        self.wrecked: Callable[[Squadron, Airframe], None] | None = None
         self.losses: list[tuple[float, Side, str]] = []   # (time, side, cause) per aircraft
         self.killed: dict[Side, int] = {Side.BLUE: 0, Side.RED: 0}   # vehicles killed by each side's air
         self.done_at: dict[str, float] = {}         # finished flight id -> when it was first seen finished
@@ -421,12 +424,15 @@ class AirWar:
             pool = sq.parked()
             if sq.base_id == ab and sq.side is not side and pool:
                 for a in pool[:combat.binomial(rng, len(pool), STRIKE_PARKED * f.aircraft)]:
+                    was = replace(a)
                     if rng.random() < DAMAGE_SHARE:
                         sq.damage_on_base(a.n, rng.uniform(MINOR_DAMAGE, WRITE_OFF), self.state.clock)
                     else:
                         sq.lose([a.n])
                     if a.state is AirframeState.LOST:
                         parked += 1
+                        if self.wrecked is not None:
+                            self.wrecked(sq, was)
                         self.losses.append((self.state.clock, sq.side, "on the ground"))
                     else:
                         damaged += 1

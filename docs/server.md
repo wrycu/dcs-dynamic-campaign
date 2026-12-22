@@ -402,6 +402,7 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
 | `ride_to_jet` | `true` | Fly as a ride in a Humvee to the jets, for players with client script 24 or later. |
 | `ride_kmh` | `50` | The Humvee's speed (5 to 80). |
 | `field_camps` | `true` | Each formation standing in DCS near players has its camp behind it: tents, a command post, trucks, fuel and ammunition, as much as its supply (item 44). |
+| `vehicle_wrecks` | `true` | Vehicles destroyed in DCS leave their wrecks in later missions: all of them for a day near airfields, industrial sites and depots, half of them for five days elsewhere; and aircraft destroyed on the ground at an airfield, for a day, on their parking spots (item 15). |
 | `depot_yards` | `true` | Each army depot near players has its yard: containers, fuel, ammunition, trucks, guard posts. Stock it's short of shows as wrecks; destroying more costs it stock (item 44). |
 | `supply_convoys` | `true` | Formations more than 10 km from their supply get it by road in supply columns of trucks, every 6 h: in DCS near players, and targets (item 44). |
 | `darkroom` | `true` | After a strike, BAI, SEAD or DEAD flight is committed, the host's DCS photographs its target in a darkroom mission for a kneeboard page (item 50; client script 37 on the host). |

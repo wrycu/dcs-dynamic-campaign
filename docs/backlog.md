@@ -521,6 +521,11 @@ support flights as real campaign flights, from real squadrons, that can be lost.
   followed by the mission bridge to where they land (`impact`), and one on a runway damages it by its explosive
   (Mk-82 10%, Mk-84 about 25%, runway bombs twice that: `damage.bomb_damage`). A strike for the side's intel; in
   the news once per attack. The next mission's craters are in the usual places, not where the bombs fell.
+- **Vehicle wrecks** (asked for and built 2026-12-22; not yet seen in DCS): campaign/wrecks.py. A campaign vehicle
+  destroyed in DCS leaves its wreck, a dead static where it died (on roads and runways too), in later missions:
+  always for 24 h near an airfield, industrial site or depot; half of them for 120 h elsewhere. Vehicles lost in
+  fights outside DCS leave none. **Aircraft** destroyed on the ground at an airfield too, for 24 h: on their spot, or
+  for one lost in a strike outside DCS, its last spot or a free one it fits. Nobody parks there until it's cleared.
 - **Still to do:** destroyed statics as wrecks are done for the works,
   depots and camps (items 43, 44). Sites' damage doesn't feed the war (no production yet).
 

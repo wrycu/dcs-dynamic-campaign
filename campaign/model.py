@@ -550,6 +550,24 @@ class Event:
 # ---------- root ----------
 
 @dataclass
+class VehicleWreck:
+    """A vehicle destroyed in DCS, or an aircraft on the ground, its wreck still there (campaign/wrecks.py)."""
+    n: int
+    type: str
+    side: Side
+    pos: Pos
+    heading: float          # radians, as DCS's statics
+    until: float            # campaign time it's cleared away
+    run: str = ""           # the DCS mission it died in, which has DCS's own wreck
+    plane: bool = False
+    # An aircraft lost in a strike outside DCS: at this DCS airbase, on this spot if it had one. ``pos`` is
+    # the airbase's until a player's near and it gets a spot (``placed``).
+    airbase: str = ""
+    term: int | None = None
+    placed: bool = True
+
+
+@dataclass
 class CampaignState:
     theater_map: str
     clock: float  # campaign seconds since start
@@ -568,6 +586,7 @@ class CampaignState:
     # how many it has built (they alternate between two file names).
     session_mission: str | None = None
     session_builds: int = 0
+    vehicle_wrecks: list[VehicleWreck] = field(default_factory=list)   # campaign/wrecks.py, oldest first
     # The campaign's id, which makes it unlike other campaigns of its scenario (campaign/variety.py):
     # where units start, which targets go first, the war's dice.
     seed: str = ""

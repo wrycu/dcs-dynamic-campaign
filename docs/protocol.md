@@ -93,7 +93,7 @@ Each event's `data.kind` is one of the following. Unit and object descriptors lo
 | `birth` | `unit`, `place` |
 | `takeoff` / `land` | `unit`, `place` (airbase name); `land` also `health` (life against full life, 0 to 1) |
 | `engine_shutdown` | `unit` |
-| `unit_killed` | `unit`. DEAD, UNIT_LOST and CRASH merged, once per unit life (player slots reuse unit names). Not sent for despawns or `remove_static`. |
+| `unit_killed` | `unit` (also with `heading`, radians, where DCS still knows it). DEAD, UNIT_LOST and CRASH merged, once per unit life (player slots reuse unit names). Not sent for despawns or `remove_static`. |
 | `unit_removed` | `unit`, `reason` (`player_left`). DCS deletes an aircraft when its player changes slot or disconnects, and fires loss events for it. The bridge reports this instead of `unit_killed`/`pilot_dead`, unless the pilot had ejected. Whether the airframe is lost is campaign policy. |
 | `kill` | `killer`, `victim`, `weapon`: kill credit. It may arrive before or after the matching `unit_killed`. |
 | `mark` | `change` (`added`, `changed`, `removed`), `idx`, `text`, `pos`, `coalition`, `author` (described like event units, if any): an F10 map mark a player placed, edited or deleted (the campaign's own marks aren't reported). Used to map where rides start (campaign/ride_starts.py). |
@@ -152,7 +152,7 @@ From Python: `await bridge.call("mission", "despawn_group", {"group": "gu:2f9a"}
 |---|---|---|
 | `spawn_group` | `category` (`airplane`, `helicopter`, `ground` or `ship`), `country` (id or `country.id` name), `group` (a full DCS group table; `name` required) | `{group, units}`. Fails if DCS created no units, which is what a ramp or runway start does when the airbase warehouse has none of the type |
 | `despawn_group` | `group` | `{survivors: {type: count}, alive: [unit names], health: {unit name: 0 to 1}, pos}`, or `{survivors: {}, gone: true}` |
-| `spawn_static` | `country`, `static` (a DCS static table; `name` required) | `{name}` |
+| `spawn_static` | `country`, `static` (a DCS static table; `name` required), `clear_units` (m, optional: not laid if a live unit is this close) | `{name}`, or `{blocked}` |
 | `remove_static` | `name` | `{removed}` |
 | `set_route` | `group`, `points` (DCS route points) | – |
 | `set_task` | `group`, `task`, `push?` | – |

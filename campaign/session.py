@@ -55,6 +55,7 @@ from .depots import Depots
 from .darkroom import Darkroom
 from .dressing import Dressing
 from .warmap import Picture
+from .wrecks import Wrecks
 from .rides import Rides
 from .seats import FLY_OPEN_S, LATE_S, group_label, leave_seat, seat_name, seat_of, shrink
 
@@ -208,6 +209,7 @@ class Session:
         self.camps = Camps(engine)                     # each formation's camp near players (item 44)
         self.depots = Depots(engine)                   # each army depot's yard near players (item 44)
         self.damage = Damage(engine)                   # bridges and sites destroyed, put back down near players (item 15)
+        self.wrecks = Wrecks(engine)                   # vehicles destroyed, their wrecks in later missions (item 15)
         self.darkroom = Darkroom(engine, self)          # target photos for the kneeboard (item 50)
 
     @property
@@ -608,6 +610,7 @@ class Session:
         mission bridge lists its Client groups). The others go to the AI."""
         self.closed = {}
         self._rules_sent = None
+        await self.wrecks.on_mission()   # first: the spots of those cleared away are free again
         try:
             res = await self.e.mission_call("query", {"what": "client_groups"})
         except (BridgeError, asyncio.TimeoutError) as e:
@@ -693,6 +696,7 @@ class Session:
         self.camps.on_event(data)      # a formation's camp hit: its supply
         self.depots.on_event(data)     # a depot's yard hit: its stock
         self.damage.on_event(data)     # a bridge or a site's building destroyed: lasting (item 15)
+        self.wrecks.on_event(data)     # a vehicle destroyed: its wreck stays
         if data.get("kind") != "birth":
             return
         unit = data.get("unit") or {}
@@ -749,6 +753,7 @@ class Session:
         await self.camps.tick()
         await self.depots.tick()
         await self.damage.tick()
+        await self.wrecks.tick()
         await self.rides.auto_board(self.committed(), lambda f: f.takeoff_time - FLY_OPEN_S, self.tod)
         await self.push_rules()
 

@@ -390,6 +390,10 @@ local function report_loss(o)
   if d.category == "scenery" then
     emit("scenery_destroyed", { object = d })
   elseif d.category == "unit" or d.category == "static" then
+    pcall(function()   -- which way it faced: its wreck in later missions
+      local x = o:getPosition().x
+      d.heading = math.atan2(x.z, x.x)
+    end)
     emit("unit_killed", { unit = d })
   end
 end
@@ -815,6 +819,18 @@ end
 function commands.spawn_static(d)
   local st = d.static
   if type(st) ~= "table" or not st.name then error("spawn_static needs static.name") end
+  if d.clear_units then   -- not on top of anything alive
+    local there = false
+    world.searchObjects(Object.Category.UNIT,
+      { id = world.VolumeType.SPHERE, params = { point = { x = st.x, y = land.getHeight({ x = st.x, y = st.y }), z = st.y },
+                                                 radius = d.clear_units } },
+      function(o)
+        local ok, life = pcall(o.getLife, o)
+        if ok and life > 0 then there = true; return false end
+        return true
+      end)
+    if there then return { blocked = true } end
+  end
   B.dead[st.name] = nil
   local o = coalition.addStaticObject(country_id(d.country), st)
   if not o then error("addStaticObject failed for " .. st.name) end

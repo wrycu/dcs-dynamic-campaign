@@ -2407,3 +2407,19 @@ Also new: a player's kills count as their side's strikes. Before, only the AI je
 player's jet by its seat's name). Destroy a vehicle, or part of a camp, depot or airfield: the log says `INTEL
 blue: ... struck by Enfield 1: result unknown`, the war map shows it struck, and after landing comes the
 claim ("Enfield 1 back: claims ...").
+
+## Run 85: wrecked vehicles stay (backlog item 15)
+
+Restart the server and load a new mission (the mission script changed).
+
+1. Destroy some vehicles of a formation, some near an airfield if you can. The log says `WRECK gu:...#3 (T-72B)
+   stays 120 h`, or `24 h: near a major site`. Away from major sites about half of them say nothing: those don't
+   stay.
+2. Load the next mission (commit a flight) and fly back: `WRECK n laid, 0 waiting, 0 taken away: n in DCS`. Are the
+   burnt-out vehicles where they died, facing the same way? Is each type a wreck, not a whole vehicle?
+3. One on a road or runway: do AI columns or jets get past it?
+4. **Aircraft:** destroy a parked jet: `WRECK a MiG-23MLD of ... on the ground stays 24 h`. In the next mission, is
+   its wreck on the same stand, and no other jet on it?
+5. **Lost in a strike outside DCS:** after an AI strike on a base (`AIR ... strikes ...: n aircraft destroyed`; fast
+   time helps), the log says `WRECK a ... lost at ... stays 24 h`. Fly there within a day: are the wrecks on
+   parking stands, clear of the parked jets?
