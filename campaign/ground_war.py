@@ -48,7 +48,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
-from . import combat, damage, variety
+from . import combat, damage, industry, variety
 from .bubble import strength
 from .combat import Fighter
 from .model import (AirframeState, Battle, CampaignState, GroundOrder, GroundRole, GroundUnit, Link, ObjectiveDef, ObjectiveType,
@@ -993,7 +993,7 @@ class GroundWar:
         for side, ss in self.state.sides.items():
             if ss.vehicles_per_day <= 0:
                 continue
-            ss.vehicles_due += ss.vehicles_per_day / 24
+            ss.vehicles_due += ss.vehicles_per_day / 24 * industry.vehicles(self.state, self.objs, side)   # its factories
             while ss.vehicles_due >= 1 - 1e-9:
                 u = self._neediest(side)
                 if u is None:

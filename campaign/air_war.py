@@ -38,7 +38,7 @@ from collections import defaultdict
 from dataclasses import replace
 from typing import Any, Callable
 
-from . import combat, damage
+from . import combat, damage, industry
 from .bubble import strength
 from .catalog import AWACS_RANGE_NM
 from .combat import AirSide
@@ -651,9 +651,10 @@ class AirWar:
                 log.info("REPAIR %s repaired", o.name)
                 if o.type is ObjectiveType.BRIDGE:
                     self.notify(f"{o.name} repaired: the road over it is open again")
+        fuel = {side: industry.fuel(self.state, self.objs, side) for side in Side}   # their refineries and fuel depots
         for oid, os_ in self.state.objectives.items():
             for k in list(os_.stores):
-                os_.stores[k] = max(0.0, os_.stores[k] - STORES_RESTOCK_H)
+                os_.stores[k] = max(0.0, os_.stores[k] - STORES_RESTOCK_H * (fuel[os_.owner] if k == "fuel" else 1.0))
                 if os_.stores[k] == 0:
                     del os_.stores[k]
             if os_.wrecks and not os_.stores:   # restocked: the works rebuilt

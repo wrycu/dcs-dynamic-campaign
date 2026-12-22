@@ -527,7 +527,12 @@ support flights as real campaign flights, from real squadrons, that can be lost.
   fights outside DCS leave none. **Aircraft** destroyed on the ground at an airfield too, for 24 h: on their spot, or
   for one lost in a strike outside DCS, its last spot or a free one it fits. Nobody parks there until it's cleared.
 - **Still to do:** destroyed statics as wrecks are done for the works,
-  depots and camps (items 43, 44). Sites' damage doesn't feed the war (no production yet).
+  depots and camps (items 43, 44). Dams do nothing.
+- **What industrial sites do** (built 2026-12-22): campaign/industry.py. Factories make the side's new vehicles (all
+  gone: 40% still come, from abroad); refineries and fuel depots restock its airfields' fuel (all gone: a quarter of
+  the rate); power plants and substations feed factories and runway repairs within 60 km (all gone: half). The
+  planner strikes them by what they're worth, the war map says what each does, and shows an enemy one's damage as
+  last seen. Only sites a side holds count: one captured is neither's loss.
 
 ## 16. Briefings and debriefs
 

@@ -42,7 +42,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Iterable
 
-from . import damage
+from . import damage, industry
 from . import messages as msg
 from .bubble import strength
 from .catalog import THREAT_RANGE_M, flight_cruise_ms, flyable_types, module_for, threat_range
@@ -727,12 +727,15 @@ class Picture:
             o = self.th.objectives.get(oid)
             if o is None or os_.owner not in (self.side, self.enemy) or o.type not in INFRA_SYM:
                 continue
-            func = os_.function(o)
+            b = None if os_.owner is self.side else self.believed(oid)
+            func = os_.function(o) if b is None or "damage" not in b.seen else 1 - float(b.seen["damage"])   # as last seen
             info = f"{o.name}: {TYPE_WORD[o.type]} ({self.name(os_.owner)})"
             if func < 0.99:
                 info += f"\nDamaged: working at {func:.0%}"
+            if o.type in industry.DOES:
+                info += f"\n{industry.DOES[o.type]}"
             self.objects.append({"kind": "icon", "sym": INFRA_SYM[o.type], "color": SIDE_COLOR[os_.owner],
-                                 **xy(o.pos), "info": info})
+                                 **xy(o.pos), "info": info, **(self._struck(oid) if b is not None else {})})
         # Bridges down (item 15): their roads cut until they're repaired; anyone can see a span in the river.
         for oid, os_ in self.st.objectives.items():
             o = self.th.objectives.get(oid)

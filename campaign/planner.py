@@ -56,7 +56,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import combat, replacements, routing, support, variety
+from . import combat, industry, replacements, routing, support, variety
 from .basing import Basing
 from .air_war import AIRBORNE, AirWar, seg_dist
 from .bubble import strength
@@ -101,6 +101,8 @@ CONVOY_BAI_MIN_S = 4 * 3600   # a supply column is struck only if it's on the ro
 CONVOY_SCORE = 3.5       # BAI on a supply column on the road, plus 10 x its load (item 44)
 DEPOT_SCORE = 3.5        # a depot strike's worth, before the formations it supplies (item 44)
 DEPOT_MIN_STOCK = 0.35   # a depot believed to have less stock than this isn't worth a strike (item 44)
+SITE_SCORE = 2.5         # an industrial site's strike, before what the enemy gets from it (item 15)
+SITE_MIN = 0.4           # one believed to work less than this isn't worth another
 RECON_SCORE = {"sam": 7.0, "airbase": 6.0, "formation": 5.0, "depot": 4.0, "bridge": 4.0, "site": 3.0}   # a struck target's recon (item 28), by its kind
 ON_STATION_S = {"CAP": 3600}
 
@@ -539,6 +541,7 @@ class Planner:
                               escort=bool(self.enemy_fighters(side))))
         tasks += self.depot_tasks(side)
         tasks += self.bridge_tasks(side)
+        tasks += self.site_tasks(side)
         # DEAD: the air defences that stopped a package (worth what they stopped, and first), then
         # those covering the front: the most dangerous few.
         live = {u.id: (u, cls) for u, cls in self.enemy_sites(side)}
@@ -605,6 +608,20 @@ class Planner:
             if down:
                 continue
             tasks.append(Task(BRIDGE_SCORE + min(3.0, need[oid] / 150), "STRIKE", self.objs[oid].pos, oid, n=2,
+                              sead=True, escort=bool(self.enemy_fighters(side))))
+        return tasks
+
+    def site_tasks(self, side: Side) -> list[Task]:
+        """STRIKEs on the enemy's industry (item 15, campaign/industry.py): each worth what the enemy gets
+        from it, as much of it as the side believes still works."""
+        tasks = []
+        for oid, worth in sorted(industry.worth(self.state, self.objs, _enemy(side)).items()):
+            seen = self.intel.believed(side, oid) if self.intel is not None else None
+            works = 1 - float(seen.get("damage", 0.0)) if seen is not None \
+                else self.state.objectives[oid].function(self.objs[oid])
+            if works < SITE_MIN or self.held(side, oid):
+                continue
+            tasks.append(Task((SITE_SCORE + min(2.0, 10 * worth)) * works, "STRIKE", self.objs[oid].pos, oid, n=2,
                               sead=True, escort=bool(self.enemy_fighters(side))))
         return tasks
 

@@ -20,7 +20,7 @@ import logging
 import math
 from typing import TYPE_CHECKING, Any, Callable
 
-from . import support
+from . import industry, support
 from .air_war import RUNWAY_REPAIR_H
 from .damage import crater_slots
 from .flight_spawn import assign_number, callsign_of
@@ -91,6 +91,7 @@ class Basing:
     def clear(self, oid: str, hours: float = 0.0) -> float:
         """The longest usable stretch at an airbase, after ``hours`` more repairs."""
         o, os_ = self.objs[oid], self.state.objectives[oid]
+        hours *= industry.power(self.state, self.objs, oid)   # repairs are slower without power
         best = 0.0
         for f in o.features:
             length = self.lengths.get(oid, {}).get(f.dcs_ref, DEFAULT_RUNWAY_M)
@@ -103,7 +104,10 @@ class Basing:
         o, os_ = self.objs.get(sq.base_id), self.state.objectives.get(sq.base_id)
         if o is None or os_ is None or not o.features:
             return True
-        dmg = [max(0.0, os_.feature_damage.get(f.id, 0.0) - hours * RUNWAY_REPAIR_H) for f in o.features]
+        if not os_.feature_damage:
+            return True
+        done = hours * RUNWAY_REPAIR_H * industry.power(self.state, self.objs, sq.base_id)
+        dmg = [max(0.0, os_.feature_damage.get(f.id, 0.0) - done) for f in o.features]
         if min(dmg) < 1e-9:
             return True   # an undamaged runway is long enough: it's based there
         if share == 1.0 and 1 - sum(f.value * d for f, d in zip(o.features, dmg)) <= MIN_FUNCTION:
@@ -118,7 +122,7 @@ class Basing:
 
     def closed_h(self, sq: Squadron) -> float:
         """Hours until it can take off again."""
-        return next((h for h in range(int(1 / RUNWAY_REPAIR_H) + 2) if self.usable(sq, h)), 0)
+        return next((h for h in range(int(1 / RUNWAY_REPAIR_H / industry.UNPOWERED) + 2) if self.usable(sq, h)), 0)
 
     # ---------- where to go ----------
 

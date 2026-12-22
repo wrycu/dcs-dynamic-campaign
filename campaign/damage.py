@@ -10,7 +10,8 @@ objective's type; ``repair``): a feature counts as destroyed until it's back to 
 
 **What it does:** a bridge down cuts the road links over it (campaign/ground_war.py
 ``Graph.set_cut``): formations go round, or can't get there; one on a cut road turns back. A
-site's damage is its ``ObjectiveState.function`` down (nothing in the war uses that yet).
+site's damage is its ``ObjectiveState.function`` down: fewer new vehicles, less fuel for the airfields,
+slower runway repairs (campaign/industry.py).
 
 **In DCS:** the map's objects come back whole in each mission, so those still destroyed are blown
 up again when a player is first within the bubble's ground spawn distance of them (once a
@@ -37,6 +38,7 @@ import random
 import time
 from typing import TYPE_CHECKING, Any
 
+from . import industry
 from .bridge import BridgeError
 from .bubble import BubbleConfig, nearest
 from .model import CampaignState, Feature, Flight, ObjectiveDef, ObjectiveType, Pos
@@ -139,14 +141,17 @@ def cut_bridges(state: CampaignState, objs: dict[str, ObjectiveDef]) -> set[str]
 
 
 def repair(state: CampaignState, objs: dict[str, ObjectiveDef], hours: float = 1.0, default: float = 0.0) -> list[str]:
-    """An hour's repairs (``default``: the rate for objectives not in REPAIR_H, e.g. runways).
+    """An hour's repairs (``default``: the rate for objectives not in REPAIR_H, runways, with power:
+    campaign/industry.py).
     Returns the objectives that were damaged and are now whole."""
     whole = []
     for oid, os_ in state.objectives.items():
         if not os_.feature_damage:
             continue
         o = objs.get(oid)
-        rate = REPAIR_H.get(o.type, default) if o is not None else default
+        rate = REPAIR_H.get(o.type) if o is not None else default
+        if rate is None:
+            rate = default * industry.power(state, objs, oid)
         for k in list(os_.feature_damage):
             os_.feature_damage[k] = max(0.0, os_.feature_damage[k] - rate * hours)
             if os_.feature_damage[k] < 1e-9:   # whole (not a rounding error short of it)

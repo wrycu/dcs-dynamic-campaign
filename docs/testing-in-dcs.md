@@ -2423,3 +2423,9 @@ Restart the server and load a new mission (the mission script changed).
 5. **Lost in a strike outside DCS:** after an AI strike on a base (`AIR ... strikes ...: n aircraft destroyed`; fast
    time helps), the log says `WRECK a ... lost at ... stays 24 h`. Fly there within a day: are the wrecks on
    parking stands, clear of the parked jets?
+
+## Run 86: industrial sites matter (backlog item 15)
+
+No new mission script. On the war map, click a red factory, refinery, fuel depot or power plant: it says what it
+does ("Makes new vehicles"). Bomb some of its buildings: the news says "...: 30% destroyed", and the map marks it
+"?" until its side has looked. After recon it says "Damaged: working at 70%".
