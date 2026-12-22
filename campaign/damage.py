@@ -18,19 +18,27 @@ mission, nearest first, in the background): small blasts first, bigger for those
 (``BLAST_KG``), so DCS shows its own wreck with as little else hit as can be. Our own blasts'
 kills aren't counted (``quiet``).
 
+**Runways:** an airbase's runway damage (AI strikes: campaign/air_war.py) shows as craters, set
+off the same way (``craters``): more of them the worse it is, the same ones each mission, fewer as
+it's repaired. The first are all on one side of the centre line, so a runway that's still partly
+open can be used down the other; a badly damaged one has them down the middle too. None is set off
+close to an aircraft, vehicle or static.
+
 A campaign flight's kill there is a strike on the objective for its side's intel.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
+import math
+import random
 import time
 from typing import TYPE_CHECKING, Any
 
 from .bridge import BridgeError
 from .bubble import BubbleConfig, nearest
 from .model import CampaignState, Feature, ObjectiveDef, ObjectiveType, Pos
-from .protocol import PREFIX_FLIGHT, parse_dcs_name
+from .protocol import PREFIX_FLIGHT, as_list, parse_dcs_name
 
 if TYPE_CHECKING:
     from .server import Engine
@@ -50,12 +58,48 @@ REPAIR_H: dict[ObjectiveType, float] = {
 }
 LASTING = frozenset(REPAIR_H)            # the objectives whose damage is shown in DCS
 
+SHOWN = LASTING | {ObjectiveType.AIRBASE}   # and airbases' runways, as craters
+
 # The blasts that put a destroyed map object back down, smallest first (kg). 250 kg dropped
 # a two-lane road bridge (the crater probe, 2026-12-22); the rest are for bigger ones.
 BLAST_KG = {"building": (25.0, 75.0, 200.0, 500.0), "bridge": (250.0, 500.0, 1000.0, 2000.0, 4000.0)}
 BLAST_WAIT_S = 2.0       # after a round of blasts, before looking at what's still standing
 QUIET_S = 10.0           # kills this soon after our own blasts are theirs, not a player's
 SEARCH_M = {"building": 1500.0, "bridge": 150.0}   # how far from the objective's middle its objects are looked for
+
+# Craters on a damaged runway: 250 kg each (seen 2026-12-22: visible, and they rock a jet taking off).
+CRATERS = 6              # on a runway that's closed (damage 1)
+CRATERS_ASIDE = 4        # the first this many are beside the centre line, all on one side; the rest on it
+CRATER_ASIDE = 0.15      # of the runway's width from the centre line (0.3 was out of the way: Run 82)
+CRATER_KG = 250.0
+CRATER_CLEAR_M = 150.0         # none this close to a unit (an aircraft taxiing, a guard)
+CRATER_CLEAR_STATIC_M = 60.0   # nor to a static
+CRATER_TRIES, CRATER_WAIT_S = 3, 10.0   # those left out for that are tried again
+
+
+def crater_slots(damage: float, key: str) -> list[tuple[float, float]]:
+    """A runway's craters for its damage (0..1): each (along, across), the share of the runway's
+    length from its middle and of its width from the centre line. ``key`` picks them: the same runway
+    has the same ones, the first few of them when it's partly repaired."""
+    rng = random.Random(key)
+    side = rng.choice((-1, 1)) * CRATER_ASIDE
+    slots = list(range(CRATERS))
+    rng.shuffle(slots)
+    out = [(-0.4 + 0.8 * (slot + rng.uniform(0.2, 0.8)) / CRATERS, side if i < CRATERS_ASIDE else 0.0)
+           for i, slot in enumerate(slots)]
+    return out[:max(0, math.ceil(min(damage, 1.0) * CRATERS - 1e-9))]
+
+
+def craters(rw: dict[str, Any], damage: float, key: str) -> list[Pos]:
+    """Where a runway's craters are (``rw``: DCS's runway: pos, course, length, width), for its
+    damage (0..1): ``crater_slots`` on the ground."""
+    p, course, length = rw.get("pos"), rw.get("course"), float(rw.get("length") or 0)
+    if not isinstance(p, dict) or not isinstance(course, (int, float)) or length <= 0 or damage <= 0:
+        return []
+    ux, uy = math.cos(-course), math.sin(-course)   # DCS's course is the negative of the true heading
+    width = float(rw.get("width") or 45)
+    return [Pos(p["x"] + ux * a * length - uy * c * width, p["y"] + uy * a * length + ux * c * width)
+            for a, c in crater_slots(damage, key)]
 
 
 def down(os_: Any, feat: Feature) -> bool:
@@ -156,7 +200,7 @@ class Damage:
         todo = []
         for oid, os_ in self.st.objectives.items():
             o = self.objs.get(oid)
-            if oid in self.done or o is None or o.type not in LASTING or not os_.feature_damage:
+            if oid in self.done or o is None or o.type not in SHOWN or not os_.feature_damage:
                 continue
             d = nearest(o.pos, players)
             if d <= self.cfg.ground_spawn:
@@ -164,7 +208,31 @@ class Damage:
         if todo:
             _, oid = min(todo)
             self.done.add(oid)
-            self.task = asyncio.create_task(self.put_back(oid))
+            airbase = self.objs[oid].type is ObjectiveType.AIRBASE
+            self.task = asyncio.create_task(self.crater(oid) if airbase else self.put_back(oid))
+
+    async def crater(self, oid: str) -> None:
+        """An airbase's damaged runways cratered (``craters``)."""
+        o, os_ = self.objs[oid], self.st.objectives[oid]
+        ab = (getattr(self.e, "airbases", None) or {}).get(o.dcs_airbase or o.name) or {}
+        rws = {str(r.get("name")): r for r in as_list(ab.get("runways")) if isinstance(r, dict)}
+        left = [p for f in o.features if f.dcs_ref in rws
+                for p in craters(rws[f.dcs_ref], os_.feature_damage.get(f.id, 0.0), f"{oid}/{f.id}")]
+        if not left:
+            return   # a dirt strip or helipad: DCS has no runway there
+        n = len(left)
+        for i in range(CRATER_TRIES):
+            if i:
+                await asyncio.sleep(CRATER_WAIT_S)
+            res = await self.call("crater", {"points": [{"x": p.x, "y": p.y} for p in left], "power": CRATER_KG,
+                                             "clear": CRATER_CLEAR_M, "clear_static": CRATER_CLEAR_STATIC_M})
+            if res is None:
+                break
+            left = [left[int(k) - 1] for k in as_list(res.get("blocked"))]
+            if not left:
+                break
+        log.info("DAMAGE %s: runway %.0f%% down, %d of %d craters%s", o.name, 100 * (1 - os_.function(o)),
+                 n - len(left), n, f" ({len(left)} left out: something close by, or DCS didn't answer)" if left else "")
 
     async def put_back(self, oid: str) -> None:
         """Blow up again what's still destroyed at ``oid``: small blasts first, bigger for those

@@ -2320,3 +2320,61 @@ runway (2026-12-19, three 250 kg blasts). **Fixed:** the campaign "put back down
 after it was destroyed, in the same mission; harmless for a bridge, but at a site it would have
 ignored the player's next kills for some 10 s. **Confirmed** the
 same day: the bridge was down again in the next mission.
+
+**Part 3, a site's building** (the probe's `-site`; copy the probe in again, restart DCS):
+
+```bash
+python3 -m campaign.server --scenario southern_syria --see-all --air-start "Fuel depot near King Abdullah II 2@6000"
+```
+
+Type `-site` in chat: orange smoke on one of the depot's 10 buildings, then 10 s later blasts until
+it's down. Expect `DAMAGE Fuel depot near King Abdullah II 2's obj_NNN (NNN) destroyed` and the news
+"10% destroyed" (more if fuel tanks beside it go too). `-site 3` does three at once. In the next
+mission (within four campaign days): `N of N destroyed put back down`. Are the same ones down, and
+nothing else?
+
+**Result (2026-12-22):** `-site` on the depot: a fuel tank (`FUEL_STORAGE_TANKS`, life 200) down after
+75 kg, and the tank beside it went with it. The campaign recorded both (10%, then 20% destroyed, in
+the news), and didn't put them "back down" in the same mission (the fix above). **Confirmed** the
+same day: both down again in the next mission (not counted: whether the blasts took any others).
+
+**The probe's runway craters (2026-12-19):** visible, and they rock the plane taking off.
+
+## Run 82: runway craters (backlog item 15)
+
+Stop the server, then put King Abdullah II's runway 60% down in the save (kept as `campaign.json.bak`):
+
+```bash
+cp build/saves/campaign.json build/saves/campaign.json.bak
+python3 - <<'EOF'
+import json
+p = "build/saves/campaign.json"
+d = json.load(open(p))
+d["state"]["objectives"]["ab_king_abdullah_ii"]["feature_damage"] = {"rwy_0": 0.6}
+json.dump(d, open(p, "w"))
+EOF
+python3 -m campaign.server --scenario southern_syria --see-all
+```
+
+Fly from King Abdullah II, starting on the ramp (no `--air-start`). Expect `DAMAGE King Abdullah II:
+runway 60% down, 4 of 4 craters` soon after spawning. Are there four craters, all on one side of the
+centre line? Was anything parked or taxiing hurt? Can you take off down the clear side? Do AI
+flights still take off?
+
+**Result (2026-12-22):** 3 of 4 craters on King Abdullah II (one left out: something close by), nothing else
+damaged. They were too far to the side to matter: a take-off down the centre was clear of them. Now 15% of
+the runway's width from the centre line, not 30%. No AI flights were seen taking off.
+
+## Run 83: squadrons leave a cratered runway
+
+With King Abdullah II damaged as in Run 82 and the Hogs based there, start the server and load the mission.
+Expect the news "Hogs (A-10C) moves to ...: King Abdullah II's runway is cratered", their planned sorties
+cancelled, and pairs of A-10s on FERRY flights due off from 15 minutes later, 5 minutes apart (start-up and taxi come on top). Wait near the
+runway: do they get off past the craters? Once the last pair is off: `AIR Hogs (A-10C) is based at ...`, and
+their next sorties are from there. After the repair (15 h from 60%), they go home.
+
+To wait less, start the server with the ferries due off after 2 minutes, 2 minutes apart, for that run only:
+
+```bash
+python3 -c "import campaign.basing as b; b.FERRY_LEAD_S = b.FERRY_SPACING_S = 120; from campaign.server import main; main()" --scenario southern_syria --see-all
+```

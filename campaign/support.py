@@ -297,7 +297,7 @@ class Support:
             for _ in range(4):
                 ends = [self.window(f)[1] for f in self.flights(side, track.key)]
                 end = max(ends, default=None)
-                sq = self._squadron(side, track, reserved)
+                sq = self._squadron(side, track, reserved, s0)
                 if sq is None:
                     if end is None or end < s1:
                         log.info("PLAN %s %s: no squadron free to fly it", side.name.lower(), track.key)
@@ -311,10 +311,10 @@ class Support:
                 out.append(f"{track.key} {f.callsign}")
         return out
 
-    def _squadron(self, side: Side, track: Track, reserved: dict[str, int]) -> Squadron | None:
+    def _squadron(self, side: Side, track: Track, reserved: dict[str, int], when: float | None = None) -> Squadron | None:
         options = [sq for sq in self.state.squadrons.values() if sq.side is side and mission_of(sq) == track.mission
                    and (track.kind is None or TANKER_KIND.get(sq.aircraft_type) == track.kind)
-                   and sq.aircraft_ready - reserved[sq.id] >= 1 and self.p.runway(sq) > 0.2
+                   and sq.aircraft_ready - reserved[sq.id] >= 1 and self.p.basing.can_fly(sq, when)
                    and _d(self.p.base_pos(sq), track.center) <= combat_radius_m(sq.aircraft_type)]
         return min(options, key=lambda sq: (_d(self.p.base_pos(sq), track.center), sq.id), default=None)
 

@@ -178,6 +178,11 @@ class Squadron:
     # Tails are this and the airframe's number (two digits): "1" and 7 make "107", the DCS board
     # number. Given per side by ``CampaignState.number_squadrons`` (squadron 1, 2, ...).
     tail_prefix: str = ""
+    # Its runway cratered (campaign/basing.py): the airbase it's ferrying to, the one it goes home to
+    # once that's repaired, and that it can't take off (said once).
+    moving_to: str = ""
+    home_id: str = ""
+    grounded: bool = False
 
     def __post_init__(self, aircraft: int, damaged: int) -> None:
         if not self.airframes:

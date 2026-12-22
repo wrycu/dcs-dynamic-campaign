@@ -807,6 +807,31 @@ local function controller_of(name)
   return g:getController()
 end
 
+-- Craters: an explosion of d.power kg on the ground at each of d.points, but none within d.clear m
+-- of a unit or d.clear_static m of a static. Says which points (from 1) were left out for that.
+function commands.crater(d)
+  local function busy(p, cat, r)
+    local found = false
+    world.searchObjects(cat, { id = world.VolumeType.SPHERE, params = { point = p, radius = r } }, function(o)
+      local ok, there = pcall(o.isExist, o)
+      if ok and there then found = true; return false end
+      return true
+    end)
+    return found
+  end
+  local blocked, done = {}, 0
+  for i, q in ipairs(d.points or {}) do
+    local p = { x = q.x, y = land.getHeight({ x = q.x, y = q.y }), z = q.y }
+    if busy(p, Object.Category.UNIT, d.clear or 150) or busy(p, Object.Category.STATIC, d.clear_static or 60) then
+      blocked[#blocked + 1] = i
+    else
+      trigger.action.explosion(p, d.power or 250)
+      done = done + 1
+    end
+  end
+  return { done = done, blocked = blocked }
+end
+
 function commands.set_route(d)
   controller_of(d.group):setTask({ id = "Mission", params = { route = { points = d.points } } })
 end

@@ -117,6 +117,7 @@ class AirWar:
         self.next_scramble = 0.0
         self.counter = 0
         self.intel: Any = None   # campaign/intel.py: what each side believes of what it struck (item 28)
+        self.can_fly = None                    # campaign/basing.py Basing.can_fly, set by the planner
 
     # ---------- System ----------
 
@@ -623,6 +624,8 @@ class AirWar:
         best = None
         for sq in self.state.squadrons.values():
             if sq.side is not side or "CAP" not in sq.roles or sq.aircraft_ready - reserved[sq.id] < 2:
+                continue
+            if self.can_fly is not None and not self.can_fly(sq):   # its runway's cratered
                 continue
             bp = self.base_pos(sq.base_id)
             if bp is None or _d(bp, pos) > SCRAMBLE_REACH_M:

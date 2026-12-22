@@ -98,13 +98,25 @@ class SouthernSyria(Scenario):
         victory = Victory(engine.state, self.theater, self.sd.victory, start=self.armies,
                           side_names=self.side_names, on_end=engine.war_over)
         # Victory last: it looks at the war after this step of it.
-        return [ground, air, air.intel, Planner(engine.state, self.theater, postures, ground, air, seed=seed), victory]
+        planner = Planner(engine.state, self.theater, postures, ground, air, seed=seed)
+        self.basing = planner.basing
+        self.basing.notify = news
+
+        async def stock(sq) -> None:   # ramp starts take their aircraft from the warehouse
+            try:
+                await engine.mission_call("warehouse_set", {"airbase": engine.dcs_airbase(sq.base_id),
+                                                            "aircraft": {sq.aircraft_type: sq.on_base()}})
+            except Exception as e:  # noqa: BLE001 - no mission now: the next one's stocked as it starts
+                log.info("%s's new base not stocked: %s", sq.name, e)
+        self.basing.moved = lambda sq: engine.background(stock(sq))
+        return [ground, air, air.intel, planner, victory]
 
     async def setup(self, engine: Engine) -> None:
         for line in summary(self.sd, self.built).splitlines():
             log.info(line)
 
     async def on_mission(self, engine: Engine, new_run: bool) -> None:
+        self.basing.learn(engine.airbases)
         if not new_run:
             return
         # Ramp starts take their aircraft from the airbase warehouse (P2): stock each squadron's base.

@@ -57,6 +57,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from . import combat, replacements, routing, support, variety
+from .basing import Basing
 from .air_war import AIRBORNE, AirWar, seg_dist
 from .bubble import strength
 from .catalog import combat_radius_m, cruise_ms
@@ -207,6 +208,8 @@ class Planner:
         self.h_hour: dict[Side, float] = {}       # the opening's: no package on target before it
         self.counter = 0
         self.support = support.Support(self)
+        self.basing = Basing(self)                # cratered runways: who can fly, who moves
+        air.can_fly = self.basing.can_fly
         # Per side: enemy SAM sites that stopped a package (too dangerous, no way in), and the
         # score of what they stopped: their DEAD comes first (offensive_tasks).
         self.blocked: dict[Side, dict[str, float]] = defaultdict(dict)
@@ -237,6 +240,7 @@ class Planner:
     def advance(self, t0: float, t1: float) -> None:
         for sq in self.state.squadrons.values():   # turned round or repaired: ready to plan again
             sq.turned(t1)
+        self.basing.step()
         replacements.deliver(self.state, t0, t1, self.runway)   # new aircraft
         for side in self.postures:
             until = self.planned_until.get(side)
@@ -296,7 +300,7 @@ class Planner:
             return {"CAP": t.a2a, "ESCORT": t.a2a, "SEAD": t.sead, "DEAD": t.dead}.get(mission, t.cas_kills)
 
         options = [sq for sq in self.state.squadrons.values() if sq.side is side and role in sq.roles
-                   and self.available(sq, reserved) >= n and self.runway(sq) > 0.2
+                   and self.available(sq, reserved) >= n and self.basing.can_fly(sq, when)
                    and (mission != "SEAD" or combat.atype(sq.aircraft_type).sead > 0)
                    and (mission != "DEAD" or combat.atype(sq.aircraft_type).dead > 0)]
         if ing is not None:
@@ -418,7 +422,8 @@ class Planner:
         if not squadrons:
             return
         factor = 1.0 if posture == "offensive" else self.air.attrition_ok(side)
-        hourly = factor * sum(self.size(sq) * rate / 24 * self.runway(sq) * self.supplies(sq) for sq in squadrons)
+        hourly = factor * sum(self.size(sq) * rate / 24 * self.runway(sq) * self.supplies(sq) for sq in squadrons
+                              if self.basing.can_fly(sq, s0))
         budget = self.carry[side] + hourly * (1 + (OPENING_EXTRA_H.get(posture, 0.0) if opening else 0.0))
         tasks = self.offensive_tasks(side) if posture == "offensive" else self.defensive_tasks(side)
         tasks += self.recon_tasks(side)
@@ -814,7 +819,7 @@ class Planner:
         th = th_all.without([task.target_id]) if task.mission in ("DEAD", "RECON") else th_all
         role = ROLE[task.mission]
         bases = [self.base_pos(sq) for sq in self.state.squadrons.values() if sq.side is side and role in sq.roles
-                 and self.available(sq, reserved) >= task.n and self.runway(sq) > 0.2
+                 and self.available(sq, reserved) >= task.n and self.basing.can_fly(sq, takeoff)
                  and _d(self.base_pos(sq), task.target) <= combat_radius_m(sq.aircraft_type)
                  * self.support.range_factor(sq, [self.base_pos(sq), task.target], takeoff)]   # within reach
         if not bases:

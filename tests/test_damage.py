@@ -142,6 +142,45 @@ class DamageInDcs(unittest.IsolatedAsyncioTestCase):
         self.d.on_event({"kind": "scenery_destroyed", "object": {"name": "2"}})   # the next bomb counts too
         self.assertEqual(self.e.state.objectives["fac"].feature_damage, {"obj_1": 1.0, "obj_2": 1.0})
 
+    async def test_a_damaged_runway_is_cratered_once_a_mission(self):
+        base = obj("ab", 0, ObjectiveType.AIRBASE, "Syria", [Feature("rwy_0", "31", 1.0)])
+        base.dcs_airbase = "Ab"
+        self.e.scenario.theater.objectives["ab"] = base
+        os_ = self.e.state.objectives["ab"] = ObjectiveState("ab", Side.RED, feature_damage={"rwy_0": 0.3})
+        rw = {"name": "31", "course": 0.8, "length": 2000, "width": 45, "pos": {"x": 0, "y": 0}}
+        self.e.airbases = {"Ab": {"runways": [rw]}}
+        self.e.air_bubble.observers = [Observer(Pos(10 * KM, 0))]
+        sent = []
+
+        async def mission_call(op, data, timeout=None):
+            sent.append((op, data["points"]))
+            return {"done": 1, "blocked": [2] if len(sent) == 1 else {}}   # a jet by the second one, then gone
+        self.e.mission_call = mission_call
+        with mock.patch.object(damage, "CRATER_WAIT_S", 0):
+            await self.d.tick()
+            await self.d.task
+        self.assertEqual([(op, len(p)) for op, p in sent], [("crater", 2), ("crater", 1)])
+        self.assertEqual(sent[1][1][0], sent[0][1][1])
+        await self.d.tick()
+        self.assertEqual(len(sent), 2)
+        self.assertEqual(os_.feature_damage, {"rwy_0": 0.3})   # shown, not added to
+
+    def test_craters_leave_half_the_runway_until_its_nearly_closed(self):
+        import math
+        rw = {"course": 0.8, "length": 2000, "width": 45, "pos": {"x": 100, "y": 200}}
+        ux, uy = math.cos(-0.8), math.sin(-0.8)
+
+        def place(p):
+            return (p.x - 100) * ux + (p.y - 200) * uy, -(p.x - 100) * uy + (p.y - 200) * ux
+        full = [place(p) for p in damage.craters(rw, 1.0, "k")]
+        self.assertEqual(len(full), damage.CRATERS)
+        self.assertTrue(all(abs(a) <= 800 for a, _ in full))
+        self.assertEqual(len({round(o, 3) for _, o in full[:4]}), 1)
+        self.assertAlmostEqual(abs(full[0][1]), 45 * damage.CRATER_ASIDE)
+        self.assertTrue(all(abs(o) < 1e-6 for _, o in full[4:]))
+        self.assertEqual(damage.craters(rw, 0.3, "k"), damage.craters(rw, 1.0, "k")[:2])   # repaired: fewer, the same
+        self.assertEqual(damage.craters(rw, 0.0, "k"), [])
+
     async def test_our_own_blasts_kills_dont_count(self):
         self.d.quiet["fac"] = time.monotonic() + 10
         self.d.on_event({"kind": "scenery_destroyed", "object": {"name": "1"}})
