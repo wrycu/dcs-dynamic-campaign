@@ -2378,3 +2378,32 @@ To wait less, start the server with the ferries due off after 2 minutes, 2 minut
 ```bash
 python3 -c "import campaign.basing as b; b.FERRY_LEAD_S = b.FERRY_SPACING_S = 120; from campaign.server import main; main()" --scenario southern_syria --see-all
 ```
+
+**Result (2026-12-22, the short wait):** the move to Zarqa was decided and four pairs of A-10s started up at
+King Abdullah II, but none had taxied four and a half minutes after their engines were running. DCS logged the
+airfield itself as `dead` as our craters went in (also in Run 82's log): it closes a cratered runway to the AI
+(forum users say for about an hour, however many craters). Players can still take off. **Left like that on
+purpose:** AI flights in DCS at a cratered airfield are stranded there. Not checked: what the campaign does
+with them in the end, and whether they go once DCS reopens the runway.
+
+## Run 84: your own bombs on a runway (backlog item 15)
+
+Restart the server as usual and load a new mission (the mission script changed; the Hooks didn't). An
+undefended runway is easiest: your own side's counts too, as damage but not as a strike. King Hussein Air
+College has no squadrons:
+
+```bash
+python3 -m campaign.server --scenario southern_syria --see-all --air-start "King Hussein Air College@8000"
+```
+
+1. Drop one bomb on the runway. Expect in the log `DAMAGE weapons.bombs... on King Hussein Air College's
+   runway (Enfield 1): N% down`, and some 6 s later the news "King Hussein Air College's runway hit by 1
+   bomb from Enfield 1: N% down" (a Mk-82 about 10%, a Mk-84 about 25%).
+2. Drop a few in a ripple across it. Only those on the runway should count, in one news line.
+3. In the next mission, fly near it: `DAMAGE King Hussein Air College: runway N% down, ... craters`. Its
+   craters are the campaign's usual places for that much damage, not where the bombs fell.
+
+Also new: a player's kills count as their side's strikes. Before, only the AI jets' did (intel didn't know a
+player's jet by its seat's name). Destroy a vehicle, or part of a camp, depot or airfield: the log says `INTEL
+blue: ... struck by Enfield 1: result unknown`, the war map shows it struck, and after landing comes the
+claim ("Enfield 1 back: claims ...").

@@ -591,6 +591,8 @@ class Engine:
             u = data.get("unit") or data.get("victim") or {}
             log.info("EVENT %s %s (%s)%s", kind, u.get("name"), u.get("type"),
                      f" player {u['player']}" if u.get("player") else "")
+        if kind in ("kill", "shot", "hit", "impact"):
+            data = self.air.campaign_names(data)   # whose strike, whose kill: players' jets too
         self.ground.on_event(data)
         if self.session is not None:
             self.session.on_event(data)   # a players' jet born: the flight is in DCS

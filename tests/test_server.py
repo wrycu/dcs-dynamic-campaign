@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from campaign.bubble import NM
-from campaign.model import FlightState, Pos, SpawnState
+from campaign.model import Flight, FlightState, GroundRole, Pos, Side, SpawnState
 from campaign.persist import dumps, loads
 from campaign.protocol import Hello
 from campaign.scenarios.khalkhalah import Khalkhalah
@@ -357,6 +357,42 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(load_scenario("khalkhalah"), Scenario)
         with self.assertRaises(SystemExit):
             load_scenario("nope")
+
+
+
+class PlayersStrikes(unittest.IsolatedAsyncioTestCase):
+    """A player's jet has its seat's name in DCS (``Enfield 1-1``): what it does is its flight's."""
+
+    async def test_a_players_kills_bombs_and_the_sams_shooting_at_them_reach_intel(self):
+        e = Engine(settings(), load_scenario("southern_syria"), mission_call=FakeMission().call)
+        st = e.state
+        intel = next(s for s in e.systems if s.name == "intel")
+        sq = next(s for s in st.squadrons.values() if s.side is Side.BLUE)
+        f = st.flights["p1"] = Flight(id="p1", package_id="pkg", squadron_id=sq.id, callsign="Enfield 1",
+                                         mission="BAI", aircraft=2, loadout="", waypoints=[], takeoff_time=0.0)
+        e.air.adopt(f, "Enfield 1 BAI", ["Enfield 1-1", "Enfield 1-2"])
+        jet = {"name": "Enfield 1-1", "player": "Viper", "category": "unit"}
+        tanks = next(u for u in st.ground_units.values() if u.side is Side.RED and u.role is not GroundRole.SAM)
+        sam = next(u for u in st.ground_units.values() if u.side is Side.RED and u.role is GroundRole.SAM)
+
+        kill = {"kind": "kill", "killer": jet, "victim": {"name": f"gu:{tanks.id}#1"}}
+        e.on_event(kill)
+        self.assertEqual([(s.flight_id, s.killed) for s in intel.belief(Side.BLUE, tanks.id).strikes], [("p1", 1)])
+        self.assertEqual(kill["killer"]["name"], "Enfield 1-1")   # the event itself is left alone
+
+        e.on_event({"kind": "kill", "killer": jet, "victim": {"name": f"gu:{sam.id}#1"}})
+        self.assertTrue(intel.belief(Side.BLUE, sam.id).unknown)
+        e.on_event({"kind": "shot", "shooter": {"name": f"gu:{sam.id}#2"}, "target": jet})
+        self.assertEqual(intel.belief(Side.BLUE, sam.id).look.source, "fired")
+
+        oid, base = next((k, o) for k, o in e.scenario.theater.objectives.items() if k == "ab_khalkhalah")
+        e.airbases = {base.dcs_airbase: {"runways": [{"name": ft.dcs_ref, "course": 0.0, "length": 2000, "width": 45,
+                                                      "pos": {"x": 0, "y": 0}} for ft in base.features[:1]]}}
+        e.on_event({"kind": "impact", "shooter": jet, "weapon": "Mk_82", "explosive": 90, "pos": {"x": 300, "y": 5}})
+        self.assertAlmostEqual(st.objectives[oid].feature_damage[base.features[0].id], 0.1)
+        b = intel.belief(Side.BLUE, oid)
+        self.assertEqual([(s.flight_id, s.hits) for s in b.strikes], [("p1", True)])
+        self.assertEqual(b.seen["runway"], 1.0)   # struck, result unknown: they knew it whole
 
 
 if __name__ == "__main__":

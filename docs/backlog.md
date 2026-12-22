@@ -512,11 +512,16 @@ support flights as real campaign flights, from real squadrons, that can be lost.
 - **Runway craters** (seen in DCS 2026-12-22; then moved closer to the centre line): an airbase's runway damage shows as up to six 250 kg
   craters, set off when a player first comes within 20 nm, once a mission: the first four on one side of the
   centre line, the last two (over 67% down) on it. None near an aircraft, vehicle or static.
-- **Cratered runways and squadrons** (built 2026-12-22; not yet seen in DCS): campaign/basing.py. A squadron
+- **Cratered runways and squadrons** (built 2026-12-22; Run 83: DCS closes a cratered runway to the AI, so
+  AI flights in DCS there are stranded on the ramp; left so on purpose): campaign/basing.py. A squadron
   whose aircraft need more runway than the longest stretch without a crater flies nothing. Closed for 4 h or
   more, it ferries to the nearest safe airbase of its side (real FERRY flights) and comes home once its runway
   is whole; with nowhere to go, or too little runway to get off empty, it waits for the repair.
-- **Still to do:** a player's own bombs on a runway aren't recorded as damage; destroyed statics as wrecks are done for the works,
+- **Bombs on runways in DCS** (built 2026-12-22; not yet seen in DCS): a player's or an AI jet's bombs are
+  followed by the mission bridge to where they land (`impact`), and one on a runway damages it by its explosive
+  (Mk-82 10%, Mk-84 about 25%, runway bombs twice that: `damage.bomb_damage`). A strike for the side's intel; in
+  the news once per attack. The next mission's craters are in the usual places, not where the bombs fell.
+- **Still to do:** destroyed statics as wrecks are done for the works,
   depots and camps (items 43, 44). Sites' damage doesn't feed the war (no production yet).
 
 ## 16. Briefings and debriefs

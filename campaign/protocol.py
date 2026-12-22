@@ -71,6 +71,7 @@ class EventKind:
     KILL = "kill"                    # kill credit (S_EVENT_KILL)
     HIT = "hit"                      # throttled; statics and scenery only
     SHOT = "shot"                    # a ground unit fired a missile at an aircraft (throttled per unit)
+    IMPACT = "impact"                # an aircraft's bomb landed by an airfield
     SCENERY_DESTROYED = "scenery_destroyed"
     EJECTION = "ejection"
     PILOT_DEAD = "pilot_dead"

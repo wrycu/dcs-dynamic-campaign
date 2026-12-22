@@ -22,7 +22,9 @@ kills aren't counted (``quiet``).
 off the same way (``craters``): more of them the worse it is, the same ones each mission, fewer as
 it's repaired. The first are all on one side of the centre line, so a runway that's still partly
 open can be used down the other; a badly damaged one has them down the middle too. None is set off
-close to an aircraft, vehicle or static.
+close to an aircraft, vehicle or static. **Bombs in DCS** (a player's or an AI jet's) that land on a
+runway damage it by their explosive (``bomb_damage``; the bridge's ``impact``). The next mission's
+craters are the usual ones for that much damage, not where the bombs fell.
 
 A campaign flight's kill there is a strike on the objective for its side's intel.
 """
@@ -37,7 +39,7 @@ from typing import TYPE_CHECKING, Any
 
 from .bridge import BridgeError
 from .bubble import BubbleConfig, nearest
-from .model import CampaignState, Feature, ObjectiveDef, ObjectiveType, Pos
+from .model import CampaignState, Feature, Flight, ObjectiveDef, ObjectiveType, Pos
 from .protocol import PREFIX_FLIGHT, as_list, parse_dcs_name
 
 if TYPE_CHECKING:
@@ -76,6 +78,13 @@ CRATER_CLEAR_M = 150.0         # none this close to a unit (an aircraft taxiing,
 CRATER_CLEAR_STATIC_M = 60.0   # nor to a static
 CRATER_TRIES, CRATER_WAIT_S = 3, 10.0   # those left out for that are tried again
 
+# A bomb on a runway in DCS: its damage grows with its explosive. A Mk-82 does 0.1, a Mk-84 about 0.25
+# (an AI strike out of DCS: 0.15 an aircraft); those made for runways twice that.
+BOMB_DAMAGE, BOMB_KG, BOMB_POWER, BOMB_MAX = 0.1, 90.0, 0.6, 0.5
+RUNWAY_BOMBS = ("durandal", "blu-107", "blu_107", "betab")
+RUNWAY_EDGE_M = 5.0      # a hit this far off its edge still counts
+ATTACK_S = 6.0           # no more hits for this long: the attack is over, and in the news
+
 
 def crater_slots(damage: float, key: str) -> list[tuple[float, float]]:
     """A runway's craters for its damage (0..1): each (along, across), the share of the runway's
@@ -100,6 +109,23 @@ def craters(rw: dict[str, Any], damage: float, key: str) -> list[Pos]:
     width = float(rw.get("width") or 45)
     return [Pos(p["x"] + ux * a * length - uy * c * width, p["y"] + uy * a * length + ux * c * width)
             for a, c in crater_slots(damage, key)]
+
+
+def bomb_damage(weapon: str, kg: float) -> float:
+    """How much of a runway a bomb puts out, by its explosive."""
+    k = 2.0 if any(w in weapon.lower() for w in RUNWAY_BOMBS) else 1.0
+    return min(BOMB_MAX, k * BOMB_DAMAGE * (max(kg, 0.0) / BOMB_KG) ** BOMB_POWER)
+
+
+def on_runway(rw: dict[str, Any], at: Pos) -> bool:
+    """Is ``at`` on the runway (``rw``: DCS's, as ``craters``)?"""
+    p, course, length = rw.get("pos"), rw.get("course"), float(rw.get("length") or 0)
+    if not isinstance(p, dict) or not isinstance(course, (int, float)) or length <= 0:
+        return False
+    ux, uy = math.cos(-course), math.sin(-course)
+    dx, dy = at.x - p["x"], at.y - p["y"]
+    return (abs(dx * ux + dy * uy) <= length / 2 + RUNWAY_EDGE_M
+            and abs(dy * ux - dx * uy) <= float(rw.get("width") or 45) / 2 + RUNWAY_EDGE_M)
 
 
 def down(os_: Any, feat: Feature) -> bool:
@@ -161,6 +187,7 @@ class Damage:
         self.pos: dict[str, Pos] = {}        # a map object's position, once DCS has found it
         self.quiet: dict[str, float] = {}    # objective -> until when kills there are our blasts'
         self.task: asyncio.Task | None = None
+        self.attacks: dict[tuple[str, str], list[float]] = {}   # (airbase, by whom) -> [bombs on its runway, last]
 
     @property
     def st(self) -> CampaignState:
@@ -192,6 +219,7 @@ class Damage:
         self.task, self.done = None, set()
 
     async def tick(self) -> None:
+        self.attacks_over()
         if self.task is not None and not self.task.done():
             return
         players = self.players_near()
@@ -211,11 +239,15 @@ class Damage:
             airbase = self.objs[oid].type is ObjectiveType.AIRBASE
             self.task = asyncio.create_task(self.crater(oid) if airbase else self.put_back(oid))
 
+    def runways(self, o: ObjectiveDef) -> dict[str, dict[str, Any]]:
+        """DCS's runways there, by name (a ``Feature.dcs_ref``)."""
+        ab = (getattr(self.e, "airbases", None) or {}).get(o.dcs_airbase or o.name) or {}
+        return {str(r.get("name")): r for r in as_list(ab.get("runways")) if isinstance(r, dict)}
+
     async def crater(self, oid: str) -> None:
         """An airbase's damaged runways cratered (``craters``)."""
         o, os_ = self.objs[oid], self.st.objectives[oid]
-        ab = (getattr(self.e, "airbases", None) or {}).get(o.dcs_airbase or o.name) or {}
-        rws = {str(r.get("name")): r for r in as_list(ab.get("runways")) if isinstance(r, dict)}
+        rws = self.runways(o)
         left = [p for f in o.features if f.dcs_ref in rws
                 for p in craters(rws[f.dcs_ref], os_.feature_damage.get(f.id, 0.0), f"{oid}/{f.id}")]
         if not left:
@@ -296,7 +328,11 @@ class Damage:
     def on_event(self, data: dict[str, Any]) -> None:
         kind_ = data.get("kind")
         if kind_ == "kill":
-            self.struck(data)
+            hit = self.index().get(str((data.get("victim") or {}).get("name") or ""))
+            if hit is not None:
+                self.struck(hit[0], data.get("killer"))
+        elif kind_ == "impact":
+            self.impact(data)
         elif kind_ == "scenery_destroyed":
             ref = str((data.get("object") or {}).get("name") or "")
             hit = self.index().get(ref)
@@ -315,18 +351,58 @@ class Damage:
             if fresh:
                 self.e.news(what_happened(o, os_))
 
-    def struck(self, data: dict[str, Any]) -> None:
-        """A campaign flight's kill there: a strike on the objective for its side's intel."""
-        hit = self.index().get(str((data.get("victim") or {}).get("name") or ""))
-        killer = parse_dcs_name((data.get("killer") or {}).get("name"))
+    def flight_of(self, unit: dict[str, Any] | None) -> Flight | None:
+        """The campaign flight an aircraft in an event belongs to."""
+        p = parse_dcs_name((unit or {}).get("name"))
+        return self.st.flights.get(p.model_id) if p is not None and p.prefix == PREFIX_FLIGHT else None
+
+    def struck(self, oid: str, by: dict[str, Any] | None) -> None:
+        """A campaign flight's hit there: a strike on the objective for its side's intel. Before the
+        damage is done, if it can be: what the side knew is taken then."""
+        f = self.flight_of(by)
         intel = getattr(getattr(self.e, "warmap", None), "intel", None)
-        if hit is None or killer is None or killer.prefix != PREFIX_FLIGHT or intel is None:
-            return
-        f = self.st.flights.get(killer.model_id)
         sq = self.st.squadrons.get(f.squadron_id) if f is not None else None
-        os_ = self.st.objectives.get(hit[0])
-        if sq is None or os_ is None or sq.side is os_.owner:
+        os_ = self.st.objectives.get(oid)
+        if intel is None or sq is None or os_ is None or sq.side is os_.owner:
             return
-        s = intel.strike(sq.side, hit[0], f.id, f.callsign or f.id)
+        s = intel.strike(sq.side, oid, f.id, f.callsign or f.id)
         if s is not None:
             s.hits = True
+
+    def impact(self, data: dict[str, Any]) -> None:
+        """A bomb landed by an airfield: damage, if it's on a runway."""
+        p = data.get("pos") or {}
+        if "x" not in p or "y" not in p:
+            return
+        at, weapon = Pos(float(p["x"]), float(p["y"])), str(data.get("weapon") or "")
+        for oid, os_ in self.st.objectives.items():
+            o = self.objs.get(oid)
+            if o is None or o.type is not ObjectiveType.AIRBASE:
+                continue
+            rws = self.runways(o)
+            hit = [ft for ft in o.features if ft.dcs_ref in rws and on_runway(rws[ft.dcs_ref], at)]
+            if not hit:
+                continue
+            self.struck(oid, data.get("shooter"))
+            if not os_.feature_damage:
+                self.done.add(oid)   # its craters are the real ones, this mission
+            for ft in hit:
+                os_.feature_damage[ft.id] = min(1.0, os_.feature_damage.get(ft.id, 0.0)
+                                                + bomb_damage(weapon, float(data.get("explosive") or 0)))
+            f = self.flight_of(data.get("shooter"))
+            who = (f.callsign or f.id) if f is not None else str((data.get("shooter") or {}).get("player") or "")
+            log.info("DAMAGE %s on %s's runway (%s): %.0f%% down", weapon, o.name, who or "?",
+                     100 * (1 - os_.function(o)))
+            a = self.attacks.setdefault((oid, who), [0, 0.0])
+            a[0], a[1] = a[0] + 1, time.monotonic()
+            return
+
+    def attacks_over(self) -> None:
+        """The news of each attack on a runway, once its last bomb is down."""
+        for (oid, who), (n, last) in list(self.attacks.items()):
+            if time.monotonic() - last < ATTACK_S:
+                continue
+            del self.attacks[(oid, who)]
+            o, os_ = self.objs[oid], self.st.objectives[oid]
+            self.e.news(f"{o.name}'s runway hit by {int(n)} bomb{'' if n == 1 else 's'}"
+                        + (f" from {who}" if who else "") + f": {100 * (1 - os_.function(o)):.0f}% down")

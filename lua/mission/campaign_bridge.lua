@@ -405,6 +405,85 @@ local function follow_walker(o, from)
   B.walkers[key] = w
 end
 
+-- BEGIN IMPACTS
+-- Where bombs land: DCS has no event for one hitting the ground. Each bomb (and ground attack missile)
+-- with at least o.min_kg of explosive is followed until it's gone, looked at more often the nearer it is to
+-- the ground, and its last movement carried on down to the ground: o.landed(weapon data, pos).
+-- One gone too high up to have reached the ground (a cluster bomb opening, one shot down) isn't reported.
+local function new_impacts(o)
+  local T = {}
+
+  -- What's worth following: its type and explosive, or nil.
+  function T.data_of(w)
+    local desc = w:getDesc() or {}
+    local ground = desc.category == 3 or (desc.category == 1 and desc.missileCategory ~= 1 and desc.missileCategory ~= 2)
+    local head = desc.warhead or {}
+    -- Not every warhead says how much explosive it has: bombs are about 40% explosive.
+    local kg = head.explosiveMass or (head.mass and head.mass * 0.4) or 0
+    if not ground or kg < o.min_kg then return nil end
+    return { weapon = w:getTypeName(), kg = kg }
+  end
+
+  function T.follow(w, shooter)
+    local data = T.data_of(w)
+    if not data then return end
+    data.shooter = shooter
+    local p, v, t   -- the last look at it
+    local function look()
+      local there, q, u = pcall(function()
+        if not w:isExist() then error("gone") end
+        return w:getPoint(), w:getVelocity()
+      end)
+      if there and q and u then
+        p, v, t = q, u, o.now()
+        local h = p.y - o.height(p)
+        return t + math.max(0.03, math.min(1, 0.5 * h / math.max(1, -v.y)))
+      end
+      if not p then return nil end
+      local h, dt = p.y - o.height(p), o.now() - t
+      if h > math.max(0, -v.y) * dt * 1.5 + 30 then return nil end
+      local k = math.min(dt * 1.5, math.max(0, h) / math.max(1, -v.y))
+      o.landed(data, { x = p.x + v.x * k, y = p.z + v.z * k })
+      return nil
+    end
+    local first = look()
+    if first then o.schedule(look, first) end
+  end
+
+  return T
+end
+-- END IMPACTS
+
+local airdromes   -- their positions, found at the first bomb
+local impacts = new_impacts({
+  min_kg = 40, now = now,
+  height = function(p) return land.getHeight({ x = p.x, y = p.z }) end,
+  schedule = function(f, t)
+    timer.scheduleFunction(function()
+      local ok, again = pcall(f)
+      if not ok then log_error("following a bomb failed: " .. tostring(again)) end
+      return ok and again or nil
+    end, nil, t)
+  end,
+  -- Only those by an airfield are sent: the campaign wants the ones on its runway (item 15).
+  landed = function(data, pos)
+    if not airdromes then
+      airdromes = {}
+      for _, ab in ipairs(world.getAirbases() or {}) do
+        pcall(function()
+          if ab:getDesc().category == Airbase.Category.AIRDROME then airdromes[#airdromes + 1] = pos2(ab:getPoint()) end
+        end)
+      end
+    end
+    for _, a in ipairs(airdromes) do
+      if (a.x - pos.x) ^ 2 + (a.y - pos.y) ^ 2 < 5000 ^ 2 then
+        emit("impact", { shooter = data.shooter, weapon = data.weapon, explosive = data.kg, pos = pos })
+        return
+      end
+    end
+  end,
+})
+
 -- F10 map marks players place (to map where rides start, Run 31). Not the campaign's own: those
 -- use ids from next_mark up.
 local function mark_event(change)
@@ -436,11 +515,16 @@ local event_map = {
     emit("kill", { killer = describe(e.initiator), victim = describe(e.target), weapon = e.weapon_name })
   end,
   -- A ground unit firing a missile (a SAM) at an aircraft: the campaign's intel learns the site is
-  -- alive (backlog item 28). Ground shooters only, at most one per unit per shot_throttle.
+  -- alive (backlog item 28). Ground shooters only, at most one per unit per shot_throttle. An
+  -- aircraft's bombs are followed to where they land.
   [E.S_EVENT_SHOT] = function(e)
-    local ground = false
-    pcall(function() ground = e.initiator:getDesc().category == Unit.Category.GROUND_UNIT end)
-    if not ground then return end
+    local category
+    pcall(function() category = e.initiator:getDesc().category end)
+    if category == Unit.Category.AIRPLANE or category == Unit.Category.HELICOPTER then
+      if e.weapon then impacts.follow(e.weapon, describe(e.initiator)) end
+      return
+    end
+    if category ~= Unit.Category.GROUND_UNIT then return end
     local target
     pcall(function() target = e.weapon:getTarget() end)
     if not target then return end

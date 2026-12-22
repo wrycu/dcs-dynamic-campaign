@@ -33,7 +33,7 @@ from .comms import ai_radio
 from .flight_spawn import (ATTACK_RADIUS_M, ESCORT_POS, ORBIT_DEFAULT_S, Takeoff, build_flight_spawn, escort_orbit,
                            flight_number_hint)
 from .model import CampaignState, Flight, FlightState, Pos, Side, SpawnState, StartMode
-from .protocol import PREFIX_FLIGHT, Hello, Op, as_list, group_name, parse_dcs_name
+from .protocol import PREFIX_FLIGHT, Hello, Op, as_list, group_name, parse_dcs_name, unit_name
 
 log = logging.getLogger(__name__)
 
@@ -216,6 +216,17 @@ class AirSpawner:
         if parsed and parsed.prefix == PREFIX_FLIGHT:
             return parsed.model_id, parsed.unit_index
         return None
+
+    def campaign_names(self, data: dict[str, Any]) -> dict[str, Any]:
+        """An event with its players' jets (``Enfield 1-1``) under their campaign names
+        (``fl:blue_bai_11#1``), as the AI's have: who struck, who was shot at (campaign/intel.py and others)."""
+        out = dict(data)
+        for role in ("killer", "victim", "shooter", "target"):
+            unit = data.get(role)
+            who = self.client_names.get(unit.get("name")) if isinstance(unit, dict) else None
+            if who is not None and who[1] is not None:
+                out[role] = {**unit, "name": unit_name(PREFIX_FLIGHT, *who)}
+        return out
 
     async def start(self, flight: Flight) -> None:
         """Start an uncontrolled (held) flight: it starts up, taxis and flies its route."""

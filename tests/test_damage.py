@@ -165,6 +165,71 @@ class DamageInDcs(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(sent), 2)
         self.assertEqual(os_.feature_damage, {"rwy_0": 0.3})   # shown, not added to
 
+    def runway(self, **damaged):
+        """Red airbase ``ab``: a 2 km runway 45 m wide, 0.8 rad west of north; and a point on it."""
+        import math
+        base = obj("ab", 0, ObjectiveType.AIRBASE, "Syria", [Feature("rwy_0", "31", 1.0)])
+        base.dcs_airbase = "Ab"
+        self.e.scenario.theater.objectives["ab"] = base
+        os_ = self.e.state.objectives["ab"] = ObjectiveState("ab", Side.RED, feature_damage=damaged)
+        self.e.airbases = {"Ab": {"runways": [{"name": 31, "course": 0.8, "length": 2000, "width": 45,
+                                               "pos": {"x": 100, "y": 200}}]}}
+        ux, uy = math.cos(-0.8), math.sin(-0.8)
+
+        def bomb(along, across, kg=90.0, weapon="weapons.bombs.Mk_82", shooter=None):
+            self.d.on_event({"kind": "impact", "weapon": weapon, "explosive": kg, "shooter": shooter,
+                             "pos": {"x": 100 + along * ux - across * uy, "y": 200 + along * uy + across * ux}})
+        return os_, bomb
+
+    async def test_bombs_on_a_runway_damage_it(self):
+        os_, bomb = self.runway()
+        for along, across in ((0, 40), (0, -40), (1050, 0), (-1050, 0)):
+            bomb(along, across)
+        self.assertEqual(os_.feature_damage, {})               # beside it, and off its ends
+        bomb(-900, 20)
+        bomb(900, -20)
+        self.assertAlmostEqual(os_.feature_damage["rwy_0"], 0.2)
+        self.e.air_bubble.observers = [Observer(Pos(0, 0))]
+        await self.d.tick()
+        self.assertIsNone(self.d.task)                         # its craters are there: no more this mission
+        self.assertEqual(self.news, [])                        # more may be falling
+        with mock.patch.object(damage, "ATTACK_S", 0):
+            await self.d.tick()
+            await self.d.tick()
+        self.assertEqual(self.news, ["Ab's runway hit by 2 bombs: 20% down"])
+        for _ in range(12):
+            bomb(0, 0)
+        self.assertEqual(os_.feature_damage, {"rwy_0": 1.0})
+
+    def test_bigger_bombs_do_more_and_runway_bombs_most(self):
+        mk82, mk84 = damage.bomb_damage("Mk_82", 90), damage.bomb_damage("Mk_84", 430)
+        self.assertAlmostEqual(mk82, 0.1)
+        self.assertTrue(0.2 < mk84 < 0.3)
+        self.assertAlmostEqual(damage.bomb_damage("weapons.bombs.Durandal", 90), 0.2)
+        self.assertEqual(damage.bomb_damage("big", 1e6), damage.BOMB_MAX)
+
+    async def test_a_players_bombs_on_a_runway_are_a_strike_for_intel(self):
+        os_, bomb = self.runway()
+        seen = []
+
+        def strike(side, target, fid, callsign):
+            seen.append((side, target, fid, dict(os_.feature_damage)))
+            return SimpleNamespace(hits=False)
+        self.e.warmap = SimpleNamespace(intel=SimpleNamespace(strike=strike))
+        self.e.state.flights["f1"] = SimpleNamespace(id="f1", squadron_id="hogs", callsign="Enfield 1")
+        self.e.state.squadrons["hogs"] = SimpleNamespace(side=Side.BLUE)
+        bomb(0, 0, shooter={"name": "fl:f1#1", "player": "Viper"})
+        self.assertEqual(seen, [(Side.BLUE, "ab", "f1", {})])  # what the side knew: before the damage
+        with mock.patch.object(damage, "ATTACK_S", 0):
+            await self.d.tick()
+        self.assertEqual(self.news, ["Ab's runway hit by 1 bomb from Enfield 1: 10% down"])
+        self.d.on_event({"kind": "kill", "killer": {"name": "fl:f1#1"}, "victim": {"name": "1"}})
+        self.assertEqual(seen[-1][1:3], ("fac", "f1"))         # and a site's building
+        os_.owner = Side.BLUE
+        bomb(0, 0, shooter={"name": "fl:f1#1"})            # its own side's: damage, not a strike
+        self.assertEqual(len(seen), 2)
+        self.assertAlmostEqual(os_.feature_damage["rwy_0"], 0.2)
+
     def test_craters_leave_half_the_runway_until_its_nearly_closed(self):
         import math
         rw = {"course": 0.8, "length": 2000, "width": 45, "pos": {"x": 100, "y": 200}}

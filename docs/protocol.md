@@ -98,6 +98,7 @@ Each event's `data.kind` is one of the following. Unit and object descriptors lo
 | `kill` | `killer`, `victim`, `weapon`: kill credit. It may arrive before or after the matching `unit_killed`. |
 | `mark` | `change` (`added`, `changed`, `removed`), `idx`, `text`, `pos`, `coalition`, `author` (described like event units, if any): an F10 map mark a player placed, edited or deleted (the campaign's own marks aren't reported). Used to map where rides start (campaign/ride_starts.py). |
 | `hit` | `target`, `shooter`, `weapon`. Statics and scenery only, at most once per target per second. |
+| `impact` | `shooter`, `weapon` (type name), `explosive` (kg), `pos`: an aircraft's bomb or ground attack missile (40 kg of explosive or more) landed within 5 km of an airfield. Followed by the bridge until it's gone; one that opens or is shot down in the air isn't sent. |
 | `scenery_destroyed` | `object`. `name` is `getName()` as a string, the unsigned scenery id that `Feature.dcs_ref` stores. `id_` is the same value as a signed 32-bit integer, so it goes negative above 2^31 (`2215182453` arrives as `-2079784843`). |
 | `ejection` | `unit`, `pilot` (the object DCS hands over as the ejected pilot, if any) |
 | `pilot_dead` | `unit` |
