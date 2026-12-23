@@ -6,6 +6,11 @@ industrial site or an army depot (``MAJOR``) its wreck always stays, but it's cl
 ``MAJOR_H``; anywhere else it stays with a chance of ``OPEN_CHANCE``, for ``OPEN_H``. Vehicles lost in
 fights outside DCS leave none: where each one died isn't known.
 
+**Trucks and cars laid as statics**, too: an airfield's works', its ground crews', a formation's camp's
+(not a depot's: campaign/depots.py keeps its own). Where one's wreck lies, no new one is laid (``wreck_at``),
+and a formation's survivors don't take the dead one's place (campaign/ground_spawn.py ``avoid``). An airfield's
+wrecks wait for its works: DCS finds no clear ground for those with a wreck there (``BaseWorks.pending``).
+
 **Aircraft** destroyed on the ground at an airfield, too, for ``MAJOR_H``: a parked one (campaign/dressing.py)
 on its spot, a flight's before its take-off or after its landing where it was. One lost in a strike outside
 DCS (campaign/air_war.py) goes on the spot it was last parked on, or a free one it fits, picked when a player's
@@ -55,6 +60,11 @@ BATCH = 10               # laid each tick
 SEEN_M = 5000.0          # one whose time is up isn't taken away with a player this close
 CLEAR_M = 6.0            # nothing alive within this of where it's laid
 RETRY_S = 30.0
+# The vehicles laid as statics that aren't in DCS's Unarmed category: their own.
+TRUCKS = {"r11_volvo": "Fortifications", "P20_01": "Fortifications", "TugHarlan": "Fortifications",
+          "AS32-32A": "ADEquipment", "AS32-p25": "ADEquipment", "CV_59_MD3": "ADEquipment"}
+LAID_BY = ("works_", "crew_", "camp_")   # whose statics these are (their names, after the prefix)
+SAME_M = 4.0             # a wreck this close to a truck's place is that truck's
 INFANTRY = ("infantry", "soldier", "paratrooper", "manpad", "stinger", "jtac")
 
 
@@ -72,7 +82,18 @@ CATEGORIES = (
 
 
 def category(type_: str) -> str:
-    return next((c for c, words in CATEGORIES if any(w in type_.lower() for w in words)), "Armor")
+    return TRUCKS.get(type_) or next((c for c, words in CATEGORIES if any(w in type_.lower() for w in words)), "Armor")
+
+
+def is_truck(type_: str) -> bool:
+    """Is a static of this type a vehicle?"""
+    return category(type_) == "Unarmed" or type_ in TRUCKS
+
+
+def wreck_at(state: Any, type_: str, at: Pos) -> bool:
+    """A truck or car to be laid at ``at``: is its wreck there?"""
+    return is_truck(type_) and any(w.placed and math.hypot(w.pos.x - at.x, w.pos.y - at.y) <= SAME_M
+                                   for w in getattr(state, "vehicle_wrecks", ()))
 
 
 def clear_of(wrecks: Iterable[VehicleWreck], spots: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -122,7 +143,12 @@ class Wrecks:
         if self.flights_jet(d):
             return
         name, type_, p = parse_dcs_name(d.get("name")), str(d.get("type") or ""), d.get("pos")
-        if name is None or name.prefix != PREFIX_GROUND or not leaves_wreck(type_) or not isinstance(p, dict):
+        if name is None or not isinstance(p, dict):
+            return
+        if name.prefix == PREFIX_STATIC:
+            if not name.model_id.startswith(LAID_BY) or not is_truck(type_):
+                return
+        elif name.prefix != PREFIX_GROUND or not leaves_wreck(type_):
             return
         u = self.st.ground_units.get(name.model_id)
         side = u.side if u is not None else {1: Side.RED, 2: Side.BLUE}.get(d.get("coalition"))
@@ -222,6 +248,9 @@ class Wrecks:
                       if w.n not in self.laid and w.run != self.run and self.retry.get(w.n, 0.0) <= time.monotonic())
         room = max(0, LAID_MAX - len(self.laid) + len(gone))
         todo = [w for d, _, w in near if d <= self.cfg.ground_spawn][:min(BATCH, room)]
+        works = getattr(getattr(self.e, "session", None), "works", None)
+        if works is not None:
+            todo = [w for w in todo if not works.pending(w.pos)]
         ground = getattr(self.e, "ground", None)
         if todo and ground is not None and ground.settling():
             todo = []   # formations first: a survivor may be put where one of them died

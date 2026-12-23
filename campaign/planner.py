@@ -137,7 +137,13 @@ DEAD_WORDS = ("GBU-38", "GBU-31", "GBU-12", "GBU-54", "AGM-154", "CBU-97", "CBU-
               "KAB-500", "TGP", "ATFLIR")
 
 
+# Strikes: a Su-24's FAB-500s fell nearer than its BetAB-500s (Run 84), and do for any target.
+STRIKE_LOADOUT = {"Su-24M": "FAB-500*4,R-60M*2"}
+
+
 def pick_loadout(aircraft_type: str, mission: str) -> str:
+    if mission == "STRIKE" and STRIKE_LOADOUT.get(aircraft_type) in loadouts(aircraft_type):
+        return STRIKE_LOADOUT[aircraft_type]
     if mission == "DEAD" and DEAD_LOADOUT.get(aircraft_type) in loadouts(aircraft_type):
         return DEAD_LOADOUT[aircraft_type]
     words = {"CAP": AA_WORDS, "ESCORT": AA_WORDS, "INTERCEPT": AA_WORDS, "CAS": AG_WORDS, "BAI": AG_WORDS,

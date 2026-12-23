@@ -196,7 +196,7 @@ class DamageInDcs(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(damage, "ATTACK_S", 0):
             await self.d.tick()
             await self.d.tick()
-        self.assertEqual(self.news, ["Ab's runway hit by 2 bombs: 20% down"])
+        self.assertEqual(self.news, ["Ab's runway hit by 2 bombs: 20% down, fully repaired in about 5 h"])
         for _ in range(12):
             bomb(0, 0)
         self.assertEqual(os_.feature_damage, {"rwy_0": 1.0})
@@ -222,7 +222,7 @@ class DamageInDcs(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seen, [(Side.BLUE, "ab", "f1", {})])  # what the side knew: before the damage
         with mock.patch.object(damage, "ATTACK_S", 0):
             await self.d.tick()
-        self.assertEqual(self.news, ["Ab's runway hit by 1 bomb from Enfield 1: 10% down"])
+        self.assertEqual(self.news, ["Ab's runway hit by 1 bomb from Enfield 1: 10% down, fully repaired in about 2 h"])
         self.d.on_event({"kind": "kill", "killer": {"name": "fl:f1#1"}, "victim": {"name": "1"}})
         self.assertEqual(seen[-1][1:3], ("fac", "f1"))         # and a site's building
         os_.owner = Side.BLUE

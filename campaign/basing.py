@@ -171,7 +171,7 @@ class Basing:
             elif not sq.grounded:
                 sq.grounded = True
                 self._say(sq, f"{sq.name} can't take off: {self.name(sq.base_id)}'s runway is cratered "
-                              f"(about {hours:.0f} h to repair enough of it)")
+                              f"(enough repaired for them in about {hours:.0f} h)")
         self._cancel()
 
     def _move(self, sq: Squadron, to: str, text: str) -> None:

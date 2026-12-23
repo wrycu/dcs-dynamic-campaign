@@ -402,6 +402,13 @@ class Damage:
             a[0], a[1] = a[0] + 1, time.monotonic()
             return
 
+    def runway_h(self, oid: str) -> float:
+        """Hours until all of an airbase's runways are whole again."""
+        from .air_war import RUNWAY_REPAIR_H
+        o, os_ = self.objs[oid], self.st.objectives[oid]
+        worst = max((os_.feature_damage.get(f.id, 0.0) for f in o.features), default=0.0)
+        return worst / (RUNWAY_REPAIR_H * industry.power(self.st, self.objs, oid))
+
     def attacks_over(self) -> None:
         """The news of each attack on a runway, once its last bomb is down."""
         for (oid, who), (n, last) in list(self.attacks.items()):
@@ -410,4 +417,5 @@ class Damage:
             del self.attacks[(oid, who)]
             o, os_ = self.objs[oid], self.st.objectives[oid]
             self.e.news(f"{o.name}'s runway hit by {int(n)} bomb{'' if n == 1 else 's'}"
-                        + (f" from {who}" if who else "") + f": {100 * (1 - os_.function(o)):.0f}% down")
+                        + (f" from {who}" if who else "") + f": {100 * (1 - os_.function(o)):.0f}% down, "
+                        f"fully repaired in about {self.runway_h(oid):.0f} h")

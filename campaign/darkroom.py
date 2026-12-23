@@ -318,7 +318,7 @@ class Darkroom:
         if f.mission in ("SEAD", "DEAD") and w is not None and str(w.params.get("site", "")) in st.ground_units:
             unit = st.ground_units[str(w.params["site"])]
         if unit is not None and math.hypot(unit.pos.x - pos.x, unit.pos.y - pos.y) < 2 * NM:
-            for i, u in enumerate(build_ground_spawn(unit).data["group"]["units"], 1):
+            for i, u in enumerate(build_ground_spawn(unit, avoid=[x.pos for x in st.vehicle_wrecks if x.placed]).data["group"]["units"], 1):
                 t.vehicles.append(Vehicle(i, str(u["type"]), Pos(float(u["x"]), float(u["y"])), float(u["heading"])))
         return t
 

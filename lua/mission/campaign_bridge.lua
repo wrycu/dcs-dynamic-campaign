@@ -1033,7 +1033,13 @@ function commands.query(d)
     local units = {}
     for _, u in ipairs(g:getUnits()) do
       local st = unit_state(u)
-      units[#units + 1] = { name = u:getName(), type = u:getTypeName(), life = u:getLife(), pos = pos2(u:getPoint()),
+      local bombs = 0   -- still on it
+      pcall(function()
+        for _, a in ipairs(u:getAmmo() or {}) do
+          if a.desc and a.desc.category == Weapon.Category.BOMB then bombs = bombs + (a.count or 0) end
+        end
+      end)
+      units[#units + 1] = { name = u:getName(), bombs = bombs, type = u:getTypeName(), life = u:getLife(), pos = pos2(u:getPoint()),
                             alt = u:getPoint().y, hdg = st.hdg, spd = st.spd }
     end
     return { exists = true, id = tonumber(g:getID()), units = units }

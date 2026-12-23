@@ -42,6 +42,7 @@ from .catalog import COUNTRY_FOR_SIDE
 from .ground_crew import Placed
 from .model import GroundRole, GroundUnit, Pos, Side, SpawnState
 from .protocol import PREFIX_FLIGHT, PREFIX_STATIC, as_list, parse_dcs_name, unit_name
+from .wrecks import wreck_at
 
 if TYPE_CHECKING:
     from .server import Engine
@@ -265,6 +266,8 @@ class Camps:
         for k, it in enumerate(items, 1):
             if self.camps.get(uid) is not camp:
                 return
+            if wreck_at(self.st, it.type, it.pos):
+                continue
             name = unit_name(PREFIX_STATIC, f"camp_{uid}", k)
             try:
                 await self.e.mission_call("spawn_static", {"country": country, "static": {

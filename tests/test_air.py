@@ -55,6 +55,39 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(len(pts), 3)  # where it is, then the orbit and the exit
         self.assertEqual((pts[0]["x"], pts[1]["x"]), (20_000, 40_000))
 
+    def bombing(self, wps, **more):
+        f = flight(mission="STRIKE", loadout="", wps=wps)
+        for k, v in more.items():
+            setattr(f, k, v)
+        pts = build_flight_spawn(f, "FA-18C_hornet", Side.BLUE).data["group"]["route"]["points"]
+        return pts, [i for i, p in enumerate(pts) for t in (p.get("task") or {}).get("params", {}).get("tasks", [])
+                     if t["id"] == "Bombing"]
+
+    def test_bombers_have_their_task_before_the_target(self):
+        """DCS starts a point's tasks once it's there: over the target, they don't drop (Run 84)."""
+        target = Waypoint(Pos(90_000, 0), 6_000, action="BOMB")
+        pts, at = self.bombing([Waypoint(Pos(0, 0), 6_000), Waypoint(Pos(60_000, 0), 6_000), target,
+                                Waypoint(Pos(90_000, 20_000), 6_000)])
+        self.assertEqual((len(pts), at), (4, [1]))
+        b = pts[1]["task"]["params"]["tasks"][0]
+        self.assertEqual((b["number"], b["params"]["x"], b["params"]["y"]), (1, 90_000, 0))
+        # Put back in DCS on its run in: not on the first point either, which DCS ignores.
+        for x, want in ((70_000, 75_500), (86_000, 88_000)):
+            pts, at = self.bombing([target], pos=Pos(x, 0), alt_m=6_000)
+            self.assertEqual((at, [p["x"] for p in pts]), ([1], [x, want, 90_000]))
+
+    def test_unguided_bombers_run_in_at_the_height_they_drop_from(self):
+        """A Su-17 low above the ground; a Su-24 at 15,000 ft, two bombs (Run 84)."""
+        wps = [Waypoint(Pos(x, 0), 6_700, action=a) for x, a in ((30_000, None), (60_000, None), (90_000, "BOMB"), (120_000, None))]
+        for type_, run_in, expend in (("Su-17M4", (1_450, "RADIO"), "All"), ("Su-24M", (4_572, "BARO"), "Two"),
+                                      ("F-15ESE", (6_700, "BARO"), "All")):
+            f = flight(start=StartMode.AIR, mission="STRIKE", loadout="", wps=wps)
+            f.pos, f.alt_m = Pos(0, 0), 6_700
+            pts = build_flight_spawn(f, type_, Side.RED).data["group"]["route"]["points"]
+            self.assertEqual([(p["alt"], p["alt_type"]) for p in pts][-4:], [(6_700, "BARO"), run_in, run_in, (6_700, "BARO")])
+            self.assertEqual([t["params"]["expend"] for p in pts for t in p.get("task", {}).get("params", {}).get("tasks", [])
+                              if t["id"] == "Bombing"], [expend])
+
     def test_ramp_start_and_land(self):
         wps = [Waypoint(Pos(30_000, 0), 4_500, action="CAS"), Waypoint(Pos(0, 0), 700, action="LAND",
                                                                        params={"airdrome_id": 18})]

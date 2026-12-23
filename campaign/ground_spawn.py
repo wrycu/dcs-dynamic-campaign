@@ -13,9 +13,10 @@ import math
 import random
 import zlib
 from dataclasses import dataclass
+from typing import Iterable
 
 from .catalog import COUNTRY_FOR_SIDE, SAM_CORE
-from .model import GroundRole, GroundUnit, Side
+from .model import GroundRole, GroundUnit, Pos, Side
 from .protocol import PREFIX_GROUND, group_name, unit_name
 
 SPACING_M = 40.0
@@ -23,6 +24,7 @@ JITTER_M = 8.0
 SAM_RING_M = 150.0
 STRONGPOINT = 6        # garrison vehicles per strongpoint on the edge of its town
 STRONGPOINT_SPACING_M = 20.0
+AVOID_M = 8.0            # nobody is put within this of a wreck
 
 SKILL_FOR_SIDE = {Side.BLUE: "Good", Side.RED: "Average", Side.NEUTRAL: "Average"}
 
@@ -92,8 +94,13 @@ def _perimeter(types: list[str], ring_m: float, rng: random.Random) -> list[tupl
     return out
 
 
-def build_ground_spawn(unit: GroundUnit, heading_deg: float | None = None) -> GroundSpawn:
-    """Build the spawn_group payload for a formation at its current position."""
+def _free(places: list[Pos], avoid: Iterable[Pos]) -> list[Pos]:
+    return [p for p in places if all(math.hypot(p.x - q.x, p.y - q.y) > AVOID_M for q in avoid)]
+
+
+def build_ground_spawn(unit: GroundUnit, heading_deg: float | None = None, avoid: Iterable[Pos] = ()) -> GroundSpawn:
+    """Build the spawn_group payload for a formation at its current position. ``avoid``: where wrecks lie
+    (campaign/wrecks.py): the survivors take the other posts and spots, if there are enough."""
     rng = _rng(unit.id)
     types = _expand(unit.composition)
     if not types:
@@ -108,13 +115,17 @@ def build_ground_spawn(unit: GroundUnit, heading_deg: float | None = None) -> Gr
     cos_h, sin_h = math.cos(hdg), math.sin(hdg)
     # Sited spots, if they cover every vehicle (after losses the first ones are used).
     spots = unit.spots if unit.sited and len(unit.spots) >= len(types) else []
+    avoid = [q for q in avoid if math.hypot(q.x - unit.pos.x, q.y - unit.pos.y) < 10_000]
+    if avoid and spots and len(free := _free(spots, avoid)) >= len(types):
+        spots = free
+    posts = {t: _free(ps, avoid) for t, ps in unit.posts.items()} if avoid else unit.posts
 
     units, unit_types = [], {}
     posted: dict[str, int] = {}
     for i, (t, (fwd, right)) in enumerate(zip(types, offsets), start=1):
         name = unit_name(PREFIX_GROUND, unit.id, i)
         k = posted[t] = posted.get(t, -1) + 1
-        post = unit.posts.get(t, [])[k] if k < len(unit.posts.get(t, [])) else None
+        post = posts.get(t, [])[k] if k < len(posts.get(t, [])) else None
         if post is not None:   # its post in the base's works, whoever of its type was lost
             x, y = post.x, post.y
         elif i <= len(spots):

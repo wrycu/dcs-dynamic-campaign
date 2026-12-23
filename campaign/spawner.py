@@ -206,9 +206,12 @@ class GroundSpawner:
 
     # ---------- commands ----------
 
+    def wrecks(self) -> list[Pos]:
+        return [w.pos for w in getattr(self.state, "vehicle_wrecks", ()) if w.placed]
+
     async def _site(self, u: GroundUnit) -> None:
         """Move each vehicle to clear ground near its layout spot, once (see the module notes)."""
-        want = [Pos(v["x"], v["y"]) for v in build_ground_spawn(u).data["group"]["units"]]
+        want = [Pos(v["x"], v["y"]) for v in build_ground_spawn(u, avoid=self.wrecks()).data["group"]["units"]]
         try:
             res = await self.call(Op.QUERY, {"what": "clear_spots", "points": [{"x": p.x, "y": p.y} for p in want],
                                              "radius": SITE_CLEAR_M, "spacing": SITE_SPACING_M,
@@ -246,7 +249,7 @@ class GroundSpawner:
             # Siting is for formations that stand somewhere; marching ones go to the road.
             if not (u.sited and u.spots) and not u.route and u.battle is None:
                 await self._site(u)
-            spawn = build_ground_spawn(u)
+            spawn = build_ground_spawn(u, avoid=self.wrecks())
             await self.call(Op.SPAWN_GROUP, spawn.data)
         except Exception as e:  # noqa: BLE001 - any failure: back off, reconcile on next hello
             log.warning("spawn %s failed: %s", u.id, e)

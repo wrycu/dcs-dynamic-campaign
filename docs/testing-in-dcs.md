@@ -2429,3 +2429,80 @@ Restart the server and load a new mission (the mission script changed).
 No new mission script. On the war map, click a red factory, refinery, fuel depot or power plant: it says what it
 does ("Makes new vehicles"). Bomb some of its buildings: the news says "...: 30% destroyed", and the map marks it
 "?" until its side has looked. After recon it says "Damaged: working at 70%".
+
+## Runs 84 to 86 without flying them: the damage test
+
+`tools/damage_test.py` runs the server on a war of its own (`build/saves/damage_test.json`, new each time; the
+campaign's save isn't touched) and sets everything off near King Abdullah II. Stop the usual server, have any
+mission running in DCS, then:
+
+```bash
+python3 -m tools.damage_test          # --jet F-16C_50, FA-18C_hornet or F-15ESE for another jet
+```
+
+It loads its mission; pick blue and you're put in a jet in the air, 4 nm from the airfield. F10 > Other > Damage
+test has a button for each: bomb the runway (AI Vipers with real bombs, so the bomb tracking is tested), blow up
+vehicles, a parked jet, the factory and power plant near Zarqa, then load the next mission to see it all still
+there. Each says OK or FAILED on screen and in `build/damage_test.log`. Not covered: credit for a player's own
+strikes (the bomber isn't a campaign flight), wrecks away from major sites, and the enemy's sites on the map.
+
+**First tries (2026-12-22):** vehicle, parked jet, factory and power plant recorded as destroyed. The bomber never
+dropped, with its task on the waypoint over the runway or from the start. Every bombing task in DCS's missions (44 of 44)
+gives its target as `x` and `y`; ours gave only `point`, as the scripting documentation has it. Changed
+too, but not enough by itself. **What fixed it:** bombers with their task at a waypoint on the way in dropped, a red
+Su-24 and a blue Viper alike (blue bombs its own airfield), and the one with it over the target, as the campaign's
+strikes had it, didn't: DCS starts a point's tasks only when it's reached. The strikes' task is now on the waypoint
+before the target (`flight_spawn._bomb_on_the_way_in`). The button's four bombers are all built that way now: KAB-500s,
+JDAMs, FAB-500s, and one as if respawned on its run in. **Confirmed (2026-12-22):** all four
+dropped: KAB-500, GBU-31, FAB-500 and the respawned one's Mk-84; two hit the runway (26%, then 41% down).
+
+**Second mission (2026-12-22):** the garrison's wrecks were back, but not the airfield's own fuel trucks (statics, forgotten
+unless the base's stores were hit: laid whole again), and 2 of 4 garrison wrecks never came ("2 waiting"): survivors
+had been put on the dead ones' posts. Now trucks and cars of an airfield's works, ground crews and camps leave wrecks
+too, nothing new is laid on them, and survivors take the other posts. To see: HEMTTs wrecked in the next mission, and
+`WRECK n laid, 0 waiting`.
+
+**Confirmed in DCS (2026-12-22):** all of the damage test: bombs on the runway counted, craters, vehicles (HEMTTs too),
+the parked jet, the factory and power plant, and all of it still destroyed in the next mission. One finding: the
+Su-24's laser-guided KAB-500s missed the runway every time, by 616 and 661 m, while JDAMs (2 and 6 m) and plain bombs
+hit or came close. Red's strikes don't carry them (BetAB-500), but its Su-24s' DEAD load does, and blue's Vipers and Strike
+Eagles strike with laser-guided GBU-10s. **To see:** the button now sends one of each strike type with the campaign's
+own load. Do the GBU-10s hit?
+
+**Result (2026-12-22):** they do: a Viper's GBU-10 at 4 m, an F-15E's GBU-12 at 5 m. A Su-24's BetAB-500 missed by 424 m
+from 19,000 ft and a Su-17 at 21,000 ft dropped nothing. One bomb landed from each. Now the campaign's strikes are told to
+drop all they carry (`expend` "All"), and the button sends an F-15E at the campaign's 22,000 ft and red's Su-24s and Su-17s
+at 5,000 to 15,000 ft, to find a height for red's strikes. The log says how many each dropped and how many were
+seen landing (the same, or the bridge's tracking misses some).
+
+**Result (2026-12-22, heights):** all bombs dropped were seen landing, so the tracking misses none.
+
+| Bomber | Height | Dropped | From the aim point |
+|---|---|---|---|
+| F-15E | 22,000 ft | 4 of 6 (GBU-12s, not its 2 GBU-10s) | 5-10 m |
+| Su-17 | 7,000 ft | 6 of 6 | 20-113 m |
+| Su-17 | 11,000 ft | 6 of 6 | 125-196 m |
+| Su-17 | 15,000 ft | 6 of 6 | 379-428 m |
+| Su-24 | 5,000, 9,000 and 13,000 ft | 0 of 4 | |
+
+Red's Su-17s and Su-24s now run in 1,450 m above the ground (what 7,000 ft was there). A Su-24 is back on "Auto" (one
+bomb), the only setting it has dropped with. **To see:** the button now sends six Su-24s (BetAB-500s with Auto, Four and
+Two; FAB-500s, FAB-250s and FAB-1500s with All) and a Su-17 as the campaign does, coming down from 22,000 ft.
+
+**Result (2026-12-23, low run in):** the campaign's Su-17 came down from 22,000 ft, levelled off and dropped: runway closed.
+None of the six Su-24s dropped, with any bombs or amount. Every Su-24 that has dropped was at 15,000 ft or higher on Auto, one
+bomb each, 50-420 m off (KAB-500s 600 m). So a Su-24 now runs in at 15,000 ft on Auto. **To see:** the button sends
+five Su-24s at that height, BetAB-500s and FAB-500s, on Auto, Two and All: does any drop more than one?
+
+**Result (2026-12-23, Su-24s at 15,000 ft):** all five dropped what they were told to, so it was the height.
+
+| Bombs | Told to drop | Dropped | From the aim point |
+|---|---|---|---|
+| BetAB-500 | Auto | 1 of 4 | 166 m |
+| BetAB-500 | All | 4 of 4 | 234-312 m |
+| FAB-500 | Auto | 1 of 4 | 82 m |
+| FAB-500 | Two | 2 of 4 | 54 and 80 m |
+| FAB-500 | All | 4 of 4 | 172-192 m |
+
+None hit the runway. A Su-24's strikes now carry FAB-500s and drop two from 15,000 ft (one pass of each was flown, so the
+order may be partly luck). The button is back to one of each type as the campaign sends them.

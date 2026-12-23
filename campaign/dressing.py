@@ -77,7 +77,7 @@ from .parking import FIGHTER_SPOTS, MATCH_M, SHELTER, stand_name, usable_spots
 from .payloads import UnknownPayload, dcs_payload
 from .protocol import PREFIX_STATIC, as_list, group_name, parse_dcs_name, unit_name
 from .seats import seat_name
-from .wrecks import clear_of
+from .wrecks import clear_of, wreck_at
 
 if TYPE_CHECKING:
     from .rides import Rides
@@ -605,6 +605,8 @@ class Dressing:
                           taxiways=self.taxiways(pos))
         names = []
         for k, it in enumerate(items, 1):
+            if wreck_at(self.st, it.type, it.pos):
+                continue
             name = unit_name(PREFIX_STATIC, key, k)
             try:
                 await self.e.mission_call("spawn_static", {"country": country, "static": {

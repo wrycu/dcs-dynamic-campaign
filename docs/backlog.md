@@ -517,18 +517,21 @@ support flights as real campaign flights, from real squadrons, that can be lost.
   whose aircraft need more runway than the longest stretch without a crater flies nothing. Closed for 4 h or
   more, it ferries to the nearest safe airbase of its side (real FERRY flights) and comes home once its runway
   is whole; with nowhere to go, or too little runway to get off empty, it waits for the repair.
-- **Bombs on runways in DCS** (built 2026-12-22; not yet seen in DCS): a player's or an AI jet's bombs are
+- **Bombs on runways in DCS** (built and seen in DCS 2026-12-22): a player's or an AI jet's bombs are
   followed by the mission bridge to where they land (`impact`), and one on a runway damages it by its explosive
   (Mk-82 10%, Mk-84 about 25%, runway bombs twice that: `damage.bomb_damage`). A strike for the side's intel; in
   the news once per attack. The next mission's craters are in the usual places, not where the bombs fell.
-- **Vehicle wrecks** (asked for and built 2026-12-22; not yet seen in DCS): campaign/wrecks.py. A campaign vehicle
+- **Vehicle wrecks** (asked for, built and seen in DCS 2026-12-22, airfields' own trucks too): campaign/wrecks.py. A campaign vehicle
   destroyed in DCS leaves its wreck, a dead static where it died (on roads and runways too), in later missions:
   always for 24 h near an airfield, industrial site or depot; half of them for 120 h elsewhere. Vehicles lost in
   fights outside DCS leave none. **Aircraft** destroyed on the ground at an airfield too, for 24 h: on their spot, or
   for one lost in a strike outside DCS, its last spot or a free one it fits. Nobody parks there until it's cleared.
 - **Still to do:** destroyed statics as wrecks are done for the works,
   depots and camps (items 43, 44). Dams do nothing.
-- **What industrial sites do** (built 2026-12-22): campaign/industry.py. Factories make the side's new vehicles (all
+- **AI strikes in DCS** (2026-12-23): bombers get their task on the way in, and each type its height, bombs and number a pass
+  (docs/testing-in-dcs.md, Run 86; `python3 -m tools.damage_test` shows them). SEAD and DEAD flights still get theirs at the
+  target: to be tested.
+- **What industrial sites do** (built 2026-12-22; a factory's and a power plant's damage seen in DCS): campaign/industry.py. Factories make the side's new vehicles (all
   gone: 40% still come, from abroad); refineries and fuel depots restock its airfields' fuel (all gone: a quarter of
   the rate); power plants and substations feed factories and runway repairs within 60 km (all gone: half). The
   planner strikes them by what they're worth, the war map says what each does, and shows an enemy one's damage as

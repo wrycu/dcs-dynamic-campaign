@@ -166,6 +166,23 @@ class BaseWorksTests(unittest.IsolatedAsyncioTestCase):
         removed = [d["name"] for op, d in self.calls if op == "remove_static"]
         self.assertEqual(sorted(removed), sorted(names))
 
+    async def test_a_truck_destroyed_isnt_laid_again_and_its_wreck_waits_for_the_works(self):
+        from campaign.model import VehicleWreck
+        self.e.air_bubble.observers = [self.Observer(Pos(10_000, 0))]
+        self.assertTrue(self.w.pending(Pos(100, 0)))
+        self.assertFalse(self.w.pending(Pos(500_000, 0)))   # nobody near: not coming
+        await self.w.tick()
+        self.assertTrue(self.w.pending(Pos(100, 0)))        # being laid
+        await self.w.task
+        self.assertFalse(self.w.pending(Pos(100, 0)))
+        statics = [d["static"] for op, d in self.calls if op == "spawn_static"]
+        truck = next(s for s in statics if s["category"] == "Unarmed")
+        self.e.state.vehicle_wrecks = [VehicleWreck(1, truck["type"], Side.RED, Pos(truck["x"], truck["y"]), 0.0, 9e9)]
+        self.calls.clear()
+        await self.w.on_mission()
+        await self.w.task
+        self.assertEqual({s["name"] for s in statics} - set(self.spawned()), {truck["name"]})
+
     async def test_the_same_each_time(self):
         self.e.air_bubble.observers = [self.Observer(Pos(0, 0))]
         await self.tick()

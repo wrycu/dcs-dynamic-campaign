@@ -65,6 +65,7 @@ SUPPORT_CALLSIGNS = {"AWACS": ("Overlord", "Magic", "Wizard", "Focus", "Darkstar
 SKILL = {Side.BLUE: "High", Side.RED: "Good"}
 # Western callsign names every NATO-side type has (index = DCS callsign number).
 CALLSIGN_NAMES = ("Enfield", "Springfield", "Uzi", "Colt", "Dodge", "Ford", "Chevy", "Pontiac")
+BOMB_FROM_M = 5_500.0      # a bomber's task starts at least this far on from its first point, in the air
 WEAPON_AUTO = 1073741822   # "any suitable weapon" flag the Mission Editor writes for bombing tasks
 
 # DCS AI option ids/values (AI.Option.Air)
@@ -149,9 +150,22 @@ def _option(n: int, name: int, value) -> dict:
     return _task(n, "WrappedAction", {"action": {"id": "Option", "params": {"name": name, "value": value}}})
 
 
+# The height unguided bombers run in at. A Su-17 goes in low, this far above the ground from the point before the target (Run 84, over a field at
+# 2,200 ft: a Su-17's six BetAB-500s fell 20-113 m from the target from 7,000 ft, 125-196 m from 11,000 ft, 380-428 m
+# from 15,000 ft; at 21,000 ft none was dropped).
+# A Su-24 dropped nothing at 13,000 ft or lower, and always at 15,000 ft. Aircraft type -> (metres, DCS's altitude type).
+BOMB_ALT = {"Su-17M4": (1_450.0, "RADIO"), "Su-24M": (4_572.0, "BARO")}
+# How many bombs a pass: all of them, unless given here. A Su-24's FAB-500s from 15,000 ft: two fell 54 and 80 m off,
+# all four 172-192 m.
+EXPEND = {"Su-24M": "Two"}
+
+
 def _wp_tasks(wp: Waypoint, cruise: float, orbit_s: float | None = None) -> list[dict]:
     p = wp.params
     pt = {"x": wp.pos.x, "y": wp.pos.y}
+    # Attack tasks give their target as x and y, as every mission file does. ``point`` is the scripting
+    # documentation's: with it alone, bombers flew over their target without dropping (Run 84).
+    at = {"point": pt, **pt}
     if wp.action == "ORBIT":
         orbit = {"id": "Orbit", "params": {"pattern": "Circle", "point": pt, "altitude": wp.alt_m,
                                            "speed": p.get("speed_ms", cruise * ORBIT_SPEED)}}
@@ -168,15 +182,15 @@ def _wp_tasks(wp: Waypoint, cruise: float, orbit_s: float | None = None) -> list
         return [_task(1, "ControlledTask", {"task": orbit, "stopCondition": stop})]
     if wp.action == "CAS":
         return [_task(1, "EngageTargetsInZone", {
-            "point": pt, "zoneRadius": p.get("radius_m", ATTACK_RADIUS_M["CAS"]), "priority": 0,
+            **at, "zoneRadius": p.get("radius_m", ATTACK_RADIUS_M["CAS"]), "priority": 0,
             "targetTypes": ["Ground Units", "Helicopters", "Light armed ships"]})]
     if wp.action in ("SEAD", "DEAD"):
         return [_task(1, "EngageTargetsInZone", {
-            "point": pt, "zoneRadius": p.get("radius_m", ATTACK_RADIUS_M[wp.action]), "priority": 0,
+            **at, "zoneRadius": p.get("radius_m", ATTACK_RADIUS_M[wp.action]), "priority": 0,
             "targetTypes": ["Air Defence"]})]
     if wp.action == "BOMB":
         return [_task(1, "Bombing", {
-            "point": pt, "weaponType": WEAPON_AUTO, "expend": "Auto", "attackQtyLimit": False,
+            **at, "weaponType": WEAPON_AUTO, "expend": "All", "attackQtyLimit": False, "attackQty": 1,
             "groupAttack": True, "altitudeEnabled": False, "directionEnabled": False})]
     return []
 
@@ -190,6 +204,34 @@ def _point(wp: Waypoint, cruise: float, orbit_s: float | None = None) -> dict:
     if tasks:
         pt["task"] = {"id": "ComboTask", "params": {"tasks": tasks}}
     return pt
+
+
+def _bomb_on_the_way_in(points: list[dict], aircraft_type: str = "") -> None:
+    """Each bombing task moved from the point over its target to the one before (a strike's IP). DCS starts a
+    point's tasks once it's reached: over the target is too late, and the bombers flew on without dropping (Run
+    84). Nor does it work on the first point: one is put in ``BOMB_FROM_M`` ahead (or halfway, if that's nearer)."""
+    i = 1
+    while i < len(points):
+        tasks = (points[i].get("task") or {}).get("params", {}).get("tasks", [])
+        if any(t["id"] == "Bombing" for t in tasks):
+            if i == 1:
+                a, b = points[0], points[1]
+                d = math.hypot(b["x"] - a["x"], b["y"] - a["y"])
+                k = min(0.5, BOMB_FROM_M / d) if d else 0.5
+                points.insert(1, {**{key: v for key, v in b.items() if key != "task"},
+                                  "x": a["x"] + k * (b["x"] - a["x"]), "y": a["y"] + k * (b["y"] - a["y"])})
+                i = 2
+            for t in tasks:
+                if t["id"] == "Bombing":
+                    t["params"]["expend"] = EXPEND.get(aircraft_type, "All")
+            if aircraft_type in BOMB_ALT:
+                alt, alt_type = BOMB_ALT[aircraft_type]
+                for p in points[i - 1:i + 1]:
+                    p.update(alt=alt, alt_type=alt_type)
+            before = points[i - 1].setdefault("task", {"id": "ComboTask", "params": {"tasks": []}})["params"]["tasks"]
+            before += [dict(t, number=len(before) + n) for n, t in enumerate(tasks, start=1)]
+            del points[i]["task"]
+        i += 1
 
 
 def _first_tasks(flight: Flight, side: Side | None = None, radio_mhz: float | None = None) -> list[dict]:
@@ -344,6 +386,7 @@ def build_flight_spawn(flight: Flight, aircraft_type: str, side: Side, *,
             points.append({"x": start.x, "y": start.y, "alt": alt, "alt_type": "BARO", "speed": spd,
                            "speed_locked": True, "type": "Turning Point", "action": "Turning Point"})
     points += [_point(wp, speed_ms, orbit_left_s if i == 0 else None) for i, wp in enumerate(route)]
+    _bomb_on_the_way_in(points, aircraft_type)
     first = points[0]
     if escort is not None:
         first.setdefault("task", {"id": "ComboTask", "params": {"tasks": []}})["params"]["tasks"].insert(

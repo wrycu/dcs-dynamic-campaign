@@ -56,6 +56,7 @@ from .bubble import strength
 from .ground_war import GARRISON_TYPES
 from .model import GroundRole, ObjectiveType, Pos, Side, SpawnState
 from .protocol import PREFIX_FLIGHT, PREFIX_STATIC, as_list, parse_dcs_name, unit_name
+from .wrecks import wreck_at
 
 if TYPE_CHECKING:
     from .rides import Rides
@@ -65,6 +66,7 @@ log = logging.getLogger("campaign")
 
 GROUNDS_M = 4000.0      # a base's buildings are looked for this far round its middle
 CHECK_MOVE_M = 60.0     # a work moves at most this far to clear ground (DCS's check), else it's left out
+WRECK_WAIT_M = 5000.0   # wrecks within this of a base wait for its works to be laid (campaign/wrecks.py)
 CACHE = Path(__file__).resolve().parent.parent / "build" / "cache" / "airfield_buildings"
 
 
@@ -126,6 +128,7 @@ class BaseWorks:
         self.scenery_pos: dict[str, dict[str, dict]] = {}   # ...and where each is: id -> {x, y}
         self.boxes: dict[str, list[float]] | None = None
         self.task: asyncio.Task | None = None       # the base being laid now
+        self.laying = ""                            # the base whose works are being laid
         self.blasting: set[str] = set()             # bases whose old wrecks are being blown up: their stores' losses don't count
 
     @property
@@ -144,7 +147,7 @@ class BaseWorks:
         """A new mission: nothing of ours in it yet."""
         if self.task is not None and not self.task.done():
             self.task.cancel()
-        self.task = None
+        self.task, self.laying = None, ""
         self.laid = {}
         await self.tick()
 
@@ -191,11 +194,28 @@ class BaseWorks:
         if todo and (self.task is None or self.task.done()):
             _, name, side, oid = min(todo, key=lambda t: t[0])
             self.laid[name] = Laid(side, oid)   # taken now: the next tick leaves it be
+            self.laying = name
             self.task = asyncio.create_task(self.lay(name, side))
 
     # ----- a base's works -----
 
+    def pending(self, pos: Pos) -> bool:
+        """Is ``pos`` at a base whose works aren't all laid yet, but will be with the players where they are?"""
+        if not self.on:
+            return False
+        players = self.players_near()
+        return any(math.hypot(p.x - pos.x, p.y - pos.y) <= WRECK_WAIT_M and nearest(p, players) <= self.reach
+                   and (ab not in self.laid or self.laying == ab) for ab, _, p, _ in self.bases())
+
     async def lay(self, airbase: str, side: Side) -> None:
+        self.laying = airbase
+        try:
+            await self._lay(airbase, side)
+        finally:
+            if self.laying == airbase:
+                self.laying = ""
+
+    async def _lay(self, airbase: str, side: Side) -> None:
         laid = self.laid.setdefault(airbase, Laid(side))
         os_ = self.st.objectives.get(laid.oid)
         try:
@@ -219,6 +239,8 @@ class BaseWorks:
                 continue
             laid.works.append(w)
             for k, it in enumerate(w.items, 1):
+                if wreck_at(self.st, it.type, it.pos):
+                    continue   # a truck destroyed before: its wreck's there (campaign/wrecks.py)
                 name = unit_name(PREFIX_STATIC, f"works_{key}_{i}", k)
                 st = {"name": name, "type": it.type, "category": it.category, "x": it.pos.x, "y": it.pos.y,
                       "heading": it.heading}

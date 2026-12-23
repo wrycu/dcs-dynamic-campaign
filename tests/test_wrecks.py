@@ -29,7 +29,7 @@ class WrecksTests(unittest.IsolatedAsyncioTestCase):
         self.w = wr.Wrecks(self.e)
 
     def kill(self, n, x, type_="T-72B", name=None):
-        self.w.on_event({"kind": "unit_killed", "unit": {"name": name or f"gu:r1#{n}", "type": type_, "heading": 1.5,
+        self.w.on_event({"kind": "unit_killed", "unit": {"name": name or f"gu:r1#{n}", "type": type_, "heading": 1.5, "coalition": 1,
                                                          "pos": {"x": x, "y": 7.0}}})
 
     async def tick(self):
@@ -47,6 +47,42 @@ class WrecksTests(unittest.IsolatedAsyncioTestCase):
 
     def removed(self):
         return [d["name"] for op, d in self.calls if op == "remove_static"]
+
+    def test_trucks_laid_as_statics_too(self):
+        self.kill(1, 0, "M978 HEMTT Tanker", name="st:works_King_Abdullah_II_2#8")
+        self.kill(2, 0, "r11_volvo", name="st:crew_blue_hogs_99#3")
+        self.kill(3, 0, "Twall_x6", name="st:works_King_Abdullah_II_4#1")
+        self.kill(4, 0, "M978 HEMTT Tanker", name="st:depot_d1_2#4")   # a depot keeps its own
+        self.kill(5, 0, "M978 HEMTT Tanker", name="st:wreck_7#1")
+        self.assertEqual([(w.type, wr.category(w.type)) for w in self.st.vehicle_wrecks],
+                         [("M978 HEMTT Tanker", "Unarmed"), ("r11_volvo", "Fortifications")])
+        self.assertTrue(wr.wreck_at(self.st, "Hummer", Pos(2, 7)))
+        self.assertFalse(wr.wreck_at(self.st, "Hummer", Pos(20, 7)))
+        self.assertFalse(wr.wreck_at(self.st, "Twall_x6", Pos(0, 7)))
+
+    async def test_they_wait_for_the_airfields_works(self):
+        self.kill(1, 0)
+        await self.new_mission()
+        self.e.air_bubble.observers = [Observer(Pos(0, 0))]
+        waiting = [True]
+        self.e.session = SimpleNamespace(works=SimpleNamespace(pending=lambda p: waiting[0]))
+        await self.tick()
+        self.assertEqual(self.spawned(), [])
+        waiting[0] = False
+        await self.tick()
+        self.assertEqual(len(self.spawned()), 1)
+
+    def test_survivors_dont_take_a_dead_ones_place(self):
+        from campaign.ground_spawn import build_ground_spawn
+        from campaign.model import GroundOrder, GroundRole, GroundUnit
+        u = GroundUnit("g", Side.BLUE, "g", GroundRole.GARRISON, {"Hummer": 2, "M-1 Abrams": 2}, Pos(0, 0), None,
+                       GroundOrder.DEFEND)
+        u.posts = {"Hummer": [Pos(0, 0), Pos(50, 0), Pos(100, 0)]}
+        u.sited, u.spots = True, [Pos(0, 200 + 50 * i) for i in range(6)]
+        dead = [Pos(0, 0), Pos(0, 300)]
+        at = {(x["type"], x["x"], x["y"]) for x in build_ground_spawn(u, avoid=dead).data["group"]["units"]}
+        self.assertEqual({(x, y) for t, x, y in at if t == "Hummer"}, {(50, 0), (100, 0)})
+        self.assertTrue(all(abs(y - 300) > 8 for t, _, y in at if t != "Hummer"))
 
     def test_all_stay_a_day_near_an_airfield_and_some_longer_elsewhere(self):
         for n in range(20):
