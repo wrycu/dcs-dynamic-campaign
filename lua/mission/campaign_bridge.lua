@@ -459,7 +459,7 @@ end
 -- END IMPACTS
 
 local airdromes   -- their positions, found at the first bomb
-local impacts = new_impacts({
+local impact_opts = {
   min_kg = 40, now = now,
   height = function(p) return land.getHeight({ x = p.x, y = p.z }) end,
   schedule = function(f, t)
@@ -469,8 +469,15 @@ local impacts = new_impacts({
       return ok and again or nil
     end, nil, t)
   end,
-  -- Only those by an airfield are sent: the campaign wants the ones on its runway (item 15).
+  -- Only those by an airfield are sent: the campaign wants the ones on its runway (item 15). And by a
+  -- point a test watches (watch_impacts).
   landed = function(data, pos)
+    for _, a in ipairs(B.watched or {}) do
+      if (a.x - pos.x) ^ 2 + (a.y - pos.y) ^ 2 < 5000 ^ 2 then
+        emit("impact", { shooter = data.shooter, weapon = data.weapon, explosive = data.kg, pos = pos })
+        return
+      end
+    end
     if not airdromes then
       airdromes = {}
       for _, ab in ipairs(world.getAirbases() or {}) do
@@ -486,7 +493,8 @@ local impacts = new_impacts({
       end
     end
   end,
-})
+}
+local impacts = new_impacts(impact_opts)
 
 -- F10 map marks players place (to map where rides start, Run 31). Not the campaign's own: those
 -- use ids from next_mark up.
@@ -526,6 +534,12 @@ local event_map = {
     pcall(function() category = e.initiator:getDesc().category end)
     if category == Unit.Category.AIRPLANE or category == Unit.Category.HELICOPTER then
       if e.weapon then impacts.follow(e.weapon, describe(e.initiator)) end
+      if e.weapon and #(B.watched or {}) > 0 then   -- a test: fired at something, or (no target) dumped?
+        local at, weapon
+        pcall(function() at = e.weapon:getTarget() end)
+        pcall(function() weapon = e.weapon:getTypeName() end)
+        emit("release", { shooter = describe(e.initiator), weapon = weapon, target = at and describe(at) or nil })
+      end
       return
     end
     if category ~= Unit.Category.GROUND_UNIT then return end
@@ -901,6 +915,25 @@ function commands.destroy_scenery(d)
   return res
 end
 
+-- A DEAD flight at the point where its attack starts (a Script task on its route, campaign/flight_spawn.py):
+-- the site's group, if it's in DCS now, is its target. Its search of the area, the route's next task, goes on if not:
+-- red's jets don't find a site whose radars are dead (tools/sam_test.py).
+function B.attack_group(flight, site)
+  local ok, err = pcall(function()
+    local g, s = Group.getByName(flight), Group.getByName(site)
+    if not g or not g:isExist() then return end
+    if not s or not s:isExist() then
+      log(flight .. ": " .. site .. " isn't in DCS: it searches the area")
+      return
+    end
+    g:getController():pushTask({ id = "AttackGroup", params = {
+      groupId = s:getID(), weaponType = 1073741822, expend = "Auto", attackQtyLimit = false,
+      directionEnabled = false, altitudeEnabled = false } })
+    log(flight .. ": attacking " .. site)
+  end)
+  if not ok then log_error("attack_group failed: " .. tostring(err)) end
+end
+
 local function controller_of(name)
   local g = Group.getByName(name)
   if not g or not g:isExist() then error("no such group " .. tostring(name)) end
@@ -934,6 +967,13 @@ end
 
 function commands.set_route(d)
   controller_of(d.group):setTask({ id = "Mission", params = { route = { points = d.points } } })
+end
+
+-- Test aid (tools/sam_test.py): bombs and missiles landing within 5 km of these points are reported too,
+-- however little explosive they have (a HARM's weren't reported).
+function commands.watch_impacts(d)
+  B.watched = d.points or {}
+  impact_opts.min_kg = #B.watched > 0 and 0 or 40
 end
 
 function commands.set_command(d)
@@ -1033,13 +1073,20 @@ function commands.query(d)
     local units = {}
     for _, u in ipairs(g:getUnits()) do
       local st = unit_state(u)
-      local bombs = 0   -- still on it
+      local bombs, arms = 0, {}   -- still on it: bombs, and each ground attack weapon by type
       pcall(function()
         for _, a in ipairs(u:getAmmo() or {}) do
           if a.desc and a.desc.category == Weapon.Category.BOMB then bombs = bombs + (a.count or 0) end
+          if a.desc and (a.desc.category == Weapon.Category.BOMB or (a.desc.category == Weapon.Category.MISSILE
+              and a.desc.missileCategory ~= 1 and a.desc.missileCategory ~= 2)) then
+            local t = tostring(a.desc.typeName or a.desc.displayName)
+            arms[t] = (arms[t] or 0) + (a.count or 0)
+          end
         end
       end)
-      units[#units + 1] = { name = u:getName(), bombs = bombs, type = u:getTypeName(), life = u:getLife(), pos = pos2(u:getPoint()),
+      local radar   -- on or off (nil: it can't say)
+      pcall(function() radar = u:getRadar() end)
+      units[#units + 1] = { name = u:getName(), bombs = bombs, arms = arms, radar = radar, type = u:getTypeName(), life = u:getLife(), pos = pos2(u:getPoint()),
                             alt = u:getPoint().y, hdg = st.hdg, spd = st.spd }
     end
     return { exists = true, id = tonumber(g:getID()), units = units }

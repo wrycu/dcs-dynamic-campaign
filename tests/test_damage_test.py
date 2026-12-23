@@ -4,7 +4,7 @@ import unittest
 from unittest import mock
 
 from campaign import damage
-from campaign.model import SpawnState, VehicleWreck
+from campaign.model import FlightState, SpawnState, VehicleWreck
 from tools import damage_test as dt
 
 COURSE = 0.5
@@ -120,7 +120,26 @@ class DamageTestTests(unittest.IsolatedAsyncioTestCase):
         t = self.t
         await self.mission("")
         self.assertTrue(t.flight.committed)
-        await self.mission("1")
+        # The mission it found sends its old menu choices again: nothing starts.
+        t.e.on_event({"kind": "menu_select", "key": "dt_runway"})
+        for kind in ("birth", "takeoff", "land"):   # nor is the new flight taken for flown
+            t.e.on_event({"kind": kind, "unit": {"name": dt_seat(t.flight, 1), "type": "A-10C_2", "player": "server"}})
+        self.assertIs(t.flight.state, FlightState.PLANNED)
+        self.assertFalse(t.up)
+        for _ in range(5):
+            await dt.asyncio.sleep(0)
+        self.assertEqual(t.busy, set())
+        self.assertFalse([d for op, d in self.w.calls if op == "menu" and d.get("root") == "Damage test"])
+        # A step still under way when its mission goes is dropped.
+        stuck = dt.asyncio.Event()
+        with mock.patch.object(t, "jet", stuck.wait):
+            old = dt.asyncio.ensure_future(t.run("dt_jet"))
+            await dt.asyncio.sleep(0)
+            self.assertEqual(t.busy, {"dt_jet"})
+            await self.mission("1")
+        self.assertTrue(old.cancelled())
+        self.assertTrue(t.up)
+        self.assertEqual(t.busy, set())
         self.assertEqual(self.w.slot, "7")
         menus = [d for op, d in self.w.calls if op == "menu" and d.get("root") == "Damage test"]
         self.assertEqual([i["key"] for i in menus[0]["items"]], [k for k, _ in dt.MENU])

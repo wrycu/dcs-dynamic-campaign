@@ -11,9 +11,10 @@ flight's waypoints from ``next_wp`` on. Waypoint actions:
               ``params.escort_of`` (an AWACS's flight id, campaign/support.py), escort that AWACS
               for the duration instead (DCS's Escort task; the orbit if the AWACS isn't in DCS)
 - ``CAS``     engage ground units within ``params.radius_m`` (default 9 km) of the point
-- ``SEAD``    engage air defences within ``params.radius_m`` (default 30 km) of the point
+- ``SEAD``    engage air defences within ``params.radius_m`` (default 30 km) of the point, from 40 nm out
 - ``DEAD``    attack the air defence site at the point: its units within ``params.radius_m``
-              (default 3 km), with the flight's bombs and missiles
+              (default 3 km), with the flight's bombs and missiles, from 16 nm out (40 with JSOWs):
+              ``params.site``'s group itself, if it's in DCS by then
 - ``BOMB``    bomb the point
 - ``EXIT``    fly there; the air spawner despawns the flight on arrival (leaving the map)
 - ``LAND``    land at ``params.airdrome_id``; must be last
@@ -39,7 +40,7 @@ from dataclasses import dataclass, field
 from .catalog import COUNTRY_FOR_SIDE, DEFAULT_CRUISE_KT, KT, ORBIT_KT, cruise_ms, support_comms, tacan_hz
 from .model import Flight, FlightState, Pos, Side, StartMode, Waypoint
 from .payloads import dcs_payload
-from .protocol import PREFIX_FLIGHT, group_name, unit_name
+from .protocol import PREFIX_FLIGHT, PREFIX_GROUND, group_name, unit_name
 
 AIR_ENGAGE_M = 60_000      # fighters engage air targets this far from their route
 CRUISE_MS = DEFAULT_CRUISE_KT * KT   # route speed for types without one in catalog.CRUISE_KT
@@ -71,6 +72,16 @@ WEAPON_AUTO = 1073741822   # "any suitable weapon" flag the Mission Editor write
 # DCS AI option ids/values (AI.Option.Air)
 OPT_ROE, ROE_WEAPON_FREE, ROE_OPEN_FIRE, ROE_WEAPON_HOLD = 0, 0, 2, 4
 OPT_RTB_ON_BINGO = 6
+OPT_NO_JETTISON = 15       # "Restrict Jettison": AI jets dumped their whole load when a SAM fired at them
+
+# Where SEAD and DEAD flights get their task, before the target (tools/sam_test.py, 2026-12-23). At the target, or for SEAD
+# even at the IP, the site fired first and they fired nothing; from 40 nm, HARMs and Kh-58s destroyed its radars.
+SEAD_FROM_M = 74_080.0     # 40 nm: also DEAD with glide weapons
+DEAD_FROM_M = 30_000.0     # the rest: bombs and short missiles, behind their SEAD (the planner's IP)
+STANDOFF_WEAPONS = ("AGM-154",)
+# What AI flights carry instead of the planner's load, which players keep: AI jets' JSOWs destroyed nothing (0 of 8).
+AI_LOADOUT = {("F-16C_50", "DEAD"): "AIM-120C*2, AIM-9X*2, GBU-12*4, FUEL*2, ECM, TGP",
+              ("FA-18C_hornet", "DEAD"): "AIM-9X*2, AIM-120C-5*1, GBU-38*4, GBU-12*4, ATFLIR, FUEL"}
 
 
 @dataclass
@@ -234,6 +245,51 @@ def _bomb_on_the_way_in(points: list[dict], aircraft_type: str = "") -> None:
         i += 1
 
 
+def _engage_on_the_way_in(points: list[dict], loadout: str, attack: tuple[str, str] | None = None) -> None:
+    """A SEAD or DEAD task (on the point over the site) moved to one put in where the route last comes within
+    ``SEAD_FROM_M`` or ``DEAD_FROM_M`` of it; if the flight starts nearer, a little after its first point, as for bombs.
+    ``attack`` (its group and its site's): there the mission bridge makes the site itself its target."""
+    i = next((i for i, p in enumerate(points) if i and any(
+        t["id"] == "EngageTargetsInZone" for t in (p.get("task") or {}).get("params", {}).get("tasks", []))), None)
+    if i is None:
+        return
+    site = points[i]
+    zone = next(t for t in site["task"]["params"]["tasks"] if t["id"] == "EngageTargetsInZone")["params"]
+    if zone["targetTypes"] != ["Air Defence"]:
+        return   # CAS
+    far = zone["zoneRadius"] > ATTACK_RADIUS_M["DEAD"] or any(w in loadout for w in STANDOFF_WEAPONS)
+    r = SEAD_FROM_M if far else DEAD_FROM_M
+
+    def away(p: dict) -> float:
+        return math.hypot(p["x"] - site["x"], p["y"] - site["y"])
+    j = next((j for j in range(i - 1, -1, -1) if away(points[j]) > r), None)   # the leg that comes within it
+    a, b = points[j if j is not None else 0], points[j + 1 if j is not None else 1]
+    d = math.hypot(b["x"] - a["x"], b["y"] - a["y"])
+    if j is None:
+        k = min(0.5, BOMB_FROM_M / d) if d else 0.5
+    else:
+        lo, hi = 0.0, 1.0   # a is outside, b inside (or on) it
+        for _ in range(30):
+            k = (lo + hi) / 2
+            out = math.hypot(a["x"] + k * (b["x"] - a["x"]) - site["x"], a["y"] + k * (b["y"] - a["y"]) - site["y"]) > r
+            lo, hi = (k, hi) if out else (lo, k)
+        if j == 0:
+            k = max(k, min(0.5, BOMB_FROM_M / d) if d else 0.5)   # not on the first point: DCS ignores it there
+    if attack is not None:
+        tasks = site["task"]["params"]["tasks"]
+        tasks.insert(0, _task(1, "WrappedAction", {"action": {"id": "Script", "params": {
+            "command": f'CampaignBridge.attack_group("{attack[0]}", "{attack[1]}")'}}}))
+        for n, t in enumerate(tasks, start=1):
+            t["number"] = n
+    points.insert((j or 0) + 1, {**{key: v for key, v in b.items() if key not in ("task", "airdromeId")},
+                                 "type": "Turning Point", "action": "Turning Point", "task": site.pop("task"),
+                                 "x": a["x"] + k * (b["x"] - a["x"]), "y": a["y"] + k * (b["y"] - a["y"])})
+
+
+def ai_loadout(aircraft_type: str, mission: str, loadout: str) -> str:
+    return AI_LOADOUT.get((aircraft_type, mission.upper()), loadout)
+
+
 def _first_tasks(flight: Flight, side: Side | None = None, radio_mhz: float | None = None) -> list[dict]:
     # Fighters are weapons free. Everything else fires only at what its tasks name (open fire):
     # weapons free, Run 15's CAS lead left its attack to go after an SA-6 32 nm off its route.
@@ -252,6 +308,8 @@ def _first_tasks(flight: Flight, side: Side | None = None, radio_mhz: float | No
                   _task(4, "WrappedAction", {"action": {"id": "EPLRS", "params": {"value": True}}})]
     elif mission == "TANKER":
         tasks.append(_task(3, "Tanker", {}))
+    if mission in ("SEAD", "DEAD"):
+        tasks.append(_option(len(tasks) + 1, OPT_NO_JETTISON, True))
     freq = comms_of(flight, side).get("freq_mhz") or radio_mhz
     if freq:
         tasks.append(_task(len(tasks) + 1, "WrappedAction", {"action": {"id": "SetFrequency", "params": {
@@ -301,7 +359,7 @@ def build_flight_spawn(flight: Flight, aircraft_type: str, side: Side, *,
                        takeoff: Takeoff | None = None, uncontrolled: bool = False,
                        speed_ms: float | None = None, number: int | None = None,
                        orbit_left_s: float | None = None, tails: list[str] | None = None,
-                       radio_mhz: float | None = None) -> FlightSpawn:
+                       radio_mhz: float | None = None, players: bool = False) -> FlightSpawn:
     """DCS spawn for ``flight``.
 
     AIR starts begin at the flight's last known position (``pos``/``alt_m``/``hdg``/``speed_ms``,
@@ -311,6 +369,7 @@ def build_flight_spawn(flight: Flight, aircraft_type: str, side: Side, *,
     by default it comes from the flight id. ``orbit_left_s`` shortens an ORBIT the flight is
     already in (its next waypoint) to what's left of it. ``tails``, one per aircraft in order, are
     their board numbers instead (the airframes' tails, campaign/model.py ``Squadron.tail``).
+    ``players``: a players' group, whose steerpoints are the flight's waypoints and no others.
     """
     speed_ms = speed_ms or cruise_ms(aircraft_type)
     if flight.aircraft < 1:
@@ -387,6 +446,9 @@ def build_flight_spawn(flight: Flight, aircraft_type: str, side: Side, *,
                            "speed_locked": True, "type": "Turning Point", "action": "Turning Point"})
     points += [_point(wp, speed_ms, orbit_left_s if i == 0 else None) for i, wp in enumerate(route)]
     _bomb_on_the_way_in(points, aircraft_type)
+    if flight.mission.upper() in ("SEAD", "DEAD") and not players:
+        at = next((w.params.get("site") for w in route if w.action == "DEAD"), None)
+        _engage_on_the_way_in(points, flight.loadout, (gname, group_name(PREFIX_GROUND, str(at))) if at else None)
     first = points[0]
     if escort is not None:
         first.setdefault("task", {"id": "ComboTask", "params": {"tasks": []}})["params"]["tasks"].insert(

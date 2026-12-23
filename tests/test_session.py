@@ -99,6 +99,11 @@ class ClientGroupTests(unittest.TestCase):
         self.assertEqual(u1["dtc"], "uzi_4_1")
         self.assertNotIn("dtc", u2)
         self.assertEqual(json.loads(files["DTC/uzi_4_1.dtc"])["data"]["terrain"], "Syria")
+        # A DEAD flight's: the AI's point 16 or 40 nm before the site isn't one of its steerpoints.
+        n = len(group["points"])
+        with mock.patch.object(f, "mission", "DEAD"), mock.patch.object(f.waypoints[-1], "action", "DEAD"):
+            dead, _ = client_group(f, "FA-18C_hornet", w.state.squadrons["blue_sq"].side, TAKEOFF)
+        self.assertEqual(len(dead["points"]), n)
         cold, _ = client_group(f, "FA-18C_hornet", w.state.squadrons["blue_sq"].side, TAKEOFF, cold=True)
         self.assertEqual((cold["start"], cold["points"][0]["type"]), ("cold", "TakeOffParking"))
 

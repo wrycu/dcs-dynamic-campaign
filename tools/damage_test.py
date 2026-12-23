@@ -68,7 +68,20 @@ def dist(a: Pos, b: Pos) -> float:
     return math.hypot(a.x - b.x, a.y - b.y)
 
 
+def immortal(spawn: dict[str, Any], invisible: bool = True) -> None:
+    """A spawn_group payload whose aircraft can't be shot down (nor, if ``invisible``, are shot at)."""
+    tasks = spawn["group"]["route"]["points"][0]["task"]["params"]["tasks"]
+    for n, command in enumerate(("SetImmortal", "SetInvisible")[:2 if invisible else 1]):
+        tasks.insert(n, {"number": 0, "auto": False, "enabled": True, "id": "WrappedAction",
+                         "params": {"action": {"id": command, "params": {"value": True}}}})
+    for n, task in enumerate(tasks, start=1):
+        task["number"] = n
+
+
 class DamageTest:
+    """The players in the air near what's tested, and a menu of steps. tools/sam_test.py is another of these."""
+    TITLE, MENU = "Damage test", MENU
+
     def __init__(self, engine: Engine, jet: str) -> None:
         self.e, self.st, self.s = engine, engine.state, engine.session
         self.objs = engine.scenario.theater.objectives
@@ -81,6 +94,9 @@ class DamageTest:
         self.impacts: dict[str, list[tuple[str, Pos]]] = {}   # who dropped it -> (bomb, where it landed)
         self.wanted: dict[str, float] = {}     # what should still be down in the next mission
         self.busy: set[str] = set()
+        self.tasks: set[asyncio.Task] = set()  # the steps under way
+        self.loading = self.up = False         # its own mission: on its way, and running (not the one it found)
+        self.serial = random.randrange(100, 900)   # its flights' names aren't an earlier run's: DCS still knows those
         self.wrap()
 
     def nearest(self, type_: ObjectiveType, p: Pos) -> Any:
@@ -97,36 +113,59 @@ class DamageTest:
 
         async def with_jets(when: Any) -> bool:
             await self.new_flight()
-            return await catch_up(when)
+            self.loading = await catch_up(when)
+            return self.loading
 
         async def then_menu(hello: Any, new_run: bool) -> None:
+            if new_run:   # steps under way were the last mission's
+                self.up, self.loading = self.loading, False
+                for t in list(self.tasks):
+                    t.cancel()
+                self.tasks.clear()
+                self.busy.clear()
             await connected(hello, new_run)
-            if self.flight is not None and self.flight.slots:
-                await self.call("menu", {"audience": "coalition:blue", "root": "Damage test",
-                                         "items": [{"label": t, "key": k} for k, t in MENU]})
+            if self.up and self.flight is not None and self.flight.slots:
+                await self.call("menu", {"audience": "coalition:blue", "root": self.TITLE,
+                                         "items": [{"label": t, "key": k} for k, t in self.MENU]})
                 if new_run:
                     e.background(self.seat())
                     if self.n > 1:
                         e.background(self.check_next())
 
         def event(data: dict[str, Any]) -> None:
+            if not self.up:
+                # After a restart DCS sends the last mission's events again: menu choices, and a take-off that
+                # had the new flight down as flown, so it got no jets.
+                return
             on_event(data)
             if data.get("kind") == "impact" and isinstance(data.get("pos"), dict):
                 self.impacts.setdefault(str((data.get("shooter") or {}).get("name")), []).append(
                     (str(data.get("weapon")), Pos(data["pos"]["x"], data["pos"]["y"])))
-            if data.get("kind") == "menu_select" and str(data.get("key")).startswith("dt_"):
+            if data.get("kind") == "menu_select" and str(data.get("key")) in dict(self.MENU):
                 e.background(self.run(str(data["key"])))
 
         def place(group: dict[str, Any], base: Pos) -> None:
-            back = toward(self.factory.pos, self.base.pos)   # the airfield ahead, the factory beyond it
-            air_start(group, off(self.base.pos, back, START_NM * NM), START_FT * FT, (back + math.pi) % (2 * math.pi))
+            air_start(group, *self.start())
 
         s.catch_up, e.mission_connected, e.on_event, s.place_air_start = with_jets, then_menu, event, place
+
+    def start(self) -> tuple[Pos, float, float]:
+        """Where the players' jets start: the position, height (m) and heading (radians)."""
+        back = toward(self.factory.pos, self.base.pos)   # the airfield ahead, the factory beyond it
+        return off(self.base.pos, back, START_NM * NM), START_FT * FT, (back + math.pi) % (2 * math.pi)
+
+    def route(self) -> list[Pos]:
+        """Their waypoints, before their base."""
+        return [self.base.pos, self.factory.pos]
+
+    def steps(self) -> dict[str, Any]:
+        return {"dt_runway": self.runway, "dt_vehicles": self.vehicles, "dt_jet": self.jet, "dt_site": self.site,
+                "dt_next": self.next}
 
     def say(self, text: str, ok: bool | None = None) -> None:
         text = ("" if ok is None else "OK: " if ok else "FAILED: ") + text
         log.info("DAMAGE-TEST %s", text)
-        self.e.say(f"DAMAGE TEST  {text}", duration=25, log_it=False)
+        self.e.say(f"{self.TITLE.upper()}  {text}", duration=25, log_it=False)
 
     async def call(self, op: str, data: dict[str, Any], hooks: bool = False) -> dict[str, Any]:
         try:
@@ -149,12 +188,12 @@ class DamageTest:
             self.say("no players found: is the Hooks script connected? No jet in this mission.", ok=False)
             return
         self.n += 1
-        fid, p = f"blue_damage_test_{self.n}", self.base.pos
+        fid = f"blue_{self.TITLE.lower().replace(' ', '_')}_{self.serial + self.n}"
         number = assign_number(self.st, Side.BLUE, fid)
-        alt = START_FT * FT
-        f = Flight(id=fid, package_id="", squadron_id=self.squadron.id, callsign=f"Tester {self.n}", mission="CAS",
+        alt = self.start()[1]
+        f = Flight(id=fid, package_id="", squadron_id=self.squadron.id, callsign=f"Tester {self.serial + self.n}", mission="CAS",
                    aircraft=len(ucids), loadout=pick_loadout(self.squadron.aircraft_type, "CAS"),
-                   waypoints=[Waypoint(p, alt), Waypoint(self.factory.pos, alt),
+                   waypoints=[*(Waypoint(p, alt) for p in self.route()),
                               Waypoint(self.objs[self.squadron.base_id].pos, 0.0, action="LAND",
                                        params={"base": self.squadron.base_id})],
                    takeoff_time=self.st.clock + FLY_OPEN_S / 2, start=StartMode.RAMP_HOT, player_preferred=True,
@@ -189,14 +228,17 @@ class DamageTest:
         if key in self.busy:
             return self.say("already on it")
         self.busy.add(key)
+        me = asyncio.current_task()
+        self.tasks.add(me)
         try:
-            await {"dt_runway": self.runway, "dt_vehicles": self.vehicles, "dt_jet": self.jet, "dt_site": self.site,
-                   "dt_next": self.next}[key]()
+            await self.steps()[key]()
         except Exception as err:  # noqa: BLE001 - say it, keep the server up
             log.exception("DAMAGE-TEST %s", key)
             self.say(f"{key[3:]} broke: {err}", ok=False)
         finally:
-            self.busy.discard(key)
+            if me in self.tasks:   # else a new mission has begun, and may have the same step under way
+                self.tasks.discard(me)
+                self.busy.discard(key)
 
     def function(self, oid: str) -> float:
         return self.st.objectives[oid].function(self.objs[oid])
@@ -250,11 +292,7 @@ class DamageTest:
             for task in (t for p in points for t in p.get("task", {}).get("params", {}).get("tasks", [])):
                 if expend and task["id"] == "Bombing":
                     task["params"]["expend"] = expend
-            for n, command in enumerate(("SetImmortal", "SetInvisible")):   # nothing shoots it down on the way
-                points[0]["task"]["params"]["tasks"].insert(n, {"number": 0, "auto": False, "enabled": True, "id": "WrappedAction",
-                                                                "params": {"action": {"id": command, "params": {"value": True}}}})
-            for n, task in enumerate(points[0]["task"]["params"]["tasks"], start=1):
-                task["number"] = n
+            immortal(spawn)   # nothing shoots it down on the way
             name = f"Damage test bomber {self.bombers}"   # not a campaign flight's name: nobody's strike
             spawn["group"]["name"], spawn["group"]["units"][0]["name"] = name, name + "-1"
             if await self.call("spawn_group", spawn):
@@ -386,7 +424,8 @@ class DamageTest:
                      f"working at {self.function(oid):.0%}", bool(gone) and not up)
 
 
-def make(jet: str, save: Path | None = SAVE, **more: Any) -> DamageTest:
+def make(jet: str, save: Path | None = SAVE, test: type[DamageTest] = DamageTest,
+         ghosts: tuple[str, ...] = ("King Abdullah II",), **more: Any) -> Any:
     """The server on a new war of its own, and the test on it."""
     settings = load_settings(DEFAULT_CONFIG if DEFAULT_CONFIG.exists() else None)
     settings.server.see_all = True
@@ -394,19 +433,20 @@ def make(jet: str, save: Path | None = SAVE, **more: Any) -> DamageTest:
     new_state = scenario.new_state
     scenario.new_state = lambda seed="": new_state(seed=SEED)
     # A ghost player at the airfield: its garrison and jets stay in DCS wherever the players fly.
-    engine = Engine(settings, scenario, None, save_path=save, ghosts=["King Abdullah II"], **more)
+    engine = Engine(settings, scenario, None, save_path=save, ghosts=list(ghosts), **more)
     engine.campaign_id = uuid.uuid4().hex[:12]   # whatever mission is running isn't its: it loads one
-    return DamageTest(engine, jet)
+    return test(engine, jet)
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+def serve(about: str, save: Path, log_file: str, **more: Any) -> None:
+    """The command line: the server with the test on it, until it's stopped."""
+    ap = argparse.ArgumentParser(description=about)
     ap.add_argument("--jet", default="A-10C_2", choices=["A-10C_2", "F-16C_50", "FA-18C_hornet", "F-15ESE"])
     args = ap.parse_args()
     Path("build").mkdir(exist_ok=True)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname).1s %(message)s", datefmt="%H:%M:%S",
-                        handlers=[logging.StreamHandler(), logging.FileHandler("build/damage_test.log", encoding="utf-8")])
-    test = make(args.jet)
+                        handlers=[logging.StreamHandler(), logging.FileHandler(log_file, encoding="utf-8")])
+    test = make(args.jet, save, **more)
 
     async def run() -> None:
         stop, loop = asyncio.Event(), asyncio.get_running_loop()
@@ -414,6 +454,10 @@ def main() -> None:
             loop.add_signal_handler(sig, stop.set)
         await test.e.run(stop)
     asyncio.run(run())
+
+
+def main() -> None:
+    serve(__doc__.split("\n\n")[0], SAVE, "build/damage_test.log")
 
 
 if __name__ == "__main__":

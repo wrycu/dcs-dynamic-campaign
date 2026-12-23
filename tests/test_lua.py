@@ -34,6 +34,12 @@ class LuaTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     @unittest.skipUnless(LUAJIT, "luajit not installed")
+    def test_lua_attack_group(self):
+        r = subprocess.run([LUAJIT, "tests/lua/test_attack_group.lua"], cwd=ROOT,
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    @unittest.skipUnless(LUAJIT, "luajit not installed")
     def test_lua_impacts(self):
         r = subprocess.run([LUAJIT, "tests/lua/test_impacts.lua"], cwd=ROOT,
                            capture_output=True, text=True)

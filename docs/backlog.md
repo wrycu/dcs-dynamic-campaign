@@ -529,8 +529,9 @@ support flights as real campaign flights, from real squadrons, that can be lost.
 - **Still to do:** destroyed statics as wrecks are done for the works,
   depots and camps (items 43, 44). Dams do nothing.
 - **AI strikes in DCS** (2026-12-23): bombers get their task on the way in, and each type its height, bombs and number a pass
-  (docs/testing-in-dcs.md, Run 86; `python3 -m tools.damage_test` shows them). SEAD and DEAD flights still get theirs at the
-  target: to be tested.
+  (docs/testing-in-dcs.md, Run 86; `python3 -m tools.damage_test` shows them). SEAD and DEAD flights
+  get theirs 40 or 16 nm before the site, may not dump their load, and AI Vipers and Su-24s have new DEAD loads
+  (2026-12-23, by `python3 -m tools.sam_test`). DEAD flights attack their site's group by name.
 - **What industrial sites do** (built 2026-12-22; a factory's and a power plant's damage seen in DCS): campaign/industry.py. Factories make the side's new vehicles (all
   gone: 40% still come, from abroad); refineries and fuel depots restock its airfields' fuel (all gone: a quarter of
   the rate); power plants and substations feed factories and runway repairs within 60 km (all gone: half). The

@@ -2506,3 +2506,94 @@ five Su-24s at that height, BetAB-500s and FAB-500s, on Auto, Two and All: does 
 
 None hit the runway. A Su-24's strikes now carry FAB-500s and drop two from 15,000 ft (one pass of each was flown, so the
 order may be partly luck). The button is back to one of each type as the campaign sends them.
+
+## Do SEAD and DEAD flights attack? The SAM test
+
+`tools/sam_test.py` works like the damage test, on its own war (`build/saves/sam_test.json`). Stop the usual server, have
+any mission running in DCS, then:
+
+```bash
+python3 -m tools.sam_test          # --jet as for the damage test
+```
+
+It loads its mission; pick blue and you're in the air over the desert east of H4, invisible to SAMs. Then it all starts
+by itself: a pair at each SAM site round you (SA-6s against blue, Hawks against red), each trying something else (`CASES` in
+the tool). SAMs only fire at the other side, so red's lanes lie between blue's. The SAMs shoot back, but can't shoot anyone down.
+
+Each result is said as it ends, and all together at the end, 17 minutes at most. `build/sam_test.log` has every shot, what
+was only dumped, where it landed, and the sites' radars on and off. A SEAD flight is also OK if the site was silent for 60 s or
+more. F10 > Other > SAM test runs them all again.
+
+**First runs (2026-12-23), from 24 nm, no SEAD ahead,** with the task at the target (as the campaign has it) or from the IP, 16 nm.
+What was really fired is from dcs.log: most of what the test first called "fired" was dumped to get away from a SAM.
+
+| Flight | Really fired | Destroyed |
+|---|---|---|
+| F-16C SEAD, at the target | nothing; dumped its 4 HARMs | nothing |
+| F-16C SEAD, from the IP | 1 HARM of 4, which hit the SA-6's radar but didn't destroy it | nothing |
+| Su-17 SEAD, from the IP | 2 Kh-58s of 4, both hit | the Hawk's search radar |
+| F-16C DEAD, at the target | no JSOW; dumped all 4, then strafed the site with its gun | the radar, by gun |
+| F-16C DEAD, from the IP | all 4 JSOWs, from about 15 nm; no hit seen | nothing |
+| F-15E DEAD, from the IP | nothing; dumped everything 10-12 nm out | nothing |
+| Su-24 DEAD at the target and from the IP, Su-17 DEAD from the IP | nothing; hit by Hawks, all six jets dumped their loads 8-11 nm out | nothing |
+
+The SA-6 fired first, at jets about 17 nm out, so the IP is too late as well.
+
+**Weapons alone (2026-12-23), at Hawks that hold fire:** Su-24s' TV-guided Kh-29Ts hit with all 4, and a Su-17's first one
+hit too, from 4-5 nm. Su-24s' laser-guided KAB-500s: 3 dropped from 20,000 ft, nothing destroyed when last looked at.
+Each jet fires one weapon a pass, and a pass takes 1.5 minutes or more.
+
+**All at once (2026-12-23):** nobody dumped anything, with "Restrict Jettison" or without. What destroyed what is from dcs.log.
+
+| Flight | Fired | Result |
+|---|---|---|
+| F-16C SEAD from 40 nm, three ways | a HARM at 40 nm each | the SA-6's radar destroyed, all three |
+| F-16C DEAD from 40 nm, alone and behind SEAD | all 8 JSOWs, 29-38 nm out | no kill by a JSOW; they strafed the sites afterwards |
+| F-15E DEAD from 16 nm, behind SEAD | 3-4 GBU-12s, from 5-6 nm | all 4 launchers by the end (SEAD had the radar) |
+| F-15E DEAD, alone, not evading | 4 GBU-12s | radar and 3 launchers |
+| Su-17 SEAD from 40 nm | 3 Kh-58s, 4 Kh-25MLs | both radars, 2 launchers, the command post |
+| Su-24 DEAD, Kh-29Ts, alone, not evading | all 4 | 2 radars, 2 launchers; hit twice by Hawks |
+| Su-24 and Su-17 DEAD, Kh-29Ts, behind SEAD | nothing: came within 5.5-6.4 nm and went home | what was destroyed was their SEAD's |
+| Su-24 DEAD, the campaign's laser weapons, Hawks holding fire | nothing in 14 minutes | nothing |
+| Su-17 DEAD, the campaign's laser weapons, Hawks holding fire | 4 Kh-25MLs from under 2 nm, no Kh-29L | 2 radars, a launcher |
+
+Open: why the Su-24s and Su-17s behind SEAD never fired. Perhaps they don't find a site whose radars are dead; AttackGroup, which
+names the target, might do it. The summary's "destroyed" counts the SEAD pair's and guns' kills too, and it closed the JSOW lanes
+before the late ones.
+
+**In the campaign since (2026-12-23), for AI flights:** SEAD and JSOW flights get their task 40 nm before the site, other DEAD
+flights 16 nm; SEAD and DEAD may not dump their load; AI Vipers' DEAD load is GBU-12s (players keep JSOWs) and the Su-24's
+Kh-29Ts. Players' steerpoints are as before.
+
+**Nine pairs, all DEAD behind SEAD (2026-12-23):** no SA-6 fired: each site's radar was hit by a HARM from 40 nm. The Hawks fired 11
+times, at the Su-17s flying SEAD, and hit three.
+
+| Flight | Fired | Killed itself |
+|---|---|---|
+| F-16C SEAD, as the campaign | 1 HARM | radars off for the rest of the run |
+| F-16C DEAD, GBU-12s: searching the area, and AttackGroup | 4 each | 3 each |
+| F/A-18C DEAD, GBU-38s and GBU-12s | 4 GBU-38s, 7-8 nm out | 4 |
+| Su-24 DEAD, Kh-29Ts, searching the area from 16 and from 40 nm | nothing, both | nothing |
+| Su-24 DEAD, Kh-29Ts, AttackGroup | 4 | 4 |
+| Su-17 DEAD, AttackGroup: Kh-29Ts | 4 | 4 |
+| Su-17 DEAD, AttackGroup: Kh-25MLs and Kh-29Ls | 1 Kh-25ML | 1 |
+
+So red's jets don't find a site whose radars are dead. **In the campaign since:** where a DEAD flight's attack starts, the mission script
+makes its site's group its target (`CampaignBridge.attack_group`; a Script task on the route, as the site often isn't in DCS when the
+flight spawns), and it searches the area if the site isn't there. AI Hornets' DEAD load is GBU-38s and GBU-12s (players
+keep JSOWs), the Su-17's Kh-29Ts. The test now sends each type that
+flies DEAD just as the campaign does, behind SEAD.
+
+**Six types, as the campaign sends them (2026-12-23): confirmed.** All six found their site by name at the attack point ("attacking
+SAM test site ..." in dcs.log), and every weapon fired killed something. Nobody dumped. An SA-6 fired once and the Hawks 3 times, no hits.
+
+| DEAD flight | Fired | Killed itself | Site's vehicles gone |
+|---|---|---|---|
+| F-16C | 3 GBU-12s | 3 | 3 of 5 |
+| F/A-18C | 5 GBU-38s | 5 | 5 of 5 |
+| F-15E | 4 GBU-12s | 4 | 4 of 5 |
+| A-10C | 4 AGM-65Ds, 8.6-9.5 nm out | 4 | 5 of 5 |
+| Su-24 | 4 Kh-29Ts | 4 | 6 of 6 |
+| Su-17 | 4 Kh-29Ts | 4 | 6 of 6 |
+
+**To see:** the same in the real campaign.

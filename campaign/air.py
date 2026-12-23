@@ -30,7 +30,7 @@ from typing import Any, Awaitable, Callable
 
 from .catalog import flight_cruise_ms
 from .comms import ai_radio
-from .flight_spawn import (ATTACK_RADIUS_M, ESCORT_POS, ORBIT_DEFAULT_S, Takeoff, build_flight_spawn, escort_orbit,
+from .flight_spawn import (ATTACK_RADIUS_M, ESCORT_POS, ORBIT_DEFAULT_S, Takeoff, ai_loadout, build_flight_spawn, escort_orbit,
                            flight_number_hint)
 from .model import CampaignState, Flight, FlightState, Pos, Side, SpawnState, StartMode
 from .protocol import PREFIX_FLIGHT, Hello, Op, as_list, group_name, parse_dcs_name, unit_name
@@ -138,6 +138,8 @@ class AirSpawner:
             orbit_left = max(0.0, flight.hold_until - self.state.clock)
         frames = (sq.hold(flight.aircraft, self.state.held(sq.id, flight.id), flight.airframes) if first_launch
                   else list(flight.airframes))
+        if first_launch:   # flown by the AI after all: what works for it
+            flight.loadout = ai_loadout(sq.aircraft_type, flight.mission, flight.loadout)
         spec = build_flight_spawn(flight, sq.aircraft_type, sq.side, takeoff=takeoff, uncontrolled=uncontrolled,
                                   number=number, orbit_left_s=orbit_left,
                                   speed_ms=flight_cruise_ms(self.state, flight),

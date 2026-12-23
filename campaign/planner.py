@@ -117,20 +117,22 @@ SEAD_WORDS = ("AGM-88", "HARM", "Kh-58", "Kh58", "Kh-25MP", "Kh25MP", "Kh-31P", 
 # data/custom_payloads.json; other types by DEAD_WORDS.
 # - F-16C: 2 AGM-154A JSOW. JSOW-A's bomblets are made for soft, spread-out targets such as SAM
 #   sites, from outside an SA-6's reach; USAF Vipers used JDAMs and WCMD cluster bombs the same way.
+#   For players: AI Vipers get GBU-12s, AI Hornets GBU-38s and GBU-12s (flight_spawn.AI_LOADOUT).
 # - F/A-18C: 4 AGM-154A: the Navy's DEAD weapon (its first combat use was by Hornets against
 #   Iraqi air defence sites, 1998-99).
 # - F-15E: 4 GBU-12 and 3 CBU-103 on its CFTs: lasers for the radars, wind-corrected cluster
 #   bombs for the launchers (Desert Storm's GBU-12 and CBU-87 load, with the later WCMD tail).
 # - A-10C: Mavericks for the radars and launchers, cluster bombs for the rest.
-# - Su-24M: 2 Kh-29L and 2 KAB-500L, laser-guided from its own Kaira designator, with R-60Ms.
-# - Su-17M4 (Su-22): 2 Kh-29L and 2 Kh-25ML (laser, its Klen-PS designator), with R-60s.
+# - Su-24M: 2 Kh-29T, TV-guided, with R-60Ms. In DCS the AI's never fired its laser-guided Kh-29Ls, and its
+#   KAB-500Ls missed; all 8 Kh-29Ts hit (tools/sam_test.py).
+# - Su-17M4 (Su-22): 2 Kh-29T too; its laser-guided Kh-25MLs were only fired from 1-2 nm, its Kh-29Ls never.
 DEAD_LOADOUT = {
     "F-16C_50": "AIM-120C*2, AIM-9X*2, AGM-154A*2, FUEL*2, ECM, TGP",
     "FA-18C_hornet": "AIM-9X*2, AIM-120C-5*1, AGM-154A*4, ATFLIR, FUEL",
     "F-15ESE": "AIM-120C x 2, AIM-9M x 2, GBU-12 x 4, CBU-103 x 3, TGP, NVP, Fuel Tank x 2",
     "A-10C_2": "AGM-65D*4, CBU-97*2, CBU-87*2, TGP, ECM, AIM-9*2",
-    "Su-24M": "Kh-29L*2,KAB-500L*2,R-60M*2",
-    "Su-17M4": "Kh-25ML*2,Kh-29L*2,R-60*2",
+    "Su-24M": "Kh-29T*2,R-60M*2",
+    "Su-17M4": "Kh-29T*2,R-60M*2,Fuel*2",
 }
 # DEAD for other types: guided bombs, stand-off and guided missiles, and a pod to aim them.
 DEAD_WORDS = ("GBU-38", "GBU-31", "GBU-12", "GBU-54", "AGM-154", "CBU-97", "CBU-105", "AGM-65", "Kh-29", "Kh-25ML",

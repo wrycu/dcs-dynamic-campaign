@@ -136,7 +136,7 @@ def client_group(f: Flight, aircraft_type: str, side: Side, takeoff: Takeoff, *,
     and lines on the HSD, its only cartridge (its steerpoints stay the mission's; untested in DCS)."""
     start = StartMode.RAMP_COLD if cold else StartMode.RAMP_HOT
     spawn = build_flight_spawn(dataclasses.replace(f, start=start, next_wp=0), aircraft_type, side, takeoff=takeoff,
-                               number=f.number or None, speed_ms=cruise_ms, tails=tails)
+                               number=f.number or None, speed_ms=cruise_ms, tails=tails, players=True)
     g = spawn.data["group"]
     # Each waypoint named as the kneeboard names it (IP, TGT, EGRESS...), in the jet too: the route's
     # points (the take-off point first) for every type, the Hornet's cartridge below.

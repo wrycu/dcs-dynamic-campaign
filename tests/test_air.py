@@ -113,6 +113,38 @@ class BuildTests(unittest.TestCase):
         self.assertEqual((t["id"], t["params"]["zoneRadius"], t["params"]["targetTypes"]),
                          ("EngageTargetsInZone", 3_000, ["Air Defence"]))
 
+    def test_sead_and_dead_have_their_task_well_before_the_site(self):
+        """At the site they fired nothing: it fired first (tools/sam_test.py). Never on the first point."""
+        def engage(mission, loadout, xs, **more):
+            action = mission
+            wps = [Waypoint(Pos(x, 0), 6_000) for x in xs[:-1]] + [
+                Waypoint(Pos(xs[-1], 0), 6_000, action=action, params={"radius_m": 15_000 if mission == "SEAD" else 3_000}),
+                Waypoint(Pos(xs[-1], 20_000), 6_000)]
+            f = flight(mission=mission, loadout=loadout, wps=wps)
+            f.pos, f.alt_m = Pos(0, 0), 6_000
+            g = build_flight_spawn(f, "F-16C_50", Side.BLUE, **more).data["group"]["route"]["points"]
+            self.assertIn(15, [t["params"]["action"]["params"].get("name") for t in g[0]["task"]["params"]["tasks"]
+                               if t["id"] == "WrappedAction"])   # no dumping the load when fired at
+            return len(g), [round(p["x"]) for p in g for t in (p.get("task") or {}).get("params", {}).get("tasks", [])
+                            if t["id"] == "EngageTargetsInZone"]
+        gbu, jsow = "AIM-120C*2, AIM-9X*2, GBU-12*4, FUEL*2, ECM, TGP", "AIM-120C*2, AIM-9X*2, AGM-154A*2, FUEL*2, ECM, TGP"
+        route = (20_000, 100_000, 170_000, 200_000)
+        self.assertEqual(engage("SEAD", "", route), (7, [125_920]))
+        self.assertEqual(engage("DEAD", jsow, route), (7, [125_920]))
+        self.assertEqual(engage("DEAD", gbu, (20_000, 200_000)), (5, [170_000]))
+        self.assertEqual(engage("SEAD", "", (50_000,)), (4, [5_500]))   # back in DCS nearer than that
+        # A DEAD flight's site is its target by name, looked up once it's there; its area is still searched after.
+        f = flight(mission="DEAD", loadout=gbu, wps=[Waypoint(Pos(100_000, 0), 6_000),
+                                                     Waypoint(Pos(200_000, 0), 6_000, action="DEAD", params={"site": "red_sa6_1"})])
+        f.pos, f.alt_m = Pos(0, 0), 6_000
+        g = build_flight_spawn(f, "F-16C_50", Side.BLUE).data["group"]
+        script, zone = g["route"]["points"][2]["task"]["params"]["tasks"]
+        self.assertEqual(script["params"]["action"], {"id": "Script", "params": {
+            "command": f'CampaignBridge.attack_group("{g["name"]}", "gu:red_sa6_1")'}})
+        self.assertEqual((script["number"], zone["number"], zone["id"]), (1, 2, "EngageTargetsInZone"))
+        # Players' steerpoints are the flight's waypoints, no others.
+        self.assertEqual(engage("SEAD", "", route, players=True), (6, [200_000]))
+
     def test_ferry_holds_fire(self):
         g = build_flight_spawn(flight(mission="FERRY", loadout=""), "MiG-29A", Side.RED).data["group"]
         first = g["route"]["points"][0]["task"]["params"]["tasks"]
