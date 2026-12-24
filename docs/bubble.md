@@ -89,14 +89,9 @@ The Hornet data cartridge loads its waypoints after the MUMI transfer.
 
 ## Not done yet
 
-- **Movement.** Spawned formations hold position; nothing gives them a route from their `GroundOrder`. Aggregated movement belongs to the ground-war simulation.
-- **Terrain checks.** Layouts are not checked for water or buildings. A `query` for `land.getSurfaceType` would let the engine nudge positions.
-- **AI-only fights.** Only players are observers. Two AI forces meeting far from players need abstract resolution, or the AI flight involved could be added as an observer.
-- **Flights.** AI flights are always spawned by the ATO for now. A flight bubble (aggregating AI flights far from players) is a later step.
-- **Shots.** The bridge doesn't forward `S_EVENT_SHOT`, so a SAM that fires without killing anything isn't pinned. Its despawn radius is far outside its envelope, so this should be harmless.
 - **SAM emission control.** A SAM spawns radiating: its search radar comes up as soon as it's spawned, 5 nm or more outside its missile range. In the 2026-11-16 test, the SA-6 locked the player almost immediately at about 16.9 nm. Real sites, and BMS, keep radars dark or radiate on a schedule, so a pilot can't count on the RWR to tell them where a SAM is. To do:
   - Give each air-defence site a doctrine in the campaign model: always on, on a schedule (on/off windows, randomized per site), or ambush (dark until a target is within a fraction of its range).
   - Apply it after the spawn: set the group's alarm state to GREEN (dark) or RED (radiating) from a timer, or set emissions directly where the unit supports it.
   - The site keeps its on/off state across spawns, so its timetable doesn't restart every time it spawns.
   - Despawning a radiating site resets nothing in the campaign model.
-  - A HARM shot (needs `S_EVENT_SHOT`, see **Shots**) can make a site shut down for a while.
+  - A HARM shot (the bridge's `shot` event covers only ground units firing at aircraft so far) can make a site shut down for a while.

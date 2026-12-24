@@ -6,6 +6,49 @@ they're done in, and which need proving first, is in the [roadmap](roadmap.md). 
 gaps live in each area's "Not done yet" section ([air](air.md#not-done-yet),
 [bubble](bubble.md#not-done-yet)).
 
+## Open items (2026-12-24)
+
+What's left, in short; the details are in each item below. Doubtful entries were checked against the
+code on that date. Update this list when an item is built, seen in DCS or added.
+
+**Next:** balance Southern Syria (60).
+
+**Built, to be seen in DCS**
+- Campaign history, war news held back, pilot records (16); SEAD and DEAD in a real campaign session (51).
+- Depot yards in full, their stock destroyed, supply columns (44); ground crew at other bases, stores hit, the blow-up (64).
+- Recon and its BDA (28); the Viper's threat rings and front (58, needs the module); each campaign's own start (63).
+- AWACS and tankers answering on their new frequencies (62); messages in VR (52).
+- A 4-ship alone; growing flights and two Humvees with 3-4 players (54).
+
+**Left over from built items**
+- Planner: strikes are rare after day 1 and the F-15Es sit idle (44; goes with 60); urgent recon (28);
+  road interdiction (44); holds at the RV, TARCAP/BARCAP (46); terrain masking, SHORAD and AAA in routes (45).
+- Weather: its effect on the war; climates for other maps (12).
+- Ground war (8): march order, smaller mixed groups, several roads, off-road at the end, MANPADS, delaying
+  forces, real town outlines, a watchdog for stuck groups, a captured airbase changing sides during a mission.
+- Supply (9): limited weapon stocks, repairs that need supply. Convoys from ports and factories (44). Dams (15).
+- Support (14): ELINT, JTAC.
+- Players: late joiners, a commit while others ride or wait (54); a pilot roster (11).
+- Taxi page (47): take-off order, departure, frequencies, AI wingmen following it.
+- Cartridges for other jets (58); a GPS weapons page for the Viper (51); walking to the jet (41).
+- Fast time by itself, a cap per session (42); the next campaign without `--new` (19).
+- Theater (7): rail and sea links, ports, FARPs.
+- AI flights ([air](air.md#not-done-yet)): rules of engagement, an attack floor, weapons kept over a respawn, fuel.
+
+**Not started**
+- Knowledge and air defence: what each side detects (10; beliefs about struck targets are done, 28), networked air
+  defence (23; abstract scrambles are done), SAM emission control, SAMs that move (25), targets in one of several places (65).
+- Players' say in the war: commander priorities (20), mission requests (21), diverts (24), editing the plan and
+  loadout (26), building a package (27), flyable recon (56).
+- War: planned offensives (22), carriers (13), CSAR (30), helicopters (31), naval war (32), electronic warfare (33),
+  deeper abstract combat (40).
+- Content and progress: peer and COIN scenarios (1), difficulty settings (38), squadron life (34), stats page,
+  time-lapse replay, scenario editor (37).
+- Server (18): scheduled restarts, admin commands, recovery when DCS crashes.
+- SAM sites on the map's own revetments.
+
+**Dropped:** AWACS calls (36), Discord notifications.
+
 ## 1. Scenarios
 
 Different kinds of war from the same engine. A scenario is a data file (sides, orders of battle,
@@ -526,8 +569,8 @@ support flights as real campaign flights, from real squadrons, that can be lost.
   always for 24 h near an airfield, industrial site or depot; half of them for 120 h elsewhere. Vehicles lost in
   fights outside DCS leave none. **Aircraft** destroyed on the ground at an airfield too, for 24 h: on their spot, or
   for one lost in a strike outside DCS, its last spot or a free one it fits. Nobody parks there until it's cleared.
-- **Still to do:** destroyed statics as wrecks are done for the works,
-  depots and camps (items 43, 44). Dams do nothing.
+- **Destroyed statics as wrecks:** done for the works, depots and camps (items 43, 44).
+- **Still to do:** dams do nothing.
 - **AI strikes in DCS** (2026-12-23): bombers get their task on the way in, and each type its height, bombs and number a pass
   (docs/testing-in-dcs.md, Run 86; `python3 -m tools.damage_test` shows them). SEAD and DEAD flights
   get theirs 40 or 16 nm before the site, may not dump their load, and AI Vipers and Su-24s have new DEAD loads
@@ -1162,8 +1205,8 @@ What shows comes from the campaign state, so it is also worth hitting: a target 
   delivered; one depot struck by the AI in 96 h. **The planner rarely gets to STRIKE at all
   after day 1** (blue's sortie budget goes to CAP, escort, BAI and SEAD; its F-15Es sit idle):
   older than this item, and it keeps depot strikes rare.
-- Not done: factories, ports, fuel depots and refineries (their stock, and what it does);
-  convoys from ports or factories to depots; the planner planning road interdiction (armed
+- Factories, fuel depots and refineries: what they do is built since (item 15, campaign/industry.py).
+- Not done: ports; convoys from ports or factories to depots; the planner planning road interdiction (armed
   reconnaissance along a supply road) rather than a column it has to catch.
 
 ## 45. Routes that avoid the air defence (asked for after Run 27)
@@ -1212,7 +1255,7 @@ the squadron best for the job whose way there is clear and whose whole sortie is
 type's combat radius (catalog.COMBAT_RADIUS_NM; a closer, lesser squadron only when the best can't
 make it; the cheapest way first among equals). SEAD goes after the sites covering that way
 in or the target. Not yet: holds at the RV (the flights get there together only by their timing),
-TARCAP/BARCAP cover, and the abstract air war crediting an escort only when it's really with them.
+TARCAP/BARCAP cover. The abstract air war counts an escort only when it's close by (`air_war.ENGAGE_M`).
 
 A package today is a main flight plus SEAD (if its route crosses a known SAM) and an escort (if
 red fighters can reach it), each flying its own straight route from its own base, timed only to
@@ -1966,4 +2009,4 @@ To do:
 
 ## Also queued
 - SAM emission control: radars on a schedule or in ambush mode ([bubble](bubble.md#not-done-yet)).
-- Air combat and fuel for flights outside DCS ([air](air.md#not-done-yet)).
+- Fuel for flights outside DCS ([air](air.md#not-done-yet)); their air combat is built (campaign/air_war.py).

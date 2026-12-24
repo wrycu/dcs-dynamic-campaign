@@ -23,7 +23,7 @@ How a campaign `Flight` becomes a DCS group and back. The code is in `campaign/f
   - `BOMB`: bomb a point.
   - `EXIT`: leave the map; reaching it counts as getting home.
   - `LAND`: land at an airbase; must be the last waypoint.
-- **On every flight's first point:** weapons free, and RTB on bingo fuel. Fighter missions also engage air targets within 60 km (32 nm) of their route.
+- **On every flight's first point:** rules of engagement (fighters weapons free; escorts of an AWACS and attack flights open fire; non-combat weapons hold), and RTB on bingo fuel. Fighter missions also engage air targets within 60 km (32 nm) of their route.
 - **Loadouts** are the stock DCS ones, by name, from `data/payloads.json`. `python3 -m tools.extract_payloads` rebuilds it from the install after a DCS update. Fuel is a fraction; the bridge converts it to kilograms per aircraft type.
 
 ## Lifecycle
@@ -90,11 +90,9 @@ PLANNED --spawn--> TAXI --takeoff--> ENROUTE --all landed--> LANDED --all shut d
 - Time acceleration speeds up the campaign clock. A flight that reaches EXIT outside DCS returns its aircraft to the squadron.
 
 ## Not done yet
-- **Fighting without DCS.** Flights that aren't in DCS never meet. Air combat away from players needs an abstract resolution, e.g. odds from types, numbers and loadouts.
 - **Fuel without DCS.** Fuel isn't burned on the engine's legs, and a flight's bingo in DCS (RTB) isn't reflected in its route. If a flight that turned home early is taken out of DCS, it goes back to its route.
 - **Weapons after a respawn.** `despawn_group` reports the remaining `ammo`, but a respawned flight gets its full loadout back. Mapping the remaining weapons back onto pylons needs a weapon → pylon catalog.
 - **Parking choice** is naive: the first free fighter-sized spots, with shelters first.
-- **Radio frequencies** are left to DCS defaults.
 - **AI attack dives.** In Run 15 an AI Hornet dove at 55° on armor, fired a Maverick at 2,800 ft above the ground, and flew into it. To try: an attack altitude floor (`AttackGroup` with `altitudeEnabled`), or a different weapon or attack type for Mavericks.
 - **Rules of engagement are a stopgap.** CAS, SEAD and strike flights use ROE open fire, so they engage only what their tasks name. Weapons free let Run 15's CAS lead leave its target for an SA-6 32 nm away. But open fire may also make them ignore pop-up threats and other obvious targets near their route. A better answer is probably weapons free with limits: a route corridor for targets of opportunity, a threat reaction, or ROE switched per leg (free near the target, open fire en route). This hasn't been checked in DCS yet.
 - **Munitions logistics.** AI ramp and runway starts take their weapons and drop tanks from the airbase warehouse. If a limited warehouse doesn't have them, the jets spawn with only the gun, silently (verified on DCS 2.9). The test mission keeps munitions unlimited. Tracking munitions would need a map from loadout pylons (CLSIDs) to warehouse weapon names. An empty *aircraft* stock is different: DCS creates no aircraft at all, and `spawn_group` fails.

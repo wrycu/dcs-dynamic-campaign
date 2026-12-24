@@ -130,8 +130,8 @@ Gains are objectives held beyond the coalition's starting 120.
 
 ## Not done yet
 
-- **DCS side of captures:** a captured airbase doesn't change coalition in DCS, nor its
-  slots or warehouse (item 11).
+- **DCS side of captures:** a captured airbase doesn't change coalition in DCS during a mission, nor its
+  warehouse (item 11). The next mission built has it on its new side.
 - **Defence beyond the boundary:** defenders hold the edge of their objective. They don't
   send a small force out to delay or harass an attack on its way in, or set up further out on
   good ground (backlog item 8).
@@ -143,4 +143,4 @@ Gains are objectives held beyond the coalition's starting 120.
 - **How they move in DCS:** whole battalions as single road columns in no set order (artillery
   can lead), all on the same road, and on the road right up to the stop point. See backlog
   item 8 for the plan: march order, smaller mixed groups, several paths, off-road at the end.
-- **Replacements and repairs** (item 9).
+- **Repairs** of damaged vehicles (item 40); replacements are built (above).

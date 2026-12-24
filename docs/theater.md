@@ -116,8 +116,7 @@ Ids come from names (`ab_`, `town_`, `mil_`, `br_` + the bridge's object id) and
 
 ## Not done yet
 
-- Rail links, sea links, and ports, power plants, factories and refineries (they're in the model,
-  but nothing finds them yet).
+- Rail links, sea links and ports (ports are in the model, but nothing finds them yet).
 - Helipads as FARP sites.
 - Rail stations and tunnels (in the survey: `RAILSTATION`, `TUNNEL_RAIL_*`), ports, radio and TV
   masts, and oil fields (the `HOil` helipads mark them).
