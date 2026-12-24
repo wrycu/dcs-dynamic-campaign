@@ -205,7 +205,7 @@ bearing and range from the player to each. Use `build/campaign-smoke.miz`;
 
 ## The war map
 
-Players with the opt-in client script (`lua/client/campaign_client.lua`, version 16; 32 for the time buttons, 34 for the god view button, 35 for the panel's tabs, 36 for live refresh) get the war
+Players with the opt-in client script (`lua/client/campaign_client.lua`, version 16; 32 for the time buttons, 34 for the god view button, 35 for the panel's tabs, 36 for live refresh, 40 for debriefs) get the war
 in a full-screen native DCS window with the Mission Editor's map (proof P21), built by `campaign/warmap.py`
 for scenarios with a map layer (`southern_syria`). On loading in, a player's script says hello
 and the server sends the map hidden: **Ctrl+Shift+F8** shows or hides it; `-map` in chat sends it
@@ -222,6 +222,22 @@ and tankers: frequencies, TACAN, levels) and **Traffic** (the message log, newes
 counts what's not been seen). The client wraps the text and shows what fits. Below the tabs: the
 last button's result, then what was clicked on the map. Selecting a flight players can join or
 fly switches to Flights. Older scripts get the panel as one text.
+
+### Debriefs
+
+When your sortie is over (you've landed, been shot down or left the jet), a PRIORITY message says your debrief is
+waiting. A small **Debrief** window (client script 40) opens by itself once you're out of the jet; "Later" shuts it, and
+the war map's Debrief tab (it counts what you have to file) opens it again. It asks about each target your flight was
+given. For vehicles, SAM sites, depots and industry: how much did you destroy (all,
+some, none)? For a runway: closed, damaged or open; for a bridge: down, damaged or standing. Or "can't tell". A flight
+given no target (a CAP) has no debrief. It fills in your flight, its times and its losses, and never says how the attack went. Anything can be
+left blank; it waits until you file it, in a later mission too. The tab shows your side's filed reports.
+
+- **The side believes the state you report,** right or wrong ("BDA ...: all destroyed (pilot report, Colt 4)"), until recon,
+  ground contact or the target itself says otherwise. "Some" and "Damaged" count as still working. "Can't tell" or nothing
+  leaves the result unknown, so recon can go. Of two reports from one flight, the last filed counts.
+- **Player flights make no automatic claims** ("Colt 4 back: claims 6 vehicles destroyed"); AI flights still do.
+- The last 50 flights' debriefs are kept in the save (campaign/debrief.py).
 
 ### Fast time
 

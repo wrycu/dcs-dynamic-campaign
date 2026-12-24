@@ -43,6 +43,7 @@ from .air_bubble import AIRBORNE, MAX_STEP_S, AirBubble
 from .seats import FLY_OPEN_S
 from .bridge import Bridge, BridgeError, Connection
 from .bubble import NM, attack_targets, strength
+from .debrief import DEBRIEF_VERSION, Debriefs
 from .flight_spawn import Takeoff
 from .ghosts import Ghosts
 from .parking import FIGHTER_SPOTS, Size, Stand, pick_together, size_from, stands_from, usable_spots
@@ -57,7 +58,7 @@ from .spawner import GroundSpawner
 from .victory import Result
 from . import comms as comms_mod
 from .weather import CampaignWeather, climate_for
-from .warmap import WarMap
+from .warmap import Picture, WarMap
 
 log = logging.getLogger("campaign")
 
@@ -203,6 +204,11 @@ class Engine:
         theatre = scenario.theater_map or "Syria"
         self.comms = comms_mod.Comms(self.state, towers=lambda: comms_mod.map_towers(theatre))
         self.systems.append(self.comms)
+        # What the players say they saw (campaign/debrief.py, item 16), on the war map.
+        self.debriefs = Debriefs(self.state, intel=next((s for s in self.systems if s.name == "intel"), None),
+                                 tell=self.tell_pilot, name_of=self.target_name, tod=self.messages.tod_now,
+                                 air_start=lambda: bool(settings.server.air_start))
+        self.systems.append(self.debriefs)
         # How the war ends (campaign/victory.py, item 19), if the scenario says.
         self.victory = next((s for s in self.systems if s.name == "victory"), None)
         self.clock = WarClock()
@@ -253,6 +259,7 @@ class Engine:
             self.warmap.intel = next((s for s in self.systems if s.name == "intel"), None)
             self.warmap.god_view = settings.server.god_view
             self.warmap.god_toggle = settings.server.god_view_toggle
+            self.warmap.debriefs = self.debriefs
             self.warmap.victory = self.victory
             self.warmap.wx = self.wx
 
@@ -262,6 +269,26 @@ class Engine:
         if self.warmap is not None:
             self.warmap.add_news(text)
         self.messages.post(Message(Precedence.ROUTINE, Station.WING, text[:1].upper() + text[1:]))
+
+    def tell_pilot(self, ucid: str, text: str) -> None:
+        """PRIORITY OPS to one player, if they're connected (their debrief is waiting)."""
+        pids = tuple(pid for pid, u in self.warmap.ucids.items() if u == ucid) if self.warmap is not None else ()
+        if not pids:
+            return
+        if not any(self.warmap.has_debriefs(pid) for pid in pids):
+            text += f" (it needs the campaign client script, version {DEBRIEF_VERSION})"
+        for pid in pids:   # their form comes with the map: on the next tick, not the next refresh
+            if (v := self.warmap.viewers.get(pid)) is not None:
+                v.sent = -math.inf
+        self.messages.post(Message(Precedence.PRIORITY, Station.OPS, text, players=pids))
+
+    def target_name(self, f: Flight) -> str:
+        """A blue flight's target as the war map calls it."""
+        if self.warmap is None:
+            return ""
+        pkg = self.state.packages.get(f.package_id)
+        own = Picture(self.state, self.warmap.th, self.warmap.side).own_target(f, pkg)
+        return own[1] if own else ""
 
     def intel_report(self, side: Side, kind: str, text: str) -> None:
         """Intel for the side's players (campaign/intel.py): a strike flight back with its claims
@@ -615,6 +642,7 @@ class Engine:
                      data.get("side"), data.get("slot"), f" ({data['reason']})" if data.get("reason") else "")
         if self.session is not None:
             self.session.on_player(data)
+        self.debriefs.on_player(data)
         if self.warmap is not None:
             self.warmap.on_player(data, self.background)
 

@@ -47,6 +47,7 @@ from . import messages as msg
 from .bubble import strength
 from .catalog import THREAT_RANGE_M, flight_cruise_ms, flyable_types, module_for, threat_range
 from .combat import SAM_LAUNCHERS, sam_class
+from .debrief import DEBRIEF_VERSION
 from .intel import STORES, Intel
 from .model import (CampaignState, Flight, FlightState, GroundOrder, GroundRole, GroundUnit, ObjectiveType, Pos,
                     Side, SpawnState, Theater, Waypoint)
@@ -627,7 +628,7 @@ class Picture:
             who = ", ".join(dict.fromkeys(s.callsign for s in b.strikes))
             out.append(f"Struck {hhmm(b.strikes[-1].t + self.off)} ({who}): result unknown")
         if b.look is not None:
-            src = {"recon": " (recon)", "contact": " (ground contact)"}.get(b.look.source, "")
+            src = {"recon": " (recon)", "contact": " (ground contact)", "pilot": " (pilot report)"}.get(b.look.source, "")
             out.append(f"{'Last BDA' if b.strikes else 'BDA'} {hhmm(b.look.t + self.off)}, "
                        f"{age(self.st.clock - b.look.t)}{src}: {Intel.seen_text(b, stores=self.god)}")
         if self.god:
@@ -1247,6 +1248,8 @@ class WarMap:
         self.god_view = False
         self.god_toggle = False
         self.gods: dict[str, bool] = {}
+        # Item 16: the players' debriefs (campaign/debrief.py); set by the server. Without it no Debrief tab.
+        self.debriefs: Any = None
         # Item 19: how the war ends (campaign/victory.py ``Victory``); set by the server. Once it's
         # over, the panel shows its summary and nobody can join a flight.
         self.victory: Any = None
@@ -1319,6 +1322,9 @@ class WarMap:
                 spec["god"] = {"on": self.god_for(player_id)}
         if msgs:   # item 52, client version 33: the buttons' results (a flight's select, or "*")
             spec["results"] = msgs.results_for(player_id)
+        if self.debriefs is not None and self.has_debriefs(player_id):   # item 16: the form, and what's been filed
+            spec["tabs"]["debrief"] = self.debriefs.reports(self.side)
+            spec["debrief"] = self.debriefs.form(self.ucids.get(player_id)) or {}
         spec["show"] = show
         spec["keep_view"] = keep_view
         tc = self.time_control
@@ -1337,6 +1343,22 @@ class WarMap:
                 spec[key] = panel
         self.last_build_ms = (time.perf_counter() - t0) * 1000
         return spec
+
+    def has_debriefs(self, player_id: int | None) -> bool:
+        """The player's client script has the debrief window."""
+        v = self.viewers.get(player_id) if player_id is not None else None
+        return v is not None and (v.version or 0) >= DEBRIEF_VERSION
+
+    async def _debrief(self, player_id: int, text: str) -> None:
+        """The debrief window's File button: the player's report, as JSON."""
+        try:
+            data = json.loads(text)
+        except ValueError:
+            data = None
+        ok, answer = self.debriefs.file(self.ucids.get(player_id), data) if self.debriefs is not None \
+            else (False, "Debriefs aren't kept on this server")
+        await self.result(player_id, "*", answer, ok=ok)
+        await self.send(player_id, show=False, keep_view=True)   # the map stays shut if it is
 
     @staticmethod
     def is_open(v: Viewer) -> bool:
@@ -1455,6 +1477,11 @@ class WarMap:
                     self.pilots[str(data["ucid"])] = str(data["name"])
             what, _, gid = str(data["key"]).partition(":")
             background(self._safe(self._join(pid, what, gid.removeprefix("f:"))))
+            return True
+        if kind == "client_click" and str(data.get("key", "")).startswith("debrief:"):
+            if data.get("ucid"):
+                self.ucids[pid] = str(data["ucid"])
+            background(self._safe(self._debrief(pid, str(data["key"]).partition(":")[2])))
             return True
         if kind == "client_click" and str(data.get("key", "")) == "god":
             if data.get("ucid"):

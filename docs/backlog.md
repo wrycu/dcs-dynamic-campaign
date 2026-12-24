@@ -542,7 +542,10 @@ support flights as real campaign flights, from real squadrons, that can be lost.
 
 - Per-flight briefing: mission, target, threats known to the side, package and support
   frequencies, TACAN, times, weather. Delivered with the cartridge and in the overview UI.
-- Debrief after a flight or session: what the flight did, kills and losses, mission success.
+- **Debriefs: built (2026-12-23); typing and filing seen in DCS, the reworded form not yet** (campaign/debrief.py; docs/server.md, "Debriefs"). As asked: the
+  player says what state their targets are in; the campaign neither tells
+  nor guesses. In a small window of its own (client script 40). To see: `python3 -m tools.debrief_test`.
+  Not done: war news still tells everyone about some results at once (a bridge down, a runway hit).
 - Pilot stats and a campaign history (events log, losses over time).
 
 ## 17. Running the war without DCS
@@ -1640,6 +1643,9 @@ height), which modules can carry a recon pod, and how the RECON task becomes a p
 (the planner's player-preferred flights, item 2).
 
 ## 57. Players assess their own strikes (asked for 2026-12-07)
+
+**Mostly built with the debriefs (2026-12-23, item 16):** the state a player reports is what the side believes. Whether
+they really looked isn't checked.
 
 A player flight's report on its own target counts as BDA (item 28), not only as a claim: they
 looked at what they hit (a targeting pod, a pass over it) and say so. To find out: what shows

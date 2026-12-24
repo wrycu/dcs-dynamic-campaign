@@ -2597,3 +2597,17 @@ SAM test site ..." in dcs.log), and every weapon fired killed something. Nobody 
 | Su-17 | 4 Kh-29Ts | 4 | 6 of 6 |
 
 **To see:** the same in the real campaign.
+
+## The debrief (backlog item 16)
+
+Copy `lua/client/campaign_client.lua` (version 41) to `Saved Games/DCS/Scripts/Hooks` and restart DCS. Stop the usual
+server, have any mission running in DCS as the host, then:
+
+```bash
+python3 -m tools.debrief_test          # --jet as for the damage test
+```
+
+1. Pick blue: you're in the air near King Abdullah II. Leave the jet. The log: `DEBRIEF ... left: debrief waiting`.
+2. The Debrief window opens by itself. Does its text fit, and can you drag it? "Later" shuts it; the war map's
+   Debrief tab says `Debrief 1` and its button opens the window again, over the map.
+3. Choose an answer and file it: the window goes, your report is on the map's Debrief tab, Traffic has `BDA ... (pilot report, ...)`.

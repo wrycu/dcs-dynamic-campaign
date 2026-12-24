@@ -52,7 +52,7 @@ network (DCS can't send RPC to itself).
 Lua 5.1 (DCS).
 ]]
 
-local VERSION = 37
+local VERSION = 41
 
 local function log_info(msg) log.write("CAMPAIGN-CLIENT", log.INFO, msg) end
 local function log_error(msg) log.write("CAMPAIGN-CLIENT", log.ERROR, msg) end
@@ -411,11 +411,12 @@ end
 -- Every step reports to the server (campaignWebEvent "map"), so a probe sees how far it got.
 
 local NM = 1852
-local MAP_PANEL_W = 340
+local MAP_PANEL_W = 400    -- version 38: wider, for five tabs
 local MAP_FLIGHTS = 8      -- flight buttons in the panel (the server sends as many: PANEL_FLIGHTS)
 -- Version 35: the panel's tabs. Its text is wrapped here (the stock font's size at 14 pt, a guess
 -- on the safe side) so a tab shows whole lines and stops where its box does.
-local MAP_TABS = { { "flights", "Flights" }, { "war", "War" }, { "support", "Support" }, { "log", "Traffic" } }
+local MAP_TABS = { { "flights", "Flights" }, { "war", "War" }, { "support", "Support" }, { "log", "Traffic" },
+                   { "debrief", "Debrief" } }
 local PANEL_CHAR_PX, PANEL_LINE_PX = 8.5, 17
 local map_tab = "flights"  -- the tab shown (kept across maps)
 local map_rows = nil       -- the panel's layout: { x, pw, content_y, content_h, status_h, info_h }
@@ -446,6 +447,7 @@ local LINE_STYLES = {   -- the editor's line styles: texture, and its height (th
 local map_window, map_view, map_spec = nil, nil, nil
 -- Version 36: the map off the screen, and the server told (it refreshes an open map every
 -- map_live_s, a shut one every map_refresh_s).
+local debrief   -- the debrief window (below)
 local function hide_map()
   if map_window and map_window:getVisible() then
     map_window:setVisible(false)
@@ -667,6 +669,117 @@ local function set_info(text)
   map_window.txtInfo:setText(panel_fit(lines, map_rows and map_rows.info_h or 150))
 end
 
+-- BEGIN DEBRIEF
+-- Version 40 (item 16): the debrief, a small window of its own. spec.debrief = { id, waiting, head = { ".." },
+-- targets = { { ask, answers = { ".." } } } } is the form for the player's first debrief to file ({}: none; no
+-- spec.debrief: the server has no debriefs); it comes with every map, shown or not. The window opens by itself
+-- once per debrief, when the player is out of the jet, and from the button on the map's Debrief tab. What's chosen
+-- is kept here until it's filed, over refreshes (every 3 s) and the window shut.
+-- o: spawn(children, w, h) -> window, kill(window), static, button (the widget tables), top (the title bar's height),
+--    free() (out of the jet, nothing else on screen), send(text), event(text), json(table)
+local function new_debrief(o)
+  local D = {}
+  local W, PAD, STATES = 420, 10, { "destroyed", "damaged", "working", "unknown" }   -- the answers, in order
+  local form, id, marks = nil, nil, {}
+  local win, built, offered = nil, nil, nil
+
+  function D.hide()
+    if win then win:setVisible(false) end
+  end
+
+  function D.close()
+    if win then pcall(o.kill, win) end
+    win, built = nil, nil
+  end
+
+  local function label(i, k)
+    local t = type(form.targets[i]) == "table" and form.targets[i] or {}
+    return tostring(type(t.answers) == "table" and t.answers[k] or STATES[k])
+  end
+
+  local function refresh()
+    for i, m in ipairs(marks) do
+      for k, s in ipairs(STATES) do
+        win["btnDeb" .. i .. k]:setText(m.state == s and ("[" .. label(i, k) .. "]") or label(i, k))
+      end
+    end
+    local more = (tonumber(form.waiting) or 1) - 1
+    win.btnDebFile:setText("File debrief" .. (more > 0 and (" (" .. more .. " more after this)") or ""))
+    win.btnDebFile:setEnabled(true)
+  end
+
+  local function build()
+    D.close()
+    local pw, y = W - 2 * PAD, PAD   -- from below the title bar (version 41: seen in DCS)
+    local bw = math.floor((pw - 3 * 6) / 4)
+    local head = type(form.head) == "table" and form.head or {}
+    local c = { txtDebHead = o.static(PAD, y, pw, 17 * #head + 4, table.concat(head, "\n"), 14, "0xf0f0f0ff") }
+    y = y + 17 * #head + 12
+    for i in ipairs(marks) do
+      local t = type(form.targets[i]) == "table" and form.targets[i] or {}
+      c["txtDeb" .. i] = o.static(PAD, y + 6, pw, 36, tostring(t.ask or ""), 14, "0xffe080ff")
+      for k = 1, #STATES do c["btnDeb" .. i .. k] = o.button(PAD + (k - 1) * (bw + 6), y + 54, bw, 32, label(i, k)) end
+      y = y + 107
+    end
+    c.btnDebFile = o.button(PAD, y, pw - 106, 28, "File debrief")
+    c.btnDebLater = o.button(W - PAD - 100, y, 100, 28, "Later")
+    win = o.spawn(c, W, o.top + y + 28 + PAD)
+    built = id
+    for i, m in ipairs(marks) do
+      for k, s in ipairs(STATES) do
+        win["btnDeb" .. i .. k]:addChangeCallback(function()
+          m.state = m.state ~= s and s or ""   -- again: none
+          refresh()
+        end)
+      end
+    end
+    win.btnDebLater:addChangeCallback(D.hide)
+    win.onClose = D.hide   -- the title bar's X
+    win.btnDebFile:addChangeCallback(function()
+      local said = {}
+      for i, m in ipairs(marks) do said[i] = { state = m.state } end
+      o.event("debrief: filing " .. id)
+      o.send("debrief:" .. o.json({ id = id, marks = said }))
+      win.btnDebFile:setText("...")      -- the server answers with a fresh map
+      win.btnDebFile:setEnabled(false)
+    end)
+  end
+
+  function D.waiting() return id ~= nil end
+
+  function D.open()
+    if not id then return end
+    offered = id
+    if built ~= id then build() end
+    refresh()
+    win:setVisible(true)
+    o.event("debrief: window open")
+  end
+
+  -- Each map from the server: the form as it is now.
+  function D.update(spec)
+    form = type(spec.debrief) == "table" and spec.debrief or {}
+    local new = form.id ~= nil and tostring(form.id) or nil
+    if type(form.targets) ~= "table" then form.targets = {} end
+    if new ~= id then   -- filed: the next one's form, empty, or none
+      local open = win ~= nil and win:getVisible()
+      D.close()
+      id, marks = new, {}
+      for i = 1, #form.targets do marks[i] = { state = "" } end
+      if open then D.open() end
+    elseif win and id then
+      refresh()
+    end
+  end
+
+  function D.tick()   -- every frame
+    if id and offered ~= id and o.free() then D.open() end
+  end
+
+  return D
+end
+-- END DEBRIEF
+
 local function tab_lines(spec, key)
   local tabs = type(spec.tabs) == "table" and spec.tabs or nil
   if not tabs then   -- a server before version 35: its one panel text on the War tab
@@ -715,24 +828,33 @@ local function set_flights(spec)
   end
 end
 
--- The tabs: the one shown is greyed out; Traffic counts what's not been seen.
+-- The tabs: the one shown is greyed out; Traffic counts what's not been seen, Debrief what's to file.
 local function set_tabs(spec)
   local unread = unread_count(spec)
+  local todo = type(spec.debrief) == "table" and tonumber(spec.debrief.waiting) or 0
   for i, t in ipairs(MAP_TABS) do
     local b = map_window["btnTab" .. i]
-    b:setText(t[1] == "log" and unread > 0 and (t[2] .. " " .. unread) or t[2])
+    b:setText(t[1] == "log" and unread > 0 and (t[2] .. " " .. unread)
+              or t[1] == "debrief" and todo > 0 and (t[2] .. " " .. todo) or t[2])
     b:setEnabled(t[1] ~= map_tab)
   end
   local status = type(spec.status) == "table" and spec.status or {}
   map_window.txtStatus:setText(panel_fit(status, map_rows.status_h))
+  local y = map_rows.content_y   -- the Debrief tab: a button for the one to file, then what's been filed
+  local to_file = map_tab == "debrief" and debrief.waiting()
+  map_window.btnDebrief:setVisible(to_file)
+  if to_file then y = y + 38 end
+  local h = map_rows.content_y + map_rows.content_h - y
+  pcall(function() map_window.txtTab:setBounds(map_rows.x, y, map_rows.pw, h) end)
   if map_tab == "flights" then
     map_window.txtTab:setVisible(false)
   else
     local lines = tab_lines(spec, map_tab)
     if #lines == 0 then
-      lines = { map_tab == "support" and "No AWACS or tankers up" or map_tab == "log" and "No traffic yet" or "" }
+      lines = { map_tab == "support" and "No AWACS or tankers up" or map_tab == "log" and "No traffic yet"
+                or map_tab == "debrief" and (spec.debrief and "No debriefs filed yet" or "This server keeps no debriefs") or "" }
     end
-    map_window.txtTab:setText(panel_fit(lines, map_rows.content_h))
+    map_window.txtTab:setText(panel_fit(lines, h))
     map_window.txtTab:setVisible(true)
   end
   set_flights(spec)
@@ -984,7 +1106,6 @@ end
 local function map_window_table(W, H)
   local x0, pad, pw = W - MAP_PANEL_W + 10, 6, MAP_PANEL_W - 20
   local bw = math.floor((pw - 2 * pad) / 3)
-  local tw = math.floor((pw - (#MAP_TABS - 1) * pad) / #MAP_TABS)
   local info_h = math.max(150, math.floor(H * 0.2))
   local speed_y = H - 4 * 34 - 8
   local buttons_y = speed_y + 34
@@ -1018,10 +1139,19 @@ local function map_window_table(W, H)
     txtResultFail = static(x0, result_y, pw, 2 * PANEL_LINE_PX + 2, "", 14, "0xff7060ff"),
     btnCloseMap = button(x0, buttons_y + 68, pw, 28, "Close (" .. MAP_HOTKEY .. ")"),
   }
+  -- The tabs, as wide as their names (and the counts Traffic and Debrief can have).
+  local chars, tx = {}, x0
+  local all = 0
   for i, t in ipairs(MAP_TABS) do
-    children["btnTab" .. i] = button(x0 + (i - 1) * (tw + pad), tabs_y, i == #MAP_TABS and pw - (i - 1) * (tw + pad) or tw,
-                                     28, t[2])
+    chars[i] = #t[2] + 2 + ((t[1] == "log" or t[1] == "debrief") and 2 or 0)
+    all = all + chars[i]
   end
+  for i, t in ipairs(MAP_TABS) do
+    local tw = math.floor((pw - (#MAP_TABS - 1) * pad) * chars[i] / all)
+    children["btnTab" .. i] = button(tx, tabs_y, tw, 28, t[2])
+    tx = tx + tw + pad
+  end
+  children.btnDebrief = button(x0, content_y, pw, 28, "Fill in your debrief")
   for i = 1, MAP_FLIGHTS do
     children["btnFlight" .. i] = button(x0, content_y + (i - 1) * 32, pw, 28, "")
   end
@@ -1127,6 +1257,7 @@ local function build_map()
       show_tab(t[1])
     end)
   end
+  map_window.btnDebrief:addChangeCallback(function() debrief.open() end)
   map_window.btnGod:setVisible(false)
   map_window.btnGod:addChangeCallback(function()
     map_event("map_click", "button god")
@@ -1256,7 +1387,10 @@ end
 
 function RPC.method.campaignMap(sender_id, spec)
   if not from_server(sender_id) then return end
-  local ok, err = pcall(open_map, type(spec) == "table" and spec or {})
+  spec = type(spec) == "table" and spec or {}
+  local ok_d, err_d = pcall(debrief.update, spec)
+  if not ok_d then map_event("map", "debrief failed: " .. tostring(err_d)) end
+  local ok, err = pcall(open_map, spec)
   if not ok then map_event("map", "failed: " .. tostring(err)) end
 end
 
@@ -2069,6 +2203,40 @@ function RPC.method.campaignRideStop(sender_id, why)
   stop_ride(tostring(why or "server"))
 end
 
+local darkroom   -- item 50's target photos (below)
+local debrief_failed, debrief_check, debrief_at = false, 0, nil
+
+debrief = new_debrief({
+  static = static, button = button, top = HEADER,
+  spawn = function(children, w, h)
+    local sw = screen_size()
+    local at = debrief_at or { math.floor((sw - w) / 2), 160 }
+    return require("DialogLoader").spawnWidget("dialog", { type = "Window",
+      params = { bounds = { x = at[1], y = at[2], w = w, h = h }, text = "Debrief", enabled = true, draggable = true,
+                 hasCursor = true, modal = false, offscreen = false, overlay = false, buddy = false,
+                 resizable = false, clipResizeCursor = false, lockFlow = false, layout = {}, zOrder = 100003 },
+      skin = { params = { name = "windowSkin", headerHeight = HEADER },
+               states = { released = { [1] = { bkg = { center_center = "0x1b2633f2" } } } } },
+      children = children }, {}, "campaign_debrief")
+  end,
+  kill = function(win)   -- the next one opens where this one was dragged
+    pcall(function() debrief_at = { win:getBounds() } end)
+    win:kill()
+  end,
+  -- Out of the jet and past the slot screen (the host's game is paused under it), no ride or photos on.
+  free = function()
+    if os.clock() - debrief_check < 0.5 then return false end
+    debrief_check = os.clock()
+    local slot = tostring(net.get_player_info(net.get_my_player_id(), "slot") or "")
+    if slot ~= "" and slot ~= "0" then return false end
+    if ride or darkroom.active() or (ride_soon_until and os.clock() < ride_soon_until) then return false end
+    return not Sim.getPause()
+  end,
+  send = function(text) to_server("campaignClick", text) end,
+  event = function(text) map_event("map", text) end,
+  json = function(t) return net.lua2json(t) end,
+})
+
 local callbacks = {}
 
 function callbacks.onPlayerChangeSlot(id)
@@ -2110,8 +2278,6 @@ local function watch_slot()
     end
   end
 end
-
-local darkroom   -- item 50's target photos (below)
 
 local function auto_open_map()
   if not auto_open or os.clock() < auto_open then return end
@@ -2327,6 +2493,11 @@ function callbacks.onMissionLoadEnd()
 end
 
 function callbacks.onSimulationFrame()
+  local ok_d, err_d = pcall(debrief.tick)
+  if not ok_d and not debrief_failed then
+    debrief_failed = true   -- once
+    log_error("debrief: " .. tostring(err_d))
+  end
   pcall(tick_flights)
   pcall(tick_notices)
   if ride then
@@ -2357,6 +2528,7 @@ function callbacks.onSimulationStop()
   slot_key, slot_armed, slot_check = nil, false, 0
   close_web()
   close_map()
+  pcall(debrief.close)   -- the next mission's map brings its form again
   close_traffic()
   if campaign_window then pcall(function() campaign_window:kill() end) end
   if hotkey_window then pcall(function() hotkey_window:kill() end) end

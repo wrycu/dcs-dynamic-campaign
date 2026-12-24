@@ -7,9 +7,10 @@ first strike since then) until an assessment (a ``Look``) says what's there now:
 - a RECON flight over it (``overflown``), reported when the flight is back (it lands), as of the
   overflight;
 - ground contact: one of the side's formations within ``CONTACT_M``, rough (``about``);
-- a SAM site that fires is alive and can fire (at once).
+- a SAM site that fires is alive and can fire (at once);
+- a player's debrief (``reported``, campaign/debrief.py): the state they say it's in, right or wrong.
 
-The strike flights report what they think they hit when they're back (``Strike.claim``): rough
+The AI's strike flights report what they think they hit when they're back (``Strike.claim``): rough
 and biased high, as pilots' claims are. A claim isn't an assessment; a flight that doesn't come
 back reports nothing.
 
@@ -51,6 +52,16 @@ ABOUT_ROUND = 5            # ground contact counts to the nearest this
 BDA_BLIND_H = 10.0         # struck, unknown this long: the planner may strike it again without BDA (6 h: half went blind)
 
 SAM, AIRBASE, FORMATION, DEPOT = "sam", "airbase", "formation", "depot"
+# What a player is asked of their target (campaign/debrief.py), and their answers as buttons and in text:
+# "destroyed", "damaged", "working". By kind; the rest are groups of vehicles.
+ASK = {"airbase": "what state is the runway in?", "bridge": "what state is it in?",
+       "depot": "how much of it did you destroy?", "site": "how much of it did you destroy?"}
+ASK_VEHICLES = "how many of the vehicles did you destroy?"
+ANSWERS = {"airbase": ("Closed", "Damaged", "Open"), "bridge": ("Down", "Damaged", "Standing")}
+ANSWERS_AMOUNT = ("All", "Some", "None")
+REPORTED = {"airbase": ("runway closed", "runway damaged", "runway open"),
+            "bridge": ("down", "damaged, still standing", "standing")}
+REPORTED_AMOUNT = ("all destroyed", "some destroyed", "none destroyed")
 BRIDGE, SITE = "bridge", "site"   # item 15: a bridge (down or not), an industrial site (its damage)
 PLACES = (AIRBASE, DEPOT, BRIDGE, SITE)   # targets that are places, not formations
 STORES = {"fuel": "fuel", "ammo": "ammunition"}   # an airbase's stores (ObjectiveState.stores), as said
@@ -60,7 +71,7 @@ STORES = {"fuel": "fuel", "ammo": "ammunition"}   # an airbase's stores (Objecti
 class Look:
     """An assessment: what was there at ``t``."""
     t: float
-    source: str                 # "recon", "contact", "fired"
+    source: str                 # "recon", "contact", "fired", "pilot"
     values: dict[str, Any]
 
     def to_dict(self) -> dict[str, Any]:
@@ -155,6 +166,8 @@ class Intel:
         # DCS unit names whose loss is already off their formation (``unit_killed``): a ``kill``
         # after it measures what was there before with the unit put back.
         self.dead_names: dict[str, str] = {}
+        # Whether players flew a flight (campaign/debrief.py): they say what they saw, it claims nothing.
+        self.debriefed: Callable[[str], bool] = lambda flight_id: False
 
     # ---------- System ----------
 
@@ -329,6 +342,8 @@ class Intel:
             if state is not FlightState.LANDED:
                 kept.append((side, tid, kind, name, s))
                 continue
+            if self.debriefed(s.flight_id):
+                continue
             s.claim = self._claim(tid, kind, s)
             b = self.beliefs.get((side, tid))
             text = self.claim_text(kind, name, s, pending=b is not None and b.unknown)
@@ -383,11 +398,46 @@ class Intel:
             self.report(side, "bda", text)
         return b
 
+    def reported(self, side: Side, target_id: str, state: str, flight_id: str, callsign: str, t: float,
+                 before: dict[str, Any]) -> bool | None:
+        """A player's debrief on their target, as they left it at ``t``: "destroyed", "damaged" or
+        "working". What the side believes comes from that and from what it knew ``before`` the flight,
+        never from what's really there (a damaged target counts as working). False: intel has a newer
+        look at it; None: nothing left to say of it. The last report of a flight's pilots counts."""
+        kind = self.kind_of(target_id)
+        if kind is None or self.state.clock - t > INTEL_CATCHUP_H * 3600:
+            return None
+        b = self.beliefs.get((side, target_id))
+        if b is not None and b.look is not None:
+            if b.look.source == "pilot" and b.look.values.get("flight") == flight_id:
+                t = max(t, b.look.t)
+            elif b.look.t > t:
+                return False
+        if b is None:
+            b = self.beliefs[(side, target_id)] = Belief(side, target_id, kind, self._name(target_id), dict(before), t)
+        values = dict(before, report=state, flight=flight_id)
+        if state == "destroyed":
+            values.update({SAM: {"launchers": 0, "radars": 0, "can_fire": False, "cls": None, "vehicles": 0},
+                           AIRBASE: {"runway": 0.0}, DEPOT: {"stock": 0.0}, BRIDGE: {"down": True},
+                           SITE: {"damage": 1.0}, FORMATION: {"vehicles": 0}}[kind])
+        elif kind == SAM:
+            values["can_fire"] = True
+        elif kind == BRIDGE:
+            values["down"] = False
+        self.looked(side, target_id, "pilot", values, t=t, by=callsign)
+        return True
+
+    @staticmethod
+    def report_text(kind: str, state: str) -> str:
+        """A player's answer in words: ``some destroyed``."""
+        words = dict(zip(("destroyed", "damaged", "working"), REPORTED.get(kind, REPORTED_AMOUNT)))
+        return words.get(state, "couldn't tell" if state == "unknown" else "")
+
     @staticmethod
     def bda_text(b: Belief, by: str = "") -> str:
         """``BDA Shayrat: runway 60% out, 3 aircraft on the ground (recon, Ford 7)``."""
         src = b.look.source if b.look else ""
-        how = {"recon": "recon", "contact": "ground contact", "fired": ""}.get(src, src)
+        how = {"recon": "recon", "contact": "ground contact", "fired": "", "pilot": "pilot report"}.get(src, src)
         how = ", ".join(x for x in (how, by) if x)
         return f"BDA {b.name}: {Intel.seen_text(b)}" + (f" ({how})" if how else "")
 
@@ -396,6 +446,8 @@ class Intel:
         """What the side last saw there: ``runway 60% out, 3 aircraft on the ground`` (and an
         airbase's stores short, unless not ``stores``)."""
         v, src = b.seen, (b.look.source if b.look else "")
+        if src == "pilot":   # as they said it: no numbers
+            return Intel.report_text(b.kind, str(v.get("report")))
         if b.kind == SAM:
             if src == "fired":
                 what = "fired on our aircraft: working"
@@ -453,7 +505,7 @@ class Intel:
     def _contact(self, now: float) -> None:
         """Our formations near a struck enemy formation or site see roughly what's left."""
         for (side, tid), b in list(self.beliefs.items()):
-            if b.kind in PLACES or not b.unknown:
+            if b.kind in PLACES or not (b.unknown or (b.look is not None and b.look.source == "pilot")):
                 continue
             u = self.state.ground_units.get(tid)
             if u is None:

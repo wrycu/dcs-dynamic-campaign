@@ -142,6 +142,10 @@ class Messenger:
     async def tick(self) -> None:
         pass
 
+    def tod_now(self, t: float) -> str:
+        """``tod``, as wired at the time it's asked (the war map's, once a mission's time is known)."""
+        return self.tod(t)
+
     # ---------- sending ----------
 
     def has_script(self, pid: int) -> bool:
