@@ -81,6 +81,7 @@ WP_WORD = {"CAS": "TGT", "BOMB": "TGT", "SEAD": "TGT", "DEAD": "TGT", "RECON": "
 NEWS_CHARS = 60
 GOD_VERSION = 34           # the client script with the god view button (item 28)
 HISTORY_VERSION = 42       # the client script with the War tab's history button (and its window)
+PILOTS_VERSION = 43        # ...and the pilot records' beside it
 TABS_VERSION = 35          # the client script whose panel has tabs (spec status, tabs, flights_more)
 LIVE_VERSION = 36          # the client script that says when the map is shut (map_hidden): live refresh while open
 OLD_TRAFFIC = 8            # traffic in the one-text panel (before TABS_VERSION)
@@ -1262,6 +1263,8 @@ class WarMap:
         self.debriefs: Any = None
         # Item 16: the war day by day (campaign/history.py); set by the server. Without it no history button.
         self.history: Any = None
+        # Item 16: what each player has flown (campaign/pilots.py); set by the server.
+        self.records: Any = None
         # Item 19: how the war ends (campaign/victory.py ``Victory``); set by the server. Once it's
         # over, the panel shows its summary and nobody can join a flight.
         self.victory: Any = None
@@ -1340,6 +1343,8 @@ class WarMap:
         v = self.viewers.get(player_id) if player_id is not None else None
         if self.history is not None and v is not None and (v.version or 0) >= HISTORY_VERSION:
             spec["history"] = True
+        if self.records is not None and v is not None and (v.version or 0) >= PILOTS_VERSION:
+            spec["pilots"] = True
         spec["show"] = show
         spec["keep_view"] = keep_view
         tc = self.time_control
@@ -1382,6 +1387,13 @@ class WarMap:
         day, _, part = where.partition(":")
         page = self.history.page(self.side, int(day) if day.isdigit() else None, int(part) if part.isdigit() else 0,
                                  truth=self.god_for(player_id))
+        await self.hooks_call("client_rpc", {"player_id": player_id, "method": "campaignWindow", "args": [page]})
+
+    async def _records(self, player_id: int, where: str) -> None:
+        """The pilot records' window, at ``where`` (campaign/pilots.py ``page``)."""
+        if self.records is None:
+            return
+        page = self.records.page(self.side, self.ucids.get(player_id), where)
         await self.hooks_call("client_rpc", {"player_id": player_id, "method": "campaignWindow", "args": [page]})
 
     @staticmethod
@@ -1511,6 +1523,11 @@ class WarMap:
             if data.get("ucid"):
                 self.ucids[pid] = str(data["ucid"])
             background(self._safe(self._history(pid, str(data["key"]).partition(":")[2])))
+            return True
+        if kind == "client_click" and str(data.get("key", "")).partition(":")[0] == "pilots":
+            if data.get("ucid"):
+                self.ucids[pid] = str(data["ucid"])
+            background(self._safe(self._records(pid, str(data["key"]).partition(":")[2])))
             return True
         if kind == "client_click" and str(data.get("key", "")) == "god":
             if data.get("ucid"):

@@ -253,6 +253,22 @@ objectives held and how that changed, your side's losses and vehicles left, and 
 The enemy's losses show only once the war is over, or in god view. It's kept in the save (campaign/history.py); a
 campaign from before this has its history from the day it's next loaded.
 
+### Pilot records
+
+Beside the history button, **Pilot records** (client script 43) opens your own record: sorties, hours in the air, landings,
+jets lost, air-to-air kills by type and targets given, then each sortie, newest first. "Next pilot" goes through the
+others who have flown, "Everyone" has a line for each.
+
+- **A sortie** is one jet you took off in (or were air-started in), however often you land to rearm. A jet left in the
+  air isn't lost. A landing within a minute of the last is a bounce, not another one.
+- **Air-to-air kills** count at once, as DCS gives them. An aircraft destroyed on the ground isn't one: that's a strike's
+  result, so it's only in the server log (`PILOT ... not an air-to-air kill`).
+- **Targets** say what you reported of them in your debrief, and what the first recon since saw there (within a day).
+  Recon says what's there, not whose hit it was.
+
+They're kept in the save (campaign/pilots.py), so a new campaign (`--new`) starts them again. A campaign from before this
+has them from the next sortie on.
+
 ### Fast time
 
 A row of time buttons on the war map, above the map modes (client script version 32): **1x, 2x,

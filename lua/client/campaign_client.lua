@@ -21,6 +21,7 @@ RPC methods (server -> this client):
   campaignWindow(spec)  show a campaign window (dxgui): spec = { title, lines = [..],
                         buttons = [{key, label, ok}], width, line_h }. Ctrl+Shift+F9 shows or hides it.
                         Version 42: over the war map; the campaign's history (campaign/history.py).
+                        Version 43: the pilot records (campaign/pilots.py).
   campaignWeb(arg)      open a web page in DCS (its Chromium widget): arg = { html =, mode = mount|data|stock }
                         or { url = }.
   campaignRide(spec), campaignRidePos(p), campaignRideEye(eye), campaignRideStop(why)
@@ -53,7 +54,7 @@ network (DCS can't send RPC to itself).
 Lua 5.1 (DCS).
 ]]
 
-local VERSION = 42
+local VERSION = 43
 
 local function log_info(msg) log.write("CAMPAIGN-CLIENT", log.INFO, msg) end
 local function log_error(msg) log.write("CAMPAIGN-CLIENT", log.ERROR, msg) end
@@ -861,6 +862,7 @@ local function set_tabs(spec)
   if to_file then y = y + 38 end
   local hist = map_tab == "war" and spec.history == true   -- version 42: the war day by day, in a window
   map_window.btnHistory:setVisible(hist)
+  map_window.btnPilots:setVisible(hist and spec.pilots == true)   -- version 43
   if hist then y = y + 38 end
   local h = map_rows.content_y + map_rows.content_h - y
   pcall(function() map_window.txtTab:setBounds(map_rows.x, y, map_rows.pw, h) end)
@@ -1169,7 +1171,8 @@ local function map_window_table(W, H)
     children["btnTab" .. i] = button(tx, tabs_y, tw, 28, t[2])
     tx = tx + tw + pad
   end
-  children.btnHistory = button(x0, content_y, pw, 28, "Campaign history")
+  children.btnHistory = button(x0, content_y, math.floor((pw - pad) / 2), 28, "Campaign history")
+  children.btnPilots = button(x0 + math.floor((pw + pad) / 2), content_y, math.floor((pw - pad) / 2), 28, "Pilot records")
   children.btnDebrief = button(x0, content_y, pw, 28, "Fill in your debrief")
   for i = 1, MAP_FLIGHTS do
     children["btnFlight" .. i] = button(x0, content_y + (i - 1) * 32, pw, 28, "")
@@ -1279,6 +1282,10 @@ local function build_map()
   map_window.btnHistory:addChangeCallback(function()
     map_event("map_click", "button history")
     to_server("campaignClick", "history")
+  end)
+  map_window.btnPilots:addChangeCallback(function()
+    map_event("map_click", "button pilots")
+    to_server("campaignClick", "pilots")
   end)
   map_window.btnDebrief:addChangeCallback(function() debrief.open() end)
   map_window.btnGod:setVisible(false)

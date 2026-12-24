@@ -2600,7 +2600,7 @@ SAM test site ..." in dcs.log), and every weapon fired killed something. Nobody 
 
 ## The debrief (backlog item 16)
 
-Copy `lua/client/campaign_client.lua` (version 42) to `Saved Games/DCS/Scripts/Hooks` and restart DCS. Stop the usual
+Copy `lua/client/campaign_client.lua` (version 43) to `Saved Games/DCS/Scripts/Hooks` and restart DCS. Stop the usual
 server, have any mission running in DCS as the host, then:
 
 ```bash
@@ -2618,8 +2618,14 @@ With the usual server and god view off, fly a strike on an enemy bridge or runwa
 `NEWS held back (the enemy's): ...`, but the war news and Traffic say nothing of the result, and a bridge is `bridge ?`
 on the map. File the debrief: Traffic has `BDA ...: down (pilot report, ...)` and the map says `bridge down`.
 
+## Pilot records (backlog item 16)
+
+With client script 43 and the usual server: war map, **War** tab, **Pilot records** (beside Campaign history). Do both
+buttons' labels fit? Before you've flown it says so. Then fly a sortie: take off, shoot something down if you can, land,
+leave the jet, file the debrief. Are the hours, the landing, the kill and your report right? The log has it on its `PILOT` lines.
+
 ## The campaign history (backlog item 16)
 
-With client script 42 and the usual server: open the war map, **War** tab, **Campaign history**. Does the window open over
+With client script 43 and the usual server: open the war map, **War** tab, **Campaign history**. Does the window open over
 the map, with all its lines and buttons showing? Do Earlier, Later and Latest page through the days, the ones with
 nowhere to go greyed out? The log has what's kept on its `HISTORY` lines.

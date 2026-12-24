@@ -550,7 +550,9 @@ support flights as real campaign flights, from real squadrons, that can be lost.
   believed ("bridge ?"). DCS doesn't always say whose hit it was, so this goes by whose the target is, AI strikes' too.
 - **Campaign history: built (2026-12-23), DCS check to come** (campaign/history.py; docs/server.md, "Campaign
   history"): the war day by day, in a window from the war map's War tab (client script 42).
-- Pilot records: not built.
+- **Pilot records: built (2026-12-24), DCS check to come** (campaign/pilots.py; docs/server.md, "Pilot records"): each
+  player's sorties, hours, landings, jets lost, air-to-air kills and targets, in a window from the War tab (client
+  script 43).
 
 ## 17. Running the war without DCS
 
