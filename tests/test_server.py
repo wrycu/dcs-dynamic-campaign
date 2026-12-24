@@ -328,7 +328,7 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         sc = load_scenario("southern_syria")
         e = Engine(settings(), sc, mission_call=FakeMission().call)
         self.assertEqual([s.name for s in e.systems], ["ground_war", "air_war", "intel", "planner", "victory", "messages", "weather", "comms",
-                                                     "debriefs"])
+                                                     "debriefs", "history"])
         self.assertIsNotNone(e.air_bubble.on_waypoint)
         e.state.clock = 60.0
         for s in e.systems:

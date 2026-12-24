@@ -50,6 +50,7 @@ from . import taxinet
 from .bridge import BridgeError
 from .bubble import nearest
 from .catalog import COUNTRY_FOR_SIDE, THREAT_RANGE_M
+from .damage import hit_news
 from .dressing import NM, PARKED_OUT_M
 from .ground_crew import Placed
 from .bubble import strength
@@ -377,7 +378,7 @@ class BaseWorks:
         log.info("WORKS %s's %s hit (%s): %.0f%% of its %s gone, its sorties x%.2f", airbase, what, t,
                  100 * os_.stores[store], what, os_.supplies())
         if os_.stores[store] > before:
-            self.e.news(f"{airbase}'s {what} stores hit: {100 * os_.stores[store]:.0f}% gone")
+            hit_news(self.e, os_.owner, f"{airbase}'s {what} stores hit: {100 * os_.stores[store]:.0f}% gone")
 
     def struck(self, data: dict[str, Any]) -> None:
         """A campaign flight destroying part of a base's works or one of its stores: a strike on

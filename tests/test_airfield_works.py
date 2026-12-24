@@ -220,7 +220,7 @@ class BaseWorksTests(unittest.IsolatedAsyncioTestCase):
         self.killed(fuel[0])   # once
         self.assertAlmostEqual(os_.stores["fuel"], 1 / len(fuel))
         self.assertLess(os_.supplies(), 1.0)
-        self.assertEqual(len(self.news), 1)
+        self.assertEqual(self.news, [])   # the enemy's: not news
         self.assertEqual(os_.wrecks, [other, fuel[0]])
         # Laid again (a new mission): the wrecks are wrecks.
         n0 = len(self.calls)

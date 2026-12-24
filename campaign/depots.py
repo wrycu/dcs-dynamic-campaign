@@ -38,6 +38,7 @@ from .airfield_works import BIG_NETS, CARGO, Part, box_wall, lay
 from .bridge import BridgeError
 from .bubble import BubbleConfig, nearest
 from .catalog import COUNTRY_FOR_SIDE
+from .damage import hit_news
 from .ground_war import DEPOT_STORE
 from .model import ObjectiveType, Pos, Side
 from .protocol import PREFIX_FLIGHT, PREFIX_STATIC, as_list, parse_dcs_name, unit_name
@@ -320,7 +321,7 @@ class Depots:
         depot = self.e.scenario.theater.objectives[yard.oid].name
         log.info("DEPOT %s's %s destroyed: %.0f%% of its stock gone", depot, yard.names[name],
                  100 * os_.stores[DEPOT_STORE])
-        self.e.news(f"{depot}'s stores hit: {100 * os_.stores[DEPOT_STORE]:.0f}% of its stock gone")
+        hit_news(self.e, os_.owner, f"{depot}'s stores hit: {100 * os_.stores[DEPOT_STORE]:.0f}% of its stock gone")
 
     def struck(self, data: dict[str, Any]) -> None:
         name = str((data.get("victim") or {}).get("name") or "")

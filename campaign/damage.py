@@ -41,7 +41,7 @@ from typing import TYPE_CHECKING, Any
 from . import industry
 from .bridge import BridgeError
 from .bubble import BubbleConfig, nearest
-from .model import CampaignState, Feature, Flight, ObjectiveDef, ObjectiveType, Pos
+from .model import CampaignState, Feature, Flight, ObjectiveDef, ObjectiveType, Pos, Side
 from .protocol import PREFIX_FLIGHT, as_list, parse_dcs_name
 
 if TYPE_CHECKING:
@@ -180,6 +180,16 @@ def what_happened(o: ObjectiveDef, os_: Any) -> str:
     if o.type is ObjectiveType.BRIDGE:
         return f"{o.name} destroyed: the road over it is cut"
     return f"{o.name}: {100 * (1 - os_.function(o)):.0f}% destroyed"
+
+
+def hit_news(e: Any, owner: Side, text: str) -> None:
+    """News of damage done in DCS to something of ``owner``'s. The enemy's is only logged: the players
+    learn it from a debrief or recon (campaign/intel.py), unless the server's in god view."""
+    wm = getattr(e, "warmap", None)
+    if owner is getattr(wm, "side", Side.BLUE) or getattr(wm, "god_view", False):
+        e.news(text)
+    else:
+        log.info("NEWS held back (the enemy's): %s", text)
 
 
 class Damage:
@@ -351,10 +361,13 @@ class Damage:
                 return
             if not os_.feature_damage:
                 self.done.add(oid)   # nothing from before to put back; it's already down in this mission
+            intel = getattr(getattr(self.e, "warmap", None), "intel", None)
+            if intel is not None and os_.owner in (Side.BLUE, Side.RED):   # before the damage; DCS may not say whose hit
+                intel.hit(Side.RED if os_.owner is Side.BLUE else Side.BLUE, oid)
             fresh = destroy(self.st, self.objs, oid, feat.id)
             log.info("DAMAGE %s's %s (%s) destroyed%s", o.name, feat.id, ref, "" if fresh else " again")
             if fresh:
-                self.e.news(what_happened(o, os_))
+                hit_news(self.e, os_.owner, what_happened(o, os_))
 
     def flight_of(self, unit: dict[str, Any] | None) -> Flight | None:
         """The campaign flight an aircraft in an event belongs to."""
@@ -416,6 +429,6 @@ class Damage:
                 continue
             del self.attacks[(oid, who)]
             o, os_ = self.objs[oid], self.st.objectives[oid]
-            self.e.news(f"{o.name}'s runway hit by {int(n)} bomb{'' if n == 1 else 's'}"
-                        + (f" from {who}" if who else "") + f": {100 * (1 - os_.function(o)):.0f}% down, "
-                        f"fully repaired in about {self.runway_h(oid):.0f} h")
+            hit_news(self.e, os_.owner, f"{o.name}'s runway hit by {int(n)} bomb{'' if n == 1 else 's'}"
+                     + (f" from {who}" if who else "") + f": {100 * (1 - os_.function(o)):.0f}% down, "
+                     f"fully repaired in about {self.runway_h(oid):.0f} h")

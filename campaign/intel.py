@@ -326,9 +326,24 @@ class Intel:
             s = Strike(now, flight_id, callsign or flight_id)
             self.pending.append((side, target_id, kind, b.name, s))
             log.info("INTEL %s: %s struck by %s: result unknown", side.name.lower(), b.name, s.callsign)
+        b.strikes = [x for x in b.strikes if x.flight_id]   # now it's known who (``hit``)
         if s not in b.strikes:
             b.strikes.append(s)
         return s
+
+    def hit(self, side: Side, target_id: str) -> None:
+        """A place of the enemy's is about to be damaged, by whom isn't known (yet): the result is
+        unknown to ``side``, as after a flight's strike, but nobody claims it."""
+        kind = self.kind_of(target_id)
+        b = self.beliefs.get((side, target_id))
+        if kind is None or (b is not None and b.unknown):
+            return
+        now = self.state.clock
+        if b is None:
+            b = self.beliefs[(side, target_id)] = Belief(side, target_id, kind, self._name(target_id),
+                                                         self.measure(target_id), now)
+        b.strikes.append(Strike(now, "", "by whom unknown"))
+        log.info("INTEL %s: %s hit: result unknown", side.name.lower(), b.name)
 
     def _claims(self) -> None:
         """Flights that are back report what they think they hit."""

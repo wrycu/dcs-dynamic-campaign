@@ -102,7 +102,7 @@ class DepotsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(os_.wrecks, [whole])
         self.d.on_event({"kind": "unit_killed", "unit": {"name": whole}})   # once
         self.assertAlmostEqual(os_.stores["supply"], 0.5 + 1 / len(yard.stock))
-        self.assertEqual(len(self.news), 1)
+        self.assertEqual(self.news, [])                        # the enemy's: not news
         other = next(n for n, t in yard.names.items() if n not in yard.stock)
         self.d.on_event({"kind": "unit_killed", "unit": {"name": other}})   # not stock
         self.assertAlmostEqual(os_.stores["supply"], 0.5 + 1 / len(yard.stock))

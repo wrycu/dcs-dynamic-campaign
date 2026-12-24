@@ -54,9 +54,11 @@ class BridgeWar(unittest.TestCase):
         self.gw.order(u, ["rab", "front"], GroundOrder.MOVE)
         self.gw._move(1800)
         self.assertEqual((u.leg_from, u.route), ("rab", ["front"]))
-        self.drop()
+        with self.assertLogs("campaign.ground_war", "INFO") as said:
+            self.drop()
         self.assertEqual((u.leg_from, u.route), ("rab", ["alt", "front"]))
-        self.assertIn("goes round", self.news[-1])
+        self.assertIn("goes round", said.output[-1])
+        self.assertEqual(self.news, [])                        # the enemy's: it would tell us the bridge is down
 
     def test_a_supply_column_on_a_cut_road_is_lost(self):
         u = self.s.unit("c1", Side.RED, 100 * KM, {"Ural-375": 4}, role=GroundRole.SUPPLY, at="rab")
@@ -91,6 +93,26 @@ class BridgeWar(unittest.TestCase):
         self.assertEqual(len(b), 1)
         self.assertIn("repaired in about 48 h", b[0]["info"])
 
+    def test_an_enemy_bridge_we_hit_is_on_the_map_as_we_believe_it(self):
+        from campaign.warmap import Picture
+
+        def shown(**kw):
+            pic = Picture(self.s.state, self.s.theater, Side.BLUE, intel=self.intel, **kw)
+            pic.build()
+            return [(o["label"], o["info"]) for o in pic.objects if str(o.get("label")).startswith("bridge")]
+        self.intel.hit(Side.BLUE, "br1")                       # by whom isn't known yet
+        self.drop()
+        self.assertEqual([x for x, _ in shown()], ["bridge ?"])
+        self.assertIn("result unknown", shown()[0][1])
+        self.assertEqual([x for x, _ in shown(god_view=True)], ["bridge down"])
+        self.intel.strike(Side.BLUE, "br1", "f1", "Colt 4")    # now it is
+        self.assertEqual([s.callsign for s in self.intel.belief(Side.BLUE, "br1").strikes], ["Colt 4"])
+        self.assertEqual([x for x, _ in shown()], ["bridge ?"])   # still what it was before the hit
+        self.intel.reported(Side.BLUE, "br1", "working", "f1", "Colt 4", self.s.state.clock, {"down": False})
+        self.assertEqual(shown(), [])                          # their word for it
+        self.intel.looked(Side.BLUE, "br1", "recon")
+        self.assertEqual([x for x, _ in shown()], ["bridge down"])
+
     def test_nobody_marching_over_it_no_strike(self):
         self.assertEqual(self.planner.bridge_tasks(Side.BLUE), [])
 
@@ -101,7 +123,7 @@ class DamageInDcs(unittest.IsolatedAsyncioTestCase):
         objs = {"br1": obj("br1", 0, ObjectiveType.BRIDGE, "Syria", [Feature("span", "777", 1.0)]),
                 "fac": obj("fac", 30 * KM, ObjectiveType.FACTORY, "Syria",
                            [Feature("obj_1", "1", 0.5), Feature("obj_2", "2", 0.5)])}
-        state = SimpleNamespace(objectives={"br1": ObjectiveState("br1", Side.RED), "fac": ObjectiveState("fac", Side.RED)},
+        state = SimpleNamespace(objectives={"br1": ObjectiveState("br1", Side.BLUE), "fac": ObjectiveState("fac", Side.BLUE)},
                                 flights={}, squadrons={})
 
         async def mission_call(op, data, timeout=None):
@@ -115,6 +137,23 @@ class DamageInDcs(unittest.IsolatedAsyncioTestCase):
                                  settings=SimpleNamespace(bubble=BubbleConfig()), mission_call=mission_call,
                                  air_bubble=SimpleNamespace(observers=[]), news=self.news.append)
         self.d = damage.Damage(self.e)
+
+    async def test_the_enemys_damage_isnt_news_unless_in_god_view(self):
+        for o in self.e.state.objectives.values():
+            o.owner = Side.RED
+        hits = []
+        intel = SimpleNamespace(hit=lambda side, oid: hits.append((side, oid, dict(self.e.state.objectives[oid].feature_damage))))
+        self.e.warmap = SimpleNamespace(side=Side.BLUE, god_view=False, intel=intel)
+        self.d.on_event({"kind": "scenery_destroyed", "object": {"name": "777"}})
+        self.assertEqual(self.news, [])
+        self.assertEqual(hits, [(Side.BLUE, "br1", {})])       # the result's unknown, from before the damage
+        self.e.warmap.god_view = True
+        self.d.on_event({"kind": "scenery_destroyed", "object": {"name": "1"}})
+        self.assertEqual(self.news, ["Fac: 50% destroyed"])
+        self.e.warmap.god_view = False
+        self.e.state.objectives["fac"].owner = Side.BLUE       # ours: we know
+        self.d.on_event({"kind": "scenery_destroyed", "object": {"name": "2"}})
+        self.assertEqual(self.news[1:], ["Fac: 100% destroyed"])
 
     async def test_a_bridge_destroyed_in_dcs_is_kept_and_put_back_down_near_players(self):
         self.d.on_event({"kind": "scenery_destroyed", "object": {"name": "777"}})
@@ -196,7 +235,12 @@ class DamageInDcs(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(damage, "ATTACK_S", 0):
             await self.d.tick()
             await self.d.tick()
-        self.assertEqual(self.news, ["Ab's runway hit by 2 bombs: 20% down, fully repaired in about 5 h"])
+        self.assertEqual(self.news, [])                        # the enemy's: a debrief or recon tells
+        os_.owner = Side.BLUE
+        bomb(900, -20)
+        with mock.patch.object(damage, "ATTACK_S", 0):
+            await self.d.tick()
+        self.assertEqual(self.news, ["Ab's runway hit by 1 bomb: 30% down, fully repaired in about 8 h"])
         for _ in range(12):
             bomb(0, 0)
         self.assertEqual(os_.feature_damage, {"rwy_0": 1.0})
@@ -222,7 +266,8 @@ class DamageInDcs(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seen, [(Side.BLUE, "ab", "f1", {})])  # what the side knew: before the damage
         with mock.patch.object(damage, "ATTACK_S", 0):
             await self.d.tick()
-        self.assertEqual(self.news, ["Ab's runway hit by 1 bomb from Enfield 1: 10% down, fully repaired in about 2 h"])
+        self.assertEqual(self.news, [])                        # theirs to say
+        self.e.state.objectives["fac"].owner = Side.RED
         self.d.on_event({"kind": "kill", "killer": {"name": "fl:f1#1"}, "victim": {"name": "1"}})
         self.assertEqual(seen[-1][1:3], ("fac", "f1"))         # and a site's building
         os_.owner = Side.BLUE

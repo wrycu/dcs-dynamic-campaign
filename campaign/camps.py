@@ -39,6 +39,7 @@ from .airfield_works import BIG_NETS, CARGO, LONG_TENTS, SMALL_NETS, WIDE_TENTS,
 from .bridge import BridgeError
 from .bubble import BubbleConfig, nearest, strength
 from .catalog import COUNTRY_FOR_SIDE
+from .damage import hit_news
 from .ground_crew import Placed
 from .model import GroundRole, GroundUnit, Pos, Side, SpawnState
 from .protocol import PREFIX_FLIGHT, PREFIX_STATIC, as_list, parse_dcs_name, unit_name
@@ -333,7 +334,7 @@ class Camps:
         u.supply = max(0.0, u.supply - 1 / camp.stock)
         log.info("CAMP %s's %s destroyed: supply %.0f%% -> %.0f%%", u.name, t, 100 * before, 100 * u.supply)
         if before > 0:
-            self.e.news(f"{u.name}'s supplies hit: {100 * u.supply:.0f}% left")
+            hit_news(self.e, u.side, f"{u.name}'s supplies hit: {100 * u.supply:.0f}% left")
 
     def struck(self, data: dict[str, Any]) -> None:
         name = str((data.get("victim") or {}).get("name") or "")

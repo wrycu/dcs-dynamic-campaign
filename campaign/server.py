@@ -44,6 +44,7 @@ from .seats import FLY_OPEN_S
 from .bridge import Bridge, BridgeError, Connection
 from .bubble import NM, attack_targets, strength
 from .debrief import DEBRIEF_VERSION, Debriefs
+from .history import History
 from .flight_spawn import Takeoff
 from .ghosts import Ghosts
 from .parking import FIGHTER_SPOTS, Size, Stand, pick_together, size_from, stands_from, usable_spots
@@ -211,6 +212,10 @@ class Engine:
         self.systems.append(self.debriefs)
         # How the war ends (campaign/victory.py, item 19), if the scenario says.
         self.victory = next((s for s in self.systems if s.name == "victory"), None)
+        # The war day by day (campaign/history.py, item 16): last, it looks at the state after each step.
+        self.history = History(self.state, scenario.theater, intel=self.debriefs.intel, victory=self.victory,
+                               side_names=dict(scenario.side_names), tod=self.messages.tod_now)
+        self.systems.append(self.history)
         self.clock = WarClock()
         self.ready = bool(extra.get("scenario_ready"))
         self.ground.restore(extra.get("ground") or {})
@@ -260,6 +265,7 @@ class Engine:
             self.warmap.god_view = settings.server.god_view
             self.warmap.god_toggle = settings.server.god_view_toggle
             self.warmap.debriefs = self.debriefs
+            self.warmap.history = self.history
             self.warmap.victory = self.victory
             self.warmap.wx = self.wx
 

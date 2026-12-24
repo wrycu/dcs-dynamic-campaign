@@ -205,7 +205,7 @@ bearing and range from the player to each. Use `build/campaign-smoke.miz`;
 
 ## The war map
 
-Players with the opt-in client script (`lua/client/campaign_client.lua`, version 16; 32 for the time buttons, 34 for the god view button, 35 for the panel's tabs, 36 for live refresh, 40 for debriefs) get the war
+Players with the opt-in client script (`lua/client/campaign_client.lua`, version 16; 32 for the time buttons, 34 for the god view button, 35 for the panel's tabs, 36 for live refresh, 40 for debriefs, 42 for the campaign history) get the war
 in a full-screen native DCS window with the Mission Editor's map (proof P21), built by `campaign/warmap.py`
 for scenarios with a map layer (`southern_syria`). On loading in, a player's script says hello
 and the server sends the map hidden: **Ctrl+Shift+F8** shows or hides it; `-map` in chat sends it
@@ -238,6 +238,20 @@ left blank; it waits until you file it, in a later mission too. The tab shows yo
   leaves the result unknown, so recon can go. Of two reports from one flight, the last filed counts.
 - **Player flights make no automatic claims** ("Colt 4 back: claims 6 vehicles destroyed"); AI flights still do.
 - The last 50 flights' debriefs are kept in the save (campaign/debrief.py).
+
+### Campaign history
+
+The war map's War tab has a **Campaign history** button (client script 42): a window with the war day by day,
+"Earlier", "Later" and "Latest" to page through it. Days are campaign days, as the map's status has them. Each has the
+objectives held and how that changed, your side's losses and vehicles left, and what happened:
+
+- objectives changing hands and attacks that failed;
+- your side's own losses: formations destroyed, runways, bridges, sites and depots knocked out (under half working);
+- your side's results on the enemy's SAM sites, airbases, bridges, depots and industry, **as it believes them** (recon,
+  players' debriefs, right or wrong): the day's latest word on each.
+
+The enemy's losses show only once the war is over, or in god view. It's kept in the save (campaign/history.py); a
+campaign from before this has its history from the day it's next loaded.
 
 ### Fast time
 
@@ -305,6 +319,11 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
   view** button beside "Back to the front" (client script version 34) switches it for that player
   alone (kept by ucid until the server restarts), on their map and on the kneeboards of a flight
   they're seated in (if any of its players has it on).
+- **Results aren't news:** damage done in DCS to something of the enemy's (a bridge, runway, site, stores, parked
+  aircraft) is only in the server log (`NEWS held back`), whoever did it. Players learn it from the BDA: a debrief, or
+  recon. An enemy bridge that was hit is `bridge ?` until then; an enemy formation turning back at a cut road isn't
+  news either. Damage to blue's own is news at once, and with `god_view` on so is the enemy's (each player's own God
+  view button doesn't change the news).
 - **Panel:** the campaign's day and the time of day as DCS has it, the campaign's weather in a line
   (clouds, visibility, wind speed, temperature: what a mission built now gets, [the weather](#the-weather);
   the loaded mission's if the campaign's isn't known yet) and its next changes, objectives held, battles, the latest war news, and the **Upcoming flights**

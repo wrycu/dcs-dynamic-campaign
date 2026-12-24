@@ -156,7 +156,7 @@ class CampsTests(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(self.u.supply, 0.5 - 1 / camp.stock)
         self.c.on_event({"kind": "unit_killed", "unit": {"name": shown[0]}})   # once
         self.assertAlmostEqual(self.u.supply, 0.5 - 1 / camp.stock)
-        self.assertEqual(len(self.news), 1)
+        self.assertEqual(self.news, [])   # the enemy's: not news
         tent = next(n for n, t in camp.names.items() if t not in cp.STOCK)
         self.c.on_event({"kind": "unit_killed", "unit": {"name": tent}})       # not stock: nothing
         self.assertAlmostEqual(self.u.supply, 0.5 - 1 / camp.stock)

@@ -19,7 +19,8 @@ RPC methods (server -> this client):
   campaignEnter()       net.spawn_player() only: enter a slot the server already gave us (the war
                         map's Fly button; the map closes).
   campaignWindow(spec)  show a campaign window (dxgui): spec = { title, lines = [..],
-                        buttons = [{key, label}] }. Ctrl+Shift+F9 shows or hides it.
+                        buttons = [{key, label, ok}], width, line_h }. Ctrl+Shift+F9 shows or hides it.
+                        Version 42: over the war map; the campaign's history (campaign/history.py).
   campaignWeb(arg)      open a web page in DCS (its Chromium widget): arg = { html =, mode = mount|data|stock }
                         or { url = }.
   campaignRide(spec), campaignRidePos(p), campaignRideEye(eye), campaignRideStop(why)
@@ -52,7 +53,7 @@ network (DCS can't send RPC to itself).
 Lua 5.1 (DCS).
 ]]
 
-local VERSION = 41
+local VERSION = 42
 
 local function log_info(msg) log.write("CAMPAIGN-CLIENT", log.INFO, msg) end
 local function log_error(msg) log.write("CAMPAIGN-CLIENT", log.ERROR, msg) end
@@ -162,23 +163,36 @@ end
 local function window_table(spec)
   -- Run 14k: with headerHeight 0 the window couldn't be dragged; the stock windowSkin's title
   -- bar (as the web window has) is what you drag by.
-  local W, pad = 440, 12
-  local children, y = {}, HEADER + pad
+  local W, pad = tonumber(spec.width) or 440, 12
+  local line_h = tonumber(spec.line_h) or 22
+  local children, y = {}, pad   -- from below the title bar
   for i, line in ipairs(spec.lines or {}) do
-    children["txtLine" .. i] = static(pad, y, W - 2 * pad, 22, line, 15, "0xd0d0d0ff")
-    y = y + 22
+    children["txtLine" .. i] = static(pad, y, W - 2 * pad, line_h, line, 14, "0xd0d0d0ff")
+    y = y + line_h
   end
   y = y + 8
+  -- With a width (version 42): the buttons and Close in one row. Else one below the other.
+  local n = #(spec.buttons or {})
+  local bw = math.floor((W - 2 * pad - n * 6) / (n + 1))
   for i, b in ipairs(spec.buttons or {}) do
-    children["btnItem" .. i] = button(pad, y, W - 2 * pad, 28, b.label or b.key)
-    y = y + 32
+    if spec.width then
+      children["btnItem" .. i] = button(pad + (i - 1) * (bw + 6), y, bw, 28, b.label or b.key)
+    else
+      children["btnItem" .. i] = button(pad, y, W - 2 * pad, 28, b.label or b.key)
+      y = y + 32
+    end
   end
-  children.btnClose = button(pad, y + 4, 120, 28, "Close (" .. HOTKEY .. ")")
-  y = y + 4 + 28 + pad
+  if spec.width then
+    children.btnClose = button(pad + n * (bw + 6), y, bw, 28, "Close")
+  else
+    y = y + 4
+    children.btnClose = button(pad, y, 220, 28, "Close (" .. HOTKEY .. ")")
+  end
+  y = HEADER + y + 28 + pad
   return { type = "Window",
     params = { bounds = { x = 60, y = 140, w = W, h = y }, text = spec.title or "Campaign", enabled = true, draggable = true,
                hasCursor = true, modal = false, offscreen = false, overlay = false, buddy = false,
-               resizable = false, clipResizeCursor = false, lockFlow = false, layout = {}, zOrder = 100000 },
+               resizable = false, clipResizeCursor = false, lockFlow = false, layout = {}, zOrder = 100004 },
     skin = { params = { name = "windowSkin", headerHeight = HEADER },
              states = { released = { [1] = { bkg = { center_center = "0x1b2633e6" } } } } },
     children = children }
@@ -229,6 +243,7 @@ local function show_window(spec, visible)
   if keep then t.params.bounds.x, t.params.bounds.y = keep[1], keep[2] end  -- stay where it was dragged
   campaign_window = DialogLoader.spawnWidget("dialog", t, {}, "campaign_window")
   for i, b in ipairs(spec.buttons or {}) do
+    if b.ok == false then campaign_window["btnItem" .. i]:setEnabled(false) end
     campaign_window["btnItem" .. i]:addChangeCallback(function()
       log_info("window: clicked " .. tostring(b.key))
       to_server("campaignClick", tostring(b.key))
@@ -844,6 +859,9 @@ local function set_tabs(spec)
   local to_file = map_tab == "debrief" and debrief.waiting()
   map_window.btnDebrief:setVisible(to_file)
   if to_file then y = y + 38 end
+  local hist = map_tab == "war" and spec.history == true   -- version 42: the war day by day, in a window
+  map_window.btnHistory:setVisible(hist)
+  if hist then y = y + 38 end
   local h = map_rows.content_y + map_rows.content_h - y
   pcall(function() map_window.txtTab:setBounds(map_rows.x, y, map_rows.pw, h) end)
   if map_tab == "flights" then
@@ -1151,6 +1169,7 @@ local function map_window_table(W, H)
     children["btnTab" .. i] = button(tx, tabs_y, tw, 28, t[2])
     tx = tx + tw + pad
   end
+  children.btnHistory = button(x0, content_y, pw, 28, "Campaign history")
   children.btnDebrief = button(x0, content_y, pw, 28, "Fill in your debrief")
   for i = 1, MAP_FLIGHTS do
     children["btnFlight" .. i] = button(x0, content_y + (i - 1) * 32, pw, 28, "")
@@ -1257,6 +1276,10 @@ local function build_map()
       show_tab(t[1])
     end)
   end
+  map_window.btnHistory:addChangeCallback(function()
+    map_event("map_click", "button history")
+    to_server("campaignClick", "history")
+  end)
   map_window.btnDebrief:addChangeCallback(function() debrief.open() end)
   map_window.btnGod:setVisible(false)
   map_window.btnGod:addChangeCallback(function()

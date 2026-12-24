@@ -507,7 +507,7 @@ support flights as real campaign flights, from real squadrons, that can be lost.
   (buildings 25-500 kg, as the airfields' stores; bridges 250-4000 kg: the crater
   probe dropped a two-lane one with 250). A player's kill there is a strike on it for intel ("bridge: down", "site: 30% destroyed").
 - A bridge down cuts its roads (the ground war goes round, or turns back), shows on the war map
-  ("bridge down"), and is in the news. The planner strikes the enemy's bridges (see
+  ("bridge down"; an enemy one we hit, as we believe it), and is in the news if it's ours. The planner strikes the enemy's bridges (see
   docs/ground-war.md); AI strikes drop a span (30% a jet) or a site's buildings out of DCS.
 - **Runway craters** (seen in DCS 2026-12-22; then moved closer to the centre line): an airbase's runway damage shows as up to six 250 kg
   craters, set off when a player first comes within 20 nm, once a mission: the first four on one side of the
@@ -520,7 +520,7 @@ support flights as real campaign flights, from real squadrons, that can be lost.
 - **Bombs on runways in DCS** (built and seen in DCS 2026-12-22): a player's or an AI jet's bombs are
   followed by the mission bridge to where they land (`impact`), and one on a runway damages it by its explosive
   (Mk-82 10%, Mk-84 about 25%, runway bombs twice that: `damage.bomb_damage`). A strike for the side's intel; in
-  the news once per attack. The next mission's craters are in the usual places, not where the bombs fell.
+  the news once per attack if the base is ours. The next mission's craters are in the usual places, not where the bombs fell.
 - **Vehicle wrecks** (asked for, built and seen in DCS 2026-12-22, airfields' own trucks too): campaign/wrecks.py. A campaign vehicle
   destroyed in DCS leaves its wreck, a dead static where it died (on roads and runways too), in later missions:
   always for 24 h near an airfield, industrial site or depot; half of them for 120 h elsewhere. Vehicles lost in
@@ -542,11 +542,15 @@ support flights as real campaign flights, from real squadrons, that can be lost.
 
 - Per-flight briefing: mission, target, threats known to the side, package and support
   frequencies, TACAN, times, weather. Delivered with the cartridge and in the overview UI.
-- **Debriefs: built (2026-12-23); typing and filing seen in DCS, the reworded form not yet** (campaign/debrief.py; docs/server.md, "Debriefs"). As asked: the
+- **Debriefs: built and seen in DCS (2026-12-23)** (campaign/debrief.py; docs/server.md, "Debriefs"). As asked: the
   player says what state their targets are in; the campaign neither tells
   nor guesses. In a small window of its own (client script 40). To see: `python3 -m tools.debrief_test`.
-  Not done: war news still tells everyone about some results at once (a bridge down, a runway hit).
-- Pilot stats and a campaign history (events log, losses over time).
+  **War news held back** (built 2026-12-24, DCS check to come): damage done in DCS to the enemy's (bridges, runways,
+  sites, stores, parked aircraft) isn't news; a debrief or recon tells. The map shows an enemy bridge as
+  believed ("bridge ?"). DCS doesn't always say whose hit it was, so this goes by whose the target is, AI strikes' too.
+- **Campaign history: built (2026-12-23), DCS check to come** (campaign/history.py; docs/server.md, "Campaign
+  history"): the war day by day, in a window from the war map's War tab (client script 42).
+- Pilot records: not built.
 
 ## 17. Running the war without DCS
 

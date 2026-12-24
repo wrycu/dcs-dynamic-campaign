@@ -72,6 +72,7 @@ from . import ride as plan_ride
 from .bridge import BridgeError
 from .bubble import nearest
 from .catalog import COUNTRY_FOR_SIDE
+from .damage import hit_news
 from .model import ON_BASE, TURNAROUND_S, AirframeState, FlightState, Pos, SpawnState
 from .parking import FIGHTER_SPOTS, MATCH_M, SHELTER, stand_name, usable_spots
 from .payloads import UnknownPayload, dcs_payload
@@ -762,7 +763,7 @@ class Dressing:
             sq.lose_on_base(1)
         log.info("DRESS %s's parked %s at %s destroyed: %d ready, %d turning round, %d damaged", sq.name, line.type,
                  line.airbase, sq.aircraft_ready, len(sq.aircraft_turning), sq.aircraft_damaged)
-        self.e.news(f"{sq.name} lost a parked {line.type} at {line.airbase}")
+        hit_news(self.e, sq.side, f"{sq.name} lost a parked {line.type} at {line.airbase}")
 
     # ----- parking for flights -----
 

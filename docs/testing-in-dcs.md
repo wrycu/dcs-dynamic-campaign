@@ -2310,7 +2310,7 @@ Each blast is on screen and in dcs.log (`CRATER-PROBE`). Then `rm "$SG/Scripts/H
 
 **Part 2, the campaign** (`python3 -m campaign.server --scenario southern_syria --see-all`): bomb
 a bridge on a road (with `--air-start` near one). Expect `DAMAGE Bridge NNN's span (NNN) destroyed`,
-a news line, and "bridge down" on the war map. In the next mission, fly near it again:
+and "bridge ?" on the war map (since 2026-12-24 no news line for an enemy bridge: see "War news held back"). In the next mission, fly near it again:
 `DAMAGE Bridge NNN: 1 of 1 destroyed put back down`. Is it down in DCS?
 
 **Result (2026-12-22):** the probe's `-bridge` dropped Bridge 95117748 (`CAR_BRIDGE_2LINE`, life 50)
@@ -2600,7 +2600,7 @@ SAM test site ..." in dcs.log), and every weapon fired killed something. Nobody 
 
 ## The debrief (backlog item 16)
 
-Copy `lua/client/campaign_client.lua` (version 41) to `Saved Games/DCS/Scripts/Hooks` and restart DCS. Stop the usual
+Copy `lua/client/campaign_client.lua` (version 42) to `Saved Games/DCS/Scripts/Hooks` and restart DCS. Stop the usual
 server, have any mission running in DCS as the host, then:
 
 ```bash
@@ -2611,3 +2611,15 @@ python3 -m tools.debrief_test          # --jet as for the damage test
 2. The Debrief window opens by itself. Does its text fit, and can you drag it? "Later" shuts it; the war map's
    Debrief tab says `Debrief 1` and its button opens the window again, over the map.
 3. Choose an answer and file it: the window goes, your report is on the map's Debrief tab, Traffic has `BDA ... (pilot report, ...)`.
+
+## War news held back (backlog item 16)
+
+With the usual server and god view off, fly a strike on an enemy bridge or runway and hit it. The log has `DAMAGE ...` and
+`NEWS held back (the enemy's): ...`, but the war news and Traffic say nothing of the result, and a bridge is `bridge ?`
+on the map. File the debrief: Traffic has `BDA ...: down (pilot report, ...)` and the map says `bridge down`.
+
+## The campaign history (backlog item 16)
+
+With client script 42 and the usual server: open the war map, **War** tab, **Campaign history**. Does the window open over
+the map, with all its lines and buttons showing? Do Earlier, Later and Latest page through the days, the ones with
+nowhere to go greyed out? The log has what's kept on its `HISTORY` lines.

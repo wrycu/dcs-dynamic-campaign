@@ -390,8 +390,12 @@ class GroundWar:
         way = self.path(frm, dest, u.side) if dest != frm else None
         if way and len(way) >= 2:
             self.order(u, way, order)
-        self.notify(f"{u.name}'s road to {self.oname(dest)} is cut: "
-                    + (f"it goes round ({len(way) - 1} legs)" if way and len(way) >= 2 else f"it stays at {self.oname(frm)}"))
+        text = (f"{u.name}'s road to {self.oname(dest)} is cut: "
+                + (f"it goes round ({len(way) - 1} legs)" if way and len(way) >= 2 else f"it stays at {self.oname(frm)}"))
+        if u.side is Side.BLUE:   # the enemy's would tell the players a bridge is down
+            self.notify(text)
+        else:
+            log.info("WAR %s", text)
 
     def advance(self, t0: float, t1: float) -> None:
         t = t0

@@ -80,6 +80,7 @@ TIMED_ACTIONS = ("ORBIT", "CAS", "SEAD", "DEAD", "BOMB")   # waypoint actions th
 WP_WORD = {"CAS": "TGT", "BOMB": "TGT", "SEAD": "TGT", "DEAD": "TGT", "RECON": "TGT", "ORBIT": "STN", "LAND": "LAND"}
 NEWS_CHARS = 60
 GOD_VERSION = 34           # the client script with the god view button (item 28)
+HISTORY_VERSION = 42       # the client script with the War tab's history button (and its window)
 TABS_VERSION = 35          # the client script whose panel has tabs (spec status, tabs, flights_more)
 LIVE_VERSION = 36          # the client script that says when the map is shut (map_hidden): live refresh while open
 OLD_TRAFFIC = 8            # traffic in the one-text panel (before TABS_VERSION)
@@ -737,10 +738,19 @@ class Picture:
                 info += f"\n{industry.DOES[o.type]}"
             self.objects.append({"kind": "icon", "sym": INFRA_SYM[o.type], "color": SIDE_COLOR[os_.owner],
                                  **xy(o.pos), "info": info, **(self._struck(oid) if b is not None else {})})
-        # Bridges down (item 15): their roads cut until they're repaired; anyone can see a span in the river.
+        # Bridges down (item 15): their roads cut until they're repaired. An enemy one struck lately: as we believe it.
         for oid, os_ in self.st.objectives.items():
             o = self.th.objectives.get(oid)
-            if o is None or o.type is not ObjectiveType.BRIDGE or os_.feature_damage.get("span", 0.0) <= 0:
+            if o is None or o.type is not ObjectiveType.BRIDGE:
+                continue
+            b = None if os_.owner is self.side else self.believed(oid)
+            if b is not None:
+                if b.unknown or b.seen.get("down"):
+                    self.objects.append({"kind": "icon", "sym": "target", "color": SIDE_COLOR[os_.owner], **xy(o.pos),
+                                         "label": "bridge down" if b.seen.get("down") else "bridge ?",
+                                         "info": "\n".join([o.name] + self.bda_lines(oid))})
+                continue
+            if os_.feature_damage.get("span", 0.0) <= 0:
                 continue
             hours = os_.feature_damage["span"] / damage.REPAIR_H[ObjectiveType.BRIDGE]
             self.objects.append({"kind": "icon", "sym": "target", "color": SIDE_COLOR[os_.owner], **xy(o.pos),
@@ -1250,6 +1260,8 @@ class WarMap:
         self.gods: dict[str, bool] = {}
         # Item 16: the players' debriefs (campaign/debrief.py); set by the server. Without it no Debrief tab.
         self.debriefs: Any = None
+        # Item 16: the war day by day (campaign/history.py); set by the server. Without it no history button.
+        self.history: Any = None
         # Item 19: how the war ends (campaign/victory.py ``Victory``); set by the server. Once it's
         # over, the panel shows its summary and nobody can join a flight.
         self.victory: Any = None
@@ -1325,6 +1337,9 @@ class WarMap:
         if self.debriefs is not None and self.has_debriefs(player_id):   # item 16: the form, and what's been filed
             spec["tabs"]["debrief"] = self.debriefs.reports(self.side)
             spec["debrief"] = self.debriefs.form(self.ucids.get(player_id)) or {}
+        v = self.viewers.get(player_id) if player_id is not None else None
+        if self.history is not None and v is not None and (v.version or 0) >= HISTORY_VERSION:
+            spec["history"] = True
         spec["show"] = show
         spec["keep_view"] = keep_view
         tc = self.time_control
@@ -1359,6 +1374,15 @@ class WarMap:
             else (False, "Debriefs aren't kept on this server")
         await self.result(player_id, "*", answer, ok=ok)
         await self.send(player_id, show=False, keep_view=True)   # the map stays shut if it is
+
+    async def _history(self, player_id: int, where: str) -> None:
+        """The history window, at ``<day>:<part>`` (its buttons) or the latest day ("")."""
+        if self.history is None:
+            return
+        day, _, part = where.partition(":")
+        page = self.history.page(self.side, int(day) if day.isdigit() else None, int(part) if part.isdigit() else 0,
+                                 truth=self.god_for(player_id))
+        await self.hooks_call("client_rpc", {"player_id": player_id, "method": "campaignWindow", "args": [page]})
 
     @staticmethod
     def is_open(v: Viewer) -> bool:
@@ -1482,6 +1506,11 @@ class WarMap:
             if data.get("ucid"):
                 self.ucids[pid] = str(data["ucid"])
             background(self._safe(self._debrief(pid, str(data["key"]).partition(":")[2])))
+            return True
+        if kind == "client_click" and str(data.get("key", "")).partition(":")[0] == "history":
+            if data.get("ucid"):
+                self.ucids[pid] = str(data["ucid"])
+            background(self._safe(self._history(pid, str(data["key"]).partition(":")[2])))
             return True
         if kind == "client_click" and str(data.get("key", "")) == "god":
             if data.get("ucid"):
