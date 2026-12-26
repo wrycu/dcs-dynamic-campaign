@@ -1,7 +1,7 @@
 --[[
-The campaign's briefing room (backlog item 41), the whiteboard left of the map: the player's flight, or the
-packages to join a flight of, the weather or the news, a tab each. Lines of text from the cockpit parameters ROOM_LINE1, 2, ... that
-campaign_room_device.lua sets. The lines that can be clicked are yellow (ROOM_BUTTON1, 2, ... is 1).
+The campaign's briefing room (backlog item 41), the whiteboard left of the map: the packages, a
+flight, the weather or the news, a tab each. Lines of text from the cockpit parameters ROOM_LINE1, 2, ... that
+campaign_room_device.lua sets. The lines that can be clicked are yellow (ROOM_BUTTON1, 2, ... is 1), or grey (2: a flight whose module the pilot doesn't have).
 ]]
 dofile(LockOn_Options.script_path .. "SlideScreen/Indicator/definitions.lua")
 dofile(LockOn_Options.script_path .. "campaign_room_pool.lua")
@@ -27,7 +27,8 @@ Add(sheet(NOCLIP_LEVEL, h_clip_relations.INCREASE_IF_LEVEL, true, { 4, 4, 4, 128
 AddElement(sheet(DEFAULT_LEVEL, h_clip_relations.COMPARE, true, { 16, 20, 24, 255 }))
 
 local FONT = { used_DXUnicodeFontData = "font_dejavu_lgc_sans_22" }
-local fonts = { [0] = MakeFont(FONT, { 230, 235, 240, 255 }), MakeFont(FONT, { 255, 215, 70, 255 }) }
+local fonts = { [0] = MakeFont(FONT, { 230, 235, 240, 255 }), MakeFont(FONT, { 255, 215, 70, 255 }),
+                MakeFont(FONT, { 120, 126, 134, 255 }) }
 local function line(i, button)
   local t = CreateElement "ceStringPoly"
   t.name = create_guid_string()
@@ -40,7 +41,7 @@ local function line(i, button)
   t.controllers = { { "parameter_in_range", 1, button - 0.5, button + 0.5 }, { "text_using_parameter", 0, 0 } }
   AddElement(t)
 end
-for i = 1, CAMPAIGN_ROOM_LINES do line(i, 0); line(i, 1) end
+for i = 1, CAMPAIGN_ROOM_LINES do for style = 0, 2 do line(i, style) end end
 
 -- The tabs, their words from ROOM_TAB_TEXT1, 2: the open one (ROOM_TAB) lit up, the others yellow, as what can be clicked.
 local T = CAMPAIGN_ROOM_TAB

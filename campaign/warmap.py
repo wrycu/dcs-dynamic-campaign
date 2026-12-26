@@ -518,7 +518,9 @@ class Picture:
                  me: str | None = None, pilots: dict[str, str] | None = None,
                  flyable: set[str] | None = None, max_flight: int = MAX_FLIGHT,
                  traffic: list[str] | None = None, intel: Any = None, god_view: bool = False,
-                 ended: list[str] | None = None, forecast: str = "") -> None:
+                 ended: list[str] | None = None, forecast: str = "", every: bool = False) -> None:
+        # Every coming flight and its package can be selected, not only those with a button (the briefing room).
+        self.every = every
         self.st, self.th, self.side, self.magvar = state, theater, side, magvar
         # Item 28: the side's beliefs about the enemy targets it struck (campaign/intel.py ``Intel``),
         # drawn instead of the truth; god_view: the truth, with the beliefs in the info.
@@ -951,6 +953,9 @@ class Picture:
         buttons = coming[:PANEL_FLIGHTS]
         # The flights one can select: the panel's, and ours in the air (their symbols).
         selectable = {f.id for f in buttons} | {f.id for f in ours if f.state in AIRBORNE and f.pos is not None}
+        if self.every:
+            going = {f.package_id for f in coming}
+            selectable |= {f.id for f in ours if f.package_id in going}
         infos: dict[str, str] = {}
         self.packages = {f"f:{f.id}": f.package_id for f in ours if f.id in selectable}
         self.joins = {f"f:{f.id}": j for f in ours if f.id in selectable and (j := self.join_button(f))}

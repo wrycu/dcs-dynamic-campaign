@@ -240,11 +240,15 @@ player's PC**; a player without it can't join a mission that has the room. So fa
    flight's Fly is open: then the ride comes). If that fails, the map opens after 20 s. Back in spectators, `-room` or the "Briefing room"
    slot takes you in again. You sit in the middle of the front row, facing
    the screen: it's the room's pilot seat.
-4. The whiteboard has three tabs to click, each player's own. **Flights**: your flight, or the packages with flights to join, each with what
-   it's for; click one to see its flights (the AI's too), and a flight to join it. **Weather**: now (the campaign's, as the next mission is built
-   with), the runways in use where you'd take off, and the next 12 hours. **News**: the war so far, and what's
-   happened since the server started, the latest first; while it's shut its tab counts what's new.
-   Yellow lines on the whiteboard can be clicked: a flight to join it, then Commit (its lead), Fly once it's open, and Leave. They do what
+4. The whiteboard has four tabs to click, each player's own. **Packages**: those with flights to join, each with what it's for; click one to
+   see its flights (the AI's too) and all their routes on the map. **Flights**: click a flight, on the board or on the map, and this tab opens
+   with its details and the buttons to join, commit, fly or leave; its route is the main one on the map. The Packages tab takes you back.
+   Without a click it shows your own flight. **Weather**: now (the campaign's, as the next mission is built with), the runways in use where
+   you'd take off, and the next 12 hours. **News**: the war so far, and what's happened since the server started, the latest first; while it's
+   shut its tab counts what's new.
+   Grey flights are ones your DCS doesn't have the module for (a package is grey if that goes for all its players' flights): you can look
+   at them, not join.
+   Yellow lines on the whiteboard can be clicked. Join, Commit (its lead), Fly once it's open, and Leave do what
    the war map's buttons do, and the answer shows on the board for 30 s. Ctrl+Shift+F8 still opens the war map there. Fly goes straight
    to the jet, without the ride.
 
@@ -252,10 +256,10 @@ The map shows what the war map does: a scale bar (bottom left), aircraft with th
 the way they're heading, battles, bridges down, depots (small boxes), factories and power plants (crosses), and the
 reach of long range SAMs. Once you're in a flight: its route in white with a time at each waypoint, its target, the reach of every site along
 it, and the other flights of its package in yellow with their time on target. The whiteboard names the package, or says there's no
-other flight in it; in the list of flights to join, `+ SEAD + ESCORT` is the rest of the package.
+other flight in it.
 
-- **Click an aircraft of ours** to see its route in green (a tanker's or AWACS's track, with its radio), its package in yellow, and what it is on the
-  whiteboard. Only you see that. Click it again to hide it; with several in one place each click goes on to the next.
+- **Click an aircraft of ours** to see its route in white (a tanker's or AWACS's track, with its radio), its package in yellow, and its details on the
+  Flights tab. Your own flight's route is green meanwhile. Only you see that. Click it again to go back; with several in one place each click goes on to the next.
 - **The buttons at the bottom right** zoom in and out (four steps) and move the map, **for everyone in the room**. Zooming in centres on the aircraft
   you've clicked. Closest in, every known air defence site's reach shows, as on the war map.
 - A site found after you entered gets its ring the next time you enter. Ground units and bases can't be clicked: for their details there's still the war map.

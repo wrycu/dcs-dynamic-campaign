@@ -78,7 +78,7 @@ end
 -- clickable points may come up after this script: tried again at the next read until it's done. The map's cells likewise.
 local function button(me, name, b)
   me.key = b and type(b.k) == "string" and b.k or nil
-  if me.on then me.on:set(me.key and 1 or 0) end
+  if me.on then me.on:set(me.key and (tonumber(b.c) or 1) or 0) end   -- 2: grey
   local hint = me.key and tostring(b.h or "") or ""
   if me.done == hint .. (me.key and "+" or "-") then return end
   local ok = pcall(function()

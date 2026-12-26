@@ -49,13 +49,16 @@ def one(lines: list[str], size: tuple[float, float]) -> Image.Image:
 
     def at(u: str | float, v: str | float) -> tuple[float, float]:
         return w / 2 + float(u) * PX, h / 2 - float(v) * PX
+    ink = (255, 255, 255)
     for ln in lines:
         if ln.startswith("TRI "):
             p = ln.split()[1:]
             d.polygon([at(p[i], p[i + 1]) for i in (3, 5, 7)], fill=tuple(int(float(c)) for c in p[:3]))
+        elif ln.startswith("INK "):
+            ink = tuple(int(c) for c in ln.split()[1:])
         elif ln.startswith("TEXT "):
             _, u, v, size, align, text = ln.split(" ", 5)
-            d.text(at(u, v), text, font=ImageFont.load_default(size=float(size) * PX), fill="white",
+            d.text(at(u, v), text, font=ImageFont.load_default(size=float(size) * PX), fill=ink,
                    anchor="lm" if align == "LeftCenter" else "mm")
     return img
 
@@ -70,7 +73,8 @@ def main() -> None:
     ap.add_argument("--news", action="append", default=[], help="news to show (the save has none), the oldest first")
     ap.add_argument("--weather", action="append", default=[], help="a line for the weather tab (the server's, not in the save)")
     ap.add_argument("--open", help="a flight whose package is open on the whiteboard")
-    ap.add_argument("--pick", help="a flight whose symbol has been clicked: its route, and the map centred on it")
+    ap.add_argument("--pick", help="a flight that's been clicked: its route, and the map centred on it if it's in the air")
+    ap.add_argument("--lacks", action="append", default=[], help="an aircraft type the player has no module for")
     args = ap.parse_args()
     snap = persist.load(args.save)
     st = snap.state
@@ -88,7 +92,8 @@ def main() -> None:
     held = {s: [th.objectives[o].pos for o, x in st.objectives.items() if x.owner is s and o in th.objectives]
             for s in (Side.BLUE, Side.RED)}
     t0 = time.perf_counter()
-    pic = Picture(st, th, Side.BLUE, magvar=sd.magvar, side_names=getattr(sd, "side_names", None) or {}, me=me, news=args.news,
+    pic = Picture(st, th, Side.BLUE, magvar=sd.magvar, side_names=getattr(sd, "side_names", None) or {}, me=me, news=args.news, every=True,
+                  flyable={s.aircraft_type for s in st.squadrons.values()} - set(args.lacks) if args.lacks else None,
                   tod_offset=off, terrain=territory(held[Side.BLUE], held[Side.RED]))
     spec = pic.build()
     if me:

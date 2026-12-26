@@ -55,7 +55,7 @@ CONNECTORS = struct.pack("<5I", 3, 329, 2, 330, 12) + b"Bounding Box"
 BOARD_AT = (0.2174, 1.684, 4.402)
 BOARD_LINES, BOARD_TOP, BOARD_LINE = 22, 0.545 - 0.136, 0.043
 # Its tabs, over the lines (CAMPAIGN_ROOM_TAB in campaign_room_pool.lua): how many, the first one's middle, and to the next.
-TABS, TAB_AT, TAB_STEP = 3, (-0.441, 0.497), 0.37
+TABS, TAB_AT, TAB_STEP = 4, (-0.471, 0.497), 0.31
 # And one for each cell of a grid on the slide screen, row by row from the top left (CELL in campaign/room.py). Seen from
 # the chairs, right is towards smaller z in the model as it came.
 MAP_AT, MAP_CELL, MAP_COLS, MAP_ROWS = (0.22, 1.62, 2.65), 0.06, 30, 20

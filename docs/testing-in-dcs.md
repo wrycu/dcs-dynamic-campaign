@@ -2860,6 +2860,6 @@ index field 'controllers' (a string value)`: what's set on a screen element can'
 `python3 -m tools.room_install` with DCS closed, restart the server. **Look for:** the hand cursor on the tab that's shut; a click changes the text
 within a second; the yellow lines still answer to the pointer where they're drawn (they've moved down 9 cm); `NEWS (n new)` when something happens.
 
-**Fourteenth try (to do):** a Weather tab, and packages that open to their flights. `python3 -m tools.room_install` with DCS closed, restart the
-server. **Look for:** three tabs; a click on a package opens it (and shuts the one before), its flights below it, the ones to join yellow; the runway
-in use on the Weather tab agreeing with ATC's.
+**Fourteenth try (to do):** Packages, Flights, Weather and News tabs. `python3 -m tools.room_install` with DCS closed, restart the server.
+**Look for:** a click on a package opens it and draws all its flights' routes in yellow; a click on a flight goes to the Flights tab by itself, its
+route white with times and the others yellow; Packages goes back; flights without the module grey; the runway in use agreeing with ATC's.

@@ -26,7 +26,7 @@ local COLORS = {
   ground_blue = { 70, 145, 255 }, ground_red = { 255, 70, 55 }, sam_blue = { 70, 145, 255 },
   sam_red = { 255, 120, 40 }, air_blue = { 130, 205, 255 }, air_red = { 255, 80, 160 },
   air_player = { 255, 225, 60 }, battle = { 205, 120, 255 }, route = { 255, 255, 255 }, mate = { 255, 225, 60 },
-  pick = { 130, 255, 150 }, button = { 60, 70, 80 }, bridge = { 255, 170, 60 }, nose_blue = { 130, 205, 255 }, nose_red = { 255, 80, 160 },
+  own = { 130, 255, 150 }, button = { 60, 70, 80 }, bridge = { 255, 170, 60 }, nose_blue = { 130, 205, 255 }, nose_red = { 255, 80, 160 },
   ring_blue = { 70, 120, 200 }, ring_red = { 200, 70, 50 }, ring_grey = { 130, 130, 130 }, target = { 255, 255, 255 },
 }
 local materials, fonts = {}, {}

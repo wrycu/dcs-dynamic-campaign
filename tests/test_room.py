@@ -23,6 +23,7 @@ from tools.build_test_missions import lua_value
 ROOT = Path(__file__).resolve().parents[1]
 LUAJIT = shutil.which("luajit")
 K = 1000
+FLIGHT = room.Board("flights")   # the whiteboard with a flight's details
 
 
 def picture(w, me=None):
@@ -139,7 +140,7 @@ class ScreenTests(unittest.TestCase):
         f.player_seats = {1: "me"}
         w.flight("colt", "blue_sq", FlightState.ENROUTE, Pos(0, -30 * K), player=True)
         pic, spec = picture(w, me="me")
-        self.assertTrue(any(t.startswith("UZI: 2x FA-18C") for t in live_picture(pic, spec, self.view)["text"]))
+        self.assertTrue(any(t.startswith("UZI: 2x FA-18C") for t in live_picture(pic, spec, self.view, board=FLIGHT)["text"]))
         pic, spec = picture(w)
         self.assertFalse(any("COLT" in t for t in live_picture(pic, spec, self.view)["text"]))
 
@@ -154,7 +155,7 @@ class ScreenTests(unittest.TestCase):
         pkg = w.state.packages["p_uzi"]
         pkg.flight_ids = ["uzi", "colt", "dodge", "gone"]   # ford is in another
         w.state.flights["colt"].package_id = w.state.flights["dodge"].package_id = "p_uzi"
-        live = live_picture(*picture(w, me="me"), self.view)
+        live = live_picture(*picture(w, me="me"), self.view, board=FLIGHT)
         self.assertGreater(len(live["symbols"]["mate"]), 2 * 2 * 10)
         self.assertIn("Package: Close air support at East Town", live["text"])
         self.assertIn(" with COLT CAS, DODGE CAS", live["text"])
@@ -173,12 +174,12 @@ class ScreenTests(unittest.TestCase):
         pic, spec = picture(w)
         pic.news = [f"08:{i:02d} Something that takes some words to tell happened near East Town, number {i}" for i in range(30)]
         live = live_picture(pic, spec, self.view, board=room.Board(unread=3))
-        self.assertEqual((live["tab"], [t["t"] for t in live["tabs"]]), (1, ["FLIGHTS", "WEATHER", "NEWS (3 new)"]))
-        self.assertEqual([t.get("k") for t in live["tabs"]], [None, "tab:weather", "tab:news"])
-        self.assertTrue(any(t.startswith("PACKAGES") for t in live["text"]))
+        self.assertEqual((live["tab"], [t["t"] for t in live["tabs"]]), (1, ["PACKAGES", "FLIGHTS", "WEATHER", "NEWS (3 new)"]))
+        self.assertEqual([t.get("k") for t in live["tabs"]], [None, "tab:flights", "tab:weather", "tab:news"])
+        self.assertTrue(any(t.startswith("+ ") for t in live["text"]))
         self.assertFalse({"THE WAR", "LATEST"} & set(live["text"]))
         news = live_picture(pic, spec, self.view, board=room.Board("news", unread=3))
-        self.assertEqual((news["tab"], [t["t"] for t in news["tabs"]]), (3, ["FLIGHTS", "WEATHER", "NEWS"]))
+        self.assertEqual((news["tab"], [t["t"] for t in news["tabs"]]), (4, ["PACKAGES", "FLIGHTS", "WEATHER", "NEWS"]))
         self.assertEqual(news["buttons"], [])
         self.assertIn("THE WAR", news["text"])
         self.assertIn("number 29", " ".join(news["text"][news["text"].index("LATEST") + 1:][:2]))   # the latest first
@@ -203,12 +204,12 @@ class ScreenTests(unittest.TestCase):
         w.state.flights["uzi"].waypoints = [Waypoint(w.theater.objectives["red_ab"].pos, 7000, action="BOMB")]
         w.state.packages["p_ford"].target_id = "front"
         pic, spec = picture(w)
+        joined = lambda: live_picture(pic, spec, self.view, board=room.Board(open="p_uzi"))
 
         def shown(open_=""):
             live = live_picture(pic, spec, self.view, board=room.Board(open=open_))
             text = live["text"]
-            i = next(n for n, x in enumerate(text) if x.startswith("PACKAGES"))
-            return text[i + 1:], {b["k"]: text[b["n"] - 1].strip() for b in live["buttons"]}
+            return text[3:], {b["k"]: text[b["n"] - 1].strip() for b in live["buttons"]}
         rows, buttons = shown()     # the next to go first, on its first player flight's time; not the AI's or the late one
         name = w.theater.objectives["red_ab"].name
         name += "" if "air" in name.lower() else " airbase"
@@ -217,9 +218,39 @@ class ScreenTests(unittest.TestCase):
         rows, buttons = shown("p_uzi")
         self.assertEqual([r.split()[0] for r in rows], ["+", "-", "UZI", "COLT", "DODGE"])
         self.assertTrue(rows[-1].endswith("AI"), rows)
-        self.assertEqual(list(buttons), ["pkg:p_ford", "pkg:none", "join:f:uzi", "join:f:colt"])
-        self.assertTrue(buttons["join:f:colt"].startswith("COLT  SEAD  2x FA-18C"))
+        self.assertEqual(list(buttons), ["pkg:p_ford", "pkg:none", "pick:uzi", "pick:colt", "pick:dodge"])
+        self.assertTrue(buttons["pick:colt"].startswith("COLT  SEAD  2x FA-18C"))
         self.assertEqual(shown("p_gone"), shown())
+        # On the map: all of an open package's routes alike; a flight that's been clicked is the main one, whatever's open.
+        live = joined()
+        self.assertNotIn("route", live["symbols"])
+        self.assertEqual(sum(" 0" in x["t"] and x["t"].split()[0] in ("UZI", "COLT", "DODGE") for x in live["labels"]), 1)   # with a way to go
+        live = live_picture(pic, spec, self.view, picked="uzi", board=room.Board("flights", open="p_uzi"))
+        self.assertIn("route", live["symbols"])
+        self.assertIn("FLIGHT: UZI", live["text"])
+        self.assertIn("join:f:uzi", [b["k"] for b in live["buttons"]])
+        # Grey: not the module for it. Its package too, if that goes for all its players' flights.
+        self.assertEqual({b["c"] for b in joined()["buttons"]}, {1})
+        pic.flyable = set()
+        self.assertEqual([(b["k"], b["c"]) for b in joined()["buttons"]],
+                         [("pkg:p_ford", 2), ("pkg:none", 2), ("pick:uzi", 2), ("pick:colt", 2), ("pick:dodge", 1)])
+
+    def test_ones_own_flight_while_looking_at_another(self):
+        w = self.w
+        for fid, y in (("uzi", 20), ("colt", -20)):
+            f = w.flight(fid, "blue_sq", FlightState.PLANNED, takeoff=w.state.clock + 3600, player=True)
+            f.waypoints = [Waypoint(Pos(y * K, 0), 7000)]
+        w.state.flights["uzi"].player_seats = {1: "me"}
+        pic, spec = picture(w, me="me")
+        live = live_picture(pic, spec, self.view, board=FLIGHT)
+        self.assertIn("YOUR FLIGHT: UZI-1", live["text"])
+        self.assertNotIn("own", live["symbols"])      # it's the main one
+        live = live_picture(pic, spec, self.view, picked="colt", board=FLIGHT)
+        self.assertIn("own", live["symbols"])
+        self.assertIn("FLIGHT: COLT", live["text"])
+        self.assertEqual([b["k"] for b in live["buttons"]], ["join:f:colt", "pick:uzi"])
+        live = live_picture(pic, spec, self.view, board=room.Board(open="p_uzi"))
+        self.assertTrue(any(t.endswith("(you)") for t in live["text"]))
 
     def test_what_a_package_is_for(self):
         w = self.w
@@ -241,7 +272,7 @@ class ScreenTests(unittest.TestCase):
         f = w.flight("uzi", "blue_sq", FlightState.PLANNED, takeoff=w.state.clock + 3600, player=True)
         f.waypoints = [Waypoint(Pos(i * K, -20 * K), 7000) for i in range(15)]
         f.player_seats = {1: "me"}
-        text = live_picture(*picture(w, me="me"), self.view)["text"]
+        text = live_picture(*picture(w, me="me"), self.view, board=FLIGHT)["text"]
         self.assertLessEqual(len(text), room.LINES)
         self.assertTrue(any("15 WP" in t for t in text), text)
 
@@ -285,18 +316,18 @@ class ScreenTests(unittest.TestCase):
         g = w.flight("cap", "blue_sq", FlightState.ENROUTE, Pos(10.2 * K, -30 * K))
         pic, spec = picture(w)
         live = live_picture(pic, spec, self.view)
-        self.assertNotIn("pick", live["symbols"])
+        self.assertNotIn("route", live["symbols"])
         cell = next(iter(room.cells(*self.view(f.pos.x, f.pos.y))))
         at = lambda live: next((c["k"] for c in live["cells"] if c["n"] == cell), None)
         self.assertEqual(at(live), "pick:tex")
-        live = live_picture(pic, spec, self.view, picked="tex")
-        self.assertGreater(len(live["symbols"]["pick"]), 20)
+        live = live_picture(pic, spec, self.view, picked="tex", board=FLIGHT)
+        self.assertGreater(len(live["symbols"]["route"]), 20)
         self.assertTrue(any(t.startswith("TEX: 2x") for t in live["text"]))
         self.assertEqual(at(live), "pick:cap")         # two in one place: a click each, then none
         self.assertEqual(at(live_picture(pic, spec, self.view, picked="cap")), "pick:none")
         g.state = FlightState.LANDED
         pic, spec = picture(w)
-        self.assertNotIn("pick", live_picture(pic, spec, self.view, picked="cap")["symbols"])
+        self.assertNotIn("route", live_picture(pic, spec, self.view, picked="cap")["symbols"])
 
     def test_everything_moves_with_the_zoom(self):
         """What's drawn as the room loads (enlarged and moved by the screen) and what the server places meet at every zoom."""
@@ -319,7 +350,7 @@ class ScreenTests(unittest.TestCase):
         f = w.flight("uzi", "blue_sq", FlightState.PLANNED, takeoff=w.state.clock + 3600, player=True)
         f.player_seats = {1: "me"}
         pic, spec = picture(w, me="me")
-        live = live_picture(pic, spec, self.view)
+        live = live_picture(pic, spec, self.view, board=FLIGHT)
         self.assertGreater(len(live["symbols"]["route"]), 2 * 5)
         self.assertLessEqual(len(live["symbols"]["route"]), 2 * room.ROUTE_DOTS)
         self.assertIn("YOUR FLIGHT: UZI-1", live["text"])
@@ -328,7 +359,7 @@ class ScreenTests(unittest.TestCase):
         self.assertTrue(all(len(t) <= room.CHARS for t in live["text"]))
         self.assertLessEqual(len(live["text"]), room.LINES)
         pic, spec = picture(w)
-        self.assertTrue(any(t.startswith("PACKAGES") for t in live_picture(pic, spec, self.view)["text"]))
+        self.assertTrue(any(t.startswith("Click a flight") for t in live_picture(pic, spec, self.view, board=FLIGHT)["text"]))
 
     @unittest.skipUnless(LUAJIT, "luajit not installed")
     def test_the_pointer_reaches_every_clickable_line(self):
@@ -350,17 +381,16 @@ class ScreenTests(unittest.TestCase):
         w = self.w
         w.flight("uzi", "blue_sq", FlightState.PLANNED, takeoff=w.state.clock + 3600, player=True)
         pic, spec = picture(w)
-        board = room.Board(open="p_uzi")
-        live = live_picture(pic, spec, self.view, board=board)
-        _, b = live["buttons"]
+        live = live_picture(pic, spec, self.view, picked="uzi", board=FLIGHT)
+        (b,) = live["buttons"]
         self.assertEqual(b["k"], "join:f:uzi")
-        self.assertTrue(live["text"][b["n"] - 1].strip().startswith("UZI"))
-        told = live_picture(pic, spec, self.view, "You've left UZI. " * 20, board=board)
+        self.assertTrue(live["text"][b["n"] - 1].strip().startswith("> Join UZI"))
+        told = live_picture(pic, spec, self.view, "You've left UZI. " * 20, picked="uzi", board=FLIGHT)
         self.assertEqual(told["buttons"], live["buttons"])
         self.assertTrue(any("You've left UZI" in t for t in told["text"]))
         pic.flyable = set()   # without its module: shown, with why, and no button
-        live = live_picture(pic, spec, self.view, board=board)
-        self.assertEqual([b["k"] for b in live["buttons"]], ["pkg:none"])
+        live = live_picture(pic, spec, self.view, picked="uzi", board=FLIGHT)
+        self.assertEqual(live["buttons"], [])
         self.assertTrue(any("needs the" in t for t in live["text"]))
 
     def test_the_clickable_points_are_on_the_boards_lines(self):
@@ -512,14 +542,14 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
             else:
                 await self.r.send(7)
             live = self.e.rpcs()[-1]["live"]
-            return live["tab"], live["tabs"][2]["t"], live["text"]
+            return live["tab"], live["tabs"][3]["t"], live["text"]
         self.assertEqual((await tabs())[:2], (1, "NEWS (1 new)"))
         n, name, text = await tabs("tab:news")
-        self.assertEqual((n, name), (3, "NEWS"))
+        self.assertEqual((n, name), (4, "NEWS"))
         self.assertTrue(any("East town has fallen" in t for t in text))
         wm.add_news("a bridge is down")           # read as it comes, with the tab open
         await tabs()
-        self.assertEqual((await tabs("tab:flights"))[:2], (1, "NEWS"))
+        self.assertEqual((await tabs("tab:packages"))[:2], (1, "NEWS"))
         wm.add_news("another")
         self.assertEqual((await tabs())[:2], (1, "NEWS (1 new)"))
         self.assertEqual((await tabs("tab:nonsense"))[0], 1)
@@ -569,17 +599,24 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({p: m["zoom"] for p, m in got.items()}, {7: 3, 8: 3})
         got = await click("pick:uzi")
         self.assertEqual(set(got), {7})
-        self.assertIn("pick", got[7]["symbols"])
+        self.assertIn("route", got[7]["symbols"])
+        self.assertEqual(got[7]["tab"], 2)      # to its details, by itself
         got = await click("zoom:in")            # on the one they've clicked
         self.assertEqual({p: m["zoom"] for p, m in got.items()}, {7: 4, 8: 4})
         u, v = got[8]["symbols"]["air_blue"]
         self.assertLess(math.hypot(u, v), 0.01)
-        self.assertNotIn("pick", got[8]["symbols"])
+        self.assertNotIn("route", got[8]["symbols"])
+        self.assertEqual(got[8]["tab"], 1)
         self.assertNotEqual((await click("pan:left"))[8]["pan"], got[8]["pan"])
         for _ in range(9):
             got = await click("zoom:out")
         self.assertEqual((got[8]["zoom"], [abs(x) for x in got[8]["pan"]]), (1, [0, 0]))   # all there is
-        self.assertNotIn("pick", (await click("pick:none"))[7]["symbols"])
+        got = await click("tab:packages")
+        self.assertEqual(got[7]["tab"], 1)      # and back
+        self.assertNotIn("route", (await click("pick:none"))[7]["symbols"])
+        await click("pick:uzi")
+        got = await click("pkg:p_uzi")          # its package: all alike
+        self.assertNotIn("route", got[7]["symbols"])
         self.r.on_mission({"Briefing room": [{"id": "44"}]})
         self.assertEqual((self.r.zoom, self.r.center), (room.ZOOM_START, None))
 
@@ -695,7 +732,7 @@ class InstallTests(unittest.TestCase):
         self.assertIn(b"{1e12, 1e12, 1e12, 100}", (self.sg / room_install.MOD / "entry.lua").read_bytes())
         model = (self.sg / room_install.MODEL).read_bytes()
         self.assertEqual((model[:4], model[-4:], len(model)), (b"EDM\n", b"rest", len(MODEL) + 128 + sum(144 + 4 + 24 + len(n) for n, _ in room_install.points())))
-        self.assertIn(struct.pack("<3I", 3, 329, 2 + 22 + 3 + 600), model)
+        self.assertIn(struct.pack("<3I", 3, 329, 2 + 22 + 4 + 600), model)
         self.assertEqual(model.count(b"CAMPAIGN_LINE_"), 22)
         room_install.undo(self.sg)
         self.assertEqual({f: (self.sg / f).read_bytes() for f in self.files()}, self.own)
@@ -788,12 +825,12 @@ class EndToEndTests(unittest.TestCase):
         w.theater.objectives["west_town"].name = 'A "quoted"\nname \\ here'
         pic, spec = picture(w, me="me")
         view = View(Pos(0, 0), 200 * K)
-        lines = run_screen({"static": static_picture(pic, view, Geography()), "live": live_picture(pic, spec, view)})
+        lines = run_screen({"static": static_picture(pic, view, Geography()), "live": live_picture(pic, spec, view, board=FLIGHT)})
         text = "\n".join(lines)
         self.assertNotIn("failed", text)
         self.assertRegex(text, r"CLICK \d+ room:commit:f:uzi \| Commit UZI")   # clicked, and at the client script's end
         self.assertRegex(text, r"CLICK \d+ room:leave:f:uzi")
-        self.assertRegex(text, r"CLICK 624 room:tab:weather")
+        self.assertRegex(text, r"CLICK 623 room:tab:packages")
         self.assertRegex(text, r"TEXT \S+ \S+ \S+ CenterCenter FLIGHTS\n")
         self.assertIn("YOUR FLIGHT: UZI-1", text)
         self.assertIn("Blue Ab", text)

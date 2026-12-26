@@ -121,7 +121,7 @@ page.CreateElement = function(k)
   return setmetatable(e, { __newindex = own, __index = function(_, f) error("reads an element's " .. tostring(f), 2) end })
 end
 page.MakeMaterial = function(_, c) return c end
-page.MakeFont = function(_, c) return c end
+page.MakeFont = function(_, c) return assert(c, "a font without a colour") end
 page.Add = function(x) elements[#elements + 1] = assert(raw[x], "not an element") end
 page.dofile(SP .. "campaign_room_page.lua")
 local on_map = #elements
@@ -158,6 +158,7 @@ for n, e in ipairs(elements) do
       print(table.concat(out, " "))
     end
   elseif on and e.kind == "ceStringPoly" and text and text ~= "" then
+    print(string.format("INK %d %d %d", e.material[1], e.material[2], e.material[3]))   -- the next text's colour
     print(string.format("TEXT %.4f %.4f %.4f %s %s", e.init_pos[1] + u, e.init_pos[2] + v, e.stringdefs[1], e.alignment, text))
   end
 end

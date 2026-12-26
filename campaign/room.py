@@ -61,20 +61,20 @@ VIEW_NM = (100, 240)         # the least and most the map shows from bottom to t
 VIEW_DEFAULT_NM = 140
 MAX_TOWNS = 15
 DOT_GAP = 0.02               # between a route's dots, at least
-ROUTE_DOTS = 60
-PICK_DOTS = 100              # for the aircraft clicked: its route, and its track if it's a tanker or an AWACS
+ROUTE_DOTS = 100
+OWN_DOTS = 60                # for the player's own flight while they look at another
 MATE_DOTS, MATE_EACH = 120, 40   # for the package's other flights: together, and at most each
 WATER_CELLS = 3              # less water than this across (km) is a speck
 CHAR_W = 0.6                 # a letter's width, of its height (NARROW in the room's Lua)
 CHARS, LINES = 62, 22        # what fits on the whiteboard, under its tabs
-TABS = ("flights", "weather", "news")
+TABS = ("packages", "flights", "weather", "news")
 
 GROUND = {"tank", "ifv", "apc", "artillery", "truck", "hq"}
 AIR = {"fighter", "attack", "helo", "awacs", "tanker"}
 # Symbols the screen has, by kind (campaign_room_page.lua has the same): more than these aren't drawn.
 POOL = {"ground_blue": 50, "ground_red": 50, "sam_blue": 16, "sam_red": 30, "air_blue": 30, "air_red": 20,
         "air_player": 10, "battle": 10, "route": ROUTE_DOTS,
-        "mate": MATE_DOTS, "target": 1, "pick": PICK_DOTS, "bridge": 10, "nose_blue": 80, "nose_red": 40}
+        "mate": MATE_DOTS, "target": 1, "own": OWN_DOTS, "bridge": 10, "nose_blue": 80, "nose_red": 40}
 PICK_NONE = "none"
 NOSE = (0.015, 0.021)        # dots ahead of an aircraft, the way it's heading
 LABELS = 60
@@ -438,7 +438,9 @@ def live_picture(pic: Picture, spec: dict[str, Any], base: View, answer: str = "
     the picture's war map ``spec`` (Picture.build), and what can be clicked on the map (``cells``). ``rings``: the ones
     to show, of ``slots`` (ring_slots). Labels keep clear of each other and of the ``names`` already on the map (each
     zoom's). ``zoom`` and ``center``: what it shows of what's drawn of the ``base`` view; ``pan`` moves that.
-    ``picked``: the flight clicked, whose route shows. ``board``: what the player has on the whiteboard."""
+    ``board``: what the player has on the whiteboard, ``picked`` the flight they've clicked. That one's route is the
+    main one (white, with its times), or their own flight's; the rest of its package is yellow. With a package open on the
+    packages tab, all its flights are yellow. Their own is green while it's neither."""
     board = board or Board()
     view = base.at_zoom(zoom, center)
     f0 = ZOOMS[zoom]
@@ -479,37 +481,38 @@ def live_picture(pic: Picture, spec: dict[str, Any], base: View, answer: str = "
 
     mine = next((f for f in pic.st.flights.values() if pic.me and seat_of(f, pic.me) is not None), None)
     pick = live_flight(pic, picked)
-    if pick is mine:
-        pick = None
-    if mine is not None:
-        plan = pic._plan(mine)
-        route(plan, "route", ROUTE_DOTS)
-        times(plan)
-        tgt = next((o for o in spec["objects"] if o["kind"] == "icon" and o["sym"] == "target"
-                    and f"f:{mine.id}" in (o.get("groups") or ())), None)
-        if tgt is not None:
-            put("target", *view(tgt["x"], tgt["y"]))
-    if pick is not None:   # as on the war map: only once it's clicked
+    group = [f for i in (pic.st.packages[board.open].flight_ids if board.open in pic.st.packages else ())
+             if (f := live_flight(pic, i)) is not None]
+    if board.tab != "packages" and (pick is not None or board.tab == "flights"):
+        group = []
+    main = None if group else pick or mine
+    if main is not None:
         now = pic.st.clock
-        tracks = [s for s in stations(pic.st, pic.side, now, now + SUPPORT_AHEAD_S) if s.flight.id == pick.id]
-        plan = pic._plan(pick)
-        route(plan, "pick", PICK_DOTS // 2 if tracks else PICK_DOTS)
-        for s in tracks[:1]:
+        tracks = [s for s in stations(pic.st, pic.side, now, now + SUPPORT_AHEAD_S) if s.flight.id == main.id]
+        plan = pic._plan(main)
+        route(plan, "route", ROUTE_DOTS // 2 if tracks else ROUTE_DOTS)
+        for s in tracks[:1]:   # a tanker's or an AWACS's
             oval = racetrack(s.a, s.b, TRACK_HALF_M)
-            for u, v in dots([view(p.x, p.y) for p in oval + oval[:1]], PICK_DOTS // 2, view.box):
-                put("pick", u, v)
-            label(f"{pick.callsign} {s.radio()}", *view(s.center.x, s.center.y), must=True)
+            for u, v in dots([view(p.x, p.y) for p in oval + oval[:1]], ROUTE_DOTS // 2, view.box):
+                put("route", u, v)
+            label(f"{main.callsign} {s.radio()}", *view(s.center.x, s.center.y), must=True)
         if not tracks:
             times(plan)
-    mates = {f.id: f for one in (mine, pick) for f in package_mates(pic, one) if f is not mine and f is not pick}
-    for f in mates.values():   # yellow, as on the war map
+    of = main or (group[0] if group else None)
+    own = pic.own_target(of, pic.st.packages.get(of.package_id)) if of is not None else None
+    if own is not None:
+        put("target", *view(own[0].x, own[0].y))
+    others = group or package_mates(pic, main)
+    if mine is not None and mine is not main and mine not in others:
+        route(pic._plan(mine), "own", OWN_DOTS)
+    for f in others:   # yellow, as on the war map
         plan = pic._plan(f)
-        route(plan, "mate", min(MATE_EACH, MATE_DOTS // len(mates)))
+        route(plan, "mate", min(MATE_EACH, MATE_DOTS // len(others)))
         at = target_point(plan)
         if at is not None:
             u, v = view(at[0].x, at[0].y)
             label(f"{f.callsign} {f.mission} {hhmm(at[1] + pic.off)}", u, v + 0.03, must=True)
-    chosen = {f"f:{f.id}" for f in (mine, pick) if f is not None}
+    chosen = {f"f:{f.id}" for f in (group or [main]) if f is not None}
     close = SCREEN[0] / view.k <= spec["detail_scale"] * DETAIL_MORE   # near enough for every known site's reach
     shown = lambda o: bool(chosen & set(o["groups"])) if o.get("groups") is not None else close or not o.get("detail")
     # Our aircraft and long range sites by name, and battles: before the rest, for the room on the map.
@@ -538,7 +541,7 @@ def live_picture(pic: Picture, spec: dict[str, Any], base: View, answer: str = "
         if str(o.get("select") or "").startswith("f:"):
             for n in cells(u, v, 0.012):
                 here.setdefault(n, []).append(o["select"].removeprefix("f:"))
-    text, buttons = briefing(pic, spec, mine, answer or (picked_text(pic, pick) if pick is not None else ""), board)
+    text, buttons = briefing(pic, spec, mine, answer, board, pick)
     first = COLS * CELL_ROWS - len(MAP_BUTTONS) + 1
     clicks = [{"n": first + i, "k": k, "h": h} for i, (k, h) in enumerate(MAP_BUTTONS)]
     for n, ids in sorted(here.items()):
@@ -546,7 +549,7 @@ def live_picture(pic: Picture, spec: dict[str, Any], base: View, answer: str = "
             nxt = ids[ids.index(picked) + 1:][:1] if picked in ids else ids[:1]
             name = pic.st.flights[nxt[0] if nxt else picked].callsign
             clicks.append({"n": n, "k": f"pick:{nxt[0]}" if nxt else f"pick:{PICK_NONE}",
-                           "h": f"{name}: {'show' if nxt else 'hide'} its route"})
+                           "h": f"{name}: {'show' if nxt else 'hide'} its details"})
     return {"view": view.key, "zoom": zoom + 1, "pan": pan, "symbols": {k: v for k, v in symbols.items() if v},
             "labels": labels, "rings": rings, "cells": clicks, "text": text, "buttons": buttons,
             "tab": TABS.index(board.tab) + 1, "tabs": board_tabs(board.tab, board.unread)}
@@ -559,13 +562,6 @@ def live_flight(pic: Picture, fid: str | None) -> Any:
             or pic.st.squadrons[f.squadron_id].side is not pic.side:
         return None
     return f
-
-
-def picked_text(pic: Picture, f: Any) -> str:
-    pkg = pic.st.packages.get(f.package_id)
-    own = pic.own_target(f, pkg)
-    info = pic._flight_info(f, pic.st.squadrons[f.squadron_id], own[1] if own else pic.target_name(pkg.target_id) if pkg else "")
-    return ", ".join(ln.strip() for ln in info.split("\n")[:3])
 
 
 def wrap(text: str, indent: str = "") -> list[str]:
@@ -634,18 +630,20 @@ def board_tabs(tab: str, unread: int) -> list[dict[str, str]]:
              **({"k": f"tab:{name}", "h": f"Show the {name}"} if name != tab else {})} for name in TABS]
 
 
-def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", board: Board | None = None) \
+def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", board: Board | None = None,
+             pick: Any = None) \
         -> tuple[list[str], list[dict[str, Any]]]:
-    """The text on the whiteboard: the time and the answer to the last click, then the tab's: the player's flight, or
-    the packages with flights they can join, one of them open; the weather; or the war and its news, the latest first. And its lines that can be clicked:
-    ``n`` (from 1), ``k`` (the war map's button key), ``h`` (hint)."""
+    """The text on the whiteboard: the time and the answer to the last click, then the tab's: the packages with
+    flights they can join, one of them open; the flight they've clicked (``pick``), else their own; the weather; or the war
+    and its news, the latest first. And its lines that can be clicked: ``n`` (from 1), ``k`` (what the click asks for),
+    ``h`` (hint), ``c`` 2 if it's grey (a flight they don't have the module for) and not yellow."""
     board = board or Board()
     out: list[str] = []
     buttons: list[dict[str, Any]] = []
 
-    def add(text: str, indent: str = "", button: dict[str, Any] | None = None) -> None:
+    def add(text: str, indent: str = "", button: dict[str, Any] | None = None, grey: bool = False) -> None:
         if button and button["ok"] and button["key"]:
-            buttons.append({"n": len(out) + 1, "k": button["key"], "h": button["label"]})
+            buttons.append({"n": len(out) + 1, "k": button["key"], "h": button["label"], "c": 2 if grey else 1})
         out.extend(wrap(text, indent))
 
     now = hhmm(pic.st.clock + pic.off)
@@ -669,60 +667,71 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", bo
             out += lines
         if not pic.news:
             add("Nothing yet", " ")
-    elif mine is not None:
-        pkg = pic.st.packages.get(mine.package_id)
-        own = pic.own_target(mine, pkg)
-        info = pic._flight_info(mine, pic.st.squadrons[mine.squadron_id],
-                                own[1] if own else pic.target_name(pkg.target_id) if pkg else "")
-        add(f"YOUR FLIGHT: {seat_name(mine, seat_of(mine, pic.me))}")
-        with_ = package_mates(pic, mine)
-        for b in (pic.action_button(mine), pic.join_button(mine)):   # Commit or Fly, or why not yet; Leave
-            if b is not None:
-                add(("> " if b["ok"] else "") + b["label"], " ", b)
-        for ln in info.split("\n"):
-            add(ln.strip())
-        if pkg is not None:
-            add(f"Package: {objective(pic, pkg)}")
-        add("with " + ", ".join(f"{f.callsign} {f.mission}" for f in with_) if with_ else "no other flights in it", " ")
-        plan = [f"{i} {WP_WORD.get(w.action or '', 'WP'):<5}{hhmm(eta + pic.off)}  {round(w.alt_m / 0.3048, -2):,.0f} ft"
-                for i, (_, eta, w) in enumerate(pic._plan(mine)[1:], 1)]
-        if len(out) + len(plan) > LINES:        # two to a line if they don't fit
-            half = (len(plan) + 1) // 2
-            plan = [f"{a:<30}{b}".rstrip() for a, b in zip(plan[:half], plan[half:] + [""])]
-        for ln in plan:
-            add(ln)
+    elif board.tab == "flights":
+        f = pick or mine
+        if f is None:
+            add("Click a flight on the packages tab, or an aircraft on the map")
+        else:
+            _flight_details(pic, f, mine, add, lambda: LINES - len(out))
     else:
         pkgs = packages(pic)
-        add("PACKAGES: click one to see its flights" if pkgs else "PACKAGES")
         if not pkgs:
-            add(spec["flights_none"], " ")
+            add(spec["flights_none"][:1].upper() + spec["flights_none"][1:])
         for pkg, flights in pkgs[:PACKAGES]:
             is_open = pkg.id == board.open
-            first = min(f.takeoff_time for f in flights if f.player_preferred and f.state is FlightState.PLANNED)
+            players = [f for f in flights if f.player_preferred]
+            first = min(f.takeoff_time for f in players if f.state is FlightState.PLANNED)
             line = f"{'-' if is_open else '+'} {objective(pic, pkg)}  {t_minus(first - pic.st.clock)}"
             count = f"  {len(flights)} flight{'s' if len(flights) > 1 else ''}"
             add(line + (count if len(line) + len(count) < CHARS else ""), "",
                 {"ok": True, "key": "pkg:none" if is_open else f"pkg:{pkg.id}",
-                 "label": "Hide its flights" if is_open else "Show its flights"})
+                 "label": "Hide its flights" if is_open else "Show its flights"}, not any(pic.can_fly(f) for f in players))
             for f in flights if is_open else ():
-                what = f"{f.callsign}  {f.mission}  {f.aircraft}x {short_type(pic.type_of(f))}"
-                join = pic.join_button(f)
-                if f.state is not FlightState.PLANNED:
-                    what += f"  {f.state.name.lower().replace('_', ' ')}"
-                else:
-                    what += f"  {t_minus(f.takeoff_time - pic.st.clock)}"
-                if join is None:
-                    what += "  AI"
-                else:
-                    what += f"  {sum(1 for v in f.player_seats.values() if v)}/{f.aircraft}"
-                    if not join["ok"] and f.state is FlightState.PLANNED:   # why not
-                        what += f"  ({join['label'].partition(': ')[2] or join['label']})"
-                add(what, "    ", join)
+                what = f"{f.callsign}  {f.mission}  {f.aircraft}x {short_type(pic.type_of(f))}  "
+                what += t_minus(f.takeoff_time - pic.st.clock) if f.state is FlightState.PLANNED \
+                    else f.state.name.lower().replace("_", " ")
+                what += f"  {sum(1 for v in f.player_seats.values() if v)}/{f.aircraft}" if f.player_preferred else "  AI"
+                add(what + ("  (you)" if f is mine else ""), "    ",
+                    {"ok": True, "key": f"pick:{f.id}", "label": f"{f.callsign}: details"},
+                    f.player_preferred and not pic.can_fly(f))
         if len(pkgs) > PACKAGES:
-            add(f"+{len(pkgs) - PACKAGES} more in the next {PANEL_AHEAD_S // 3600} h", " ")
+            add(f"+{len(pkgs) - PACKAGES} more in the next {PANEL_AHEAD_S // 3600} h")
     if len(out) > LINES:
         out = out[:LINES - 1] + ["..."]
     return out, [b for b in buttons if b["n"] < LINES]
+
+
+def _flight_details(pic: Picture, f: Any, mine: Any, add: Any, left: Any) -> None:
+    """The flights tab: a flight's buttons, what it is and does, its package and its route."""
+    pkg = pic.st.packages.get(f.package_id)
+    own = pic.own_target(f, pkg)
+    info = pic._flight_info(f, pic.st.squadrons[f.squadron_id],
+                            own[1] if own else pic.target_name(pkg.target_id) if pkg else "")
+    if f is mine:
+        add(f"YOUR FLIGHT: {seat_name(f, seat_of(f, pic.me))}")
+    else:
+        add(f"FLIGHT: {f.callsign}" + ("" if f.player_preferred else "  (AI)"))
+    for b in (pic.action_button(f) if f is mine else None, pic.join_button(f)):   # Commit or Fly, or why not yet; Join or Leave
+        if b is not None:
+            add(("> " if b["ok"] else "") + b["label"], " ", b)
+    if mine is not None and f is not mine:
+        add(f"> Back to your flight, {mine.callsign}", " ", {"ok": True, "key": f"pick:{mine.id}", "label": "Your flight"})
+    for ln in info.split("\n"):
+        add(ln.strip())
+    if pkg is not None and any(pic.st.flights[i].player_preferred for i in pkg.flight_ids if i in pic.st.flights):
+        add(f"Package: {objective(pic, pkg)}")
+        with_ = package_mates(pic, f)
+        add("with " + ", ".join(f"{m.callsign} {m.mission}" for m in with_) if with_ else "no other flights in it", " ")
+    now = pic.st.clock
+    for s in [s for s in stations(pic.st, pic.side, now, now + SUPPORT_AHEAD_S) if s.flight.id == f.id][:1]:
+        add(f"{s.radio()}, {s.flight_level()}, on station {hhmm(s.t0 + pic.off)} to {hhmm(s.t1 + pic.off)}")
+    plan = [f"{i} {WP_WORD.get(w.action or '', 'WP'):<5}{hhmm(eta + pic.off)}  {round(w.alt_m / 0.3048, -2):,.0f} ft"
+            for i, (_, eta, w) in enumerate(pic._plan(f)[1:], 1)]
+    if len(plan) > left():        # two to a line if they don't fit
+        half = (len(plan) + 1) // 2
+        plan = [f"{a:<30}{b}".rstrip() for a, b in zip(plan[:half], plan[half:] + [""])]
+    for ln in plan:
+        add(ln)
 
 
 class BriefingRoom:
@@ -846,6 +855,8 @@ class BriefingRoom:
                 self.e.background(self.click(pid, data, what, gid.removeprefix("f:")))
             elif pid in self.inside and (what == "tab" and gid in TABS or what == "pkg"):
                 (self.tab if what == "tab" else self.open)[pid] = gid
+                if what == "pkg":
+                    self.picked.pop(pid, None)   # all its flights alike
                 log.info("ROOM player %s: %s %s", pid, what, gid)
                 self.e.background(self.e.warmap._safe(self.send(pid)))
             elif pid in self.inside and what in ("zoom", "pan", "pick"):
@@ -868,7 +879,8 @@ class BriefingRoom:
             await wm._safe(self.send(pid))   # now, not at the next tick
 
     async def look(self, pid: int, what: str, arg: str) -> None:
-        """A click on the map: an aircraft (its route, for who clicked it), or its zoom and move buttons (for everyone)."""
+        """A flight clicked, on the map or the whiteboard (its route and details, for who clicked it), or the map's zoom and move
+        buttons (for everyone)."""
         wm = self.e.warmap
         if wm is None or self.view is None:
             return
@@ -876,6 +888,9 @@ class BriefingRoom:
             self.picked.pop(pid, None)
             if arg in self.e.state.flights:
                 self.picked[pid] = arg
+                self.tab[pid] = "flights"        # its details
+            else:
+                self.tab.pop(pid, None)          # back to where they'd start
         else:
             view = self.view.at_zoom(self.zoom, self.center)
             if what == "zoom":
@@ -983,7 +998,7 @@ class BriefingRoom:
         pic = Picture(wm.st, wm.th, wm.side, magvar=wm.magvar, title=wm.title, news=wm.news, side_names=wm.side_names,
                       terrain=wm.terrain(), tod_offset=wm.tod_offset, weather=wm.wx_text() or wm.weather,
                       forecast=wm.forecast_text(), me=wm.ucids.get(pid), pilots=wm.pilots, flyable=wm.flyable(pid),
-                      max_flight=wm.max_flight, intel=wm.intel, god_view=wm.god_for(pid),
+                      max_flight=wm.max_flight, intel=wm.intel, god_view=wm.god_for(pid), every=True,
                       ended=wm.victory.summary() if wm.victory is not None else None)
         return pic, pic.build()
 
@@ -1035,7 +1050,9 @@ class BriefingRoom:
                 self.names = [z["names"] for z in self.drawn[1]["zooms"]]
             out["static"] = self.drawn[1]
             self.sent_static[pid] = key
-        wm, tab = self.e.warmap, self.tab.get(pid, TABS[0])
+        wm = self.e.warmap
+        mine = pic.me and any(seat_of(f, pic.me) is not None for f in pic.st.flights.values())
+        tab = self.tab.get(pid) or ("flights" if mine else "packages")
         if tab == "news" and pid in self.inside:
             self.read[pid] = wm.news_total
         unread = min(wm.news_total - self.read.get(pid, 0), len(wm.news))
