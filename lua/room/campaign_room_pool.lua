@@ -20,9 +20,12 @@ CAMPAIGN_ROOM_POOL = {
 CAMPAIGN_ROOM_LABELS = 60
 CAMPAIGN_ROOM_RINGS = 60
 CAMPAIGN_ROOM_LINES = 22
-CAMPAIGN_ROOM_TABS = 4        -- the whiteboard's, over its lines: their size and the first one's middle (m, from the board's)
-CAMPAIGN_ROOM_TAB = { w = 0.30, h = 0.066, u = -0.471, v = 0.497, step = 0.31 }   -- TAB_AT in tools/room_install.py is the same
-CAMPAIGN_ROOM_CLICK = 10100   -- the whiteboard's line n clicked: this command plus n; the map's cell n: plus the lines too; tab n: plus the cells too
+CAMPAIGN_ROOM_TABS = 4        -- the whiteboard's, over its lines: their size and the first one's middle (m, from the board's);
+                              -- clock: the first line's height, over them
+CAMPAIGN_ROOM_TAB = { w = 0.30, h = 0.066, u = -0.471, v = 0.452, step = 0.31, clock = 0.512 }   -- TAB_AT in tools/room_install.py is the same
+CAMPAIGN_ROOM_SUBS = 2        -- the details tab's own tabs, where its second line would be; SUB_AT in room_install.py is the same
+CAMPAIGN_ROOM_SUB = { w = 0.24, h = 0.046, u = -0.501, v = 0.380, step = 0.25 }
+CAMPAIGN_ROOM_CLICK = 10100   -- the whiteboard's line n clicked: this command plus n; the map's cell n: plus the lines too; tab n: plus the cells too; its own tab n: plus the tabs too
 CAMPAIGN_ROOM_CELL = 0.06     -- the map's clickable cells (m), 30 by 20, from the top left; its buttons are the last
 CAMPAIGN_ROOM_CELLS = 600     -- ones of the bottom row (CELL and MAP_BUTTONS in campaign/room.py are the same)
 CAMPAIGN_ROOM_BUTTONS = { "in", "out", "left", "up", "down", "right" }

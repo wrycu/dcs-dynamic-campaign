@@ -27,6 +27,12 @@ end
 local zoom, pan_u, pan_v = get_param_handle("ROOM_ZOOM"), get_param_handle("ROOM_PAN_U"), get_param_handle("ROOM_PAN_V")
 zoom:set(0)   -- nothing of the map until it's known which
 local tab, tabs = get_param_handle("ROOM_TAB"), {}
+local sub, subs = get_param_handle("ROOM_SUB"), {}     -- the details tab's own; 0: none
+sub:set(0)
+for i = 1, CAMPAIGN_ROOM_SUBS do
+  subs[i] = { text = get_param_handle("ROOM_SUB_TEXT" .. i) }
+  subs[i].text:set("")
+end
 tab:set(0)
 for i = 1, CAMPAIGN_ROOM_TABS do
   tabs[i] = { text = get_param_handle("ROOM_TAB_TEXT" .. i) }
@@ -78,7 +84,7 @@ end
 -- clickable points may come up after this script: tried again at the next read until it's done. The map's cells likewise.
 local function button(me, name, b)
   me.key = b and type(b.k) == "string" and b.k or nil
-  if me.on then me.on:set(me.key and (tonumber(b.c) or 1) or 0) end   -- 2: grey
+  if me.on then me.on:set(b and (tonumber(b.c) or 1) or 0) end   -- 2: grey, without a key too
   local hint = me.key and tostring(b.h or "") or ""
   if me.done == hint .. (me.key and "+" or "-") then return end
   local ok = pcall(function()
@@ -120,6 +126,12 @@ local function apply(d)
     button(me, "CAMPAIGN_TAB_" .. i, t)
   end
   tab:set(tonumber(d.tab) or 0)
+  for i, me in ipairs(subs) do
+    local t = type(d.subs) == "table" and d.subs[i] or {}
+    me.text:set(words(t.t))
+    button(me, "CAMPAIGN_SUB_" .. i, t)
+  end
+  sub:set(tonumber(d.sub) or 0)
 end
 
 local last_err, reads, changes, seen = nil, 0, 0, nil
@@ -148,13 +160,15 @@ local function click_file()
   local f = ok and dir and io.open(dir .. "Mods\\aircraft\\VNAO_Ready_Room\\Cockpit\\Scripts\\" .. name, "wb")
   return f or assert(io.open(LockOn_Options.script_path .. name, "wb"))
 end
--- What command n of ours is: a line of the board, a cell of the map or a tab.
-local COMMANDS = CAMPAIGN_ROOM_LINES + CAMPAIGN_ROOM_CELLS + CAMPAIGN_ROOM_TABS
+-- What command n of ours is: a line of the board, a cell of the map, a tab or one of the details tab's own.
+local COMMANDS = CAMPAIGN_ROOM_LINES + CAMPAIGN_ROOM_CELLS + CAMPAIGN_ROOM_TABS + CAMPAIGN_ROOM_SUBS
 local function thing(n)
   if n <= CAMPAIGN_ROOM_LINES then return buttons[n], "line " .. n end
   n = n - CAMPAIGN_ROOM_LINES
   if n <= CAMPAIGN_ROOM_CELLS then return cells[n], "cell " .. n end
-  return tabs[n - CAMPAIGN_ROOM_CELLS], "tab " .. n - CAMPAIGN_ROOM_CELLS
+  n = n - CAMPAIGN_ROOM_CELLS
+  if n <= CAMPAIGN_ROOM_TABS then return tabs[n], "tab " .. n end
+  return subs[n - CAMPAIGN_ROOM_TABS], "sub " .. n - CAMPAIGN_ROOM_TABS
 end
 local clock, clicked = 0, -1   -- seconds in the room; the last click
 local slides_command = SetCommand

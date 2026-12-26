@@ -20,6 +20,7 @@ from campaign import persist, room
 from campaign.geography import load_geography
 from campaign.model import Side
 from campaign.scenario_file import load_scenario_def
+from campaign.seats import free_seats
 from campaign.server import AIRBASES_CACHE
 from campaign.settings import ServerConfig
 from campaign.theater import load_theater, theater_dir
@@ -66,6 +67,10 @@ def one(lines: list[str], size: tuple[float, float]) -> Image.Image:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("flight", nargs="?", help="a player flight's callsign or id")
+    ap.add_argument("--with", dest="others", action="append", default=[], metavar="NAME",
+                    help="another player in that flight (or in the one picked), in its next free seat")
+    ap.add_argument("--name", default="You", help="the player's")
+    ap.add_argument("--sub", choices=room.SUBS, default="overview", help="of the details tab")
     ap.add_argument("--save", type=Path, default=Path(ServerConfig().save))
     ap.add_argument("--out", type=Path, default=ROOT / "build" / "room.png")
     ap.add_argument("--zoom", type=int, default=room.ZOOM_START, help=f"0 to {len(room.ZOOMS) - 1}")
@@ -92,7 +97,14 @@ def main() -> None:
     held = {s: [th.objectives[o].pos for o, x in st.objectives.items() if x.owner is s and o in th.objectives]
             for s in (Side.BLUE, Side.RED)}
     t0 = time.perf_counter()
+    name = (args.flight or args.pick or "").lower()
+    theirs = next((f for f in st.flights.values() if name and name in (f.id.lower(), f.callsign.lower())), None)
+    for who in args.others:
+        if theirs is None or not (free := free_seats(theirs)):
+            ap.error(f"no free seat for {who}")
+        theirs.player_seats[free[0]] = who
     pic = Picture(st, th, Side.BLUE, magvar=sd.magvar, side_names=getattr(sd, "side_names", None) or {}, me=me, news=args.news, every=True,
+                  pilots={who: who for who in args.others} | {"preview": args.name},
                   flyable={s.aircraft_type for s in st.squadrons.values()} - set(args.lacks) if args.lacks else None,
                   tod_offset=off, terrain=territory(held[Side.BLUE], held[Side.RED]))
     spec = pic.build()
@@ -109,7 +121,7 @@ def main() -> None:
     t2 = time.perf_counter()
     live = room.live_picture(pic, spec, view, "", slots, [z["names"] for z in static["zooms"]],
                              args.zoom, center, picked,
-                             room.Board(args.tab, opened, len(args.news), args.weather))
+                             room.Board(args.tab, opened, len(args.news), args.weather, args.sub))
     t3 = time.perf_counter()
     lines = run_screen({"live": live, "static": static})
     args.out.parent.mkdir(parents=True, exist_ok=True)

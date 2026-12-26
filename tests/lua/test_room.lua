@@ -91,9 +91,11 @@ env.callbacks.onSimulationFrame()
 local LINES, CELLS = dev.CAMPAIGN_ROOM_LINES, dev.CAMPAIGN_ROOM_CELLS
 local function point(n)
   if n <= LINES then return "CAMPAIGN_LINE_" .. n end
-  return n <= LINES + CELLS and "CAMPAIGN_MAP_" .. n - LINES or "CAMPAIGN_TAB_" .. n - LINES - CELLS
+  if n <= LINES + CELLS then return "CAMPAIGN_MAP_" .. n - LINES end
+  n = n - LINES - CELLS
+  return n <= dev.CAMPAIGN_ROOM_TABS and "CAMPAIGN_TAB_" .. n or "CAMPAIGN_SUB_" .. n - dev.CAMPAIGN_ROOM_TABS
 end
-for n = 1, LINES + CELLS + dev.CAMPAIGN_ROOM_TABS do
+for n = 1, LINES + CELLS + dev.CAMPAIGN_ROOM_TABS + dev.CAMPAIGN_ROOM_SUBS do
   for _ = 1, 20 do dev.update() end
   dev.SetCommand(10100 + n, 1); dev.SetCommand(10100 + n, 0); dev.SetCommand(10100 + n, 1)
   local before = #events

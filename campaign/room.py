@@ -37,7 +37,7 @@ from .kneeboard import runway_in_use, short_type, weather_lines
 from .model import FlightState, ObjectiveType, Pos, Side, SpawnState
 from .protocol import as_list
 from .seats import FLY_OPEN_S, free_seats, grow_block, seat_name, seat_of
-from .support import racetrack, stations
+from .support import RECEIVER_KIND, racetrack, stations
 from .theater import theater_dir
 from .warmap import DONE, MARGIN_M, NM, PANEL_AHEAD_S, SUPPORT_AHEAD_S, TRACK_HALF_M, WP_WORD, YELLOW, Picture, hhmm, t_minus, target_point, territory
 
@@ -67,7 +67,8 @@ MATE_DOTS, MATE_EACH = 120, 40   # for the package's other flights: together, an
 WATER_CELLS = 3              # less water than this across (km) is a speck
 CHAR_W = 0.6                 # a letter's width, of its height (NARROW in the room's Lua)
 CHARS, LINES = 62, 22        # what fits on the whiteboard, under its tabs
-TABS = ("news", "packages", "flights", "weather")   # the first is open to start with
+TABS = ("news", "packages", "details", "weather")   # the first is open to start with
+SUBS = {"overview": "OVERVIEW", "yours": "YOUR FLIGHT"}   # the details tab's own, on the second line
 
 GROUND = {"tank", "ifv", "apc", "artillery", "truck", "hq"}
 AIR = {"fighter", "attack", "helo", "awacs", "tanker"}
@@ -82,6 +83,8 @@ DETAIL_MORE = 1.5            # the screen is bigger than the war map: this much 
 RINGS = 60                   # air defence sites whose reach can be shown
 SCALE_NM = (1, 2, 5, 10, 20, 25, 50, 100)
 SCALE_MAX = 0.35             # the scale bar's length at most
+BODY = LINES - 3             # the lines a tab can fill; then two for the answer to a click, and one for Commit
+GREY, OWN = 2, 5             # a line's colour (campaign_room_board.lua): not to be flown; the player's flight, green
 FORECAST_H, FORECASTS, RUNWAYS = 12, 5, 5   # on the weather tab
 PACKAGES = 10                # with flights to join, on the whiteboard
 ANSWER_S = 30                # how long a click's answer stays there
@@ -483,9 +486,9 @@ def live_picture(pic: Picture, spec: dict[str, Any], base: View, answer: str = "
     pick = live_flight(pic, picked)
     group = [f for i in (pic.st.packages[board.open].flight_ids if board.open in pic.st.packages else ())
              if (f := live_flight(pic, i)) is not None]
-    if board.tab != "packages" and (pick is not None or board.tab == "flights"):
+    if board.tab != "packages" and (pick is not None or board.tab == "details"):
         group = []
-    main = None if group else pick or mine
+    main = None if group else details_flight(pic, board, pick, mine) or pick or mine
     if main is not None:
         now = pic.st.clock
         tracks = [s for s in stations(pic.st, pic.side, now, now + SUPPORT_AHEAD_S) if s.flight.id == main.id]
@@ -552,7 +555,8 @@ def live_picture(pic: Picture, spec: dict[str, Any], base: View, answer: str = "
                            "h": f"{name}: {'show' if nxt else 'hide'} its details"})
     return {"view": view.key, "zoom": zoom + 1, "pan": pan, "symbols": {k: v for k, v in symbols.items() if v},
             "labels": labels, "rings": rings, "cells": clicks, "text": text, "buttons": buttons,
-            "tab": TABS.index(board.tab) + 1, "tabs": board_tabs(board.tab, board.unread)}
+            "tab": TABS.index(board.tab) + 1, "tabs": board_tabs(board.tab, board.unread),
+            **({"sub": list(SUBS).index(board.sub) + 1, "subs": board_subs(board.sub)} if board.tab == "details" else {})}
 
 
 def live_flight(pic: Picture, fid: str | None) -> Any:
@@ -585,6 +589,7 @@ class Board:
     open: str = ""
     unread: int = 0
     weather: list[str] = field(default_factory=list)
+    sub: str = "overview"        # on the details tab
 
 
 def objective(pic: Picture, pkg: Any) -> str:
@@ -625,15 +630,27 @@ def packages(pic: Picture) -> list[tuple[Any, list[Any]]]:
 
 
 def seats_text(pic: Picture, f: Any) -> str:
-    """After a flight in the list: "  2 of 2 seats free". Nothing once it's gone: nobody can take them."""
+    """After a flight in the list: "  2 of 2 free" (seats). Nothing once it's gone: nobody can take them."""
     if not f.player_preferred:
         return "  AI"
     if f.state is not FlightState.PLANNED:
         return ""
     free = len(free_seats(f))
     if free:
-        return f"  {free} of {f.aircraft} seats free"
-    return "  full" if grow_block(pic.st, f, pic.max_flight) else "  full, can add a jet"
+        return f"  {free} of {f.aircraft} free"
+    return "  full" if grow_block(pic.st, f, pic.max_flight) else "  can add a jet"
+
+
+def details_flight(pic: Picture, board: Board, pick: Any, mine: Any) -> Any:
+    """The flight the details tab is about: the one they've clicked; else of the package that's open, their own or its
+    first; else their own. None: nothing's been selected, or it's another tab."""
+    if board.tab != "details":
+        return None
+    if board.sub == "yours" or pick is not None:
+        return mine if board.sub == "yours" else pick
+    pkg = pic.st.packages.get(board.open)
+    flights = [f for i in (pkg.flight_ids if pkg is not None else ()) if (f := live_flight(pic, i)) is not None]
+    return mine if mine in flights else flights[0] if flights else mine
 
 
 def board_tabs(tab: str, unread: int) -> list[dict[str, str]]:
@@ -642,28 +659,42 @@ def board_tabs(tab: str, unread: int) -> list[dict[str, str]]:
              **({"k": f"tab:{name}", "h": f"Show the {name}"} if name != tab else {})} for name in TABS]
 
 
+def board_subs(sub: str) -> list[dict[str, str]]:
+    """The details tab's own tabs, as board_tabs."""
+    return [{"t": words, **({"k": f"sub:{name}", "h": f"Show {words.lower()}"} if name != sub else {})}
+            for name, words in SUBS.items()]
+
+
 def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", board: Board | None = None,
              pick: Any = None) \
         -> tuple[list[str], list[dict[str, Any]]]:
-    """The text on the whiteboard: the time and the answer to the last click, then the tab's: the packages with
+    """The text on the whiteboard: the time (over the tabs), then the tab's: the packages with
     flights they can join, one of them open; the flight they've clicked (``pick``), else their own; the weather; or the war
-    and its news, the latest first. And its lines that can be clicked: ``n`` (from 1), ``k`` (what the click asks for),
-    ``h`` (hint), ``c`` 2 if it's grey (a flight they can't fly: the AI's, or one they don't have the module for) and not yellow."""
+    and its news, the latest first. At the bottom the answer to the last click, and Commit or Fly. And its lines that can be clicked: ``n`` (from 1), ``k`` (what the click asks for),
+    ``h`` (hint), ``c`` 2 if it's grey (a flight they can't fly: the AI's, or one they don't have the module for) and not yellow;
+    5 if it's green (the flight they're in); without a ``k`` it's only coloured. 3 and 4: the last line in the middle, yellow and white."""
     board = board or Board()
     out: list[str] = []
     buttons: list[dict[str, Any]] = []
 
-    def add(text: str, indent: str = "", button: dict[str, Any] | None = None, grey: bool = False) -> None:
+    def add(text: str, indent: str = "", button: dict[str, Any] | None = None, color: int = 0) -> None:
         if button and button["ok"] and button["key"]:
-            buttons.append({"n": len(out) + 1, "k": button["key"], "h": button["label"], "c": 2 if grey else 1})
+            buttons.append({"n": len(out) + 1, "k": button["key"], "h": button["label"], "c": color or 1})
+        elif color:
+            buttons.append({"n": len(out) + 1, "c": color})   # only its colour
         out.extend(wrap(text, indent))
 
     now = hhmm(pic.st.clock + pic.off)
     status = spec["status"][:len(spec["status"]) - bool(pic.weather) - bool(pic.forecast)]   # the weather has its own tab
-    for i, s in enumerate(status):   # the clock to the second: it shows that the screen's alive
-        add(s.replace(now, f"{now}:{int(pic.st.clock + pic.off) % 60:02d}", 1) if i == 0 else s)
-    said = wrap(answer)[:2]   # always two lines, so what's below doesn't move under the pointer
-    out += said + [""] * (2 - len(said))
+    clock = next(s for s in status if s.startswith("Day "))
+    # The first line is over the tabs: the clock, to the second, which shows that the screen's alive.
+    out.append(clock.replace(now, f"{now}:{int(pic.st.clock + pic.off) % 60:02d}", 1))
+    if board.tab == "details":
+        out.append("")          # its own tabs are there
+    for s in status:
+        if s is not clock:      # the war's over
+            add(s)
+    viewed = details_flight(pic, board, pick, mine)
     if board.tab == "weather":
         for ln in board.weather or ["Not known yet"]:
             add(ln.strip(), " " if ln.startswith(" ") else "")
@@ -674,17 +705,16 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", bo
         out += ["", "LATEST"]
         for ln in pic.news[::-1]:
             lines = wrap(ln, " ")
-            if len(out) + len(lines) > LINES:   # whole ones only
+            if len(out) + len(lines) > BODY:   # whole ones only
                 break
             out += lines
         if not pic.news:
             add("Nothing yet", " ")
-    elif board.tab == "flights":
-        f = pick or mine
-        if f is None:
-            add("Click a flight on the packages tab, or an aircraft on the map")
+    elif board.tab == "details":
+        if viewed is None:
+            add(("You're not in a flight. " if board.sub == "yours" else "") + "Select a package on the PACKAGES tab")
         else:
-            _flight_details(pic, f, mine, add)
+            (_own_flight if board.sub == "yours" else _overview)(pic, viewed, add)
     else:
         pkgs = packages(pic)
         if not pkgs:
@@ -697,46 +727,125 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", bo
             count = f"  {len(flights)} flight{'s' if len(flights) > 1 else ''}"
             add(line + (count if len(line) + len(count) < CHARS else ""), "",
                 {"ok": True, "key": "pkg:none" if is_open else f"pkg:{pkg.id}",
-                 "label": "Hide its flights" if is_open else "Show its flights"}, not any(pic.can_fly(f) for f in players))
+                 "label": "Hide its flights" if is_open else "Show its flights"}, 0 if any(pic.can_fly(f) for f in players) else GREY)
             for f in flights if is_open else ():
-                what = f"{f.callsign}  {f.mission}  {f.aircraft}x {short_type(pic.type_of(f))}  "
+                what = f"{f.callsign}  {f.mission}  {f.aircraft}x {jet_name(pic.type_of(f))}  "
                 what += t_minus(f.takeoff_time - pic.st.clock) if f.state is FlightState.PLANNED \
                     else f.state.name.lower().replace("_", " ")
                 what += seats_text(pic, f)
-                add(what + ("  (you)" if f is mine else ""), "    ",
+                add(what, "  ",
                     {"ok": True, "key": f"pick:{f.id}", "label": f"{f.callsign}: details"},
-                    not f.player_preferred or not pic.can_fly(f))
+                    OWN if f is mine else 0 if f.player_preferred and pic.can_fly(f) else GREY)
         if len(pkgs) > PACKAGES:
             add(f"+{len(pkgs) - PACKAGES} more in the next {PANEL_AHEAD_S // 3600} h")
-    if len(out) > LINES:
-        out = out[:LINES - 1] + ["..."]
-    return out, [b for b in buttons if b["n"] < LINES]
+    if len(out) > BODY:
+        out = out[:BODY - 1] + ["..."]
+        buttons = [b for b in buttons if b["n"] < BODY]
+    said = wrap(answer)[:2] if answer else []       # always there, so what's over it doesn't move under the pointer
+    act = pic.action_button(mine) if viewed is not None and viewed is mine else None
+    if said or act is not None:
+        out += [""] * (BODY - len(out)) + said + [""] * (2 - len(said))
+    if act is not None:     # Commit or Fly, or why not yet: in the middle of the last line
+        out.append(act["label"])
+        buttons.append({"n": LINES, "k": act["key"], "h": act["label"], "c": 3} if act["ok"] and act["key"]
+                       else {"n": LINES, "c": 4})
+    return out, buttons
 
 
-def _flight_details(pic: Picture, f: Any, mine: Any, add: Any) -> None:
-    """The flights tab: a flight's buttons, what it is and does and its package. Its waypoints are on the map."""
+def _flight_target(pic: Picture, f: Any) -> str:
     pkg = pic.st.packages.get(f.package_id)
     own = pic.own_target(f, pkg)
-    info = pic._flight_info(f, pic.st.squadrons[f.squadron_id],
-                            own[1] if own else pic.target_name(pkg.target_id) if pkg else "")
-    if f is mine:
-        add(f"YOUR FLIGHT: {seat_name(f, seat_of(f, pic.me))}")
-    else:
-        add(f"FLIGHT: {f.callsign}" + ("" if f.player_preferred else "  (AI)"))
-    for b in (pic.action_button(f) if f is mine else None, pic.join_button(f)):   # Commit or Fly, or why not yet; Join or Leave
-        if b is not None:
-            add(("> " if b["ok"] else "") + b["label"], " ", b)
-    if mine is not None and f is not mine:
-        add(f"> Back to your flight, {mine.callsign}", " ", {"ok": True, "key": f"pick:{mine.id}", "label": "Your flight"})
-    for ln in info.split("\n"):
-        add(ln.strip())
-    if pkg is not None and any(pic.st.flights[i].player_preferred for i in pkg.flight_ids if i in pic.st.flights):
-        add(f"Package: {objective(pic, pkg)}")
-        with_ = package_mates(pic, f)
-        add("with " + ", ".join(f"{m.callsign} {m.mission}" for m in with_) if with_ else "no other flights in it", " ")
+    return own[1] if own else pic.target_name(pkg.target_id) if pkg else ""
+
+
+def jet_name(aircraft_type: str) -> str:
+    """As pilots write it: "F/A-18C"; and the two A-10Cs apart."""
+    return {"FA-18C_hornet": "F/A-18C", "A-10C_2": "A-10C_2"}.get(aircraft_type, short_type(aircraft_type))
+
+
+def _jets(pic: Picture, f: Any) -> str:
+    return f"{f.callsign} - {f.mission} - {jet_name(pic.type_of(f))}"
+
+
+def _pilot(pic: Picture, ucid: str) -> str:
+    return pic.pilots.get(ucid) or ("you" if ucid == pic.me else "a player")
+
+
+def _package_flights(pic: Picture, f: Any, add: Any) -> None:
+    """Its package's flights, "Pontiac 8 - BAI - A-10C_2  > Join", each with its seats and who's in
+    them under it; "(AI)" if it's no player: they're flown all the same. A click on
+    one joins it. Green: the player's own, a click leaves it; grey: the AI's, or not the module for it; white: no seat to be had."""
+    pkg = pic.st.packages.get(f.package_id)
+    add("Flights:")
+    for x in [x for i in (pkg.flight_ids if pkg is not None else ()) if (x := live_flight(pic, i)) is not None] or [f]:
+        own = pic.me is not None and seat_of(x, pic.me) is not None
+        b = pic.join_button(x)
+        add(_jets(pic, x) + ("  > Leave" if own else "  > Join" if b is not None and b["ok"] else ""), "  ", b,
+            OWN if own else 0 if x.player_preferred and pic.can_fly(x) else GREY)
+        for seat in range(1, x.aircraft + 1):
+            who = x.player_seats.get(seat)
+            add(f"{seat_name(x, seat)} {_pilot(pic, who) if who else '(AI)'}", "    ")
+    b = pic.join_button(f)
+    if b is not None and not b["ok"]:       # why they can't join the one they clicked
+        add("")
+        add(b["label"])
+
+
+def _support(pic: Picture, f: Any, add: Any) -> None:
+    """Our AWACS and tankers on station while the flight's up, the tankers its package's jets can use."""
+    pkg = pic.st.packages.get(f.package_id)
+    jets = [x for i in (pkg.flight_ids if pkg is not None else ()) if (x := live_flight(pic, i)) is not None] or [f]
+    kinds = {RECEIVER_KIND.get(pic.type_of(x)) for x in jets}
+    plan = pic._plan(f)
+    t0 = max(pic.st.clock, f.takeoff_time)
+    t1 = max([t0] + [eta for _, eta, _ in plan])
+    there = [s for s in stations(pic.st, pic.side, t0, t1)
+             if s.mission == "AWACS" or s.kind is None or s.kind in kinds]
+    add("Support:")
+    for s in there:
+        name = "AWACS" if s.mission == "AWACS" else f"{s.kind} tanker" if s.kind else "tanker"
+        when = f", from {hhmm(s.t0 + pic.off)}" if s.t0 > t0 else f", until {hhmm(s.t1 + pic.off)}" if s.t1 < t1 else ""
+        add(f"{s.flight.callsign} {name}: {s.radio()}, {s.flight_level()}{when}", "  ")
+    if not there:
+        add("None on station", "  ")
+
+
+def _own_flight(pic: Picture, f: Any, add: Any) -> None:
+    """Under YOUR FLIGHT: its seats and who's in them."""
+    add(_jets(pic, f))
+    for seat in range(1, f.aircraft + 1):
+        who = f.player_seats.get(seat)
+        empty = "AI" if f.committed and seat not in f.slots else "free"
+        add(f"{seat_name(f, seat)} {_pilot(pic, who) if who else empty}", "  ", None, OWN if who and who == pic.me else 0)
+
+
+def _with_players(pic: Picture, pkg: Any) -> bool:
+    """A package with a players' flight in it: not a tanker's or an AWACS's own."""
+    return pkg is not None and any(pic.st.flights[i].player_preferred for i in pkg.flight_ids if i in pic.st.flights)
+
+
+def _overview(pic: Picture, f: Any, add: Any) -> None:
+    """Under OVERVIEW: its task, what its package is for, when it departs or what it's doing, the package's
+    flights and its support. Its route's on the map."""
+    pkg, sq, target = pic.st.packages.get(f.package_id), pic.st.squadrons[f.squadron_id], _flight_target(pic, f)
+    players = _with_players(pic, pkg)
+    task, takeoff = pic.task_text(f, target), pic.takeoff_text(f, sq)
+    add(("Package: " if players else "") + task)
+    if players:
+        add(objective(pic, pkg), "  ")
+    if f.state is FlightState.PLANNED:
+        add(takeoff.replace("Takes off", "Departs", 1))
+    for ln in pic._flight_info(f, sq, target).split("\n")[1:]:    # the target's damage; where it is
+        if ln.startswith("Player flight:"):     # then who's in it
+            break
+        if ln not in (task, takeoff):
+            add(ln.strip())
     now = pic.st.clock
     for s in [s for s in stations(pic.st, pic.side, now, now + SUPPORT_AHEAD_S) if s.flight.id == f.id][:1]:
         add(f"{s.radio()}, {s.flight_level()}, on station {hhmm(s.t0 + pic.off)} to {hhmm(s.t1 + pic.off)}")
+    _package_flights(pic, f, add)
+    if players:
+        _support(pic, f, add)
 
 
 class BriefingRoom:
@@ -761,6 +870,7 @@ class BriefingRoom:
         self.zoom, self.center = ZOOM_START, None       # what the screen shows: the same for everyone
         self.picked: dict[int, str] = {}                # player -> the flight whose route they've asked for
         self.tab: dict[int, str] = {}                   # player -> the whiteboard's tab
+        self.sub: dict[int, str] = {}                   # player -> the details tab's own tab
         self.open: dict[int, str] = {}                  # player -> the package that's open on it
         self.read: dict[int, int] = {}                  # player -> the news they've had in front of them (WarMap.news_total)
 
@@ -845,6 +955,7 @@ class BriefingRoom:
             self.sent_static.pop(pid, None)
             self.sent_live.pop(pid, None)
             self.tab.pop(pid, None)
+            self.sub.pop(pid, None)
             self.open.pop(pid, None)
             self.read.pop(pid, None)
         elif kind == "client_web" and data.get("stage") == "room":
@@ -858,10 +969,12 @@ class BriefingRoom:
             what, _, gid = str(data["key"]).removeprefix("room:").partition(":")
             if pid in self.inside and what in CLICKS and gid.startswith("f:"):
                 self.e.background(self.click(pid, data, what, gid.removeprefix("f:")))
-            elif pid in self.inside and (what == "tab" and gid in TABS or what == "pkg"):
-                (self.tab if what == "tab" else self.open)[pid] = gid
-                if what == "pkg":
-                    self.picked.pop(pid, None)   # all its flights alike
+            elif pid in self.inside and (what == "tab" and gid in TABS or what == "sub" and gid in SUBS or what == "pkg"):
+                {"tab": self.tab, "sub": self.sub, "pkg": self.open}[what][pid] = gid
+                if what == "pkg" or (gid == "yours" and self.seated(pid)):
+                    self.picked.pop(pid, None)   # all its flights alike; or back to their own
+                if gid == "yours" and (own := self.seated(pid)) is not None:
+                    self.open[pid] = own.package_id
                 log.info("ROOM player %s: %s %s", pid, what, gid)
                 self.e.background(self.e.warmap._safe(self.send(pid)))
             elif pid in self.inside and what in ("zoom", "pan", "pick"):
@@ -880,13 +993,17 @@ class BriefingRoom:
                 wm.pilots[str(data["ucid"])] = str(data["name"])
         log.info("ROOM player %s clicks %s %s", pid, what, flight_id)
         await wm._safe(wm._join(pid, what, flight_id, show=False))
+        f = self.e.state.flights.get(flight_id)
+        if what == "join" and f is not None and wm.ucids.get(pid) and seat_of(f, wm.ucids[pid]) is not None:
+            self.picked.pop(pid, None)       # their own now, whichever they were looking at
+            self.open[pid] = f.package_id
         if pid in self.inside and self.has_script(pid):
             await wm._safe(self.send(pid))   # now, not at the next tick
 
-    def seated(self, pid: int) -> bool:
-        """They have a seat in a flight."""
+    def seated(self, pid: int) -> Any:
+        """The flight they have a seat in, or None."""
         ucid = self.e.warmap.ucids.get(pid)
-        return bool(ucid) and any(seat_of(f, ucid) is not None for f in self.e.state.flights.values())
+        return next((f for f in self.e.state.flights.values() if ucid and seat_of(f, ucid) is not None), None)
 
     async def look(self, pid: int, what: str, arg: str) -> None:
         """A flight clicked, on the map or the whiteboard (its route and details, for who clicked it), or the map's zoom and move
@@ -898,9 +1015,11 @@ class BriefingRoom:
             self.picked.pop(pid, None)
             if arg in self.e.state.flights:
                 self.picked[pid] = arg
-                self.tab[pid] = "flights"        # its details
+                self.tab[pid] = "details"        # its details
+                if self.sub.get(pid) == "yours":
+                    self.sub.pop(pid)
             else:
-                self.tab[pid] = "flights" if self.seated(pid) else "packages"   # their own, or the list it came from
+                self.tab[pid] = "details" if self.seated(pid) else "packages"   # their own, or the list it came from
         else:
             view = self.view.at_zoom(self.zoom, self.center)
             if what == "zoom":
@@ -1067,7 +1186,8 @@ class BriefingRoom:
         unread = min(wm.news_total - self.read.get(pid, 0), len(wm.news))
         out["live"] = live_picture(pic, spec, self.view, self.answered(pid), self.slots, self.names,
                                    self.zoom, self.center, self.picked.get(pid),
-                                   Board(tab, self.open.get(pid, ""), unread, self.weather(pic) if tab == "weather" else []))
+                                   Board(tab, self.open.get(pid, ""), unread, self.weather(pic) if tab == "weather" else [],
+                                         self.sub.get(pid, "overview")))
         return out
 
     async def send(self, pid: int) -> None:

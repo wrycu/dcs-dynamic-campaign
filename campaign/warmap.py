@@ -1077,14 +1077,21 @@ class Picture:
             here = w.pos
         return out
 
+    def takeoff_text(self, f: Flight, sq) -> str:
+        base = self.th.objectives.get(sq.base_id)
+        return f"Takes off {hhmm(f.takeoff_time + self.off)} from {base.name if base is not None else sq.base_id}"
+
+    @staticmethod
+    def task_text(f: Flight, target: str) -> str:
+        return f.mission + (f" at {target}" if target else "")
+
     def _flight_info(self, f: Flight, sq, target: str) -> str:
-        lines = [f"{f.callsign}: {f.aircraft}x {sq.aircraft_type}", f"{f.mission}" + (f" at {target}" if target else "")]
+        lines = [f"{f.callsign}: {f.aircraft}x {sq.aircraft_type}", self.task_text(f, target)]
         pkg = self.st.packages.get(f.package_id)
         if pkg is not None and pkg.target_id:
             lines += [f"Target: {decap(x)}" for x in self.bda_lines(pkg.target_id)]
         if f.state is FlightState.PLANNED:
-            lines.append(f"Takes off {hhmm(f.takeoff_time + self.off)} from "
-                         f"{self.th.objectives[sq.base_id].name if sq.base_id in self.th.objectives else sq.base_id}")
+            lines.append(self.takeoff_text(f, sq))
         else:
             alt = f", {f.alt_m / FT:,.0f} ft" if f.alt_m is not None else ""
             hdg = f", heading {self.mag(f.hdg)}" if f.hdg is not None else ""
