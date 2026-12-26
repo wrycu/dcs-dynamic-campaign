@@ -25,17 +25,22 @@ code on that date. Update this list when an item is built, seen in DCS or added.
   road interdiction (44); holds at the RV, TARCAP/BARCAP (46); terrain masking, SHORAD and AAA in routes (45).
 - Weather: its effect on the war; climates for other maps (12).
 - Ground war (8): march order, smaller mixed groups, several roads, off-road at the end, MANPADS, delaying
-  forces, real town outlines, a watchdog for stuck groups, a captured airbase changing sides during a mission.
+  forces, real town outlines, a watchdog for stuck groups, a captured airbase changing sides during a mission,
+  smarter commanders (reserves, a front line to hold, the victory goal).
 - Supply (9): limited weapon stocks, repairs that need supply. Convoys from ports and factories (44). Dams (15).
 - Support (14): ELINT, JTAC.
 - Players: late joiners, a commit while others ride or wait (54); a pilot roster (11).
 - Taxi page (47): take-off order, departure, frequencies, AI wingmen following it.
-- Cartridges for other jets (58); a GPS weapons page for the Viper (51); walking to the jet (41).
-- Fast time by itself, a cap per session (42); the next campaign without `--new` (19).
+- Cartridges for other jets (58); a GPS weapons page for the Viper (51).
+- Live kneeboard updates (39); target photos: zoom, status bar and chat hidden (50); SAM sites out of action for
+  days after a DEAD (51); whether players really looked at their target (57).
+- Fast time by itself, a cap per session (42); the next campaign without `--new`, area control for COIN (19).
 - Theater (7): rail and sea links, ports, FARPs.
-- AI flights ([air](air.md#not-done-yet)): rules of engagement, an attack floor, weapons kept over a respawn, fuel.
+- AI flights ([air](air.md#not-done-yet)): rules of engagement, an attack floor, parking choice, weapons kept over a respawn, fuel.
 
 **Not started**
+- **A briefing room you sit in (41):** a 3D room in DCS, based on the VNAO Ready Room mod (opt-in; it works in 2.9, can show new pictures at each visit, and the server can move you from it to your jet; the rest of
+  its checks in item 41 come first), with the war and the flight's briefing on its screen; walking to the jet. The map and the ride are built.
 - Knowledge and air defence: what each side detects (10; beliefs about struck targets are done, 28), networked air
   defence (23; abstract scrambles are done), SAM emission control, SAMs that move (25), targets in one of several places (65).
 - Players' say in the war: commander priorities (20), mission requests (21), diverts (24), editing the plan and
@@ -1039,14 +1044,52 @@ the v0.181 download (readme and Lua only; nothing run):
   on the spectator F10 map, and the engine could move them on to their flight's mission-built
   Client slot with `net.force_player_slot`.
 - **To check before building on it:**
-  - Does it still load in DCS 2.9 (its plugin version string says 0.16; built for 2.5)?
+  - ~~Does it still load in DCS 2.9 (its plugin version string says 0.16; built for 2.5)?~~ **Yes
+    (2026-12-24):** v0.181 works in the user's DCS, under Proton, in a mission made in the editor.
+    It goes in `Saved Games/DCS/Mods/aircraft/VNAO_Ready_Room` (its readme's place, the root of
+    Saved Games, is wrong for this zip), and is placed as a helicopter, "Takeoff from ground". Keys: 1 the
+    podium, the other number keys the seats, Left/Right the slides, L the lights.
   - Every player needs the mod installed, and so does the dedicated server (it's an aircraft
     type). So it's opt-in, and the spectator F10 map stays as the no-mod fallback.
-  - Does `force_player_slot` move a pilot from a ready-room seat straight into a flight's slot,
-    or only from spectators? Run 14 only proved the move from blue spectators.
-  - Can the screen show engine-made images: does DCS reload the `.tga` files when a pilot enters
-    the room, or only when DCS starts? Could the cockpit scripts draw a live map instead?
-  - The readme has no license. Ask VNAO before shipping it or a changed copy.
+  - ~~Does `force_player_slot` move a pilot from a ready-room seat straight into a flight's slot,
+    or only from spectators?~~ **Yes, straight there (2026-12-24, the room probe, as the host):**
+    room to a hot Hornet in 8 s and back in 1 s, no clicks, not by way of spectators. Not checked:
+    a player who joins from another PC.
+  - **Changing seats:** the user has left seat 1 for other seats with the room staying fine. The one time
+    the *server* moved the only player from seat 1 to seat 2 (`force_player_slot`, slot `4` to `4_2`,
+    2026-12-24) the room was destroyed (`pilot dead`, `crash`) and they landed in spectators. So don't move
+    pilots between seats from the server; it doesn't show that a room dies whenever seat 1 empties. Not
+    checked: others staying in the room when the server moves seat 1's pilot to a jet; a jet from another seat.
+  - ~~Does DCS reload the `.tga` files for each mission, or only when it starts?~~ **For each
+    mission (2026-12-24):** two slides swapped between two flights of the same mission, in one DCS
+    run (checked in `dcs.log`), showed up swapped. So new briefing images need no DCS restart.
+  - ~~Do changed slides also show within one mission?~~ **No (2026-12-24):** neither while seated
+    nor after going to the jet and back. The pictures are fixed for the mission once the room has
+    been shown. But see the next point.
+  - **A picture whose name DCS hasn't loaded yet does show, mid-mission (2026-12-24, `!names`):**
+    with a changed `slide_page.lua` that takes a number from a file, three visits in one mission
+    showed three fresh pictures. The files must exist when DCS starts (placeholders, overwritten
+    later): a file made during the mission is `texture ... not found`. Pictures written after the
+    mission had loaded, 2 s before entering the room, showed. So the screen can have the war as it
+    is at each visit, from a pool of numbered files, one used up per update until the next mission.
+  - ~~Can it change while seated, and without changing the mod?~~ **Yes (2026-12-25, `!live`):** DCS
+    reads each slide when it's first shown, not ahead, then keeps it for the mission. A slide nobody
+    has looked at yet can be overwritten, while seated or between visits, and shows when stepped to.
+    So the unmodified mod's 20 slides are a pool of up to 20 pictures a mission, and no changed copy
+    of the mod is needed. Two limits: the pilot has to press Right to see an update, and each visit
+    starts at slide 1 again, which then shows its old picture. A script can step the
+    slides (below). Not checked: getting the pictures to players on other PCs (the files are read from each
+    player's own disk).
+  - **A live screen without slides works (2026-12-25, `!screen`, hosted):** with a few lines added to two of
+    the mod's scripts, the screen drew our map picture with text and symbols on it. Text, places and the number of
+    symbols changed while seated (read from a local file within 0.25 s), and were up to date after a trip to
+    the jet. No pool to use up, but it needs a changed copy of the mod. The symbol
+    did move to its new place (the user), though they'd answered "no" to smoothly. The cockpit's Lua has `io`, `lfs` and
+    `require`, so it might fetch data itself (LuaSocket; not tried).
+  - **The fallback:** the server's Hooks can press the mod's "next slide" (device 2, command 10002): the slide number went
+    from 1 to 3 by itself. The user's answer on whether the picture changed too was unclear. Host only so far.
+  - The readme has no license. **Decided (2026-12-25):** we don't distribute the mod or a changed copy; its files
+    stay out of the repository, our tools change the installed copy, and `README.md` credits it and lists the changes.
 - **Links:** [the mod](https://www.digitalcombatsimulator.com/en/files/3310351),
   [the VR ready room thread](https://forum.dcs.world/topic/186044-vnao-vr-ready-room-mod).
 

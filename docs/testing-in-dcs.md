@@ -2629,3 +2629,125 @@ leave the jet, file the debrief. Are the hours, the landing, the kill and your r
 With client script 43 and the usual server: open the war map, **War** tab, **Campaign history**. Does the window open over
 the map, with all its lines and buttons showing? Do Earlier, Later and Latest page through the days, the ones with
 nowhere to go greyed out? The log has what's kept on its `HISTORY` lines.
+
+## The briefing room probe (backlog item 41)
+
+Can the server move a pilot from a VNAO Ready Room seat into a jet and back, and do changed slides show within one
+mission? Standalone (`lua/devtools/room_probe.lua`); needs the mod, hosted from your DCS, about 5 minutes. No engine.
+
+```bash
+python3 -m tools.room_probe
+cp build/campaign-room.miz "$SG/Missions/campaign-dev/"
+cp lua/devtools/room_probe.lua "$SG/Scripts/Hooks/"
+```
+
+1. Restart DCS (Hooks load at its start). MULTIPLAYER > New server, `campaign-dev/campaign-room.miz`.
+2. Pick blue, unpause if it's paused, and type `!go` in chat. It puts you in the room.
+3. Follow the messages. When asked, look at the screen and type `!logo` or `!photos`. The moves are automatic.
+   If a move leaves you outside the cockpit for 20 s, it asks you to press Fly (and logs that it had to).
+4. At "Done" the slides are in their normal order. Then `rm "$SG/Scripts/Hooks/room_probe.lua"`.
+
+Results: the `ROOM-PROBE` lines in dcs.log, `RESULT` for each answer. `!stop` ends it early and puts the slides back. It
+only tests the host; a player who joins from another PC is a later check.
+
+**Result (2026-12-24, hosted):** room to Hornet and back: OK, straight there, no clicks. Slides changed on disk: still the
+old picture, both while seated and after coming back. Second seat: failed, the room was destroyed as seat 1 emptied and the
+player landed in spectators; the run was ended there, so "jet from the second seat" is untested. That was a move by the
+server; changing seats yourself is fine. What it means: item 41.
+
+### The filename test (`!names`)
+
+DCS keeps a slide it has loaded for the whole mission. Does it load one whose *name* it hasn't seen, on coming back to the
+room? Uses a changed copy of the mod's `slide_page.lua`, made from the installed one (no license: keep it in `build/`).
+
+```bash
+python3 -m tools.slide_name_probe
+RR="$SG/Mods/aircraft/VNAO_Ready_Room"; PG="$RR/Cockpit/Scripts/SlideScreen/Indicator/slide_page.lua"
+cp -n "$PG" "$PG.orig"
+cp -r build/room-slides/. "$SG/"
+```
+
+1. Restart DCS, host `campaign-dev/campaign-room.miz`, pick blue, **stay in spectators**, type `!names`.
+2. Three visits to the room: read the big code on slide 1, press Right, read slide 2, type `!see F0 N0` (what you see; X
+   for blank). It moves you to the Hornet and back between visits.
+3. Slide 1 is a file that was there when DCS started, overwritten just before the visit (Fn: works; Pn: old content).
+   Slide 2 didn't exist when DCS started (Nn: works). An old number: the screen page didn't run again, or read an old
+   number (its own `ROOM-PROBE screen page loaded` line in dcs.log, if the cockpit can log, says which).
+   Visit 1 also says whether pictures written after the mission loads, but before the first visit, still show.
+
+Undo:
+
+```bash
+mv "$PG.orig" "$PG"
+rm -r "$SG/room-probe" "$RR/Cockpit/Scripts/room_probe_next.lua" "$RR"/DROP_SLIDES_HERE/brief_* "$SG/Scripts/Hooks/room_probe.lua"
+```
+
+**Result (2026-12-24, hosted):** F0, F1, F2 on slide 1: overwritten files work, at every visit, also before the first one. Slide 2
+broken each time (`texture 'brief_new_0.tga' not found`): files made after DCS starts aren't found. The cockpit script can
+log, and read the new number each time.
+
+### The seated test (`!live`)
+
+Can the screen change while you sit there, with the mod **unmodified**? DCS reads a slide at some point before or as it's
+shown, then keeps it for the mission. One it hasn't read yet can be overwritten and stepped to: no changed copy of the mod
+to ask VNAO about. This finds out how far ahead it reads. About 5 minutes, hosted from your DCS.
+
+```bash
+python3 -m tools.room_probe && python3 -m tools.slide_live_probe
+RR="$SG/Mods/aircraft/VNAO_Ready_Room"
+cp -rnT "$RR/DROP_SLIDES_HERE" "$RR/slides.orig"     # skip if slides.orig is there from an earlier try
+cp build/campaign-room.miz "$SG/Missions/campaign-dev/"
+cp -r build/room-live/. "$SG/"
+```
+
+1. Restart DCS, host `campaign-dev/campaign-room.miz`, pick blue, **take no seat**, type `!live`. It puts you in the room.
+2. Follow the messages. Each slide has a big code and its round's colour: A red, B green, C blue, D brown. It asks for the first
+   slide of the new colour (`!see B2`; X for none). Going a slide too far does no harm: the log has which one is showing.
+3. B2 and C9: slides are read as they're shown, so every update can be seen at once. B4, say: DCS reads two slides ahead, so
+   an update has to skip those. X for both: no updates while seated. D15: updates between visits work too.
+
+Results: the `RESULT` and `slide showing` lines of `ROOM-PROBE` in dcs.log. Undo:
+
+```bash
+cp "$RR/slides.orig/"* "$RR/DROP_SLIDES_HERE/" && rm -r "$RR/slides.orig" "$SG/room-probe" "$SG/Scripts/Hooks/room_probe.lua"
+```
+
+**Result (2026-12-25, hosted):** A1, B2, C9, D15, all as hoped: slides are read as they're first shown, none ahead. The screen
+can change while seated, and between visits, with the mod unmodified. Coming back to the room starts at slide 1 again.
+
+**First try (2026-12-24, hosted), spoiled:** the player was in the room for 25 s before `!live`, so slides 1 to about 4 were the
+mod's own, already loaded. The only codes seen were C5 and C6, on the last visit: written while seated, and read before leaving
+for the jet (D had replaced them on disk by the next visit). So DCS does pick up files written while someone's seated; how far
+ahead it reads is open. The test now refuses to start after an earlier visit, and logs the slide showing.
+
+### The live screen test (`!screen`)
+
+Can the screen be a live map instead of slides: a map picture with text and symbols on it that change while you sit there?
+Adds a few lines to two of the mod's scripts (copies made from the installed ones; no license: keep them in `build/`), which
+load ours (`lua/devtools/room_live_device.lua`, `room_live_page.lua`). About 5 minutes, hosted from your DCS.
+
+```bash
+python3 -m tools.room_live_probe
+RR="$SG/Mods/aircraft/VNAO_Ready_Room"; SS="$RR/Cockpit/Scripts/SlideScreen"
+cp -n "$SS/device/SlideScreen.lua" "$SS/device/SlideScreen.lua.orig"
+cp -n "$SS/Indicator/init.lua" "$SS/Indicator/init.lua.orig"
+cp -r build/room-screen/. "$SG/"
+```
+
+1. Restart DCS, host `campaign-dev/campaign-room.miz`, pick blue, **stay in spectators**, type `!screen`.
+2. Five questions, each answered with two words after `!see` (X for anything missing). All well: `K7 A`, `M3 D`, `4 yes`,
+   `yes yes`, `P9 B`. The fourth turns the map off and presses the mod's "next slide" from a script (the fallback that needs
+   no change to the mod).
+
+Results: the `RESULT` lines of `ROOM-PROBE` in dcs.log; the cockpit's own lines start with `screen:`. No `screen: device loaded`
+line: the changed scripts didn't run. Undo:
+
+```bash
+mv "$SS/device/SlideScreen.lua.orig" "$SS/device/SlideScreen.lua"
+mv "$SS/Indicator/init.lua.orig" "$SS/Indicator/init.lua"
+rm "$RR"/Cockpit/Scripts/room_live_*.lua "$RR/DROP_SLIDES_HERE/room_live_map.tga" "$SG/Scripts/Hooks/room_probe.lua"
+```
+
+**Result (2026-12-25, hosted):** `K7 A`, `M3 D`, `4 no`, `yes` (second word missing or X), `P9 B`. So the live map works, on entering, while
+seated and on coming back. Open: how smooth the glide was (it did move there), and whether the picture changed when the slides were
+stepped from the script (the slide number did: 1, 2, 3).
