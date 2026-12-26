@@ -244,14 +244,14 @@ player's PC**; a player without it can't join a mission that has the room. So fa
    server started, the latest first; while it's shut its tab counts what's new. **Packages**: those with flights to join, each with what it's for; click one to
    see its flights (the AI's too) and all their routes on the map. **Details**: click a flight, on the board or on the map, and this tab opens
    with two tabs of its own: **Overview** (what the package is for, when the flight departs, the package's flights with who's in each,
-   and the AWACS and tankers up at the time; `(AI)`: a seat without a player, which the AI flies. Click one to join it; yours is green, and a click on it leaves it) and **Your flight** (its seats and who's in them; it also
-   takes you back to your own after looking at another). The button to commit or fly is at the bottom centre; its route is the main one on the map. The Packages tab takes you back.
+   and the AWACS and tankers up at the time; `(AI)`: a seat without a player, which the AI flies. Click one to join it, which takes you to Your flight; yours is green, and a click on it leaves it) and **Your flight** (its seats and who's in them, and its target, as well as the war map tells it: roughly how many vehicles or launchers and which types, and what's known of a strike on it; in god view exactly how many of each; it also
+   takes you back to your own after looking at another). The button to commit or fly is at the bottom centre, with the time to take-off; its route is the main one on the map. The Packages tab takes you back.
    Opened by hand it shows the package that's open, else your own flight, else it asks you to select a package. **Weather**: now (the campaign's, as the next mission is built with), the runways in use where
    you'd take off, and the next 12 hours.
    Grey flights are the AI's and ones your DCS doesn't have the module for (a package is grey if that goes for all its players' flights): you can look
    at them, not join.
    Yellow lines on the whiteboard can be clicked. Join, Commit (its lead), Fly once it's open, and Leave do what
-   the war map's buttons do, and the answer shows at the bottom of the board for 30 s. Ctrl+Shift+F8 still opens the war map there. Fly goes straight
+   the war map's buttons do, and the answer shows at the bottom of the board for 30 s (not after joining: Your flight shows that). Ctrl+Shift+F8 still opens the war map there. Fly goes straight
    to the jet, without the ride.
 
 The map shows what the war map does: a scale bar (bottom left), aircraft with their callsign and two dots ahead of them

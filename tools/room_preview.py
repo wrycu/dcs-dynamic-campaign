@@ -77,6 +77,7 @@ def main() -> None:
     ap.add_argument("--tab", choices=room.TABS, default="packages", help="of the whiteboard")
     ap.add_argument("--news", action="append", default=[], help="news to show (the save has none), the oldest first")
     ap.add_argument("--weather", action="append", default=[], help="a line for the weather tab (the server's, not in the save)")
+    ap.add_argument("--god", action="store_true", help="in god view")
     ap.add_argument("--open", help="a flight whose package is open on the whiteboard")
     ap.add_argument("--pick", help="a flight that's been clicked: its route, and the map centred on it if it's in the air")
     ap.add_argument("--lacks", action="append", default=[], help="an aircraft type the player has no module for")
@@ -103,7 +104,7 @@ def main() -> None:
         if theirs is None or not (free := free_seats(theirs)):
             ap.error(f"no free seat for {who}")
         theirs.player_seats[free[0]] = who
-    pic = Picture(st, th, Side.BLUE, magvar=sd.magvar, side_names=getattr(sd, "side_names", None) or {}, me=me, news=args.news, every=True,
+    pic = Picture(st, th, Side.BLUE, magvar=sd.magvar, side_names=getattr(sd, "side_names", None) or {}, me=me, news=args.news, every=True, god_view=args.god,
                   pilots={who: who for who in args.others} | {"preview": args.name},
                   flyable={s.aircraft_type for s in st.squadrons.values()} - set(args.lacks) if args.lacks else None,
                   tod_offset=off, terrain=territory(held[Side.BLUE], held[Side.RED]))

@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 from campaign import room
 from campaign.geography import Geography, WaterGrid
+from campaign.intel import Intel
 from campaign.model import Battle, FlightState, GroundRole, Pos, Side, Squadron, Waypoint
 from campaign.room import BriefingRoom, View, choose_view, clip, dots, live_picture, static_picture
 from campaign.settings import server_config
@@ -286,6 +287,46 @@ class ScreenTests(unittest.TestCase):
         live = live_picture(pic, spec, self.view, board=room.Board(open="p_uzi"))
         self.assertEqual([(b["k"], b["c"]) for b in live["buttons"]][-1], ("pick:uzi", room.OWN))   # and no Commit here
 
+    def test_the_target_under_your_flight(self):
+        w = self.w
+        tanks = w.unit("tanks", Side.RED, 0, 5 * K, {"T-72B": 9, "Ural-375": 3}, GroundRole.ARMOR,
+                       full_composition={"T-72B": 10, "Ural-375": 3})
+        w.unit("sam", Side.RED, 0, 20 * K, {"Kub 2P25 ln": 4, "Kub 1S91 str": 1}, GroundRole.SAM)
+        f = w.flight("uzi", "blue_sq", FlightState.PLANNED, takeoff=w.state.clock + 3600, player=True)
+        f.player_seats = {1: "me"}
+        pkg = w.state.packages["p_uzi"]
+
+        def shown(mission, action, target, at, intel=None, god=False, **params):
+            f.mission, pkg.target_id = mission, target
+            f.waypoints = [Waypoint(at, 7000, action=action, params=params)]
+            pic, _ = picture(w, me="me")
+            pic.intel, pic.god = intel, god
+            text = live_picture(pic, pic_spec, self.view, board=YOURS)["text"]
+            i = next(i for i, t in enumerate(text) if t.startswith("Target"))
+            return [t.replace("\xa0", " ") for t in text[i:] if t and "Commit" not in t]
+
+        pic_spec = picture(w, me="me")[1]
+        here = Pos(0, 5 * K)
+        units = ["  About 10 vehicles", "  Types: T-72B tank, Ural truck"]
+        exact = ["  9x T-72B tank", "  3x Ural truck"]
+        self.assertEqual(shown("BAI", "CAS", "tanks", here), ["Target: enemy armour near East Town"] + units)
+        self.assertEqual(shown("CAS", "CAS", "east_town", here), ["Target: enemy forces at East Town"] + units)   # not the SAM
+        self.assertEqual(shown("DEAD", "DEAD", "sam", Pos(0, 20 * K), site="sam")[1:], ["  3 or 4 launchers", "  Radar active"])
+        self.assertEqual(shown("BAI", "CAS", "tanks", here, god=True)[1:], exact)      # god view: the truth
+        self.assertEqual(shown("DEAD", "DEAD", "sam", Pos(0, 20 * K), god=True, site="sam")[1:],
+                         ["  4x SA-6 launcher", "  1x SA-6 radar"])
+        self.assertIn("SA-6 site", shown("SEAD", "SEAD", "tanks", Pos(0, 18 * K), radius_m=5 * K)[0])
+        self.assertIn("no SAM site known", shown("SEAD", "SEAD", "tanks", Pos(0, 90 * K), radius_m=5 * K)[0])
+        self.assertEqual(shown("CAP", "ORBIT", "front", here), ["Target: none on the ground"])
+        # Struck, the result unknown: the board doesn't give away what's left.
+        intel = Intel(w.state, w.theater)
+        intel.strike(Side.BLUE, "tanks", "ford", "FORD")
+        tanks.composition = {"T-72B": 1}
+        got = shown("BAI", "CAS", "tanks", here, intel)
+        self.assertEqual(got[1:3], units)
+        self.assertIn("result unknown", " ".join(got))
+        self.assertEqual(shown("BAI", "CAS", "tanks", here, intel, god=True)[1], "  1x T-72B tank")
+
     def test_what_a_package_is_for(self):
         w = self.w
         w.unit("tanks", Side.RED, 0, 5 * K, {"T-72B": 20}, GroundRole.ARMOR)
@@ -468,7 +509,7 @@ class ScreenTests(unittest.TestCase):
         self.assertLessEqual(len(live["symbols"]["route"]), 2 * room.ROUTE_DOTS)
         self.assertFalse(any("FLIGHT:" in t for t in live["text"]))
         self.assertEqual([(b["k"], live["text"][b["n"] - 1]) for b in live["buttons"]],
-                         [("leave:f:uzi", "  UZI - CAP - F/A-18C  > Leave"), ("commit:f:uzi", "Commit UZI (restarts the mission)")])
+                         [("leave:f:uzi", "  UZI - CAP - F/A-18C  > Leave"), ("commit:f:uzi", "Commit UZI (restarts the mission)  T-1:00:00")])
         self.assertEqual((live["buttons"][-1]["n"], live["buttons"][-1]["c"]), (room.LINES, 3))   # the last line, in the middle
         self.assertTrue(all(len(t) <= room.CHARS for t in live["text"][1:]))
         base = w.theater.objectives[w.state.squadrons["blue_sq"].base_id].name
@@ -650,9 +691,15 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         self.r.tab[7] = "details"              # where the button is
         await go()
         self.assertEqual(f.player_seats, {1: "abc"})
-        live = self.e.rpcs()[-1]["live"]       # the board at once, with the answer
-        self.assertTrue(any("You're UZI-1" in t for t in live["text"]), live["text"])
-        self.assertIn("commit:f:uzi", [b["k"] for b in live["buttons"]])
+        live = self.e.rpcs()[-1]["live"]       # the board at once
+        self.assertFalse(any("You're UZI-1" in t for t in live["text"]), live["text"])     # it shows who's in it
+        self.assertIn("commit:f:uzi", [b.get("k") for b in live["buttons"]])
+        self.assertEqual((live["sub"], live["text"][3]), (2, "  UZI-1 Tex"))     # to YOUR FLIGHT, by itself
+        self.r.sub[7] = "overview"
+        click["key"] = "room:join:f:nonsense"      # no seat: they stay where they were
+        await go()
+        self.assertEqual(self.r.sub[7], "overview")
+        self.assertTrue(self.r.answered(7))        # why not
         maps = [d["args"][0] for _, op, d in self.e.calls if op == "client_rpc" and d["method"] == "campaignMap"]
         self.assertTrue(maps and not any(m.get("show") for m in maps))   # the war map doesn't open over the room
         self.e.now += room.ANSWER_S + 1
@@ -978,9 +1025,11 @@ class EndToEndTests(unittest.TestCase):
         self.assertFalse([ln for ln in lines[:cut] if "YOUR FLIGHT" in ln])   # the briefing is on the whiteboard
         for ln in lines[cut + 1:]:
             if ln.startswith("TEXT "):
-                _, u, v, size, _, words = ln.split(" ", 5)
-                self.assertGreaterEqual(float(u), -0.65)
-                self.assertLess(float(u) + len(words) * float(size) * room.CHAR_W, 0.65, words)
+                _, u, v, size, align, words = ln.split(" ", 5)
+                wide = len(words) * float(size) * room.CHAR_W
+                left = float(u) - (wide / 2 if align == "CenterCenter" else 0)
+                self.assertGreaterEqual(left, -0.65, words)
+                self.assertLess(left + wide, 0.65, words)
         lowest = room_install.BOARD_TOP - (room.LINES - 1) * room_install.BOARD_LINE   # the last line's middle, inside the board
         self.assertGreater(lowest - 0.0155, -0.545)
         ours = [ln.split() for ln in lines if ln.startswith("TRI 70 145 255 ")]

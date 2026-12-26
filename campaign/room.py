@@ -32,14 +32,16 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .bridge import BridgeError
+from .bubble import strength
+from .flight_spawn import ATTACK_RADIUS_M
 from .geography import Geography, load_geography
 from .kneeboard import runway_in_use, short_type, weather_lines
-from .model import FlightState, ObjectiveType, Pos, Side, SpawnState
+from .model import FlightState, GroundRole, ObjectiveType, Pos, Side, SpawnState
 from .protocol import as_list
 from .seats import FLY_OPEN_S, free_seats, grow_block, seat_name, seat_of
 from .support import RECEIVER_KIND, racetrack, stations
 from .theater import theater_dir
-from .warmap import DONE, MARGIN_M, NM, PANEL_AHEAD_S, SUPPORT_AHEAD_S, TRACK_HALF_M, WP_WORD, YELLOW, Picture, hhmm, t_minus, target_point, territory
+from .warmap import DONE, MARGIN_M, NM, PANEL_AHEAD_S, SUPPORT_AHEAD_S, TRACK_HALF_M, TYPE_WORD, WP_WORD, YELLOW, Picture, about, few, hhmm, sam_name, t_minus, target_point, territory
 
 if TYPE_CHECKING:
     from .server import Engine
@@ -746,7 +748,11 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", bo
     if said or act is not None:
         out += [""] * (BODY - len(out)) + said + [""] * (2 - len(said))
     if act is not None:     # Commit or Fly, or why not yet: in the middle of the last line
-        out.append(act["label"])
+        label = act["label"]
+        if mine.state is FlightState.PLANNED:    # with the time to take-off
+            left = "  " + t_minus(mine.takeoff_time - pic.st.clock)
+            label += left if len(label) + len(left) <= CHARS else ""
+        out.append(label)
         buttons.append({"n": LINES, "k": act["key"], "h": act["label"], "c": 3} if act["ok"] and act["key"]
                        else {"n": LINES, "c": 4})
     return out, buttons
@@ -810,13 +816,140 @@ def _support(pic: Picture, f: Any, add: Any) -> None:
         add("None on station", "  ")
 
 
+# What a pilot calls the vehicles they're sent against (DCS type -> name); others by their DCS type.
+UNIT_NAME = {
+    "T-72B": "T-72B tank", "T-55": "T-55 tank", "BMP-1": "BMP-1 fighting vehicle", "BMP-2": "BMP-2 fighting vehicle",
+    "BTR-80": "BTR-80 troop carrier", "SAU Gvozdika": "2S1 howitzer", "Grad-URAL": "BM-21 rocket launcher",
+    "Ural-375": "Ural truck", "Ural-375 ZU-23": "ZU-23 gun truck", "ZSU-23-4 Shilka": "ZSU-23-4 gun (radar)",
+    "ZSU_57_2": "ZSU-57-2 gun", "ZU-23 Emplacement": "ZU-23 gun", "ZU-23 Emplacement Closed": "ZU-23 gun",
+    "S-60_Type59_Artillery": "S-60 gun", "Strela-1 9P31": "SA-9 launcher", "Strela-10M3": "SA-13 launcher",
+    "Osa 9A33 ln": "SA-8 launcher", "S_75M_Volhov": "SA-2 launcher", "SNR_75V": "SA-2 tracking radar",
+    "5p73 s-125 ln": "SA-3 launcher", "snr s-125 tr": "SA-3 tracking radar", "p-19 s-125 sr": "P-19 search radar",
+    "Kub 2P25 ln": "SA-6 launcher", "Kub 1S91 str": "SA-6 radar", "SA-11 Buk LN 9A310M1": "SA-11 launcher",
+    "SA-11 Buk SR 9S18M1": "SA-11 search radar", "SA-11 Buk CC 9S470M1": "SA-11 command post",
+    "1L13 EWR": "1L13 early warning radar", "Infantry AK": "infantry", "Paratrooper AKS-74": "infantry",
+    "Soldier RPG": "infantry (RPG)",
+}
+UNIT_LINES = 7      # a target's types, one on a line; more than that run on
+
+
+def _units(pic: Picture, units: list[Any], add: Any) -> None:
+    """What's in these enemy formations, as well as the war map tells it: a rough number of vehicles, and which
+    types, the most first. In god view the truth: how many of each. Of one struck lately, what the side believes."""
+    count: dict[str, int] = {}
+    left = 0
+    for u in units:
+        b = pic.believed(u.id)
+        left += strength(u) if b is None else int(b.seen.get("vehicles", 0))
+        for t, n in (u.composition if b is None else u.full_composition or {}).items():   # not what's really left
+            if n > 0:
+                name = UNIT_NAME.get(t, t)
+                count[name] = count.get(name, 0) + n
+    rows = sorted(count.items(), key=lambda kv: (-kv[1], kv[0]))
+    if pic.god:
+        if not rows:
+            add("Destroyed", "  ")
+        elif len(rows) > UNIT_LINES:
+            add(", ".join(f"{n}x {name}" for name, n in rows), "  ")
+        else:
+            for name, n in rows:
+                add(f"{n}x {name}", "  ")
+    elif left <= 0:
+        add("Believed destroyed", "  ")
+    else:
+        say = about(left)
+        add(f"{say[0].upper()}{say[1:]} vehicles" + (" and troops" if any(n.startswith("infantry") for n in count) else ""), "  ")
+        if rows:
+            add("Types: " + ", ".join(name for name, _ in rows), "  ")
+    for u in units:
+        for ln in pic.bda_lines(u.id):
+            add(ln, "  ")
+
+
+def _site(pic: Picture, u: Any, add: Any) -> None:
+    """A SAM site, as the war map tells it: roughly how many launchers, whether its radar's up."""
+    _, _, up, weapons, n, modelled = pic.site_state(u)
+    if pic.god or not modelled:
+        _units(pic, [u], add)
+        return
+    if n == 0:
+        add("Believed destroyed", "  ")
+    else:
+        add(f"{few(weapons).capitalize()} launchers", "  ")
+        if n < 0.75 * (u.full or strength(u)):
+            add("Reported damaged", "  ")
+        add("Radar active" if up else "Radar down", "  ")
+    for ln in pic.bda_lines(u.id):
+        add(ln, "  ")
+
+
+def _target(pic: Picture, f: Any, add: Any) -> None:
+    """What the flight's to attack, as well as the war map tells it: roughly, or in god view exactly."""
+    st, pkg = pic.st, pic.st.packages.get(f.package_id)
+    wp = next((w for w in f.waypoints if w.action in ("CAS", "BOMB", "SEAD", "DEAD", "RECON")), None)
+    if pkg is None or wp is None:
+        add("Target: none on the ground")
+        return
+    _, what = pic.own_target(f, pkg)
+    target = st.ground_units.get(pkg.target_id)
+    dist = lambda u: math.hypot(u.pos.x - wp.pos.x, u.pos.y - wp.pos.y)
+    if f.mission in ("SEAD", "DEAD"):
+        site = st.ground_units.get(str(wp.params.get("site", "")))
+        reach = float(wp.params.get("radius_m", ATTACK_RADIUS_M[f.mission]))
+        known = sorted((u for u, *_ in pic.enemy_ad if u.role is GroundRole.SAM and dist(u) <= reach), key=dist)
+        sites = [site] if site is not None else known
+        if not sites:
+            add("Target: no SAM site known there")
+            add("Cover the package from what fires at it", "  ")
+            return
+        for u in sites[:2]:
+            near = pic.near(u.pos)
+            add(f"Target: {sam_name(u, whole=True)} site" + (f" near {near}" if near else ""))
+            _site(pic, u, add)
+        return
+    if target is not None:
+        near = pic.near(target.pos)
+        add(f"Target: {what}" + (f" near {near}" if near and " near " not in what else ""))
+        _units(pic, [target], add)
+        return
+    if f.mission == "CAS":      # whatever's fighting there, as the AI picks its own (air_war.py)
+        reach = float(wp.params.get("radius_m", ATTACK_RADIUS_M["CAS"]))
+        there = [u for u in st.ground_units.values() if u.side is pic.enemy and u.role is not GroundRole.SAM
+                 and dist(u) <= reach and (strength(u) > 0 or pic.believed(u.id) is not None)]
+        add(f"Target: enemy forces at {what}" if what else "Target: enemy forces")
+        if there:
+            _units(pic, there, add)
+        else:
+            add("None known there now", "  ")
+        return
+    add(f"Target: {what}" if what else "Target:")
+    o = pic.th.objectives.get(pkg.target_id)
+    kind = o.type if o is not None else None
+    if kind is ObjectiveType.AIRBASE:
+        add("The runway", "  ")
+        there = [sq for sq in st.squadrons.values() if sq.base_id == pkg.target_id and sq.side is pic.enemy]
+        jets = [f"{sq.aircraft_ready} {short_type(sq.aircraft_type)} ready" for sq in there] if pic.god \
+            else sorted({short_type(sq.aircraft_type) for sq in there})
+        if jets:
+            add(("Based there: " if pic.god else "Reported there: ") + ", ".join(jets), "  ")
+    elif kind is ObjectiveType.DEPOT:
+        add("Supply depot: containers, fuel tanks, ammunition, trucks", "  ")
+    elif kind is ObjectiveType.BRIDGE:
+        add("The bridge: drop a span", "  ")
+    elif kind is not None:
+        add(TYPE_WORD[kind].capitalize(), "  ")
+    for ln in pic.bda_lines(pkg.target_id):
+        add(ln, "  ")
+
+
 def _own_flight(pic: Picture, f: Any, add: Any) -> None:
-    """Under YOUR FLIGHT: its seats and who's in them."""
+    """Under YOUR FLIGHT: its seats and who's in them, and what it's to attack."""
     add(_jets(pic, f))
     for seat in range(1, f.aircraft + 1):
         who = f.player_seats.get(seat)
         empty = "AI" if f.committed and seat not in f.slots else "free"
         add(f"{seat_name(f, seat)} {_pilot(pic, who) if who else empty}", "  ", None, OWN if who and who == pic.me else 0)
+    _target(pic, f, add)
 
 
 def _with_players(pic: Picture, pkg: Any) -> bool:
@@ -997,6 +1130,7 @@ class BriefingRoom:
         if what == "join" and f is not None and wm.ucids.get(pid) and seat_of(f, wm.ucids[pid]) is not None:
             self.picked.pop(pid, None)       # their own now, whichever they were looking at
             self.open[pid] = f.package_id
+            self.sub[pid] = "yours"          # who's in it, and Commit
         if pid in self.inside and self.has_script(pid):
             await wm._safe(self.send(pid))   # now, not at the next tick
 
@@ -1036,8 +1170,12 @@ class BriefingRoom:
                 await wm._safe(self.send(p))
 
     def answer(self, pid: int, text: str) -> None:
-        """What a player's button came to (Join, Commit ...): on the whiteboard for a while."""
-        if pid in self.inside:
+        """What a player's button came to (Commit, a Join refused ...): on the whiteboard for a while. Not
+        that they've joined: YOUR FLIGHT, which opens, shows it."""
+        f = self.seated(pid)
+        if f is not None and text.startswith(f"You're {seat_name(f, seat_of(f, self.e.warmap.ucids.get(pid)))}: "):
+            self.answers.pop(pid, None)
+        elif pid in self.inside:
             self.answers[pid] = (text, self.e.warmap.clock() + ANSWER_S)
 
     def answered(self, pid: int) -> str:

@@ -766,6 +766,23 @@ class Picture:
                                  "label": "bridge down",
                                  "info": f"{o.name}: down, the road over it cut (repaired in about {hours:.0f} h)"})
 
+    def site_state(self, u: GroundUnit) -> tuple[str, float, bool, int, int, bool]:
+        """An air defence site as the side knows it: its name, range (m), whether it can fire, its launchers or
+        guns, its vehicles, and whether its radar is one we model (it can be down)."""
+        b = None if u.side is self.side else self.believed(u.id)
+        modelled = any(t in SAM_LAUNCHERS for t in u.composition)
+        if b is None:   # the truth (ours, the enemy's not struck lately, or god view)
+            weapons = sum(n for t, n in u.composition.items() if t in THREAT_RANGE_M or t in SAM_LAUNCHERS)
+            return (sam_name(u), threat_range(u.composition), not modelled or sam_class(u.composition) is not None,
+                    weapons, strength(u), modelled)
+        v = b.seen      # struck: as the side last saw it (it may be dead, or working again)
+        rng = max((THREAT_RANGE_M.get(t, 0.0) for t in u.composition), default=0.0)
+        n = int(v.get("vehicles", 0))
+        if b.kind == "sam" and modelled:
+            return (str(v.get("cls") or sam_name(u, whole=True)), rng, bool(v.get("can_fire")),
+                    int(v.get("launchers", 0)), n, modelled)
+        return sam_name(u, whole=True), rng, n > 0, n, n, modelled
+
     def _air_defence(self, ours_ground: list[Pos]) -> None:
         """Air defence sites, in three layers (see the module docstring); keeps the enemy's sites for
         the flights' route threats (``_route_threats``)."""
@@ -776,27 +793,9 @@ class Picture:
             guns = u.role is GroundRole.AAA
             b = None if mine else self.believed(u.id)
             full = u.full or strength(u)
-            modelled = any(t in SAM_LAUNCHERS for t in u.composition)   # a site whose radar we model (it can be down)
-            if b is None:   # the truth (ours, the enemy's not struck lately, or god view)
-                if strength(u) == 0:
-                    continue
-                rng = threat_range(u.composition)
-                name = sam_name(u)
-                up = not modelled or sam_class(u.composition) is not None
-                weapons = sum(n for t, n in u.composition.items() if t in THREAT_RANGE_M or t in SAM_LAUNCHERS)
-                n = strength(u)
-            else:           # struck: as the side last saw it (it may be dead, or working again)
-                v = b.seen
-                rng = max((THREAT_RANGE_M.get(t, 0.0) for t in u.composition), default=0.0)
-                n = int(v.get("vehicles", 0))
-                if b.kind == "sam" and modelled:
-                    name = str(v.get("cls") or sam_name(u, whole=True))
-                    up = bool(v.get("can_fire"))
-                    weapons = int(v.get("launchers", 0))
-                else:
-                    name = sam_name(u, whole=True)
-                    up = n > 0
-                    weapons = n
+            if b is None and strength(u) == 0:
+                continue
+            name, rng, up, weapons, n, modelled = self.site_state(u)
             if rng <= 0:
                 continue
             down = not mine and not up   # the enemy's, believed (or known) unable to fire
