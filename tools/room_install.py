@@ -37,6 +37,10 @@ VIEWS = f"""do
   end
   for _, t in ipairs({{ViewSettings.Cockpit, SnapViews}}) do t[1], t[{SEAT}] = t[{SEAT}], t[1] end
 end"""
+# The whiteboard left of the slide screen, with a picture of the carrier circuit: flat, facing the chairs, its middle at
+# (0.2174, 1.684, 4.402) in the model as it came. A second screen there, 13 mm in front of it.
+BOARD = f"""indicators[#indicators + 1] = {{"ccIndicator", LockOn_Options.script_path.."campaign_room_board_init.lua", nil,
+ {{{{nil, nil, nil}}, {{sx_l = {TURN_X - 0.23 - 1:.3f}, sy_l = 1.684, sz_l = {TURN_Z - 4.402:.3f}, sh = 0, sw = 0, rz_l = 0, rx_l = 0, ry_l = 0}}}}}}"""
 MODEL = MOD / "Shapes/Cockpit_VNAO_Ready_Room.EDM"
 # Its first node, the one all others and all meshes hang from: a plain one, then the next (a transform). Type 326 is
 # model::Node, 327 model::TransformNode; then the name's length, version and number of properties, all 0.
@@ -51,7 +55,7 @@ CHANGES = {   # script: what it must have to be the version this was written for
     MOD / "Views.lua": ("CockpitLocalPoint      = {-120.0, -6.0,20.0}", VIEWS.split("\n")),
     MOD / "entry.lua": ("moment_of_inertia = {100000,100000, 100000, 100}", []),
     MOD / "VNAO_Ready_Room.lua": ("add_aircraft(VNAO_Ready_Room)", []),
-    SCRIPTS / "device_init.lua": ("sx_l =  -0.78,", []),
+    SCRIPTS / "device_init.lua": ("sx_l =  -0.78,", BOARD.split("\n")),
 }
 # script: patterns, what to put there, and how often each is there.
 REPLACE = {
@@ -69,7 +73,8 @@ REPLACE = {
 }
 # Changed by an earlier version of this, put back as they came.
 EARLIER = (MOD / "Input/VNAO_Ready_Room/keyboard/default.lua",)
-OURS = ("campaign_room_page.lua", "campaign_room_pool.lua", "campaign_room_device.lua")
+OURS = ("campaign_room_page.lua", "campaign_room_board.lua", "campaign_room_board_init.lua",
+        "campaign_room_pool.lua", "campaign_room_device.lua")
 WRITTEN = ("campaign_room_static.lua", "campaign_room_live.lua")   # by the client script
 PROBE = (SCRIPTS / "room_live_data.lua", SCRIPTS / "room_live_device.lua", SCRIPTS / "room_live_page.lua",
          MOD / "DROP_SLIDES_HERE/room_live_map.tga", Path("Scripts/Hooks/room_probe.lua"))

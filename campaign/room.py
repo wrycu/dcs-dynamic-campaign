@@ -7,13 +7,14 @@ script (version ROOM_VERSION) writes what this module sends to the files the scr
 
 - ``static``: what's drawn as the room loads: land by holder, water, borders, roads, the front,
   airbases and towns. Sent when it changes; seen at the next visit.
-- ``live``: units, flights, air defence, the player's flight's route, and the text beside the map.
+- ``live``: units, flights, air defence, the player's flight's route, and the text on the whiteboard.
   Every ``map_live_s`` while they're in the room, so it moves.
 
 Both come from the war map's picture (warmap.Picture): what the player's side believes. The view
 (which part of the war) is chosen as a mission loads and stays for that mission, so both agree.
 
-Screen coordinates: metres from the middle of the screen (SCREEN), the map a square on its left.
+Screen coordinates: metres from the middle of the screen (SCREEN), all of it map. The text is on the
+whiteboard left of it.
 
 A player in the room isn't in the war: their unit is kept out of the telemetry and the events
 (``strip``, ``is_ours``), so nothing spawns round the room and the war can still run fast.
@@ -35,7 +36,7 @@ from .model import FlightState, ObjectiveType, Pos, Side, SpawnState
 from .protocol import as_list
 from .seats import FLY_OPEN_S, seat_name, seat_of
 from .theater import theater_dir
-from .warmap import NM, WP_WORD, YELLOW, Picture, hhmm
+from .warmap import MARGIN_M, NM, WP_WORD, YELLOW, Picture, hhmm, territory
 
 if TYPE_CHECKING:
     from .server import Engine
@@ -52,16 +53,14 @@ TICK_SLACK_S = 0.5   # ticks come every 3 s, a hair less at times: without this 
 INSIDE_M = -40               # its inside is drawn this far north of the unit (tools/room_install.py)
 
 SCREEN = (1.8, 1.2)          # metres
-MAP = 1.2                    # the map's side; the text gets the rest
-MAP_U = -SCREEN[0] / 2 + MAP / 2   # the map's middle, across the screen
 ROWS = 150                   # strips the ground is painted in
-VIEW_NM = (100, 240)         # the least and most the map shows across
+VIEW_NM = (100, 240)         # the least and most the map shows from bottom to top
 VIEW_DEFAULT_NM = 140
-MAX_TOWNS = 10
+MAX_TOWNS = 15
 ROUTE_DOTS = 60
 WATER_CELLS = 3              # less water than this across (km) is a speck
-CHAR_W = 0.6                 # a letter's width, of its height (NARROW in campaign_room_page.lua)
-CHARS, LINES = 34, 34        # what fits beside the map
+CHAR_W = 0.6                 # a letter's width, of its height (NARROW in the room's Lua)
+CHARS, LINES = 62, 24        # what fits on the whiteboard
 
 GROUND = {"tank", "ifv", "apc", "artillery", "truck", "hq"}
 AIR = {"fighter", "attack", "helo", "awacs", "tanker"}
@@ -72,23 +71,22 @@ LABELS = 30
 
 
 class View:
-    """Map positions to the screen."""
+    """Map positions to the screen. ``tall_m``: how much it shows from bottom to top."""
 
-    def __init__(self, center: Pos, across_m: float) -> None:
-        self.c, self.across = center, across_m
-        self.k = MAP / across_m
-        self.key = f"{center.x:.0f},{center.y:.0f},{across_m:.0f}"
+    def __init__(self, center: Pos, tall_m: float) -> None:
+        self.c, self.tall = center, tall_m
+        self.k = SCREEN[1] / tall_m
+        self.key = f"{center.x:.0f},{center.y:.0f},{tall_m:.0f}"
 
     def __call__(self, x: float, y: float) -> tuple[float, float]:
-        return MAP_U + (y - self.c.y) * self.k, (x - self.c.x) * self.k
+        return (y - self.c.y) * self.k, (x - self.c.x) * self.k
 
     def inside(self, u: float, v: float, margin: float = 0.0) -> bool:
-        h = MAP / 2 - margin
-        return abs(u - MAP_U) <= h and abs(v) <= h
+        return abs(u) <= SCREEN[0] / 2 - margin and abs(v) <= SCREEN[1] / 2 - margin
 
     @property
     def box(self) -> tuple[float, float, float, float]:
-        return MAP_U - MAP / 2, -MAP / 2, MAP_U + MAP / 2, MAP / 2
+        return -SCREEN[0] / 2, -SCREEN[1] / 2, SCREEN[0] / 2, SCREEN[1] / 2
 
 
 def choose_view(center: Pos | None, routes: list[list[Pos]]) -> View:
@@ -100,8 +98,8 @@ def choose_view(center: Pos | None, routes: list[list[Pos]]) -> View:
         pts.append(center)
     x0, x1 = min(p.x for p in pts), max(p.x for p in pts)
     y0, y1 = min(p.y for p in pts), max(p.y for p in pts)
-    across = max(x1 - x0, y1 - y0) * 1.25
-    return View(Pos((x0 + x1) / 2, (y0 + y1) / 2), min(max(across, VIEW_NM[0] * NM), VIEW_NM[1] * NM))
+    tall = max(x1 - x0, (y1 - y0) * SCREEN[1] / SCREEN[0]) * 1.25
+    return View(Pos((x0 + x1) / 2, (y0 + y1) / 2), min(max(tall, VIEW_NM[0] * NM), VIEW_NM[1] * NM))
 
 
 def clip(a: tuple[float, float], b: tuple[float, float], box: tuple[float, float, float, float]) \
@@ -147,7 +145,7 @@ def _lines(view: View, lines: list[list[tuple[float, float]]], least: float = 0.
 def _strips(view: View, polys: list[list[tuple[float, float]]]) -> list[float]:
     """Polygons (map x, y) painted as horizontal strips: rectangles u0, v0, u1, v1, flat."""
     u_min, v_min, u_max, _ = view.box
-    h = MAP / ROWS
+    h = SCREEN[1] / ROWS
     rings = [[view(x, y) for x, y in p] for p in polys]
     out: list[tuple[float, ...]] = []
     for row in range(ROWS):
@@ -183,7 +181,7 @@ def _water(view: View, g: Geography) -> list[float]:
     if w is None:
         return []
     u_min, v_min, u_max, _ = view.box
-    h = MAP / ROWS
+    h = SCREEN[1] / ROWS
     out: list[tuple[float, ...]] = []
     for row in range(ROWS):
         v = v_min + (row + 0.5) * h
@@ -202,11 +200,28 @@ def _water(view: View, g: Geography) -> list[float]:
     return _flat(_stack(out))
 
 
+def ground(pic: Picture, view: View) -> Any:
+    """Who holds the ground, as far as the screen shows: the war map's stops MARGIN_M past the last objective."""
+    if not pic.terrain:
+        return pic.terrain
+    half_x, half_y = SCREEN[1] / 2 / view.k, SCREEN[0] / 2 / view.k
+    sides = {s: [pic.th.objectives[oid].pos for oid, o in pic.st.objectives.items()
+                 if o.owner is s and oid in pic.th.objectives] for s in (Side.BLUE, Side.RED)}
+    pos = sides[Side.BLUE] + sides[Side.RED]
+    if not pos:
+        return pic.terrain
+    beyond = max(min(p.x for p in pos) - (view.c.x - half_x), view.c.x + half_x - max(p.x for p in pos),
+                 min(p.y for p in pos) - (view.c.y - half_y), view.c.y + half_y - max(p.y for p in pos))
+    if beyond <= MARGIN_M:
+        return pic.terrain
+    return territory(sides[Side.BLUE], sides[Side.RED], margin=beyond)
+
+
 def static_picture(pic: Picture, view: View, g: Geography | None) -> dict[str, Any]:
     """What's drawn as the room loads. ``fills`` and ``lines``: lists of {color, v}, in drawing order."""
     def ring(poly: list[dict[str, float]]) -> list[tuple[float, float]]:
         return [(p["x"], p["y"]) for p in poly]
-    terr = pic.terrain
+    terr = ground(pic, view)
     fills = [{"color": "blue", "v": _strips(view, [ring(p) for p in terr.blue])},
              {"color": "red", "v": _strips(view, [ring(p) for p in terr.red])}] if terr else []
     lines = []
@@ -289,7 +304,7 @@ def dots(route: list[tuple[float, float]], n: int) -> list[tuple[float, float]]:
 
 
 def live_picture(pic: Picture, spec: dict[str, Any], view: View) -> dict[str, Any]:
-    """What moves: ``symbols`` (kind -> u, v, flat), ``labels`` and the ``text`` beside the map, from
+    """What moves: ``symbols`` (kind -> u, v, flat), ``labels`` and the ``text`` for the whiteboard, from
     the picture's war map ``spec`` (Picture.build)."""
     symbols: dict[str, list[float]] = {k: [] for k in POOL}
     labels: list[dict[str, Any]] = []
@@ -345,7 +360,7 @@ def wrap(text: str, indent: str = "") -> list[str]:
 
 
 def briefing(pic: Picture, spec: dict[str, Any], mine: Any) -> list[str]:
-    """The text beside the map: the player's flight, or the flights they can join; then the war."""
+    """The text on the whiteboard: the player's flight, or the flights they can join; then the war."""
     out: list[str] = []
 
     def add(text: str, indent: str = "") -> None:

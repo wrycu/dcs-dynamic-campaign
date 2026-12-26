@@ -4,9 +4,9 @@ the VNAO Ready Room mod's screen (tools/room_install.py adds it to the screen's 
 each time a pilot enters the room.
 
 What stays put is drawn from campaign_room_static.lua as it is then: the ground, water, borders,
-roads, the front, airbases and towns. What moves (symbols, labels, the text) is a pool of elements,
+roads, the front, airbases and towns. What moves (symbols and their labels) is a pool of elements,
 shown and placed by the cockpit parameters campaign_room_device.lua sets. Both files come from
-campaign/room.py through the client script.
+campaign/room.py through the client script. The text is on the whiteboard (campaign_room_board.lua).
 ]]
 dofile(LockOn_Options.script_path .. "SlideScreen/Indicator/definitions.lua")
 dofile(LockOn_Options.script_path .. "campaign_room_pool.lua")
@@ -14,7 +14,6 @@ dofile(LockOn_Options.script_path .. "campaign_room_pool.lua")
 local W, H = screenHalfSizeX, screenHalfSize
 local M = GetScale()
 local FONT = "font_dejavu_lgc_sans_22"
-local TEXT_U, TEXT_TOP, TEXT_LINE, TEXT_SIZE = -W + 2 * H + 0.02, H - 0.03, 0.034, 0.024
 local NARROW = 0.38   -- stringdefs' width for its height: equal ones come out 1.5 times as wide as high
 local CHUNK = 100   -- quads in one mesh
 
@@ -86,12 +85,12 @@ local function squares(flat, r)
   return out
 end
 
-local function text(u, v, size, color, align)
+local function text(u, v, size, color)
   local t = CreateElement "ceStringPoly"
   t.name = create_guid_string()
   t.material = font(color)
   t.init_pos = { u, v }
-  t.alignment = align or "CenterCenter"
+  t.alignment = "CenterCenter"
   t.stringdefs = { size * M, size * NARROW * M, 0, 0 }
   return t
 end
@@ -119,7 +118,7 @@ if type(s) == "table" then
   end)
   note(drawn and ("map drawn, view " .. tostring(s.view)) or ("map failed: " .. tostring(why)))
 else
-  local t = text(-W + H, 0, 0.04, { 225, 225, 225, 255 })
+  local t = text(0, 0, 0.04, { 225, 225, 225, 255 })
   t.value = "Waiting for the campaign server"
   AddElement(t)
   note("no map yet: " .. tostring(err))
@@ -149,12 +148,5 @@ for i = 1, CAMPAIGN_ROOM_LABELS do
   t.element_params = { "ROOM_ON_label" .. i, "ROOM_U_label" .. i, "ROOM_V_label" .. i, "ROOM_T_label" .. i }
   t.controllers = { { "parameter_in_range", 0, 0.5, 1.5 }, { "text_using_parameter", 3, 0 },
                     { "move_left_right_using_parameter", 1, M }, { "move_up_down_using_parameter", 2, M } }
-  AddElement(t)
-end
-for i = 1, CAMPAIGN_ROOM_LINES do
-  local t = text(TEXT_U, TEXT_TOP - (i - 1) * TEXT_LINE, TEXT_SIZE, { 230, 235, 240, 255 }, "LeftCenter")
-  t.formats = { "%s" }
-  t.element_params = { "ROOM_LINE" .. i }
-  t.controllers = { { "text_using_parameter", 0, 0 } }
   AddElement(t)
 end

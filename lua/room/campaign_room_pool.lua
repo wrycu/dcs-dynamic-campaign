@@ -13,4 +13,4 @@ CAMPAIGN_ROOM_POOL = {
   { kind = "air_player", n = 10, shape = "diamond", r = 0.014 },
 }
 CAMPAIGN_ROOM_LABELS = 30
-CAMPAIGN_ROOM_LINES = 34
+CAMPAIGN_ROOM_LINES = 24

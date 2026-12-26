@@ -1,4 +1,4 @@
-"""Draw the briefing room's screen (campaign/room.py) from the campaign save, without DCS.
+"""Draw the briefing room's whiteboard and map screen (campaign/room.py) from the campaign save, without DCS.
 
     python3 -m tools.room_preview                  # nobody's flight: the ones to join
     python3 -m tools.room_preview "Enfield 7"      # as that flight's lead sees it
@@ -28,10 +28,22 @@ from tests.test_room import run_screen
 
 ROOT = Path(__file__).resolve().parent.parent
 PX = 1000   # pixels to a metre
+BOARD = (1.312, 1.09)   # metres (campaign_room_board.lua)
+GAP = 0.08
 
 
 def draw(lines: list[str], out: Path) -> None:
-    w, h = (int(x * PX) for x in room.SCREEN)
+    """The board and the screen side by side, as on the wall."""
+    cut = lines.index("BOARD")
+    board, screen = one(lines[cut + 1:], BOARD), one(lines[:cut], room.SCREEN)
+    img = Image.new("RGB", (board.width + int(GAP * PX) + screen.width, screen.height), (120, 80, 50))
+    img.paste(board, (0, screen.height - board.height))
+    img.paste(screen, (img.width - screen.width, 0))
+    img.save(out)
+
+
+def one(lines: list[str], size: tuple[float, float]) -> Image.Image:
+    w, h = (int(x * PX) for x in size)
     img = Image.new("RGB", (w, h))
     d = ImageDraw.Draw(img)
 
@@ -45,7 +57,7 @@ def draw(lines: list[str], out: Path) -> None:
             _, u, v, size, align, text = ln.split(" ", 5)
             d.text(at(u, v), text, font=ImageFont.load_default(size=float(size) * PX), fill="white",
                    anchor="lm" if align == "LeftCenter" else "mm")
-    img.save(out)
+    return img
 
 
 def main() -> None:

@@ -83,6 +83,11 @@ page.MakeMaterial = function(_, c) return c end
 page.MakeFont = function(_, c) return c end
 page.Add = function(x) elements[#elements + 1] = x end
 page.dofile(SP .. "campaign_room_page.lua")
+local on_map = #elements
+page.LockOn_Options.common_script_path = "COMMON/"   -- the whiteboard: the screen its init.lua names
+page.indicator_types, page.render_purpose = {}, {}
+page.dofile(SP .. "campaign_room_board_init.lua")
+for _, s in ipairs(page.pages[page.init_pageID]) do page.dofile(page.page_subsets[s]) end
 
 -- What a pilot would see, as JSON-ish lines for the test and the preview: polygons, then texts.
 local function shown(e)
@@ -99,9 +104,10 @@ local function shown(e)
   end
   return true, u, v, text
 end
-for _, e in ipairs(elements) do
+for n, e in ipairs(elements) do
+  if n == on_map + 1 then print("BOARD") end
   local on, u, v, text = shown(e)
-  if on and e.kind == "ceMeshPoly" then
+  if on and e.kind == "ceMeshPoly" and e.isvisible ~= false then
     for i = 1, #e.indices, 3 do
       local out = { "TRI", e.material[1], e.material[2], e.material[3] }
       for k = 0, 2 do

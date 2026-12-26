@@ -229,8 +229,8 @@ fly switches to Flights. Older scripts get the panel as one text.
 ### The briefing room
 
 A 3D room in DCS with the war on its screen (item 41, `campaign/room.py`): the map (who holds what, the front, water, roads,
-airbases) with units, flights and air defence moving on it, as your side believes them, and beside it your flight's briefing, or
-the flights to join. Off by default: it needs the VNAO Ready Room mod ([credits](../README.md#credits)) **on the server and on every
+airbases) with units, flights and air defence moving on it, as your side believes them, and on the whiteboard left of it your
+flight's briefing, or the flights to join. Off by default: it needs the VNAO Ready Room mod ([credits](../README.md#credits)) **on the server and on every
 player's PC**; a player without it can't join a mission that has the room. So far it's only been built for the host, on Syria.
 
 1. Install the mod in `Saved Games/DCS/Mods/aircraft`, then `python3 -m tools.room_install` (with DCS closed; `--undo` puts the mod back).
@@ -242,10 +242,10 @@ player's PC**; a player without it can't join a mission that has the room. So fa
    the screen: it's the room's pilot seat. Ctrl+Shift+F8 opens the war map there, to join, commit and fly. Fly goes straight
    to the jet, without the ride.
 
-What moves is refreshed every `map_live_s`. The clock beside the map has seconds, so you can see that it is; the units move at the war's pace, so slowly in real time. The ground, the front and the airbases are drawn as you enter: after a capture, leave
+What moves is refreshed every `map_live_s`. The clock on the whiteboard has seconds, so you can see that it is; the units move at the war's pace, so slowly in real time. The ground, the front and the airbases are drawn as you enter: after a capture, leave
 and come back to see them. Which part of the map it shows is chosen as a mission loads: the committed flights' routes and
 the fighting. Being in the room doesn't count as being in the war: nothing spawns for you, and fast time works.
-`python3 -m tools.room_preview ["Enfield 7"]` draws the screen from the save to `build/room.png`, without DCS.
+`python3 -m tools.room_preview ["Enfield 7"]` draws the whiteboard and the screen from the save to `build/room.png`, without DCS.
 
 ### Debriefs
 

@@ -41,10 +41,10 @@ class ScreenTests(unittest.TestCase):
         self.w = World()
         self.view = View(Pos(0, 0), 200 * K)
 
-    def test_north_is_up_and_the_map_is_on_the_left(self):
-        self.assertEqual(self.view(0, 0), (room.MAP_U, 0))
+    def test_north_is_up_and_the_map_fills_the_screen(self):
+        self.assertEqual(self.view(0, 0), (0, 0))
         u, v = self.view(100 * K, 100 * K)   # the north-east corner
-        self.assertAlmostEqual(u, room.MAP_U + 0.6)
+        self.assertAlmostEqual(u, 0.6)
         self.assertAlmostEqual(v, 0.6)
         self.assertAlmostEqual(self.view.box[0], -0.9)
 
@@ -52,9 +52,9 @@ class ScreenTests(unittest.TestCase):
         v = choose_view(Pos(0, 0), [[Pos(0, -100 * K), Pos(50 * K, 100 * K)]])
         for p in (Pos(0, 0), Pos(0, -100 * K), Pos(50 * K, 100 * K)):
             self.assertTrue(v.inside(*v(p.x, p.y)))
-        self.assertEqual(choose_view(Pos(5, 5), []).across, 140 * NM)
-        self.assertEqual(choose_view(None, [[Pos(0, 0)]]).across, 100 * NM)          # never closer
-        self.assertEqual(choose_view(None, [[Pos(0, 0), Pos(0, 2000 * K)]]).across, 240 * NM)
+        self.assertEqual(choose_view(Pos(5, 5), []).tall, 140 * NM)
+        self.assertEqual(choose_view(None, [[Pos(0, 0)]]).tall, 100 * NM)          # never closer
+        self.assertEqual(choose_view(None, [[Pos(0, 0), Pos(0, 2000 * K)]]).tall, 240 * NM)
 
     def test_clip(self):
         box = (0, 0, 1, 1)
@@ -69,10 +69,10 @@ class ScreenTests(unittest.TestCase):
     def test_the_ground_is_painted_by_holder(self):
         pic, _ = picture(self.w)
         g = Geography(water=WaterGrid(-100 * K, -100 * K, 1000, [[150, 51]] * 201))   # water from y = 50 km on
-        s = static_picture(pic, View(Pos(10 * K, 0), 40 * K), None)   # inside the shaded ground
+        s = static_picture(pic, View(Pos(10 * K, 0), 20 * K), None)   # inside the shaded ground
         fills = {f["color"]: f["v"] for f in s["fills"]}
-        self.assertAlmostEqual(area(fills["blue"]), 1.2 * 0.6, delta=0.05)   # the front is in the middle
-        self.assertAlmostEqual(area(fills["red"]), 1.2 * 0.6, delta=0.05)
+        self.assertAlmostEqual(area(fills["blue"]), 1.2 * 0.9, delta=0.05)   # the front is in the middle
+        self.assertAlmostEqual(area(fills["red"]), 1.2 * 0.9, delta=0.05)
         self.assertLess(len(fills["blue"]) / 4, 150)
         water = {f["color"]: f["v"] for f in static_picture(pic, self.view, g)["fills"]}["water"]
         self.assertAlmostEqual(area(water), 1.2 * 0.3, delta=0.02)
@@ -81,6 +81,10 @@ class ScreenTests(unittest.TestCase):
         for i in range(0, len(water), 4):
             self.assertGreaterEqual(water[i], box[0] - 1e-3)
             self.assertLessEqual(water[i + 2], box[2] + 1e-3)
+
+    def test_the_ground_is_painted_to_the_edges_of_the_screen(self):
+        fills = static_picture(picture(self.w)[0], View(Pos(0, 0), 240 * NM), None)["fills"]
+        self.assertAlmostEqual(sum(area(f["v"]) for f in fills), room.SCREEN[0] * room.SCREEN[1], delta=0.02)
 
     def test_what_moves_is_what_the_side_believes(self):
         w = self.w
@@ -104,7 +108,7 @@ class ScreenTests(unittest.TestCase):
             self.w.theater.objectives[f"ab{i}"] = obj(f"ab{i}", i * K, -60 * K, ObjectiveType.AIRBASE)
             self.w.state.objectives[f"ab{i}"] = ObjectiveState(f"ab{i}", Side.BLUE)
         s = static_picture(picture(self.w)[0], self.view, None)
-        self.assertEqual(sum(len(b["v"]) // 2 for b in s["bases"]), 7)    # all drawn (red_ab is off the map)
+        self.assertEqual(sum(len(b["v"]) // 2 for b in s["bases"]), 8)    # all drawn
         names = s["labels"]
         for i, a in enumerate(names):
             for b in names[i + 1:]:
@@ -421,6 +425,15 @@ class EndToEndTests(unittest.TestCase):
         self.assertIn("YOUR FLIGHT: UZI-1", text)
         self.assertIn("Blue Ab", text)
         self.assertIn(' here', text)
+        cut = lines.index("BOARD")
+        self.assertFalse([ln for ln in lines[:cut] if "YOUR FLIGHT" in ln])   # the briefing is on the whiteboard
+        for ln in lines[cut + 1:]:
+            if ln.startswith("TEXT "):
+                _, u, v, size, _, words = ln.split(" ", 5)
+                self.assertGreaterEqual(float(u), -0.65)
+                self.assertLess(float(u) + len(words) * float(size) * room.CHAR_W, 0.65, words)
+        lowest = 0.545 - 0.05 - (room.LINES - 1) * 0.043   # the last line's middle, inside the board
+        self.assertGreater(lowest - 0.0155, -0.545)
         ours = [ln.split() for ln in lines if ln.startswith("TRI 70 145 255 ")]
         self.assertEqual(len(ours), 2)   # one square: two triangles, where the formation is
         us = [float(x) for t in ours for x in t[4::2]]

@@ -2821,3 +2821,7 @@ go on and the clock on the screen stands still, DCS isn't redrawing it.
 In the sixth try they really had stood still, and the cause isn't known: the error guard caught nothing this time. One difference left: the sixth
 try's room was in a mission the server had loaded over another. **Look for** after a Commit (which reloads): do the times still tick? If not,
 the last `CAMPAIGN-ROOM` lines in `dcs.log` say where it stopped.
+
+**Eighth try:** the briefing moved to the whiteboard left of the screen (over its picture of the carrier circuit), in larger letters, and the map
+fills the projector screen. `room_install` with DCS closed, and restart the server (both, or the text lines don't match). **Look for:**
+the whole picture covered, no flicker between it and the text, no line running off the board, the clock there ticking. `dcs.log`: `board drawn`.
