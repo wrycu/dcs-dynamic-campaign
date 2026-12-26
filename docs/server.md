@@ -240,13 +240,13 @@ player's PC**; a player without it can't join a mission that has the room. So fa
    flight's Fly is open: then the ride comes). If that fails, the map opens after 20 s. Back in spectators, `-room` or the "Briefing room"
    slot takes you in again. You sit in the middle of the front row, facing
    the screen: it's the room's pilot seat.
-4. The whiteboard has four tabs to click, each player's own. **Packages**: those with flights to join, each with what it's for; click one to
+4. The whiteboard has four tabs to click, each player's own. **News**, open to start with: the war so far, and what's happened since the
+   server started, the latest first; while it's shut its tab counts what's new. **Packages**: those with flights to join, each with what it's for; click one to
    see its flights (the AI's too) and all their routes on the map. **Flights**: click a flight, on the board or on the map, and this tab opens
    with its details and the buttons to join, commit, fly or leave; its route is the main one on the map. The Packages tab takes you back.
    Without a click it shows your own flight. **Weather**: now (the campaign's, as the next mission is built with), the runways in use where
-   you'd take off, and the next 12 hours. **News**: the war so far, and what's happened since the server started, the latest first; while it's
-   shut its tab counts what's new.
-   Grey flights are ones your DCS doesn't have the module for (a package is grey if that goes for all its players' flights): you can look
+   you'd take off, and the next 12 hours.
+   Grey flights are the AI's and ones your DCS doesn't have the module for (a package is grey if that goes for all its players' flights): you can look
    at them, not join.
    Yellow lines on the whiteboard can be clicked. Join, Commit (its lead), Fly once it's open, and Leave do what
    the war map's buttons do, and the answer shows on the board for 30 s. Ctrl+Shift+F8 still opens the war map there. Fly goes straight

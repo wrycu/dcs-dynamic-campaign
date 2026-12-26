@@ -69,7 +69,7 @@ def main() -> None:
     ap.add_argument("--save", type=Path, default=Path(ServerConfig().save))
     ap.add_argument("--out", type=Path, default=ROOT / "build" / "room.png")
     ap.add_argument("--zoom", type=int, default=room.ZOOM_START, help=f"0 to {len(room.ZOOMS) - 1}")
-    ap.add_argument("--tab", choices=room.TABS, default=room.TABS[0], help="of the whiteboard")
+    ap.add_argument("--tab", choices=room.TABS, default="packages", help="of the whiteboard")
     ap.add_argument("--news", action="append", default=[], help="news to show (the save has none), the oldest first")
     ap.add_argument("--weather", action="append", default=[], help="a line for the weather tab (the server's, not in the save)")
     ap.add_argument("--open", help="a flight whose package is open on the whiteboard")

@@ -36,7 +36,7 @@ from .geography import Geography, load_geography
 from .kneeboard import runway_in_use, short_type, weather_lines
 from .model import FlightState, ObjectiveType, Pos, Side, SpawnState
 from .protocol import as_list
-from .seats import FLY_OPEN_S, seat_name, seat_of
+from .seats import FLY_OPEN_S, free_seats, grow_block, seat_name, seat_of
 from .support import racetrack, stations
 from .theater import theater_dir
 from .warmap import DONE, MARGIN_M, NM, PANEL_AHEAD_S, SUPPORT_AHEAD_S, TRACK_HALF_M, WP_WORD, YELLOW, Picture, hhmm, t_minus, target_point, territory
@@ -67,7 +67,7 @@ MATE_DOTS, MATE_EACH = 120, 40   # for the package's other flights: together, an
 WATER_CELLS = 3              # less water than this across (km) is a speck
 CHAR_W = 0.6                 # a letter's width, of its height (NARROW in the room's Lua)
 CHARS, LINES = 62, 22        # what fits on the whiteboard, under its tabs
-TABS = ("packages", "flights", "weather", "news")
+TABS = ("news", "packages", "flights", "weather")   # the first is open to start with
 
 GROUND = {"tank", "ifv", "apc", "artillery", "truck", "hq"}
 AIR = {"fighter", "attack", "helo", "awacs", "tanker"}
@@ -581,7 +581,7 @@ def wrap(text: str, indent: str = "") -> list[str]:
 class Board:
     """What a player has on the whiteboard: the tab, the package that's open, how much news they haven't seen, and
     the weather tab's text."""
-    tab: str = TABS[0]
+    tab: str = "packages"
     open: str = ""
     unread: int = 0
     weather: list[str] = field(default_factory=list)
@@ -624,6 +624,18 @@ def packages(pic: Picture) -> list[tuple[Any, list[Any]]]:
     return [(pkg, flights) for _, _, pkg, flights in sorted(out, key=lambda x: x[:2])]
 
 
+def seats_text(pic: Picture, f: Any) -> str:
+    """After a flight in the list: "  2 of 2 seats free". Nothing once it's gone: nobody can take them."""
+    if not f.player_preferred:
+        return "  AI"
+    if f.state is not FlightState.PLANNED:
+        return ""
+    free = len(free_seats(f))
+    if free:
+        return f"  {free} of {f.aircraft} seats free"
+    return "  full" if grow_block(pic.st, f, pic.max_flight) else "  full, can add a jet"
+
+
 def board_tabs(tab: str, unread: int) -> list[dict[str, str]]:
     """The whiteboard's tabs: ``t`` their words, and what clicking one asks for (``k``, not for the one that's open)."""
     return [{"t": name.upper() + (f" ({unread} new)" if name == "news" and unread and name != tab else ""),
@@ -636,7 +648,7 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", bo
     """The text on the whiteboard: the time and the answer to the last click, then the tab's: the packages with
     flights they can join, one of them open; the flight they've clicked (``pick``), else their own; the weather; or the war
     and its news, the latest first. And its lines that can be clicked: ``n`` (from 1), ``k`` (what the click asks for),
-    ``h`` (hint), ``c`` 2 if it's grey (a flight they don't have the module for) and not yellow."""
+    ``h`` (hint), ``c`` 2 if it's grey (a flight they can't fly: the AI's, or one they don't have the module for) and not yellow."""
     board = board or Board()
     out: list[str] = []
     buttons: list[dict[str, Any]] = []
@@ -672,7 +684,7 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", bo
         if f is None:
             add("Click a flight on the packages tab, or an aircraft on the map")
         else:
-            _flight_details(pic, f, mine, add, lambda: LINES - len(out))
+            _flight_details(pic, f, mine, add)
     else:
         pkgs = packages(pic)
         if not pkgs:
@@ -690,10 +702,10 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", bo
                 what = f"{f.callsign}  {f.mission}  {f.aircraft}x {short_type(pic.type_of(f))}  "
                 what += t_minus(f.takeoff_time - pic.st.clock) if f.state is FlightState.PLANNED \
                     else f.state.name.lower().replace("_", " ")
-                what += f"  {sum(1 for v in f.player_seats.values() if v)}/{f.aircraft}" if f.player_preferred else "  AI"
+                what += seats_text(pic, f)
                 add(what + ("  (you)" if f is mine else ""), "    ",
                     {"ok": True, "key": f"pick:{f.id}", "label": f"{f.callsign}: details"},
-                    f.player_preferred and not pic.can_fly(f))
+                    not f.player_preferred or not pic.can_fly(f))
         if len(pkgs) > PACKAGES:
             add(f"+{len(pkgs) - PACKAGES} more in the next {PANEL_AHEAD_S // 3600} h")
     if len(out) > LINES:
@@ -701,8 +713,8 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", bo
     return out, [b for b in buttons if b["n"] < LINES]
 
 
-def _flight_details(pic: Picture, f: Any, mine: Any, add: Any, left: Any) -> None:
-    """The flights tab: a flight's buttons, what it is and does, its package and its route."""
+def _flight_details(pic: Picture, f: Any, mine: Any, add: Any) -> None:
+    """The flights tab: a flight's buttons, what it is and does and its package. Its waypoints are on the map."""
     pkg = pic.st.packages.get(f.package_id)
     own = pic.own_target(f, pkg)
     info = pic._flight_info(f, pic.st.squadrons[f.squadron_id],
@@ -725,13 +737,6 @@ def _flight_details(pic: Picture, f: Any, mine: Any, add: Any, left: Any) -> Non
     now = pic.st.clock
     for s in [s for s in stations(pic.st, pic.side, now, now + SUPPORT_AHEAD_S) if s.flight.id == f.id][:1]:
         add(f"{s.radio()}, {s.flight_level()}, on station {hhmm(s.t0 + pic.off)} to {hhmm(s.t1 + pic.off)}")
-    plan = [f"{i} {WP_WORD.get(w.action or '', 'WP'):<5}{hhmm(eta + pic.off)}  {round(w.alt_m / 0.3048, -2):,.0f} ft"
-            for i, (_, eta, w) in enumerate(pic._plan(f)[1:], 1)]
-    if len(plan) > left():        # two to a line if they don't fit
-        half = (len(plan) + 1) // 2
-        plan = [f"{a:<30}{b}".rstrip() for a, b in zip(plan[:half], plan[half:] + [""])]
-    for ln in plan:
-        add(ln)
 
 
 class BriefingRoom:
@@ -878,6 +883,11 @@ class BriefingRoom:
         if pid in self.inside and self.has_script(pid):
             await wm._safe(self.send(pid))   # now, not at the next tick
 
+    def seated(self, pid: int) -> bool:
+        """They have a seat in a flight."""
+        ucid = self.e.warmap.ucids.get(pid)
+        return bool(ucid) and any(seat_of(f, ucid) is not None for f in self.e.state.flights.values())
+
     async def look(self, pid: int, what: str, arg: str) -> None:
         """A flight clicked, on the map or the whiteboard (its route and details, for who clicked it), or the map's zoom and move
         buttons (for everyone)."""
@@ -890,7 +900,7 @@ class BriefingRoom:
                 self.picked[pid] = arg
                 self.tab[pid] = "flights"        # its details
             else:
-                self.tab.pop(pid, None)          # back to where they'd start
+                self.tab[pid] = "flights" if self.seated(pid) else "packages"   # their own, or the list it came from
         else:
             view = self.view.at_zoom(self.zoom, self.center)
             if what == "zoom":
@@ -1051,8 +1061,7 @@ class BriefingRoom:
             out["static"] = self.drawn[1]
             self.sent_static[pid] = key
         wm = self.e.warmap
-        mine = pic.me and any(seat_of(f, pic.me) is not None for f in pic.st.flights.values())
-        tab = self.tab.get(pid) or ("flights" if mine else "packages")
+        tab = self.tab.get(pid, TABS[0])
         if tab == "news" and pid in self.inside:
             self.read[pid] = wm.news_total
         unread = min(wm.news_total - self.read.get(pid, 0), len(wm.news))
