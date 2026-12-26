@@ -1,6 +1,6 @@
 --[[
 The campaign's briefing room (backlog item 41), the whiteboard left of the map: the player's flight, or the
-flights to join, or on its other tab the war in words. Lines of text from the cockpit parameters ROOM_LINE1, 2, ... that
+packages to join a flight of, the weather or the news, a tab each. Lines of text from the cockpit parameters ROOM_LINE1, 2, ... that
 campaign_room_device.lua sets. The lines that can be clicked are yellow (ROOM_BUTTON1, 2, ... is 1).
 ]]
 dofile(LockOn_Options.script_path .. "SlideScreen/Indicator/definitions.lua")
@@ -42,7 +42,7 @@ local function line(i, button)
 end
 for i = 1, CAMPAIGN_ROOM_LINES do line(i, 0); line(i, 1) end
 
--- The tabs, their words from ROOM_TAB_TEXT1, 2: the open one (ROOM_TAB) lit up, the other yellow, as what can be clicked.
+-- The tabs, their words from ROOM_TAB_TEXT1, 2: the open one (ROOM_TAB) lit up, the others yellow, as what can be clicked.
 local T = CAMPAIGN_ROOM_TAB
 local function rect(u0, v0, u1, v1, color, range)
   local e = CreateElement "ceMeshPoly"

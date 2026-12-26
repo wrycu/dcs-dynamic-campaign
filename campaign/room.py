@@ -27,17 +27,19 @@ import json
 import logging
 import math
 import textwrap
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .bridge import BridgeError
 from .geography import Geography, load_geography
+from .kneeboard import runway_in_use, short_type, weather_lines
 from .model import FlightState, ObjectiveType, Pos, Side, SpawnState
 from .protocol import as_list
 from .seats import FLY_OPEN_S, seat_name, seat_of
 from .support import racetrack, stations
 from .theater import theater_dir
-from .warmap import DONE, MARGIN_M, NM, SUPPORT_AHEAD_S, TRACK_HALF_M, WP_WORD, YELLOW, Picture, hhmm, target_point, territory
+from .warmap import DONE, MARGIN_M, NM, PANEL_AHEAD_S, SUPPORT_AHEAD_S, TRACK_HALF_M, WP_WORD, YELLOW, Picture, hhmm, t_minus, target_point, territory
 
 if TYPE_CHECKING:
     from .server import Engine
@@ -65,7 +67,7 @@ MATE_DOTS, MATE_EACH = 120, 40   # for the package's other flights: together, an
 WATER_CELLS = 3              # less water than this across (km) is a speck
 CHAR_W = 0.6                 # a letter's width, of its height (NARROW in the room's Lua)
 CHARS, LINES = 62, 22        # what fits on the whiteboard, under its tabs
-TABS = ("flights", "news")
+TABS = ("flights", "weather", "news")
 
 GROUND = {"tank", "ifv", "apc", "artillery", "truck", "hq"}
 AIR = {"fighter", "attack", "helo", "awacs", "tanker"}
@@ -80,7 +82,8 @@ DETAIL_MORE = 1.5            # the screen is bigger than the war map: this much 
 RINGS = 60                   # air defence sites whose reach can be shown
 SCALE_NM = (1, 2, 5, 10, 20, 25, 50, 100)
 SCALE_MAX = 0.35             # the scale bar's length at most
-FLIGHTS = 10                 # to join, on the whiteboard
+FORECAST_H, FORECASTS, RUNWAYS = 12, 5, 5   # on the weather tab
+PACKAGES = 10                # with flights to join, on the whiteboard
 ANSWER_S = 30                # how long a click's answer stays there
 CLICKS = ("join", "leave", "commit", "fly")
 # The map's zoom, for everyone in the room: the times it's enlarged. All are drawn as the room loads, as far as the first
@@ -430,12 +433,13 @@ def cells(u: float, v: float, r: float = 0.0) -> set[int]:
 def live_picture(pic: Picture, spec: dict[str, Any], base: View, answer: str = "",
                  slots: dict[tuple[Any, ...], int] | None = None, names: list[list[dict[str, Any]]] | None = None,
                  zoom: int = ZOOM_START, center: Pos | None = None, picked: str | None = None,
-                 tab: str = TABS[0], unread: int = 0) -> dict[str, Any]:
+                 board: "Board | None" = None) -> dict[str, Any]:
     """What moves: ``symbols`` (kind -> u, v, flat), ``labels`` and the ``text`` for the whiteboard with its ``buttons``, from
     the picture's war map ``spec`` (Picture.build), and what can be clicked on the map (``cells``). ``rings``: the ones
     to show, of ``slots`` (ring_slots). Labels keep clear of each other and of the ``names`` already on the map (each
     zoom's). ``zoom`` and ``center``: what it shows of what's drawn of the ``base`` view; ``pan`` moves that.
-    ``picked``: the flight clicked, whose route shows. ``tab``: the whiteboard's, with ``unread`` news on the other."""
+    ``picked``: the flight clicked, whose route shows. ``board``: what the player has on the whiteboard."""
+    board = board or Board()
     view = base.at_zoom(zoom, center)
     f0 = ZOOMS[zoom]
     pan = [round(-x * f0, 4) for x in base(view.c.x, view.c.y)]
@@ -534,7 +538,7 @@ def live_picture(pic: Picture, spec: dict[str, Any], base: View, answer: str = "
         if str(o.get("select") or "").startswith("f:"):
             for n in cells(u, v, 0.012):
                 here.setdefault(n, []).append(o["select"].removeprefix("f:"))
-    text, buttons = briefing(pic, spec, mine, answer or (picked_text(pic, pick) if pick is not None else ""), tab)
+    text, buttons = briefing(pic, spec, mine, answer or (picked_text(pic, pick) if pick is not None else ""), board)
     first = COLS * CELL_ROWS - len(MAP_BUTTONS) + 1
     clicks = [{"n": first + i, "k": k, "h": h} for i, (k, h) in enumerate(MAP_BUTTONS)]
     for n, ids in sorted(here.items()):
@@ -545,7 +549,7 @@ def live_picture(pic: Picture, spec: dict[str, Any], base: View, answer: str = "
                            "h": f"{name}: {'show' if nxt else 'hide'} its route"})
     return {"view": view.key, "zoom": zoom + 1, "pan": pan, "symbols": {k: v for k, v in symbols.items() if v},
             "labels": labels, "rings": rings, "cells": clicks, "text": text, "buttons": buttons,
-            "tab": TABS.index(tab) + 1, "tabs": board_tabs(tab, unread)}
+            "tab": TABS.index(board.tab) + 1, "tabs": board_tabs(board.tab, board.unread)}
 
 
 def live_flight(pic: Picture, fid: str | None) -> Any:
@@ -577,17 +581,65 @@ def wrap(text: str, indent: str = "") -> list[str]:
     return [ln.replace("\xa0", " ") for ln in lines] or [""]
 
 
+@dataclass
+class Board:
+    """What a player has on the whiteboard: the tab, the package that's open, how much news they haven't seen, and
+    the weather tab's text."""
+    tab: str = TABS[0]
+    open: str = ""
+    unread: int = 0
+    weather: list[str] = field(default_factory=list)
+
+
+def objective(pic: Picture, pkg: Any) -> str:
+    """What a package is for, from its first flight's mission: "Strike An Nasiriyah airbase"."""
+    f = next((pic.st.flights[i] for i in pkg.flight_ids if i in pic.st.flights), None)
+    if f is None:
+        return "Package"
+    own = pic.own_target(f, pkg)
+    what = (own[1] if own else "") or pic.target_name(pkg.target_id)
+    o = pic.th.objectives.get(pkg.target_id)
+    if o is not None and o.type is ObjectiveType.AIRBASE and "air" not in what.lower():
+        what += " airbase"
+    if pkg.target_id in pic.st.ground_units and own and " near " not in what and pic.near(own[0]):
+        what += f" near {pic.near(own[0])}"      # "enemy armour" alone could be anywhere
+    if f.mission == "CAP":
+        return {"front": "Combat air patrol over the front", "support_cover": "Cover the tankers and AWACS"}.get(
+            pkg.target_id, f"Combat air patrol at {what}" if what else "Combat air patrol")
+    if f.mission == "ESCORT":
+        who = pic.st.flights.get(pkg.target_id.removeprefix("escort_"))
+        return f"Escort {who.callsign}" if who is not None else "Escort"
+    verb = {"STRIKE": "Strike", "BAI": "Attack", "CAS": "Close air support at", "SEAD": "Suppress", "DEAD": "Destroy",
+            "RECON": "Recon of"}.get(f.mission)
+    return f"{verb} {what}" if verb and what else f.mission
+
+
+def packages(pic: Picture) -> list[tuple[Any, list[Any]]]:
+    """Our packages with flights players can still join, the next to take off first, each with all its flights that are
+    still flying or to come."""
+    st, out = pic.st, []
+    if pic.ended:
+        return []
+    for pkg in st.packages.values():
+        flights = [f for i in pkg.flight_ids if (f := live_flight(pic, i)) is not None]
+        first = min((f.takeoff_time for f in flights if f.player_preferred and f.state is FlightState.PLANNED), default=None)
+        if first is not None and first <= st.clock + PANEL_AHEAD_S:
+            out.append((first, pkg.id, pkg, flights))
+    return [(pkg, flights) for _, _, pkg, flights in sorted(out, key=lambda x: x[:2])]
+
+
 def board_tabs(tab: str, unread: int) -> list[dict[str, str]]:
     """The whiteboard's tabs: ``t`` their words, and what clicking one asks for (``k``, not for the one that's open)."""
     return [{"t": name.upper() + (f" ({unread} new)" if name == "news" and unread and name != tab else ""),
              **({"k": f"tab:{name}", "h": f"Show the {name}"} if name != tab else {})} for name in TABS]
 
 
-def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", tab: str = TABS[0]) \
+def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", board: Board | None = None) \
         -> tuple[list[str], list[dict[str, Any]]]:
-    """The text on the whiteboard: the time, the weather and the answer to the last click, then the tab's: the player's
-    flight or the flights they can join; or the war and its news, the latest first. And its lines that can be clicked:
+    """The text on the whiteboard: the time and the answer to the last click, then the tab's: the player's flight, or
+    the packages with flights they can join, one of them open; the weather; or the war and its news, the latest first. And its lines that can be clicked:
     ``n`` (from 1), ``k`` (the war map's button key), ``h`` (hint)."""
+    board = board or Board()
     out: list[str] = []
     buttons: list[dict[str, Any]] = []
 
@@ -597,11 +649,15 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", ta
         out.extend(wrap(text, indent))
 
     now = hhmm(pic.st.clock + pic.off)
-    for i, s in enumerate(spec["status"]):   # the clock to the second: it shows that the screen's alive
+    status = spec["status"][:len(spec["status"]) - bool(pic.weather) - bool(pic.forecast)]   # the weather has its own tab
+    for i, s in enumerate(status):   # the clock to the second: it shows that the screen's alive
         add(s.replace(now, f"{now}:{int(pic.st.clock + pic.off) % 60:02d}", 1) if i == 0 else s)
     said = wrap(answer)[:2]   # always two lines, so what's below doesn't move under the pointer
     out += said + [""] * (2 - len(said))
-    if tab == "news":
+    if board.tab == "weather":
+        for ln in board.weather or ["Not known yet"]:
+            add(ln.strip(), " " if ln.startswith(" ") else "")
+    elif board.tab == "news":
         add("THE WAR")
         for ln in spec["tabs"]["war"]:
             add(ln, " ")
@@ -625,7 +681,9 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", ta
                 add(("> " if b["ok"] else "") + b["label"], " ", b)
         for ln in info.split("\n"):
             add(ln.strip())
-        add("Package: " + (", ".join(f"{f.callsign} {f.mission}" for f in with_) if with_ else "no other flights in it"))
+        if pkg is not None:
+            add(f"Package: {objective(pic, pkg)}")
+        add("with " + ", ".join(f"{f.callsign} {f.mission}" for f in with_) if with_ else "no other flights in it", " ")
         plan = [f"{i} {WP_WORD.get(w.action or '', 'WP'):<5}{hhmm(eta + pic.off)}  {round(w.alt_m / 0.3048, -2):,.0f} ft"
                 for i, (_, eta, w) in enumerate(pic._plan(mine)[1:], 1)]
         if len(out) + len(plan) > LINES:        # two to a line if they don't fit
@@ -634,19 +692,34 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", ta
         for ln in plan:
             add(ln)
     else:
-        joinable = [b for b in spec["flights"] if "takeoff_in" in b]
-        add("FLIGHTS TO JOIN: click one" if joinable else "FLIGHTS TO JOIN")
-        for b in joinable[:FLIGHTS]:
-            f = pic.st.flights.get(b["select"].removeprefix("f:"))
-            join = pic.join_button(f) if f is not None else None
-            why = f"  ({join['label'].partition(': ')[2] or join['label']})" if join and not join["ok"] else ""
-            line = b["label"].removesuffix(" seats") + why
-            with_ = " + ".join(m.mission for m in package_mates(pic, f)) if f is not None else ""
-            add(f"{line}  + {with_}" if with_ and len(line) + len(with_) + 6 <= CHARS else line, " ", join)
-        if not joinable:
+        pkgs = packages(pic)
+        add("PACKAGES: click one to see its flights" if pkgs else "PACKAGES")
+        if not pkgs:
             add(spec["flights_none"], " ")
-        elif spec["flights_more"]:
-            add(spec["flights_more"], " ")
+        for pkg, flights in pkgs[:PACKAGES]:
+            is_open = pkg.id == board.open
+            first = min(f.takeoff_time for f in flights if f.player_preferred and f.state is FlightState.PLANNED)
+            line = f"{'-' if is_open else '+'} {objective(pic, pkg)}  {t_minus(first - pic.st.clock)}"
+            count = f"  {len(flights)} flight{'s' if len(flights) > 1 else ''}"
+            add(line + (count if len(line) + len(count) < CHARS else ""), "",
+                {"ok": True, "key": "pkg:none" if is_open else f"pkg:{pkg.id}",
+                 "label": "Hide its flights" if is_open else "Show its flights"})
+            for f in flights if is_open else ():
+                what = f"{f.callsign}  {f.mission}  {f.aircraft}x {short_type(pic.type_of(f))}"
+                join = pic.join_button(f)
+                if f.state is not FlightState.PLANNED:
+                    what += f"  {f.state.name.lower().replace('_', ' ')}"
+                else:
+                    what += f"  {t_minus(f.takeoff_time - pic.st.clock)}"
+                if join is None:
+                    what += "  AI"
+                else:
+                    what += f"  {sum(1 for v in f.player_seats.values() if v)}/{f.aircraft}"
+                    if not join["ok"] and f.state is FlightState.PLANNED:   # why not
+                        what += f"  ({join['label'].partition(': ')[2] or join['label']})"
+                add(what, "    ", join)
+        if len(pkgs) > PACKAGES:
+            add(f"+{len(pkgs) - PACKAGES} more in the next {PANEL_AHEAD_S // 3600} h", " ")
     if len(out) > LINES:
         out = out[:LINES - 1] + ["..."]
     return out, [b for b in buttons if b["n"] < LINES]
@@ -674,6 +747,7 @@ class BriefingRoom:
         self.zoom, self.center = ZOOM_START, None       # what the screen shows: the same for everyone
         self.picked: dict[int, str] = {}                # player -> the flight whose route they've asked for
         self.tab: dict[int, str] = {}                   # player -> the whiteboard's tab
+        self.open: dict[int, str] = {}                  # player -> the package that's open on it
         self.read: dict[int, int] = {}                  # player -> the news they've had in front of them (WarMap.news_total)
 
     @property
@@ -757,6 +831,7 @@ class BriefingRoom:
             self.sent_static.pop(pid, None)
             self.sent_live.pop(pid, None)
             self.tab.pop(pid, None)
+            self.open.pop(pid, None)
             self.read.pop(pid, None)
         elif kind == "client_web" and data.get("stage") == "room":
             log.info("ROOM player %s: %s", pid, data.get("detail"))
@@ -769,9 +844,9 @@ class BriefingRoom:
             what, _, gid = str(data["key"]).removeprefix("room:").partition(":")
             if pid in self.inside and what in CLICKS and gid.startswith("f:"):
                 self.e.background(self.click(pid, data, what, gid.removeprefix("f:")))
-            elif pid in self.inside and what == "tab" and gid in TABS:
-                self.tab[pid] = gid
-                log.info("ROOM player %s: the %s tab", pid, gid)
+            elif pid in self.inside and (what == "tab" and gid in TABS or what == "pkg"):
+                (self.tab if what == "tab" else self.open)[pid] = gid
+                log.info("ROOM player %s: %s %s", pid, what, gid)
                 self.e.background(self.e.warmap._safe(self.send(pid)))
             elif pid in self.inside and what in ("zoom", "pan", "pick"):
                 self.e.background(self.look(pid, what, gid))
@@ -912,6 +987,34 @@ class BriefingRoom:
                       ended=wm.victory.summary() if wm.victory is not None else None)
         return pic, pic.build()
 
+    def weather(self, pic: Picture) -> list[str]:
+        """The weather tab: the campaign's weather now (the next mission's), the runways in use where the player's flight
+        or the ones they can join take off, and what's coming."""
+        wm = self.e.warmap
+        wx = wm.wx if wm.wx is not None and wm.wx.epoch is not None and wm.wx.step >= 0 else None
+        now = wx.summary(wx.calendar(pic.st.clock)) if wx is not None else getattr(self.e, "weather", None)
+        lines = weather_lines(now, wm.magvar)
+        if not lines:
+            return []
+        out = ["NOW"] + [f" {ln}" for ln in lines]
+        mine = [f for f in pic.st.flights.values() if pic.me and seat_of(f, pic.me) is not None]
+        flights = mine or [f for _, fl in packages(pic) for f in fl if f.player_preferred]
+        rows = []
+        for base in dict.fromkeys(pic.st.squadrons[f.squadron_id].base_id for f in flights):
+            o = pic.th.objectives.get(base)
+            ab = (getattr(self.e, "airbases", None) or {}).get(o.dcs_airbase or base) if o is not None else None
+            rwy = runway_in_use(ab, now, wm.magvar) if ab else None
+            if rwy is not None:
+                rows.append(f" {o.name}: {rwy[0]}, {rwy[1]}")
+        if rows:
+            out += ["", "RUNWAY IN USE"] + rows[:RUNWAYS]
+        if wx is not None:
+            changes = wx.forecast(pic.st.clock, hours=FORECAST_H)
+            out += ["", f"NEXT {FORECAST_H} HOURS"] + [f" {hhmm(t + pic.off)} {words}" for t, words in changes[:FORECASTS]]
+            if not changes:
+                out.append(" No change")
+        return out
+
     def message(self, pid: int) -> dict[str, Any]:
         """The next ``campaignRoom`` for the player: ``live``, and ``static`` if theirs is out of date."""
         pic, spec = self.picture(pid)
@@ -937,7 +1040,8 @@ class BriefingRoom:
             self.read[pid] = wm.news_total
         unread = min(wm.news_total - self.read.get(pid, 0), len(wm.news))
         out["live"] = live_picture(pic, spec, self.view, self.answered(pid), self.slots, self.names,
-                                   self.zoom, self.center, self.picked.get(pid), tab, unread)
+                                   self.zoom, self.center, self.picked.get(pid),
+                                   Board(tab, self.open.get(pid, ""), unread, self.weather(pic) if tab == "weather" else []))
         return out
 
     async def send(self, pid: int) -> None:

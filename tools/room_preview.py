@@ -68,6 +68,8 @@ def main() -> None:
     ap.add_argument("--zoom", type=int, default=room.ZOOM_START, help=f"0 to {len(room.ZOOMS) - 1}")
     ap.add_argument("--tab", choices=room.TABS, default=room.TABS[0], help="of the whiteboard")
     ap.add_argument("--news", action="append", default=[], help="news to show (the save has none), the oldest first")
+    ap.add_argument("--weather", action="append", default=[], help="a line for the weather tab (the server's, not in the save)")
+    ap.add_argument("--open", help="a flight whose package is open on the whiteboard")
     ap.add_argument("--pick", help="a flight whose symbol has been clicked: its route, and the map centred on it")
     args = ap.parse_args()
     snap = persist.load(args.save)
@@ -95,12 +97,14 @@ def main() -> None:
     t1 = time.perf_counter()
     one = next((f for f in st.flights.values() if args.pick and f.callsign.lower() == args.pick.lower()), None)
     center, picked = (one.pos, one.id) if one else (None, None)
+    opened = next((f.package_id for f in st.flights.values() if args.open and f.callsign.lower() == args.open.lower()), "")
     slots: dict = {}
     room.ring_slots(spec, view, slots)
     static = room.static_picture(pic, view, load_geography(theater_dir(sd.map)), spec, slots)
     t2 = time.perf_counter()
     live = room.live_picture(pic, spec, view, "", slots, [z["names"] for z in static["zooms"]],
-                             args.zoom, center, picked, args.tab, len(args.news))
+                             args.zoom, center, picked,
+                             room.Board(args.tab, opened, len(args.news), args.weather))
     t3 = time.perf_counter()
     lines = run_screen({"live": live, "static": static})
     args.out.parent.mkdir(parents=True, exist_ok=True)

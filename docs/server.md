@@ -240,7 +240,9 @@ player's PC**; a player without it can't join a mission that has the room. So fa
    flight's Fly is open: then the ride comes). If that fails, the map opens after 20 s. Back in spectators, `-room` or the "Briefing room"
    slot takes you in again. You sit in the middle of the front row, facing
    the screen: it's the room's pilot seat.
-4. The whiteboard has two tabs to click, each player's own. **Flights**: your flight, or the ones to join. **News**: the war so far, and what's
+4. The whiteboard has three tabs to click, each player's own. **Flights**: your flight, or the packages with flights to join, each with what
+   it's for; click one to see its flights (the AI's too), and a flight to join it. **Weather**: now (the campaign's, as the next mission is built
+   with), the runways in use where you'd take off, and the next 12 hours. **News**: the war so far, and what's
    happened since the server started, the latest first; while it's shut its tab counts what's new.
    Yellow lines on the whiteboard can be clicked: a flight to join it, then Commit (its lead), Fly once it's open, and Leave. They do what
    the war map's buttons do, and the answer shows on the board for 30 s. Ctrl+Shift+F8 still opens the war map there. Fly goes straight

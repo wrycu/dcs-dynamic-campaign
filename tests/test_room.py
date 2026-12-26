@@ -156,7 +156,8 @@ class ScreenTests(unittest.TestCase):
         w.state.flights["colt"].package_id = w.state.flights["dodge"].package_id = "p_uzi"
         live = live_picture(*picture(w, me="me"), self.view)
         self.assertGreater(len(live["symbols"]["mate"]), 2 * 2 * 10)
-        self.assertIn("Package: COLT CAS, DODGE CAS", live["text"])
+        self.assertIn("Package: Close air support at East Town", live["text"])
+        self.assertIn(" with COLT CAS, DODGE CAS", live["text"])
         said = [x for x in live["labels"] if " CAS " in x["t"]]
         self.assertEqual(sorted(x["t"].split()[0] for x in said), ["COLT", "DODGE"])
         for i, a in enumerate(live["labels"]):   # same place, same time: still readable
@@ -171,20 +172,69 @@ class ScreenTests(unittest.TestCase):
         w.flight("uzi", "blue_sq", FlightState.PLANNED, takeoff=w.state.clock + 3600, player=True)
         pic, spec = picture(w)
         pic.news = [f"08:{i:02d} Something that takes some words to tell happened near East Town, number {i}" for i in range(30)]
-        live = live_picture(pic, spec, self.view, unread=3)
-        self.assertEqual((live["tab"], [t["t"] for t in live["tabs"]]), (1, ["FLIGHTS", "NEWS (3 new)"]))
-        self.assertEqual([t.get("k") for t in live["tabs"]], [None, "tab:news"])
-        self.assertTrue(any(t.startswith("FLIGHTS TO JOIN") for t in live["text"]))
+        live = live_picture(pic, spec, self.view, board=room.Board(unread=3))
+        self.assertEqual((live["tab"], [t["t"] for t in live["tabs"]]), (1, ["FLIGHTS", "WEATHER", "NEWS (3 new)"]))
+        self.assertEqual([t.get("k") for t in live["tabs"]], [None, "tab:weather", "tab:news"])
+        self.assertTrue(any(t.startswith("PACKAGES") for t in live["text"]))
         self.assertFalse({"THE WAR", "LATEST"} & set(live["text"]))
-        news = live_picture(pic, spec, self.view, tab="news", unread=3)
-        self.assertEqual((news["tab"], [t["t"] for t in news["tabs"]]), (2, ["FLIGHTS", "NEWS"]))
+        news = live_picture(pic, spec, self.view, board=room.Board("news", unread=3))
+        self.assertEqual((news["tab"], [t["t"] for t in news["tabs"]]), (3, ["FLIGHTS", "WEATHER", "NEWS"]))
         self.assertEqual(news["buttons"], [])
         self.assertIn("THE WAR", news["text"])
         self.assertIn("number 29", " ".join(news["text"][news["text"].index("LATEST") + 1:][:2]))   # the latest first
         self.assertLessEqual(len(news["text"]), room.LINES)
         self.assertRegex(news["text"][-1], r"number \d+$")          # none cut off
         pic.news = []
-        self.assertIn(" Nothing yet", live_picture(pic, spec, self.view, tab="news")["text"])
+        self.assertIn(" Nothing yet", live_picture(pic, spec, self.view, board=room.Board("news"))["text"])
+        wx = live_picture(pic, spec, self.view, board=room.Board("weather", weather=["NOW", " Clear"]))["text"]
+        self.assertEqual(wx[-2:], ["NOW", " Clear"])
+
+    def test_packages_open_to_their_flights(self):
+        w = self.w
+        t = w.state.clock
+        for fid, mission, at, player in (("uzi", "STRIKE", 1800, True), ("colt", "SEAD", 1700, True), ("dodge", "ESCORT", 1500, False),
+                                         ("ford", "CAP", 600, True), ("late", "CAP", 5 * 3600, True), ("ai", "CAP", 60, False)):
+            f = w.flight(fid, "blue_sq", FlightState.PLANNED, takeoff=t + at, player=player, mission=mission)
+            if mission != "CAP":
+                f.package_id = "p_uzi"
+        w.state.packages["p_uzi"].flight_ids = ["uzi", "colt", "dodge"]
+        del w.state.packages["p_colt"], w.state.packages["p_dodge"]
+        w.state.packages["p_uzi"].target_id = "red_ab"
+        w.state.flights["uzi"].waypoints = [Waypoint(w.theater.objectives["red_ab"].pos, 7000, action="BOMB")]
+        w.state.packages["p_ford"].target_id = "front"
+        pic, spec = picture(w)
+
+        def shown(open_=""):
+            live = live_picture(pic, spec, self.view, board=room.Board(open=open_))
+            text = live["text"]
+            i = next(n for n, x in enumerate(text) if x.startswith("PACKAGES"))
+            return text[i + 1:], {b["k"]: text[b["n"] - 1].strip() for b in live["buttons"]}
+        rows, buttons = shown()     # the next to go first, on its first player flight's time; not the AI's or the late one
+        name = w.theater.objectives["red_ab"].name
+        name += "" if "air" in name.lower() else " airbase"
+        self.assertEqual(rows, ["+ Combat air patrol over the front  T-0:10:00  1 flight", f"+ Strike {name}  T-0:28:20  3 flights"])
+        self.assertEqual(list(buttons), ["pkg:p_ford", "pkg:p_uzi"])
+        rows, buttons = shown("p_uzi")
+        self.assertEqual([r.split()[0] for r in rows], ["+", "-", "UZI", "COLT", "DODGE"])
+        self.assertTrue(rows[-1].endswith("AI"), rows)
+        self.assertEqual(list(buttons), ["pkg:p_ford", "pkg:none", "join:f:uzi", "join:f:colt"])
+        self.assertTrue(buttons["join:f:colt"].startswith("COLT  SEAD  2x FA-18C"))
+        self.assertEqual(shown("p_gone"), shown())
+
+    def test_what_a_package_is_for(self):
+        w = self.w
+        w.unit("tanks", Side.RED, 0, 5 * K, {"T-72B": 20}, GroundRole.ARMOR)
+        f = w.flight("uzi", "blue_sq", FlightState.PLANNED, player=True)
+        aim = w.flight("overlord", "blue_sq", FlightState.ENROUTE, Pos(0, 0), mission="AWACS")
+        pic, _ = picture(w)
+        pkg = w.state.packages["p_uzi"]
+        for mission, action, target, want in (
+                ("CAS", "CAS", "east_town", "Close air support at East Town"), ("CAP", "ORBIT", "front", "Combat air patrol over the front"),
+                ("CAP", "ORBIT", "support_cover", "Cover the tankers and AWACS"), ("ESCORT", "ORBIT", f"escort_{aim.id}", "Escort OVERLORD"),
+                ("BAI", "CAS", "tanks", "Attack enemy armour near East Town")):
+            f.mission, pkg.target_id = mission, target
+            f.waypoints = [Waypoint(Pos(0, 10 * K), 7000, action=action)]
+            self.assertEqual(room.objective(pic, pkg), want)
 
     def test_a_long_route_fits_on_the_board(self):
         w = self.w
@@ -278,7 +328,7 @@ class ScreenTests(unittest.TestCase):
         self.assertTrue(all(len(t) <= room.CHARS for t in live["text"]))
         self.assertLessEqual(len(live["text"]), room.LINES)
         pic, spec = picture(w)
-        self.assertTrue(any(t.startswith("FLIGHTS TO JOIN") for t in live_picture(pic, spec, self.view)["text"]))
+        self.assertTrue(any(t.startswith("PACKAGES") for t in live_picture(pic, spec, self.view)["text"]))
 
     @unittest.skipUnless(LUAJIT, "luajit not installed")
     def test_the_pointer_reaches_every_clickable_line(self):
@@ -300,16 +350,17 @@ class ScreenTests(unittest.TestCase):
         w = self.w
         w.flight("uzi", "blue_sq", FlightState.PLANNED, takeoff=w.state.clock + 3600, player=True)
         pic, spec = picture(w)
-        live = live_picture(pic, spec, self.view)
-        (b,) = live["buttons"]
+        board = room.Board(open="p_uzi")
+        live = live_picture(pic, spec, self.view, board=board)
+        _, b = live["buttons"]
         self.assertEqual(b["k"], "join:f:uzi")
-        self.assertTrue(live["text"][b["n"] - 1].startswith(" UZI"))
-        told = live_picture(pic, spec, self.view, "You've left UZI. " * 20)
+        self.assertTrue(live["text"][b["n"] - 1].strip().startswith("UZI"))
+        told = live_picture(pic, spec, self.view, "You've left UZI. " * 20, board=board)
         self.assertEqual(told["buttons"], live["buttons"])
         self.assertTrue(any("You've left UZI" in t for t in told["text"]))
         pic.flyable = set()   # without its module: shown, with why, and no button
-        live = live_picture(pic, spec, self.view)
-        self.assertEqual(live["buttons"], [])
+        live = live_picture(pic, spec, self.view, board=board)
+        self.assertEqual([b["k"] for b in live["buttons"]], ["pkg:none"])
         self.assertTrue(any("needs the" in t for t in live["text"]))
 
     def test_the_clickable_points_are_on_the_boards_lines(self):
@@ -461,10 +512,10 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
             else:
                 await self.r.send(7)
             live = self.e.rpcs()[-1]["live"]
-            return live["tab"], live["tabs"][1]["t"], live["text"]
+            return live["tab"], live["tabs"][2]["t"], live["text"]
         self.assertEqual((await tabs())[:2], (1, "NEWS (1 new)"))
         n, name, text = await tabs("tab:news")
-        self.assertEqual((n, name), (2, "NEWS"))
+        self.assertEqual((n, name), (3, "NEWS"))
         self.assertTrue(any("East town has fallen" in t for t in text))
         wm.add_news("a bridge is down")           # read as it comes, with the tab open
         await tabs()
@@ -472,6 +523,32 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         wm.add_news("another")
         self.assertEqual((await tabs())[:2], (1, "NEWS (1 new)"))
         self.assertEqual((await tabs("tab:nonsense"))[0], 1)
+
+    async def test_the_weather_tab(self):
+        import datetime as dt
+        from campaign.weather import CampaignWeather, climate_for
+        w, wm = self.e.w, self.e.warmap
+        w.flight("uzi", "blue_sq", FlightState.PLANNED, takeoff=w.state.clock + 3600, player=True)
+        self.r.on_player({"kind": "player_slot", "player_id": 7, "slot": "44"})
+        self.r.tab[7] = "weather"
+        base = w.state.squadrons["blue_sq"].base_id
+        ab = w.theater.objectives[base].dcs_airbase or base
+        self.e.airbases = {ab: {"name": ab, "runways": [{"name": "13-31", "length": 3000}]}}
+        self.e.weather = {"preset": "", "visibility": 80000, "qnh": 760, "temperature": 24, "wind_ground": {"speed": 5, "dir": 130}}
+        text = self.r.message(7)["live"]["text"]    # the mission's, with no campaign weather
+        self.assertIn("NOW", text)
+        self.assertTrue(any("QNH 29.92" in t for t in text), text)
+        self.assertTrue(any(t.startswith(f" {w.theater.objectives[base].name}: 31, wind") for t in text), text)
+        self.assertFalse(any("HOURS" in t for t in text))
+        wm.wx = CampaignWeather(climate_for("Syria"), 3)
+        wm.wx.set_epoch({"Year": 2016, "Month": 1, "Day": 10}, 0.0)
+        wm.wx.advance(0.0, w.state.clock)
+        text = self.r.message(7)["live"]["text"]
+        self.assertIn("NEXT 12 HOURS", text)
+        self.assertLessEqual(len(text), room.LINES)
+        self.r.tab[7] = "flights"
+        text = self.r.message(7)["live"]["text"]
+        self.assertFalse(any("visibility" in t.lower() or t.startswith("Later") for t in text), text)
 
     async def test_the_zoom_is_everyones_and_a_click_on_an_aircraft_ones_own(self):
         from campaign.warmap import Viewer
@@ -618,7 +695,7 @@ class InstallTests(unittest.TestCase):
         self.assertIn(b"{1e12, 1e12, 1e12, 100}", (self.sg / room_install.MOD / "entry.lua").read_bytes())
         model = (self.sg / room_install.MODEL).read_bytes()
         self.assertEqual((model[:4], model[-4:], len(model)), (b"EDM\n", b"rest", len(MODEL) + 128 + sum(144 + 4 + 24 + len(n) for n, _ in room_install.points())))
-        self.assertIn(struct.pack("<3I", 3, 329, 2 + 22 + 2 + 600), model)
+        self.assertIn(struct.pack("<3I", 3, 329, 2 + 22 + 3 + 600), model)
         self.assertEqual(model.count(b"CAMPAIGN_LINE_"), 22)
         room_install.undo(self.sg)
         self.assertEqual({f: (self.sg / f).read_bytes() for f in self.files()}, self.own)
@@ -716,7 +793,7 @@ class EndToEndTests(unittest.TestCase):
         self.assertNotIn("failed", text)
         self.assertRegex(text, r"CLICK \d+ room:commit:f:uzi \| Commit UZI")   # clicked, and at the client script's end
         self.assertRegex(text, r"CLICK \d+ room:leave:f:uzi")
-        self.assertRegex(text, r"CLICK 624 room:tab:news")
+        self.assertRegex(text, r"CLICK 624 room:tab:weather")
         self.assertRegex(text, r"TEXT \S+ \S+ \S+ CenterCenter FLIGHTS\n")
         self.assertIn("YOUR FLIGHT: UZI-1", text)
         self.assertIn("Blue Ab", text)

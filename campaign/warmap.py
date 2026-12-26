@@ -592,8 +592,8 @@ class Picture:
         return wp.pos, main
 
     def near(self, p: Pos) -> str:
-        """The nearest objective's name, within 15 km."""
-        best = min(self.th.objectives.values(), key=lambda o: math.hypot(o.pos.x - p.x, o.pos.y - p.y), default=None)
+        """The nearest objective's name, within 15 km. Not a bridge's: "Bridge 95994514" says nothing."""
+        best = min((o for o in self.th.objectives.values() if o.type is not ObjectiveType.BRIDGE), key=lambda o: math.hypot(o.pos.x - p.x, o.pos.y - p.y), default=None)
         if best is None or math.hypot(best.pos.x - p.x, best.pos.y - p.y) > 15_000:
             return ""
         return best.name
