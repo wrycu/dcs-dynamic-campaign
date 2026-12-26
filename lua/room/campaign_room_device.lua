@@ -24,6 +24,12 @@ for _, p in ipairs(CAMPAIGN_ROOM_POOL) do
   pools[p.kind] = {}
   for i = 1, p.n do pools[p.kind][i] = element(p.kind .. i) end
 end
+local zoom, pan_u, pan_v = get_param_handle("ROOM_ZOOM"), get_param_handle("ROOM_PAN_U"), get_param_handle("ROOM_PAN_V")
+zoom:set(0)   -- nothing of the map until it's known which
+local cells = {}
+for i = 1, CAMPAIGN_ROOM_CELLS do cells[i] = {} end
+local rings = {}
+for i = 1, CAMPAIGN_ROOM_RINGS do rings[i] = get_param_handle("ROOM_ON_ring" .. i) end
 for i = 1, CAMPAIGN_ROOM_LABELS do
   labels[i] = element("label" .. i)
   labels[i].t = get_param_handle("ROOM_T_label" .. i)
@@ -44,13 +50,15 @@ local function words(s)
 end
 
 local moving = {}   -- element -> steps left
+local jump = false   -- the map has been moved or zoomed: everything on it goes to its new place at once
+local shown         -- the view it was
 
 local function place(e, u, v)
   if type(u) ~= "number" or type(v) ~= "number" then
     if e.cu then e.on:set(0); e.cu = nil; moving[e] = nil end
     return
   end
-  if e.cu and (u ~= e.tu or v ~= e.tv) and math.abs(u - e.cu) < NEAR and math.abs(v - e.cv) < NEAR then
+  if e.cu and not jump and (u ~= e.tu or v ~= e.tv) and math.abs(u - e.cu) < NEAR and math.abs(v - e.cv) < NEAR then
     e.tu, e.tv = u, v
     moving[e] = math.floor(GLIDE_S / STEP)
   elseif not e.cu or u ~= e.tu or v ~= e.tv then
@@ -61,15 +69,14 @@ local function place(e, u, v)
 end
 
 -- Line i is a button (b: its key and hint) or not: its colour, and whether DCS lets it be clicked. The
--- clickable points may come up after this script: tried again at the next read until it's done.
-local function button(i, b)
-  local me = buttons[i]
+-- clickable points may come up after this script: tried again at the next read until it's done. The map's cells likewise.
+local function button(me, name, b)
   me.key = b and type(b.k) == "string" and b.k or nil
-  me.on:set(me.key and 1 or 0)
+  if me.on then me.on:set(me.key and 1 or 0) end
   local hint = me.key and tostring(b.h or "") or ""
   if me.done == hint .. (me.key and "+" or "-") then return end
   local ok = pcall(function()
-    local point = get_clickable_element_reference("CAMPAIGN_LINE_" .. i)
+    local point = get_clickable_element_reference(name)
     point:hide(not me.key)
     if me.key then point:set_hint(hint) end
   end)
@@ -77,6 +84,10 @@ local function button(i, b)
 end
 
 local function apply(d)
+  local z = tonumber(d.zoom) or 0
+  jump, shown = d.view ~= shown, d.view
+  local pan = type(d.pan) == "table" and d.pan or {}
+  zoom:set(z); pan_u:set(pan[1] or 0); pan_v:set(pan[2] or 0)
   local symbols = type(d.symbols) == "table" and d.symbols or {}
   for kind, pool in pairs(pools) do
     local flat = type(symbols[kind]) == "table" and symbols[kind] or {}
@@ -88,9 +99,15 @@ local function apply(d)
     place(e, l.u, l.v)
   end
   for i, p in ipairs(lines) do p:set(words(type(d.text) == "table" and d.text[i])) end
+  local on = {}
+  for _, i in ipairs(type(d.rings) == "table" and d.rings or {}) do on[i] = true end
+  for i, p in ipairs(rings) do p:set(on[i] and z or 0) end   -- drawn for each zoom
   local at = {}
   for _, b in ipairs(type(d.buttons) == "table" and d.buttons or {}) do at[b.n] = b end
-  for i = 1, CAMPAIGN_ROOM_LINES do button(i, at[i]) end
+  for i = 1, CAMPAIGN_ROOM_LINES do button(buttons[i], "CAMPAIGN_LINE_" .. i, at[i]) end
+  at = {}
+  for _, b in ipairs(type(d.cells) == "table" and d.cells or {}) do at[b.n] = b end
+  for i = 1, CAMPAIGN_ROOM_CELLS do button(cells[i], "CAMPAIGN_MAP_" .. i, at[i]) end
 end
 
 local last_err, reads, changes, seen = nil, 0, 0, nil
@@ -123,18 +140,18 @@ local clock, clicked = 0, -1   -- seconds in the room; the last click
 local slides_command = SetCommand
 function SetCommand(command, value)
   local n = command - CAMPAIGN_ROOM_CLICK
-  if n < 1 or n > CAMPAIGN_ROOM_LINES then return slides_command(command, value) end
-  local key = buttons[n].key
-  if not key or value <= 0 or clock - clicked < 0.5 then return end   -- let go, or a double click
+  if n < 1 or n > CAMPAIGN_ROOM_LINES + CAMPAIGN_ROOM_CELLS then return slides_command(command, value) end
+  local key = (buttons[n] or cells[n - CAMPAIGN_ROOM_LINES]).key
+  if not key or value <= 0 or clock - clicked < 0.3 then return end   -- let go, or a double click
   clicked = clock
   local ok, err = pcall(function()
     local f = click_file()
     f:write("click " .. key .. " end")
     f:close()
   end)
-  note(ok and ("clicked line " .. n .. ": " .. key) or ("click failed: " .. tostring(err)))
+  note(ok and ("clicked " .. (buttons[n] and "line " .. n or "cell " .. n - CAMPAIGN_ROOM_LINES) .. ": " .. key) or ("click failed: " .. tostring(err)))
 end
-for i = 1, CAMPAIGN_ROOM_LINES do dev:listen_command(CAMPAIGN_ROOM_CLICK + i) end
+for i = 1, CAMPAIGN_ROOM_LINES + CAMPAIGN_ROOM_CELLS do dev:listen_command(CAMPAIGN_ROOM_CLICK + i) end
 
 local slides_update, since = update, READ_S
 make_default_activity(STEP)

@@ -46,7 +46,7 @@ MODEL = MOD / "Shapes/Cockpit_VNAO_Ready_Room.EDM"
 # model::Node, 327 model::TransformNode; then the name's length, version and number of properties, all 0.
 NODES = struct.pack("<6I", 24, 326, 0, 0, 0, 327)
 TURNED = struct.pack("<5I16dI", 24, 327, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, TURN_X, 0, TURN_Z, 1, 327)
-# DCS's clickable areas are boxes round named points of the model: one for each line of the whiteboard, in its middle
+# DCS's clickable areas are boxes round named points of the model. One for each line of the whiteboard, in its middle
 # (lua/room/campaign_room_clicks.lua has the boxes; the lines are campaign_room_board.lua's). In the file the nodes come
 # first (their number before them), then each one's parent, then the number of kinds of object (3) and the first kind:
 # the connectors, two of them. Type 329 is "CONNECTORS", 330 model::Connector.
@@ -54,25 +54,36 @@ NODE_COUNT = 24
 CONNECTORS = struct.pack("<5I", 3, 329, 2, 330, 12) + b"Bounding Box"
 BOARD_AT = (0.2174, 1.684, 4.402)
 BOARD_LINES, BOARD_TOP, BOARD_LINE = 24, 0.545 - 0.05, 0.043
+# And one for each cell of a grid on the slide screen, row by row from the top left (CELL in campaign/room.py). Seen from
+# the chairs, right is towards smaller z in the model as it came.
+MAP_AT, MAP_CELL, MAP_COLS, MAP_ROWS = (0.22, 1.62, 2.65), 0.06, 30, 20
+
+
+def points() -> list[tuple[str, tuple[float, float, float]]]:
+    """What can be clicked: the name and place of each point, in the model as it came."""
+    x, y, z = BOARD_AT
+    out = [(f"CAMPAIGN_LINE_{i + 1}", (x + 0.02, y + BOARD_TOP - i * BOARD_LINE, z)) for i in range(BOARD_LINES)]
+    x, y, z = MAP_AT
+    return out + [(f"CAMPAIGN_MAP_{row * MAP_COLS + col + 1}",
+                   (x + 0.02, y + ((MAP_ROWS - 1) / 2 - row) * MAP_CELL, z - (col - (MAP_COLS - 1) / 2) * MAP_CELL))
+                  for row in range(MAP_ROWS) for col in range(MAP_COLS)]
 
 
 def clickable(model: bytes) -> bytes:
-    """The model with a point ``CAMPAIGN_LINE_n`` for each line of the board; it's been turned already."""
+    """The model with the ``points()`` to click on; it's been turned already."""
     start, kinds = model.find(TURNED), model.find(CONNECTORS)
     parents = kinds - 4 * NODE_COUNT
     if model.count(CONNECTORS) != 1 or not start < parents \
             or any(not -1 <= p < NODE_COUNT for p in struct.unpack_from(f"<{NODE_COUNT}i", model, parents)):
         raise SystemExit("the model isn't the mod's own (v0.181): put the original back first")
-    x, y, z = BOARD_AT
-    nodes = b"".join(struct.pack("<4I16d", 327, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,
-                                 x + 0.02, y + BOARD_TOP - i * BOARD_LINE, z, 1) for i in range(BOARD_LINES))
-    names = [f"CAMPAIGN_LINE_{i + 1}".encode() for i in range(BOARD_LINES)]
-    points = b"".join(struct.pack("<2I", 330, len(n)) + n + struct.pack("<4I", 2, 0, NODE_COUNT + i, 0)
-                      for i, n in enumerate(names))
+    new = points()
+    nodes = b"".join(struct.pack("<4I16d", 327, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, *at, 1) for _, at in new)
+    connectors = b"".join(struct.pack("<2I", 330, len(n)) + n.encode() + struct.pack("<4I", 2, 0, NODE_COUNT + i, 0)
+                          for i, (n, _) in enumerate(new))
     first = kinds + 12   # after the 3, the kind and its count
-    return (model[:start] + struct.pack("<I", NODE_COUNT + BOARD_LINES) + model[start + 4:parents] + nodes
-            + model[parents:kinds] + bytes(4 * BOARD_LINES)   # their parent: node 0, the turned room
-            + struct.pack("<3I", 3, 329, 2 + BOARD_LINES) + points + model[first:])
+    return (model[:start] + struct.pack("<I", NODE_COUNT + len(new)) + model[start + 4:parents] + nodes
+            + model[parents:kinds] + bytes(4 * len(new))   # their parent: node 0, the turned room
+            + struct.pack("<3I", 3, 329, 2 + len(new)) + connectors + model[first:])
 
 
 CHANGES = {   # script: what it must have to be the version this was written for, and what goes at its end

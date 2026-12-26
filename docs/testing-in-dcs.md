@@ -2837,3 +2837,21 @@ times still tick (the sixth try's freeze)? If a click does nothing: `dcs.log` ha
 **Ninth try's result (2026-12-26):** the flights are yellow, but no hand cursor and no clicks. DCS's pointer reaches 2 m unless the cockpit's
 clickabledata.lua sets `arm_length` (found in CockpitBase.dll; no Lua of DCS's mentions it), and the board is 3.7 m from the chair. Now 8 m
 (`campaign_room_clicks.lua`). Also seen: after a second mission load the times kept ticking.
+
+**Tenth try's result (2026-12-26):** joining and leaving by clicking works (server log: Dodge 8, Uzi 5, Colt 2). The package's other flights
+weren't on the room's map; now their routes are, in yellow, with callsign, task and time on target. **To do:** `python3 -m tools.room_install`
+with DCS closed, restart the server. **Look for:** after joining, a yellow dotted route next to the white one if the package has other flights.
+Also new, to match the war map: scale bar, SAM rings (more of them once you've joined), callsigns and heading dots on aircraft, tanker and
+AWACS tracks, depots and factories, waypoint times. Do aircraft creep along (about 6 cm a minute at 450 kt with 140 nm on the screen), and is the frame rate as before
+(about 1,000 elements on the page, twice as many)?
+
+**Eleventh try's result (2026-12-26):** tracks of tankers and AWACS all the time weren't wanted; "no other flights of the package" was two flights (Dodge 1,
+Dodge 9) that are alone in theirs, which nothing said, and escorts had no label. Now: routes and tracks only for the aircraft clicked, zoom and move buttons
+(shared), the package named on the whiteboard. **To do:** `python3 -m tools.room_install` with DCS closed, restart the server. **Look for:**
+the hand cursor on our aircraft and on the six buttons, and nowhere else on the map; a click on a tanker shows its track in green; zoom within a second; **nothing of the
+map past the screen's edges, on the wall** (the mod's own page should cut it off; not seen in DCS yet); loading time and frame rate
+(600 more points to click, about 1,400 elements, most of them hidden). A `+ SEAD + ESCORT` flight shows yellow routes once joined.
+
+**Twelfth try's result (2026-12-26):** only the moving symbols, the scale bar and the buttons; no ground, roads or names. `dcs.log`: `map failed ... attempt to
+index field 'controllers' (a string value)`: what's set on a screen element can't be read back in DCS. Fixed, and the test's elements can't be either now.
+**To do:** as for the eleventh try's changes, which weren't seen yet; `dcs.log` should say `map drawn`.

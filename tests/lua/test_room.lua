@@ -88,12 +88,12 @@ for _ = 1, 40 do dev.update() end
 dev.SetCommand(10001, 1)
 events = {}
 env.callbacks.onSimulationFrame()
-for n = 1, dev.CAMPAIGN_ROOM_LINES do
+for n = 1, dev.CAMPAIGN_ROOM_LINES + dev.CAMPAIGN_ROOM_CELLS do
   for _ = 1, 20 do dev.update() end
   dev.SetCommand(10100 + n, 1); dev.SetCommand(10100 + n, 0); dev.SetCommand(10100 + n, 1)
   local before = #events
   for _ = 1, 3 do clock = clock + 0.2; env.callbacks.onSimulationFrame() end
-  local p = assert(points["CAMPAIGN_LINE_" .. n], "no point " .. n)
+  local p = assert(points[n > dev.CAMPAIGN_ROOM_LINES and "CAMPAIGN_MAP_" .. n - dev.CAMPAIGN_ROOM_LINES or "CAMPAIGN_LINE_" .. n], "no point " .. n)
   assert(#events - before == (p.hidden and 0 or 1), "clicks on line " .. n .. ": " .. #events - before)
   if not p.hidden then print("CLICK " .. n .. " " .. events[#events] .. " | " .. p.hint) end
 end
@@ -108,10 +108,16 @@ local page = state()
 page.SetScale, page.METERS, page.GetScale = function() end, 1, function() return 1 end
 page.h_clip_relations = {}
 page.create_guid_string = function() return "e" .. #elements end
-page.CreateElement = function(k) return { kind = k } end
+-- As DCS (2026-12-26, "attempt to index field 'controllers' (a string value)"): what's set on an element can't be read back.
+local raw = {}
+page.CreateElement = function(k)
+  local e, own = {}, { kind = k }
+  raw[e] = own
+  return setmetatable(e, { __newindex = own, __index = function(_, f) error("reads an element's " .. tostring(f), 2) end })
+end
 page.MakeMaterial = function(_, c) return c end
 page.MakeFont = function(_, c) return c end
-page.Add = function(x) elements[#elements + 1] = x end
+page.Add = function(x) elements[#elements + 1] = assert(raw[x], "not an element") end
 page.dofile(SP .. "campaign_room_page.lua")
 local on_map = #elements
 page.LockOn_Options.common_script_path = "COMMON/"   -- the whiteboard: the screen its init.lua names

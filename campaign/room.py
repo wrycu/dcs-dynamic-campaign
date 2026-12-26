@@ -35,8 +35,9 @@ from .geography import Geography, load_geography
 from .model import FlightState, ObjectiveType, Pos, Side, SpawnState
 from .protocol import as_list
 from .seats import FLY_OPEN_S, seat_name, seat_of
+from .support import racetrack, stations
 from .theater import theater_dir
-from .warmap import MARGIN_M, NM, WP_WORD, YELLOW, Picture, hhmm, territory
+from .warmap import DONE, MARGIN_M, NM, SUPPORT_AHEAD_S, TRACK_HALF_M, WP_WORD, YELLOW, Picture, hhmm, target_point, territory
 
 if TYPE_CHECKING:
     from .server import Engine
@@ -57,7 +58,10 @@ ROWS = 150                   # strips the ground is painted in
 VIEW_NM = (100, 240)         # the least and most the map shows from bottom to top
 VIEW_DEFAULT_NM = 140
 MAX_TOWNS = 15
+DOT_GAP = 0.02               # between a route's dots, at least
 ROUTE_DOTS = 60
+PICK_DOTS = 100              # for the aircraft clicked: its route, and its track if it's a tanker or an AWACS
+MATE_DOTS, MATE_EACH = 120, 40   # for the package's other flights: together, and at most each
 WATER_CELLS = 3              # less water than this across (km) is a speck
 CHAR_W = 0.6                 # a letter's width, of its height (NARROW in the room's Lua)
 CHARS, LINES = 62, 24        # what fits on the whiteboard
@@ -66,18 +70,36 @@ GROUND = {"tank", "ifv", "apc", "artillery", "truck", "hq"}
 AIR = {"fighter", "attack", "helo", "awacs", "tanker"}
 # Symbols the screen has, by kind (campaign_room_page.lua has the same): more than these aren't drawn.
 POOL = {"ground_blue": 50, "ground_red": 50, "sam_blue": 16, "sam_red": 30, "air_blue": 30, "air_red": 20,
-        "air_player": 10, "battle": 10, "route": ROUTE_DOTS, "target": 1}
-LABELS = 30
+        "air_player": 10, "battle": 10, "route": ROUTE_DOTS,
+        "mate": MATE_DOTS, "target": 1, "pick": PICK_DOTS, "bridge": 10, "nose_blue": 80, "nose_red": 40}
+PICK_NONE = "none"
+NOSE = (0.015, 0.021)        # dots ahead of an aircraft, the way it's heading
+LABELS = 60
+DETAIL_MORE = 1.5            # the screen is bigger than the war map: this much wider a view still has room for every ring
+RINGS = 60                   # air defence sites whose reach can be shown
+SCALE_NM = (1, 2, 5, 10, 20, 25, 50, 100)
+SCALE_MAX = 0.35             # the scale bar's length at most
 FLIGHTS = 10                 # to join, on the whiteboard
 ANSWER_S = 30                # how long a click's answer stays there
 CLICKS = ("join", "leave", "commit", "fly")
+# The map's zoom, for everyone in the room: the times it's enlarged. All are drawn as the room loads, as far as the first
+# one shows, and moved about; ``wide``: how many screens that is.
+ZOOMS = (0.5, 1.0, 2.0, 4.0)
+ZOOM_START = 1
+PAN = 1 / 3                  # of the screen, a click
+# What can be clicked on the map: cells, numbered from the top left, row by row (campaign_room_clicks.lua). The last
+# ones of the bottom row are its buttons (campaign_room_page.lua draws them in this order).
+CELL = 0.06
+COLS, CELL_ROWS = round(SCREEN[0] / CELL), round(SCREEN[1] / CELL)
+MAP_BUTTONS = (("zoom:in", "Zoom in, for everyone"), ("zoom:out", "Zoom out, for everyone"), ("pan:left", "West"),
+               ("pan:up", "North"), ("pan:down", "South"), ("pan:right", "East"))
 
 
 class View:
-    """Map positions to the screen. ``tall_m``: how much it shows from bottom to top."""
+    """Map positions to the screen. ``tall_m``: how much it shows from bottom to top. ``wide``: how many screens it goes on for."""
 
-    def __init__(self, center: Pos, tall_m: float) -> None:
-        self.c, self.tall = center, tall_m
+    def __init__(self, center: Pos, tall_m: float, wide: float = 1.0) -> None:
+        self.c, self.tall, self.wide = center, tall_m, wide
         self.k = SCREEN[1] / tall_m
         self.key = f"{center.x:.0f},{center.y:.0f},{tall_m:.0f}"
 
@@ -85,11 +107,21 @@ class View:
         return (y - self.c.y) * self.k, (x - self.c.x) * self.k
 
     def inside(self, u: float, v: float, margin: float = 0.0) -> bool:
-        return abs(u) <= SCREEN[0] / 2 - margin and abs(v) <= SCREEN[1] / 2 - margin
+        return abs(u) <= SCREEN[0] / 2 * self.wide - margin and abs(v) <= SCREEN[1] / 2 * self.wide - margin
 
     @property
     def box(self) -> tuple[float, float, float, float]:
-        return -SCREEN[0] / 2, -SCREEN[1] / 2, SCREEN[0] / 2, SCREEN[1] / 2
+        u, v = SCREEN[0] / 2 * self.wide, SCREEN[1] / 2 * self.wide
+        return -u, -v, u, v
+
+    def at_zoom(self, level: int, center: Pos | None = None) -> "View":
+        """This view enlarged, round ``center``, no further out than what's drawn (ZOOMS)."""
+        f = ZOOMS[level]
+        far = 1 / ZOOMS[0] - 1 / f
+        du, dv = self(center.x, center.y) if center is not None else (0.0, 0.0)
+        du = min(max(du, -far * SCREEN[0] / 2), far * SCREEN[0] / 2)
+        dv = min(max(dv, -far * SCREEN[1] / 2), far * SCREEN[1] / 2)
+        return View(Pos(self.c.x + dv / self.k, self.c.y + du / self.k), self.tall / f)
 
 
 def choose_view(center: Pos | None, routes: list[list[Pos]]) -> View:
@@ -129,38 +161,53 @@ def _flat(items: list[tuple[float, ...]]) -> list[float]:
     return [round(n, 4) for it in items for n in it]
 
 
-def _lines(view: View, lines: list[list[tuple[float, float]]], least: float = 0.004) -> list[float]:
-    """Polylines (map x, y) as the segments on the screen, flat; points closer than ``least`` are skipped."""
-    out = []
+def _lines(view: View, lines: list[list[tuple[float, float]]], least: float = 0.004) -> list[list[float]]:
+    """Polylines (map x, y) as far as the view goes, each flat; points closer than ``least`` are skipped."""
+    out: list[list[float]] = []
     for ln in lines:
         pts = [view(x, y) for x, y in ln]
         last = pts[0] if pts else None
+        run: list[float] = []
         for i, p in enumerate(pts[1:], 1):
             if i < len(pts) - 1 and math.hypot(p[0] - last[0], p[1] - last[1]) < least:
                 continue
             seg = clip(last, p, view.box)
             if seg is not None and (seg[0], seg[1]) != (seg[2], seg[3]):
-                out.append(seg)
+                a, b = _flat([seg[:2]]), _flat([seg[2:]])
+                if run[-2:] != a:
+                    run = list(a)
+                    out.append(run)
+                run += b
             last = p
-    return _flat(out)
+    return out
 
 
-def _strips(view: View, polys: list[list[tuple[float, float]]]) -> list[float]:
-    """Polygons (map x, y) painted as horizontal strips: rectangles u0, v0, u1, v1, flat."""
-    u_min, v_min, u_max, _ = view.box
-    h = SCREEN[1] / ROWS
-    rings = [[view(x, y) for x, y in p] for p in polys]
+def _slabs(view: View, polys: list[list[tuple[float, float]]]) -> list[float]:
+    """Polygons (map x, y) as the trapezoids between their corners' heights: v0, left, right, v1, left, right, flat.
+    Exact, so their edges are straight however far the map is enlarged; they may go on past the view's sides."""
+    _, low, _, high = view.box
     out: list[tuple[float, ...]] = []
-    for row in range(ROWS):
-        v = v_min + (row + 0.5) * h
-        for ring in rings:
-            xs = sorted(u0 + (u1 - u0) * (v - v0) / (v1 - v0)
-                        for (u0, v0), (u1, v1) in zip(ring, ring[1:] + ring[:1]) if (v0 > v) != (v1 > v))
-            for a, b in zip(xs[::2], xs[1::2]):
-                a, b = max(a, u_min), min(b, u_max)
-                if b - a > 1e-4:
-                    out.append((a, v - h / 2, b, v + h / 2))
-    return _flat(_stack(out))
+    for poly in polys:
+        ring = [view(x, y) for x, y in poly]
+        edges = [(a, b) if a[1] < b[1] else (b, a) for a, b in zip(ring, ring[1:] + ring[:1]) if a[1] != b[1]]
+        levels = [low, *sorted(v for _, v in ring if low < v < high), high]
+        at = lambda e, v: e[0][0] + (e[1][0] - e[0][0]) * (v - e[0][1]) / (e[1][1] - e[0][1])
+        open_: dict[tuple[int, int], list[float]] = {}   # the edges either side -> from, to
+        for v0, v1 in zip(levels, levels[1:]):
+            if v1 - v0 < 1e-5:
+                continue
+            mid = (v0 + v1) / 2
+            across = sorted((at(e, mid), i) for i, e in enumerate(edges) if e[0][1] <= mid < e[1][1])
+            now = {}
+            for (_, i), (_, j) in zip(across[::2], across[1::2]):
+                s = open_.get((i, j))
+                now[i, j] = [s[0] if s else v0, v1]
+            out += [(*s, *k) for k, s in open_.items() if k not in now]
+            open_ = now
+        out += [(*s, *k) for k, s in open_.items()]
+        out = [o if len(o) == 6 else (o[0], at(edges[o[2]], o[0]), at(edges[o[3]], o[0]),
+                                      o[1], at(edges[o[2]], o[1]), at(edges[o[3]], o[1])) for o in out]
+    return _flat(out)
 
 
 def _stack(rects: list[tuple[float, ...]]) -> list[tuple[float, ...]]:
@@ -186,7 +233,7 @@ def _water(view: View, g: Geography) -> list[float]:
     u_min, v_min, u_max, _ = view.box
     h = SCREEN[1] / ROWS
     out: list[tuple[float, ...]] = []
-    for row in range(ROWS):
+    for row in range(round(ROWS * view.wide)):
         v = v_min + (row + 0.5) * h
         i = round((view.c.x + v / view.k - w.x0) / w.cell_m)
         if not 0 <= i < len(w.rows):
@@ -207,7 +254,7 @@ def ground(pic: Picture, view: View) -> Any:
     """Who holds the ground, as far as the screen shows: the war map's stops MARGIN_M past the last objective."""
     if not pic.terrain:
         return pic.terrain
-    half_x, half_y = SCREEN[1] / 2 / view.k, SCREEN[0] / 2 / view.k
+    half_x, half_y = view.box[3] / view.k, view.box[2] / view.k
     sides = {s: [pic.th.objectives[oid].pos for oid, o in pic.st.objectives.items()
                  if o.owner is s and oid in pic.th.objectives] for s in (Side.BLUE, Side.RED)}
     pos = sides[Side.BLUE] + sides[Side.RED]
@@ -220,53 +267,105 @@ def ground(pic: Picture, view: View) -> Any:
     return territory(sides[Side.BLUE], sides[Side.RED], margin=beyond)
 
 
-def static_picture(pic: Picture, view: View, g: Geography | None) -> dict[str, Any]:
-    """What's drawn as the room loads. ``fills`` and ``lines``: lists of {color, v}, in drawing order."""
+def ring_slots(spec: dict[str, Any], view: View, slots: dict[tuple[Any, ...], int]) -> list[int]:
+    """The reach of air defence, as the war map shows it: long range sites always, the others on the player's
+    route (their flight's group) or once zoomed in. The rings are drawn as the room loads and only switched on and off then, so each
+    gets a number that lasts the mission (``slots``). Returns the numbers of ``spec``'s rings, each with its flights."""
+    for o in spec["objects"]:
+        if o["kind"] == "ring" and len(slots) < RINGS:
+            slots.setdefault(_ring_key(o, view), len(slots) + 1)
+    return sorted(slots.values())
+
+
+def _ring_key(o: dict[str, Any], view: View) -> tuple[Any, ...]:
+    u, v = view(o["x"], o["y"])
+    r, g, b = o["color"][:3]
+    return (round(u, 2), round(v, 2), round(o["r"] * view.k, 3), "ring_grey" if r == b else "ring_red" if r > b else "ring_blue",
+            o["style"] != "solid2")
+
+
+def scale_bar(view: View) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """The longest round distance that fits, at the bottom left, and its label (as on the war map)."""
+    nm = max((n for n in SCALE_NM if n * NM * view.k <= SCALE_MAX), default=SCALE_NM[0])
+    long, u, v = nm * NM * view.k, -SCREEN[0] / 2 + 0.04, -SCREEN[1] / 2 + 0.04
+    rect = lambda *r: [round(x, 4) for x in r]
+    return ([{"color": "back", "v": rect(u - 0.02, v - 0.02, u + long + 0.13, v + 0.02)},
+             {"color": "front", "v": rect(u, v - 0.003, u + long, v + 0.003) + rect(u, v - 0.01, u + 0.003, v + 0.01) +
+              rect(u + long - 0.003, v - 0.01, u + long, v + 0.01)}],
+            {"t": f"{nm} nm", "u": round(u + long + 0.065, 4), "v": round(v, 4), "big": True})
+
+
+def static_picture(pic: Picture, base: View, g: Geography | None, spec: dict[str, Any] | None = None,
+                   slots: dict[tuple[Any, ...], int] | None = None) -> dict[str, Any]:
+    """What's drawn as the room loads, in drawing order. The ground, lines, bases, marks and rings are in the
+    ``base`` view's places (not enlarged) as far as the widest zoom shows; ``zooms`` has each one's own: how much
+    it enlarges, its names and its scale bar."""
     def ring(poly: list[dict[str, float]]) -> list[tuple[float, float]]:
         return [(p["x"], p["y"]) for p in poly]
+    view = View(base.c, base.tall, 1 / ZOOMS[0])
     terr = ground(pic, view)
-    fills = [{"color": "blue", "v": _strips(view, [ring(p) for p in terr.blue])},
-             {"color": "red", "v": _strips(view, [ring(p) for p in terr.red])}] if terr else []
-    lines = []
+    held = [{"color": "blue", "v": _slabs(view, [ring(p) for p in terr.blue])},
+            {"color": "red", "v": _slabs(view, [ring(p) for p in terr.red])}] if terr else []
+    fills, lines = [], []
     if g is not None:
         fills.append({"color": "water", "v": _water(view, g)})
         lines.append({"color": "border", "v": _lines(view, [r + r[:1] for c in g.countries for p in c.polygons
-                                                             for r in p[:1]])})
+                                                             for r in p[:1]], 0.006)})
     lines.append({"color": "road", "v": _lines(view, [[(p.x, p.y) for p in ln.route] for ln in pic.th.links
-                                                      if ln.kind == "road" and len(ln.route) > 1], 0.008)})
+                                                      if ln.kind == "road" and len(ln.route) > 1], 0.006)})
     if terr:
-        lines.append({"color": "front", "v": _lines(view, [ring(p) for p in terr.front])})
-    bases, labels = {Side.BLUE: [], Side.RED: [], Side.NEUTRAL: []}, []
-
-    def label(name: str, u: float, v: float, big: bool) -> bool:
-        """The name there, unless it would run into another or off the map."""
-        size = 0.022 if big else 0.018
-        half = len(name) * size * CHAR_W / 2
-        if not (view.inside(u - half, v) and view.inside(u + half, v, 0.0)) or any(
-                abs(u - q["u"]) < half + q["half"] and abs(v - q["v"]) < 0.024 for q in labels):
-            return False
-        labels.append({"t": name, "u": round(u, 4), "v": round(v, 4), "half": half, **({"big": True} if big else {})})
-        return True
-    for oid, os_ in pic.st.objectives.items():
-        o = pic.th.objectives.get(oid)
-        if o is None or o.type is not ObjectiveType.AIRBASE:
-            continue
+        lines.append({"color": "front", "v": _lines(view, [ring(p) for p in terr.front], 0.001)})
+    bases: dict[Side, list[float]] = {Side.BLUE: [], Side.RED: [], Side.NEUTRAL: []}
+    marks: dict[tuple[str, str], list[float]] = {}   # depots; factories and power plants
+    for o in spec["objects"] if spec else ():
+        if o["kind"] == "icon" and o["sym"] in ("depot", "building"):
+            u, v = view(o["x"], o["y"])
+            if view.inside(u, v):
+                r, _, b = o["color"][:3]
+                marks.setdefault((o["sym"], "base_red" if r > b else "base_blue"), []).extend((round(u, 4), round(v, 4)))
+    rings = [{"i": i, "u": k[0], "v": k[1], "r": k[2], "color": k[3], "dash": k[4]} for k, i in (slots or {}).items()]
+    airbases = [(pic.th.objectives[oid], os_.owner) for oid, os_ in pic.st.objectives.items()
+                if oid in pic.th.objectives and pic.th.objectives[oid].type is ObjectiveType.AIRBASE]
+    for o, owner in airbases:
         u, v = view(o.pos.x, o.pos.y)
         if view.inside(u, v, 0.02):
-            bases[os_.owner] += [round(u, 4), round(v, 4)]
-            _ = label(o.name, u, v - 0.026, True) or label(o.name, u, v + 0.026, True)
+            bases[owner] += [round(u, 4), round(v, 4)]
     towns = sorted((o for o in pic.th.objectives.values() if o.type is ObjectiveType.CITY), key=lambda o: -o.priority)
-    shown = 0
-    for o in towns:
-        u, v = view(o.pos.x, o.pos.y)
-        if shown < MAX_TOWNS and label(o.name, u, v, False):
-            shown += 1
-    for q in labels:
-        del q["half"]
-    return {"view": view.key, "fills": [f for f in fills if f["v"]], "lines": [ln for ln in lines if ln["v"]],
+    zooms = []
+    for f in ZOOMS:
+        top, bar = scale_bar(View(base.c, base.tall / f))
+        zooms.append({"f": f, "top": top, "bar": bar,
+                      "names": _names(View(base.c, base.tall / f, f / ZOOMS[0]), [o for o, _ in airbases], towns)})
+    return {"view": base.key, "ground": [f for f in held if f["v"]], "fills": [f for f in fills if f["v"]],
+            "lines": [ln for ln in lines if ln["v"]],
             "bases": [{"color": c, "v": bases[s]} for s, c in
                       ((Side.BLUE, "base_blue"), (Side.RED, "base_red"), (Side.NEUTRAL, "base_none")) if bases[s]],
-            "labels": labels}
+            "rings": rings, "marks": [{"shape": s, "color": c, "v": v} for (s, c), v in marks.items()], "zooms": zooms}
+
+
+def _names(view: View, airbases: list[Any], towns: list[Any]) -> list[dict[str, Any]]:
+    """The names on the map at one zoom, clear of each other: every airbase's that fits, then the biggest towns'."""
+    out: list[dict[str, Any]] = []
+
+    def label(name: str, u: float, v: float, big: bool) -> bool:
+        half = name_half(name, big)
+        if not (view.inside(u - half, v) and view.inside(u + half, v)) or any(
+                abs(u - q["u"]) < half + name_half(q["t"], q.get("big")) and abs(v - q["v"]) < 0.024 for q in out):
+            return False
+        out.append({"t": name, "u": round(u, 4), "v": round(v, 4), **({"big": True} if big else {})})
+        return True
+    for o in airbases:
+        u, v = view(o.pos.x, o.pos.y)
+        _ = label(o.name, u, v - 0.026, True) or label(o.name, u, v + 0.026, True)
+    most = len(out) + MAX_TOWNS * min(view.wide, 4)
+    for o in towns:
+        if len(out) < most:
+            label(o.name, *view(o.pos.x, o.pos.y), False)
+    return out
+
+
+def name_half(name: str, big: Any) -> float:
+    return len(name) * (0.022 if big else 0.018) * CHAR_W / 2
 
 
 def _kind(o: dict[str, Any]) -> str | None:
@@ -283,32 +382,61 @@ def _kind(o: dict[str, Any]) -> str | None:
         if o["color"][1] > 0.8:   # yellow: a players' flight
             return "air_player"
         return "air_red" if red else "air_blue"
-    if sym == "target" and o["color"] == YELLOW and "groups" not in o:   # not a bridge that's down
-        return "battle"
+    if sym == "target" and "groups" not in o:   # a side's colour: a bridge that's down
+        return "battle" if o["color"] == YELLOW else "bridge"
     return None
 
 
-def dots(route: list[tuple[float, float]], n: int) -> list[tuple[float, float]]:
-    """At most n points evenly along a line."""
-    legs = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(route, route[1:])]
-    total = sum(legs)
+def dots(route: list[tuple[float, float]], n: int, box: tuple[float, float, float, float] | None = None) \
+        -> list[tuple[float, float]]:
+    """At most n points evenly along a line, or along what's in the box of it: DOT_GAP apart if n is enough for that."""
+    legs = [s for a, b in zip(route, route[1:]) if (s := clip(a, b, box) if box else (*a, *b)) is not None]
+    size = [math.hypot(c - a, d - b) for a, b, c, d in legs]
+    total = sum(size)
     if total <= 0 or n < 2:
-        return route[:1]
+        return route[:1] if not box else []
+    n = min(n, max(2, round(total / DOT_GAP) + 1)) if box else n
     out, i, gone = [], 0, 0.0
     for k in range(n):
         d = total * k / (n - 1)
-        while i < len(legs) - 1 and gone + legs[i] < d:
-            gone += legs[i]
+        while i < len(legs) - 1 and gone + size[i] < d:
+            gone += size[i]
             i += 1
-        t = min(1.0, (d - gone) / legs[i]) if legs[i] else 0.0
-        a, b = route[i], route[i + 1]
-        out.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t))
+        t = min(1.0, (d - gone) / size[i]) if size[i] else 0.0
+        a, b, c, e = legs[i]
+        out.append((a + (c - a) * t, b + (e - b) * t))
     return out
 
 
-def live_picture(pic: Picture, spec: dict[str, Any], view: View, answer: str = "") -> dict[str, Any]:
+def package_mates(pic: Picture, mine: Any) -> list[Any]:
+    """The other flights of the player's package, those still flying or to come."""
+    pkg = pic.st.packages.get(mine.package_id) if mine is not None else None
+    flights = [pic.st.flights.get(i) for i in (pkg.flight_ids if pkg else []) if i != mine.id]
+    return [f for f in flights if f is not None and f.state not in DONE and f.aircraft > 0 and f.squadron_id in pic.st.squadrons]
+
+
+def cells(u: float, v: float, r: float = 0.0) -> set[int]:
+    """The numbers of the map's cells within r of a place on the screen."""
+    out = set()
+    for du in (-r, 0, r):
+        for dv in (-r, 0, r):
+            c, row = math.floor((u + du + SCREEN[0] / 2) / CELL), math.floor((SCREEN[1] / 2 - v - dv) / CELL)
+            if 0 <= c < COLS and 0 <= row < CELL_ROWS:
+                out.add(row * COLS + c + 1)
+    return out
+
+
+def live_picture(pic: Picture, spec: dict[str, Any], base: View, answer: str = "",
+                 slots: dict[tuple[Any, ...], int] | None = None, names: list[list[dict[str, Any]]] | None = None,
+                 zoom: int = ZOOM_START, center: Pos | None = None, picked: str | None = None) -> dict[str, Any]:
     """What moves: ``symbols`` (kind -> u, v, flat), ``labels`` and the ``text`` for the whiteboard with its ``buttons``, from
-    the picture's war map ``spec`` (Picture.build)."""
+    the picture's war map ``spec`` (Picture.build), and what can be clicked on the map (``cells``). ``rings``: the ones
+    to show, of ``slots`` (ring_slots). Labels keep clear of each other and of the ``names`` already on the map (each
+    zoom's). ``zoom`` and ``center``: what it shows of what's drawn of the ``base`` view; ``pan`` moves that.
+    ``picked``: the flight clicked, whose route shows."""
+    view = base.at_zoom(zoom, center)
+    f0 = ZOOMS[zoom]
+    pan = [round(-x * f0, 4) for x in base(view.c.x, view.c.y)]
     symbols: dict[str, list[float]] = {k: [] for k in POOL}
     labels: list[dict[str, Any]] = []
 
@@ -318,36 +446,119 @@ def live_picture(pic: Picture, spec: dict[str, Any], view: View, answer: str = "
         symbols[kind] += [round(u, 4), round(v, 4)]
         return True
 
-    def label(text: str, u: float, v: float) -> None:
-        if len(labels) < LABELS and view.inside(u, v, 0.03):
-            labels.append({"t": text, "u": round(u, 4), "v": round(v, 4)})
+    half = lambda text: len(text) * 0.02 * CHAR_W / 2
+    there = [(q["u"] + pan[0], q["v"] + pan[1], name_half(q["t"], q.get("big"))) for q in (names[zoom] if names else ())]
+    there = [q for q in there if view.inside(q[0], q[1], -0.2)]
+
+    def label(text: str, u: float, v: float, must: bool = False) -> None:
+        """At u, v, or some lines above or below if something's written there; left out if there's no room, unless it must."""
+        if not view.inside(u, v, 0.03):
+            return
+        free = next((y for y in (v + 0.024 * i for i in ((0, 1, 2, 3, -2, -3, -4, -5) + ((4, 5, 6, -6, -7, -8) if must else ()))) if view.inside(u, y, 0.015) and not any(
+            abs(u - a) < half(text) + h and abs(y - b) < 0.0235 for a, b, h in there)), None)
+        if len(labels) < LABELS and (free is not None or must):
+            y = v if free is None else free
+            there.append((u, y, half(text)))
+            labels.append({"t": text, "u": round(u, 4), "v": round(y, 4)})
+
+    def route(plan: list[Any], kind: str, n: int) -> None:
+        for u, v in dots([view(p.x, p.y) for p, _, _ in plan], n, view.box) if len(plan) > 1 else []:
+            put(kind, u, v)
+
+    def times(plan: list[Any]) -> None:
+        for i, (p, eta, w) in enumerate(plan[1:], 1):
+            u, v = view(p.x, p.y)
+            label(f"{WP_WORD.get(w.action or '', f'WP{i}')} {hhmm(eta + pic.off)}", u, v + 0.025,
+                  must=w.action not in (None, "LAND"))
 
     mine = next((f for f in pic.st.flights.values() if pic.me and seat_of(f, pic.me) is not None), None)
+    pick = live_flight(pic, picked)
+    if pick is mine:
+        pick = None
     if mine is not None:
-        gid = f"f:{mine.id}"
         plan = pic._plan(mine)
-        for u, v in dots([view(p.x, p.y) for p, _, _ in plan], ROUTE_DOTS) if len(plan) > 1 else []:
-            put("route", u, v)
-        for i, (p, _, w) in enumerate(plan[1:], 1):
-            u, v = view(p.x, p.y)
-            label(WP_WORD.get(w.action or "", f"#{i}"), u, v + 0.025)   # never a bare number: see wrap
+        route(plan, "route", ROUTE_DOTS)
+        times(plan)
         tgt = next((o for o in spec["objects"] if o["kind"] == "icon" and o["sym"] == "target"
-                    and gid in (o.get("groups") or ())), None)
+                    and f"f:{mine.id}" in (o.get("groups") or ())), None)
         if tgt is not None:
             put("target", *view(tgt["x"], tgt["y"]))
+    if pick is not None:   # as on the war map: only once it's clicked
+        now = pic.st.clock
+        tracks = [s for s in stations(pic.st, pic.side, now, now + SUPPORT_AHEAD_S) if s.flight.id == pick.id]
+        plan = pic._plan(pick)
+        route(plan, "pick", PICK_DOTS // 2 if tracks else PICK_DOTS)
+        for s in tracks[:1]:
+            oval = racetrack(s.a, s.b, TRACK_HALF_M)
+            for u, v in dots([view(p.x, p.y) for p in oval + oval[:1]], PICK_DOTS // 2, view.box):
+                put("pick", u, v)
+            label(f"{pick.callsign} {s.radio()}", *view(s.center.x, s.center.y), must=True)
+        if not tracks:
+            times(plan)
+    mates = {f.id: f for one in (mine, pick) for f in package_mates(pic, one) if f is not mine and f is not pick}
+    for f in mates.values():   # yellow, as on the war map
+        plan = pic._plan(f)
+        route(plan, "mate", min(MATE_EACH, MATE_DOTS // len(mates)))
+        at = target_point(plan)
+        if at is not None:
+            u, v = view(at[0].x, at[0].y)
+            label(f"{f.callsign} {f.mission} {hhmm(at[1] + pic.off)}", u, v + 0.03, must=True)
+    chosen = {f"f:{f.id}" for f in (mine, pick) if f is not None}
+    close = SCREEN[0] / view.k <= spec["detail_scale"] * DETAIL_MORE   # near enough for every known site's reach
+    shown = lambda o: bool(chosen & set(o["groups"])) if o.get("groups") is not None else close or not o.get("detail")
+    # Our aircraft and long range sites by name, and battles: before the rest, for the room on the map.
+    rings: list[int] = []
+    for o in spec["objects"]:
+        if o["kind"] == "ring" and (shown(o) or (close and o.get("detail"))) and (i := (slots or {}).get(_ring_key(o, base))):
+            rings.append(i)
+        elif o["kind"] == "text" and "groups" not in o and o["color"] == YELLOW:   # not the tracks' names
+            label(o["text"], *view(o["x"], o["y"]))
+    here: dict[int, list[str]] = {}   # cell -> the flights to click there
     for o in spec["objects"]:
         if o["kind"] != "icon":
             continue
         kind = _kind(o)
-        if kind is None or (o.get("groups") is not None and not o.get("detail")
-                            and not (mine is not None and f"f:{mine.id}" in o["groups"])):
+        if kind is None or (o.get("groups") is not None and not o.get("detail") and not shown(o)):
             continue
         u, v = view(o["x"], o["y"])
-        if put(kind, u, v) and (kind == "air_player" or (kind == "sam_red" and "detail" not in o)):
-            label(str(o.get("label") or ""), u, v + 0.03)
-    text, buttons = briefing(pic, spec, mine, answer)
-    return {"view": view.key, "symbols": {k: v for k, v in symbols.items() if v}, "labels": labels,
-            "text": text, "buttons": buttons}
+        if not put(kind, u, v):
+            continue
+        if kind.startswith("air") and o.get("heading") is not None:
+            a = math.radians(o["heading"])
+            for d in NOSE:
+                put("nose_red" if kind == "air_red" else "nose_blue", u + d * math.sin(a), v + d * math.cos(a))
+        if o.get("label") and (kind in ("air_blue", "air_player", "air_red", "bridge") or (kind == "sam_red" and "detail" not in o)):
+            label(str(o["label"]), u, v + 0.03)
+        if str(o.get("select") or "").startswith("f:"):
+            for n in cells(u, v, 0.012):
+                here.setdefault(n, []).append(o["select"].removeprefix("f:"))
+    text, buttons = briefing(pic, spec, mine, answer or (picked_text(pic, pick) if pick is not None else ""))
+    first = COLS * CELL_ROWS - len(MAP_BUTTONS) + 1
+    clicks = [{"n": first + i, "k": k, "h": h} for i, (k, h) in enumerate(MAP_BUTTONS)]
+    for n, ids in sorted(here.items()):
+        if n < first:   # several there: one after the other, then none
+            nxt = ids[ids.index(picked) + 1:][:1] if picked in ids else ids[:1]
+            name = pic.st.flights[nxt[0] if nxt else picked].callsign
+            clicks.append({"n": n, "k": f"pick:{nxt[0]}" if nxt else f"pick:{PICK_NONE}",
+                           "h": f"{name}: {'show' if nxt else 'hide'} its route"})
+    return {"view": view.key, "zoom": zoom + 1, "pan": pan, "symbols": {k: v for k, v in symbols.items() if v},
+            "labels": labels, "rings": rings, "cells": clicks, "text": text, "buttons": buttons}
+
+
+def live_flight(pic: Picture, fid: str | None) -> Any:
+    """One of our flights that's still flying or to come, or None."""
+    f = pic.st.flights.get(fid) if fid else None
+    if f is None or f.state in DONE or f.aircraft <= 0 or f.squadron_id not in pic.st.squadrons \
+            or pic.st.squadrons[f.squadron_id].side is not pic.side:
+        return None
+    return f
+
+
+def picked_text(pic: Picture, f: Any) -> str:
+    pkg = pic.st.packages.get(f.package_id)
+    own = pic.own_target(f, pkg)
+    info = pic._flight_info(f, pic.st.squadrons[f.squadron_id], own[1] if own else pic.target_name(pkg.target_id) if pkg else "")
+    return ", ".join(ln.strip() for ln in info.split("\n")[:3])
 
 
 def wrap(text: str, indent: str = "") -> list[str]:
@@ -385,11 +596,13 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "") ->
         info = pic._flight_info(mine, pic.st.squadrons[mine.squadron_id],
                                 own[1] if own else pic.target_name(pkg.target_id) if pkg else "")
         add(f"YOUR FLIGHT: {seat_name(mine, seat_of(mine, pic.me))}")
+        with_ = package_mates(pic, mine)
         for b in (pic.action_button(mine), pic.join_button(mine)):   # Commit or Fly, or why not yet; Leave
             if b is not None:
                 add(("> " if b["ok"] else "") + b["label"], " ", b)
         for ln in info.split("\n"):
             add(ln.strip())
+        add("Package: " + (", ".join(f"{f.callsign} {f.mission}" for f in with_) if with_ else "no other flights in it"))
         for i, (_, eta, w) in enumerate(pic._plan(mine)[1:], 1):
             add(f"{i} {WP_WORD.get(w.action or '', 'WP'):<5}{hhmm(eta + pic.off)}  {round(w.alt_m / 0.3048, -2):,.0f} ft")
     else:
@@ -399,7 +612,9 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "") ->
             f = pic.st.flights.get(b["select"].removeprefix("f:"))
             join = pic.join_button(f) if f is not None else None
             why = f"  ({join['label'].partition(': ')[2] or join['label']})" if join and not join["ok"] else ""
-            add(b["label"].removesuffix(" seats") + why, " ", join)
+            line = b["label"].removesuffix(" seats") + why
+            with_ = " + ".join(m.mission for m in package_mates(pic, f)) if f is not None else ""
+            add(f"{line}  + {with_}" if with_ and len(line) + len(with_) + 6 <= CHARS else line, " ", join)
         if not joinable:
             add(spec["flights_none"], " ")
     out += ["", "THE WAR"]
@@ -430,6 +645,11 @@ class BriefingRoom:
         self.busy = False
         self.warned = False
         self.measured = False               # the ground under it, this mission
+        self.slots: dict[tuple[Any, ...], int] = {}     # air defence rings' numbers (ring_slots), this mission
+        self.names: list[list[dict[str, Any]]] | None = None   # what's written on the map as it's drawn, each zoom's
+        self.drawn: tuple[str, dict[str, Any]] = ("", {})     # the static picture last made, and what it was made from
+        self.zoom, self.center = ZOOM_START, None       # what the screen shows: the same for everyone
+        self.picked: dict[int, str] = {}                # player -> the flight whose route they've asked for
 
     @property
     def on(self) -> bool:
@@ -461,6 +681,9 @@ class BriefingRoom:
         self.measured = False
         self.view = None
         self.sent_static.clear()
+        self.slots.clear()
+        self.names, self.zoom, self.center = None, ZOOM_START, None
+        self.picked.clear()
         self.sent_live.clear()
         if self.slot is not None:
             log.info("ROOM in this mission: slot %s", self.slot)
@@ -519,6 +742,8 @@ class BriefingRoom:
             what, _, gid = str(data["key"]).removeprefix("room:").partition(":")
             if pid in self.inside and what in CLICKS and gid.startswith("f:"):
                 self.e.background(self.click(pid, data, what, gid.removeprefix("f:")))
+            elif pid in self.inside and what in ("zoom", "pan", "pick"):
+                self.e.background(self.look(pid, what, gid))
         elif kind == "chat_command" and str(data.get("text") or "").lower().split()[:1] == ["room"]:
             self.e.background(self.enter(pid))
 
@@ -535,6 +760,30 @@ class BriefingRoom:
         await wm._safe(wm._join(pid, what, flight_id, show=False))
         if pid in self.inside and self.has_script(pid):
             await wm._safe(self.send(pid))   # now, not at the next tick
+
+    async def look(self, pid: int, what: str, arg: str) -> None:
+        """A click on the map: an aircraft (its route, for who clicked it), or its zoom and move buttons (for everyone)."""
+        wm = self.e.warmap
+        if wm is None or self.view is None:
+            return
+        if what == "pick":
+            self.picked.pop(pid, None)
+            if arg in self.e.state.flights:
+                self.picked[pid] = arg
+        else:
+            view = self.view.at_zoom(self.zoom, self.center)
+            if what == "zoom":
+                f = self.e.state.flights.get(self.picked.get(pid, ""))
+                self.center = f.pos if arg == "in" and f is not None and f.pos is not None else view.c   # on the one they've clicked
+                self.zoom = min(max(self.zoom + {"in": 1, "out": -1}.get(arg, 0), 0), len(ZOOMS) - 1)
+            else:
+                east, north = {"left": (-1, 0), "right": (1, 0), "up": (0, 1), "down": (0, -1)}.get(arg, (0, 0))
+                self.center = Pos(view.c.x + north * PAN * SCREEN[1] / view.k, view.c.y + east * PAN * SCREEN[0] / view.k)
+            self.center = self.view.at_zoom(self.zoom, self.center).c   # no further than the map goes
+        log.info("ROOM player %s: %s %s", pid, what, arg)
+        for p in [pid] if what == "pick" else sorted(self.inside):
+            if self.has_script(p):
+                await wm._safe(self.send(p))
 
     def answer(self, pid: int, text: str) -> None:
         """What a player's button came to (Join, Commit ...): on the whiteboard for a while."""
@@ -639,15 +888,21 @@ class BriefingRoom:
             routes = [[p for p, _, _ in pic._plan(f)] for f in pic.st.flights.values()
                       if f.committed and f.squadron_id in pic.st.squadrons]
             self.view = choose_view(pic._centre(), routes)
-        out = {"live": live_picture(pic, spec, self.view, self.answered(pid))}
-        # Only what the static picture depends on: who holds what. Drawing it takes a while.
+        out: dict[str, Any] = {}
+        ring_slots(spec, self.view, self.slots)
+        # Only what the static picture depends on: who holds what, and the rings. Drawing it takes a while.
         held = sorted((oid, o.owner.name) for oid, o in pic.st.objectives.items())
-        key = hashlib.sha1(json.dumps([self.view.key, held]).encode()).hexdigest()
+        key = hashlib.sha1(json.dumps([self.view.key, held, len(self.slots)]).encode()).hexdigest()
         if self.sent_static.get(pid) != key:
             if self.geography is None:
                 self.geography = load_geography(theater_dir(pic.th.map))
-            out["static"] = static_picture(pic, self.view, self.geography)
+            if self.drawn[0] != key:   # the same for everyone
+                self.drawn = (key, static_picture(pic, self.view, self.geography, spec, self.slots))
+                self.names = [z["names"] for z in self.drawn[1]["zooms"]]
+            out["static"] = self.drawn[1]
             self.sent_static[pid] = key
+        out["live"] = live_picture(pic, spec, self.view, self.answered(pid), self.slots, self.names,
+                                   self.zoom, self.center, self.picked.get(pid))
         return out
 
     async def send(self, pid: int) -> None:

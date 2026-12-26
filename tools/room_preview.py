@@ -65,6 +65,8 @@ def main() -> None:
     ap.add_argument("flight", nargs="?", help="a player flight's callsign or id")
     ap.add_argument("--save", type=Path, default=Path(ServerConfig().save))
     ap.add_argument("--out", type=Path, default=ROOT / "build" / "room.png")
+    ap.add_argument("--zoom", type=int, default=room.ZOOM_START, help=f"0 to {len(room.ZOOMS) - 1}")
+    ap.add_argument("--pick", help="a flight whose symbol has been clicked: its route, and the map centred on it")
     args = ap.parse_args()
     snap = persist.load(args.save)
     st = snap.state
@@ -89,16 +91,21 @@ def main() -> None:
         routes = [[p for p, _, _ in pic._plan(f)]]
     view = room.choose_view(pic._centre(), routes)
     t1 = time.perf_counter()
-    live = room.live_picture(pic, spec, view)
+    one = next((f for f in st.flights.values() if args.pick and f.callsign.lower() == args.pick.lower()), None)
+    center, picked = (one.pos, one.id) if one else (None, None)
+    slots: dict = {}
+    room.ring_slots(spec, view, slots)
+    static = room.static_picture(pic, view, load_geography(theater_dir(sd.map)), spec, slots)
     t2 = time.perf_counter()
-    static = room.static_picture(pic, view, load_geography(theater_dir(sd.map)))
+    live = room.live_picture(pic, spec, view, "", slots, [z["names"] for z in static["zooms"]],
+                             args.zoom, center, picked)
     t3 = time.perf_counter()
     lines = run_screen({"live": live, "static": static})
     args.out.parent.mkdir(parents=True, exist_ok=True)
     draw(lines, args.out)
     kb = {k: len(json.dumps(v, separators=(",", ":"))) / 1000 for k, v in (("live", live), ("static", static))}
-    print(f"{args.out}: {lines[-1]}; live {kb['live']:.0f} kB in {(t2 - t1) * 1000:.0f} ms (the war map's picture "
-          f"{(t1 - t0) * 1000:.0f} ms before it), static {kb['static']:.0f} kB in {(t3 - t2) * 1000:.0f} ms")
+    print(f"{args.out}: {lines[-1]}; live {kb['live']:.0f} kB in {(t3 - t2) * 1000:.0f} ms (the war map's picture "
+          f"{(t1 - t0) * 1000:.0f} ms before it), static {kb['static']:.0f} kB in {(t2 - t1) * 1000:.0f} ms")
     print("symbols:", {k: len(v) // 2 for k, v in live["symbols"].items()}, "labels:", len(live["labels"]))
 
 

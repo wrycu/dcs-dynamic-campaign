@@ -142,6 +142,11 @@ def about(n: int) -> str:
     return f"about {5 * round(n / 5)}"
 
 
+def target_point(plan: list[tuple[Pos, float, Any]]) -> tuple[Pos, float] | None:
+    """Where a flight does its job, and when: its attack or station; an escort's is its package's target."""
+    return next(((p, eta) for p, eta, w in plan[1:] if w.action in (*TIMED_ACTIONS, "RECON") or w.params.get("target")), None)
+
+
 def few(n: int) -> str:
     """A rough count of something small and countable, like a SAM site's launchers."""
     if n <= 0:
@@ -980,7 +985,7 @@ class Picture:
                 brief = self._flight_info(f, sq, target)
                 self.objects.append({"kind": "line", "points": [xy(p) for p, _, _ in plan], "color": YELLOW,
                                      "style": "dash", "info": brief, "groups": groups})
-                at = next(((p, eta) for p, eta, w in plan[1:] if w.action in TIMED_ACTIONS), None)
+                at = target_point(plan)
                 if at:
                     self.objects.append({"kind": "text", **xy(Pos(at[0].x - 1.5 * NM, at[0].y + 0.8 * NM)),
                                          "color": YELLOW, "size": 12, "groups": list(groups),
