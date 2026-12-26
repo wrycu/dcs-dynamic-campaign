@@ -68,6 +68,9 @@ AIR = {"fighter", "attack", "helo", "awacs", "tanker"}
 POOL = {"ground_blue": 50, "ground_red": 50, "sam_blue": 16, "sam_red": 30, "air_blue": 30, "air_red": 20,
         "air_player": 10, "battle": 10, "route": ROUTE_DOTS, "target": 1}
 LABELS = 30
+FLIGHTS = 10                 # to join, on the whiteboard
+ANSWER_S = 30                # how long a click's answer stays there
+CLICKS = ("join", "leave", "commit", "fly")
 
 
 class View:
@@ -303,8 +306,8 @@ def dots(route: list[tuple[float, float]], n: int) -> list[tuple[float, float]]:
     return out
 
 
-def live_picture(pic: Picture, spec: dict[str, Any], view: View) -> dict[str, Any]:
-    """What moves: ``symbols`` (kind -> u, v, flat), ``labels`` and the ``text`` for the whiteboard, from
+def live_picture(pic: Picture, spec: dict[str, Any], view: View, answer: str = "") -> dict[str, Any]:
+    """What moves: ``symbols`` (kind -> u, v, flat), ``labels`` and the ``text`` for the whiteboard with its ``buttons``, from
     the picture's war map ``spec`` (Picture.build)."""
     symbols: dict[str, list[float]] = {k: [] for k in POOL}
     labels: list[dict[str, Any]] = []
@@ -342,8 +345,9 @@ def live_picture(pic: Picture, spec: dict[str, Any], view: View) -> dict[str, An
         u, v = view(o["x"], o["y"])
         if put(kind, u, v) and (kind == "air_player" or (kind == "sam_red" and "detail" not in o)):
             label(str(o.get("label") or ""), u, v + 0.03)
+    text, buttons = briefing(pic, spec, mine, answer)
     return {"view": view.key, "symbols": {k: v for k, v in symbols.items() if v}, "labels": labels,
-            "text": briefing(pic, spec, mine)}
+            "text": text, "buttons": buttons}
 
 
 def wrap(text: str, indent: str = "") -> list[str]:
@@ -359,40 +363,43 @@ def wrap(text: str, indent: str = "") -> list[str]:
     return [ln.replace("\xa0", " ") for ln in lines] or [""]
 
 
-def briefing(pic: Picture, spec: dict[str, Any], mine: Any) -> list[str]:
-    """The text on the whiteboard: the player's flight, or the flights they can join; then the war."""
+def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "") -> tuple[list[str], list[dict[str, Any]]]:
+    """The text on the whiteboard: the answer to the last click, then the player's flight or the flights they can
+    join, then the war. And its lines that can be clicked: ``n`` (from 1), ``k`` (the war map's button key), ``h`` (hint)."""
     out: list[str] = []
+    buttons: list[dict[str, Any]] = []
 
-    def add(text: str, indent: str = "") -> None:
+    def add(text: str, indent: str = "", button: dict[str, Any] | None = None) -> None:
+        if button and button["ok"] and button["key"]:
+            buttons.append({"n": len(out) + 1, "k": button["key"], "h": button["label"]})
         out.extend(wrap(text, indent))
 
     now = hhmm(pic.st.clock + pic.off)
     for i, s in enumerate(spec["status"]):   # the clock to the second: it shows that the screen's alive
         add(s.replace(now, f"{now}:{int(pic.st.clock + pic.off) % 60:02d}", 1) if i == 0 else s)
-    out.append("")
+    said = wrap(answer)[:2]   # always two lines, so what's below doesn't move under the pointer
+    out += said + [""] * (2 - len(said))
     if mine is not None:
         pkg = pic.st.packages.get(mine.package_id)
         own = pic.own_target(mine, pkg)
         info = pic._flight_info(mine, pic.st.squadrons[mine.squadron_id],
                                 own[1] if own else pic.target_name(pkg.target_id) if pkg else "")
         add(f"YOUR FLIGHT: {seat_name(mine, seat_of(mine, pic.me))}")
+        for b in (pic.action_button(mine), pic.join_button(mine)):   # Commit or Fly, or why not yet; Leave
+            if b is not None:
+                add(("> " if b["ok"] else "") + b["label"], " ", b)
         for ln in info.split("\n"):
             add(ln.strip())
         for i, (_, eta, w) in enumerate(pic._plan(mine)[1:], 1):
             add(f"{i} {WP_WORD.get(w.action or '', 'WP'):<5}{hhmm(eta + pic.off)}  {round(w.alt_m / 0.3048, -2):,.0f} ft")
-        if mine.state is FlightState.PLANNED:
-            opens = mine.takeoff_time - FLY_OPEN_S
-            if not mine.committed:
-                add(f"{seat_name(mine, 1)} commits it on the war map: Ctrl+Shift+F8")
-            elif pic.st.clock < opens:
-                add(f"Fly opens at {hhmm(opens + pic.off)}")
-            else:
-                add("FLY IS OPEN: Ctrl+Shift+F8, your flight, Fly")
     else:
-        add("FLIGHTS TO JOIN (Ctrl+Shift+F8)")
         joinable = [b for b in spec["flights"] if "takeoff_in" in b]
-        for b in joinable[:6]:
-            add(b["label"].removesuffix(" seats"), " ")
+        add("FLIGHTS TO JOIN: click one" if joinable else "FLIGHTS TO JOIN")
+        for b in joinable[:FLIGHTS]:
+            f = pic.st.flights.get(b["select"].removeprefix("f:"))
+            join = pic.join_button(f) if f is not None else None
+            why = f"  ({join['label'].partition(': ')[2] or join['label']})" if join and not join["ok"] else ""
+            add(b["label"].removesuffix(" seats") + why, " ", join)
         if not joinable:
             add(spec["flights_none"], " ")
     out += ["", "THE WAR"]
@@ -404,7 +411,7 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any) -> list[str]:
             add(ln, " ")
     if len(out) > LINES:
         out = out[:LINES - 1] + ["..."]
-    return out
+    return out, [b for b in buttons if b["n"] < LINES]
 
 
 class BriefingRoom:
@@ -418,6 +425,7 @@ class BriefingRoom:
         self.geography: Geography | None = None
         self.sent_static: dict[int, str] = {}   # player -> what their static files hold
         self.sent_live: dict[int, float] = {}
+        self.answers: dict[int, tuple[str, float]] = {}   # player -> their last click's answer, and until when
         self.waiting: set[int] = set()      # joined blue before the mission's slots were known
         self.busy = False
         self.warned = False
@@ -507,8 +515,35 @@ class BriefingRoom:
                     self.waiting.add(pid)
                 else:
                     self.e.background(self.joined(pid))
+        elif kind == "client_click" and str(data.get("key") or "").startswith("room:"):
+            what, _, gid = str(data["key"]).removeprefix("room:").partition(":")
+            if pid in self.inside and what in CLICKS and gid.startswith("f:"):
+                self.e.background(self.click(pid, data, what, gid.removeprefix("f:")))
         elif kind == "chat_command" and str(data.get("text") or "").lower().split()[:1] == ["room"]:
             self.e.background(self.enter(pid))
+
+    async def click(self, pid: int, data: dict[str, Any], what: str, flight_id: str) -> None:
+        """A line of the whiteboard clicked: the war map's button of that name, the answer on the board."""
+        wm = self.e.warmap
+        if wm is None:
+            return
+        if data.get("ucid"):
+            wm.ucids[pid] = str(data["ucid"])
+            if data.get("name"):
+                wm.pilots[str(data["ucid"])] = str(data["name"])
+        log.info("ROOM player %s clicks %s %s", pid, what, flight_id)
+        await wm._safe(wm._join(pid, what, flight_id, show=False))
+        if pid in self.inside and self.has_script(pid):
+            await wm._safe(self.send(pid))   # now, not at the next tick
+
+    def answer(self, pid: int, text: str) -> None:
+        """What a player's button came to (Join, Commit ...): on the whiteboard for a while."""
+        if pid in self.inside:
+            self.answers[pid] = (text, self.e.warmap.clock() + ANSWER_S)
+
+    def answered(self, pid: int) -> str:
+        text, until = self.answers.get(pid, ("", 0.0))
+        return text if self.e.warmap.clock() < until else ""
 
     async def joined(self, pid: int) -> None:
         """Just joined blue, the first time in this mission: into the room, where the map would have opened
@@ -604,7 +639,7 @@ class BriefingRoom:
             routes = [[p for p, _, _ in pic._plan(f)] for f in pic.st.flights.values()
                       if f.committed and f.squadron_id in pic.st.squadrons]
             self.view = choose_view(pic._centre(), routes)
-        out = {"live": live_picture(pic, spec, self.view)}
+        out = {"live": live_picture(pic, spec, self.view, self.answered(pid))}
         # Only what the static picture depends on: who holds what. Drawing it takes a while.
         held = sorted((oid, o.owner.name) for oid, o in pic.st.objectives.items())
         key = hashlib.sha1(json.dumps([self.view.key, held]).encode()).hexdigest()

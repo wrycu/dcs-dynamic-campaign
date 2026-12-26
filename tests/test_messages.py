@@ -260,7 +260,7 @@ class ClientScriptTests(unittest.TestCase):
         from campaign.warmap import GOD_VERSION, LIVE_VERSION, TABS_VERSION
         version = int(re.search(r"^local VERSION = (\d+)$", lua, re.M).group(1))
         from campaign.darkroom import CLIENT_VERSION as PHOTO_VERSION
-        self.assertEqual(version, ROOM_VERSION + 2)         # the latest: into the briefing room on joining (item 41)
+        self.assertEqual(version, ROOM_VERSION + 3)         # the latest: clicks in the briefing room (item 41)
         self.assertLessEqual(PHOTO_VERSION, version)    # the darkroom's photos (item 50)
         self.assertGreater(PHOTO_VERSION, LIVE_VERSION)  # then: says when the map is shut
         self.assertGreater(LIVE_VERSION, TABS_VERSION)

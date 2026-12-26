@@ -14,3 +14,4 @@ CAMPAIGN_ROOM_POOL = {
 }
 CAMPAIGN_ROOM_LABELS = 30
 CAMPAIGN_ROOM_LINES = 24
+CAMPAIGN_ROOM_CLICK = 10100   -- the whiteboard's line n clicked: this command plus n

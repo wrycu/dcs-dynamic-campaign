@@ -1464,9 +1464,16 @@ class WarMap:
 
     async def result_later(self, player_id: int, key: str, text: str, ok: bool) -> None:
         """A result that comes after the click (a commit that failed): the map refreshed with it."""
+        self._on_board(player_id, text)
         await self.result(player_id, key, text, ok)
         if self.messages is not None and self.messages.has_script(player_id):
             await self.send(player_id, show=False, keep_view=True)
+
+    def _on_board(self, player_id: int, text: str) -> None:
+        """An answer, for the briefing room's whiteboard too if they're in it."""
+        room = getattr(self.session, "room", None)
+        if room is not None:
+            room.answer(player_id, text)
 
     # ----- events from the Hooks (``player`` messages) -----
 
@@ -1618,15 +1625,18 @@ class WarMap:
                 (f". You've left {', '.join(left)}" if left else "") +
                 f". {nxt}")
 
-    async def _join(self, player_id: int, what: str, flight_id: str) -> None:
+    async def _join(self, player_id: int, what: str, flight_id: str, show: bool = True) -> None:
+        """A Join, Leave, Commit or Fly click. ``show``: the map opens with the answer (not in the briefing
+        room, which has it on its whiteboard)."""
         f = self.st.flights.get(flight_id)
         sq = self.st.squadrons.get(f.squadron_id) if f else None
         can = self.flyable(player_id)
         if what in ("commit", "fly") and sq is not None and can is not None and sq.aircraft_type not in can:
-            await self.result(player_id, f"f:{flight_id}", f"{f.callsign} flies the {sq.aircraft_type}: your DCS "
-                              f"doesn't have the {module_for(sq.aircraft_type)} module. Leave it and join another "
-                              "flight", ok=False)
-            await self.send(player_id, show=True, keep_view=True)
+            text = (f"{f.callsign} flies the {sq.aircraft_type}: your DCS doesn't have the "
+                    f"{module_for(sq.aircraft_type)} module. Leave it and join another flight")
+            self._on_board(player_id, text)
+            await self.result(player_id, f"f:{flight_id}", text, ok=False)
+            await self.send(player_id, show=show, keep_view=True)
             return
         if what in ("commit", "fly"):
             if self.session is None:
@@ -1641,12 +1651,13 @@ class WarMap:
                 await self.session.seats_changed()
         await self._answer(player_id, what, flight_id, text)
         # The buttons and seats as they are now; not opened over the cockpit after Fly.
-        await self.send(player_id, show=what != "fly", keep_view=True)
+        await self.send(player_id, show=show and what != "fly", keep_view=True)
 
     async def _answer(self, player_id: int, what: str, flight_id: str, text: str) -> None:
         """A Join, Leave, Commit or Fly click's answer: the line under the buttons; Fly's, as the
         map goes, the ride's strip (the ride took them) or a notice."""
         ok = text.startswith(ANSWER_OK)
+        self._on_board(player_id, text)
         if what != "fly":
             await self.result(player_id, f"f:{flight_id}", text, ok)
         elif text.startswith(RIDING):

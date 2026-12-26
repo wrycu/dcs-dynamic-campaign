@@ -2825,3 +2825,15 @@ the last `CAMPAIGN-ROOM` lines in `dcs.log` say where it stopped.
 **Eighth try:** the briefing moved to the whiteboard left of the screen (over its picture of the carrier circuit), in larger letters, and the map
 fills the projector screen. `room_install` with DCS closed, and restart the server (both, or the text lines don't match). **Look for:**
 the whole picture covered, no flicker between it and the text, no line running off the board, the clock there ticking. `dcs.log`: `board drawn`.
+
+**Eighth try's result (2026-12-26):** works: the briefing on the whiteboard, the map over the whole screen.
+
+**Ninth try (client script 47):** the board's yellow lines can be clicked. DCS closed, server stopped; then `room_install`, copy
+`lua/client/campaign_client.lua` to `Scripts/Hooks`, start the server and DCS. **Look for:** the hand cursor and a hint on the flights only; a click joins, the
+answer on the board within a second or two; then Commit and Leave; the war map stays shut. After Commit's restart: back in the room, and do the
+times still tick (the sixth try's freeze)? If a click does nothing: `dcs.log` has `CAMPAIGN-ROOM ... clicked line` if DCS passed it on
+(`Wrong connector name` if it didn't find the points), and the server's log `ROOM player 1 clicks join`.
+
+**Ninth try's result (2026-12-26):** the flights are yellow, but no hand cursor and no clicks. DCS's pointer reaches 2 m unless the cockpit's
+clickabledata.lua sets `arm_length` (found in CockpitBase.dll; no Lua of DCS's mentions it), and the board is 3.7 m from the chair. Now 8 m
+(`campaign_room_clicks.lua`). Also seen: after a second mission load the times kept ticking.

@@ -57,7 +57,7 @@ network (DCS can't send RPC to itself).
 Lua 5.1 (DCS).
 ]]
 
-local VERSION = 46
+local VERSION = 47
 
 local function log_info(msg) log.write("CAMPAIGN-CLIENT", log.INFO, msg) end
 local function log_error(msg) log.write("CAMPAIGN-CLIENT", log.ERROR, msg) end
@@ -2621,6 +2621,27 @@ end
     failed = err
   end
 
+  -- A click on the room's whiteboard: its Lua leaves the line's key in a file (campaign_room_device.lua).
+  -- Passed on and emptied; one left from before this mission is only emptied.
+  local CLICK = DIR .. "campaign_room_click.lua"
+  local looked, fresh = 0, false
+  local function clicks()
+    local now = os.clock()
+    if now - looked < 0.1 then return end
+    looked = now
+    local f = io.open(CLICK, "rb")
+    if not f then fresh = true; return end
+    local s = f:read("*a") or ""
+    f:close()
+    local key = s:match("^click (%S+) end$")
+    if s ~= "" and (key or not fresh) then
+      f = io.open(CLICK, "wb")
+      if f then f:close() end
+    end
+    if key and fresh then to_server("campaignClick", "room:" .. key) end
+    fresh = true
+  end
+
   -- Is there a room in this mission, with its screen set up on this PC?
   local function room_here()
     if not lfs.attributes(DIR .. "campaign_room_page.lua") then return false end
@@ -2647,13 +2668,14 @@ end
 
   local stopped = callbacks.onSimulationStop
   function callbacks.onSimulationStop()
-    asked = false
+    asked, fresh = false, false
     stopped()
   end
 
   local frame = callbacks.onSimulationFrame
   function callbacks.onSimulationFrame()
     pcall(divert)   -- before the map gets to open
+    pcall(clicks)
     frame()
   end
 end)()

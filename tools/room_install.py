@@ -5,7 +5,7 @@
 
 The mod isn't ours and isn't distributed with this project (README.md, Credits): install it first, from
 https://www.digitalcombatsimulator.com/en/files/3310351, in Saved Games/DCS/Mods/aircraft. This changes
-six of its scripts (CHANGES) and the direction its 3D model faces, the originals kept beside them as ``.orig``, and copies ours (lua/room/) in. It also clears away what the room probe (docs/testing-in-dcs.md) left. DCS must be closed.
+seven of its scripts (CHANGES), the direction its 3D model faces and points in it to click on, the originals kept beside them as ``.orig``, and copies ours (lua/room/) in. It also clears away what the room probe (docs/testing-in-dcs.md) left. DCS must be closed.
 """
 from __future__ import annotations
 
@@ -46,6 +46,35 @@ MODEL = MOD / "Shapes/Cockpit_VNAO_Ready_Room.EDM"
 # model::Node, 327 model::TransformNode; then the name's length, version and number of properties, all 0.
 NODES = struct.pack("<6I", 24, 326, 0, 0, 0, 327)
 TURNED = struct.pack("<5I16dI", 24, 327, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -1, 0, TURN_X, 0, TURN_Z, 1, 327)
+# DCS's clickable areas are boxes round named points of the model: one for each line of the whiteboard, in its middle
+# (lua/room/campaign_room_clicks.lua has the boxes; the lines are campaign_room_board.lua's). In the file the nodes come
+# first (their number before them), then each one's parent, then the number of kinds of object (3) and the first kind:
+# the connectors, two of them. Type 329 is "CONNECTORS", 330 model::Connector.
+NODE_COUNT = 24
+CONNECTORS = struct.pack("<5I", 3, 329, 2, 330, 12) + b"Bounding Box"
+BOARD_AT = (0.2174, 1.684, 4.402)
+BOARD_LINES, BOARD_TOP, BOARD_LINE = 24, 0.545 - 0.05, 0.043
+
+
+def clickable(model: bytes) -> bytes:
+    """The model with a point ``CAMPAIGN_LINE_n`` for each line of the board; it's been turned already."""
+    start, kinds = model.find(TURNED), model.find(CONNECTORS)
+    parents = kinds - 4 * NODE_COUNT
+    if model.count(CONNECTORS) != 1 or not start < parents \
+            or any(not -1 <= p < NODE_COUNT for p in struct.unpack_from(f"<{NODE_COUNT}i", model, parents)):
+        raise SystemExit("the model isn't the mod's own (v0.181): put the original back first")
+    x, y, z = BOARD_AT
+    nodes = b"".join(struct.pack("<4I16d", 327, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0,
+                                 x + 0.02, y + BOARD_TOP - i * BOARD_LINE, z, 1) for i in range(BOARD_LINES))
+    names = [f"CAMPAIGN_LINE_{i + 1}".encode() for i in range(BOARD_LINES)]
+    points = b"".join(struct.pack("<2I", 330, len(n)) + n + struct.pack("<4I", 2, 0, NODE_COUNT + i, 0)
+                      for i, n in enumerate(names))
+    first = kinds + 12   # after the 3, the kind and its count
+    return (model[:start] + struct.pack("<I", NODE_COUNT + BOARD_LINES) + model[start + 4:parents] + nodes
+            + model[parents:kinds] + bytes(4 * BOARD_LINES)   # their parent: node 0, the turned room
+            + struct.pack("<3I", 3, 329, 2 + BOARD_LINES) + points + model[first:])
+
+
 CHANGES = {   # script: what it must have to be the version this was written for, and what goes at its end
     SCRIPTS / "SlideScreen/device/SlideScreen.lua":
         ("Slide_Number", ['dofile(LockOn_Options.script_path.."campaign_room_device.lua")']),
@@ -56,6 +85,8 @@ CHANGES = {   # script: what it must have to be the version this was written for
     MOD / "entry.lua": ("moment_of_inertia = {100000,100000, 100000, 100}", []),
     MOD / "VNAO_Ready_Room.lua": ("add_aircraft(VNAO_Ready_Room)", []),
     SCRIPTS / "device_init.lua": ("sx_l =  -0.78,", BOARD.split("\n")),
+    SCRIPTS / "clickabledata.lua":
+        ("elements = {}", ['dofile(LockOn_Options.script_path.."campaign_room_clicks.lua")']),
 }
 # script: patterns, what to put there, and how often each is there.
 REPLACE = {
@@ -74,8 +105,8 @@ REPLACE = {
 # Changed by an earlier version of this, put back as they came.
 EARLIER = (MOD / "Input/VNAO_Ready_Room/keyboard/default.lua",)
 OURS = ("campaign_room_page.lua", "campaign_room_board.lua", "campaign_room_board_init.lua",
-        "campaign_room_pool.lua", "campaign_room_device.lua")
-WRITTEN = ("campaign_room_static.lua", "campaign_room_live.lua")   # by the client script
+        "campaign_room_pool.lua", "campaign_room_device.lua", "campaign_room_clicks.lua")
+WRITTEN = ("campaign_room_static.lua", "campaign_room_live.lua", "campaign_room_click.lua")   # by the client script and the room
 PROBE = (SCRIPTS / "room_live_data.lua", SCRIPTS / "room_live_device.lua", SCRIPTS / "room_live_page.lua",
          MOD / "DROP_SLIDES_HERE/room_live_map.tga", Path("Scripts/Hooks/room_probe.lua"))
 
@@ -112,9 +143,10 @@ def install(sg: Path) -> None:
     model = src.read_bytes()
     if model.count(NODES) != 1:
         raise SystemExit(f"{src} isn't the mod's own (v0.181): put the original back first")
+    model = clickable(model.replace(NODES, TURNED))
     undo(sg)
     (sg / MODEL).replace(original(sg / MODEL))
-    (sg / MODEL).write_bytes(model.replace(NODES, TURNED))
+    (sg / MODEL).write_bytes(model)
     for path, text in changed.items():
         shutil.copy2(path, original(path))
         path.write_bytes(text.encode("latin-1"))

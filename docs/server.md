@@ -234,12 +234,14 @@ flight's briefing, or the flights to join. Off by default: it needs the VNAO Rea
 player's PC**; a player without it can't join a mission that has the room. So far it's only been built for the host, on Syria.
 
 1. Install the mod in `Saved Games/DCS/Mods/aircraft`, then `python3 -m tools.room_install` (with DCS closed; `--undo` puts the mod back).
-   Client script 46. After an update of ours, run it again and restart DCS.
+   Client script 47. After an update of ours, run it again and restart DCS.
 2. `briefing_room = true` in `[server]`. The room is in the missions the server builds from then on.
 3. Join blue. The first time in each mission you go straight into the room, where the war map would have opened by itself (unless your
    flight's Fly is open: then the ride comes). If that fails, the map opens after 20 s. Back in spectators, `-room` or the "Briefing room"
    slot takes you in again. You sit in the middle of the front row, facing
-   the screen: it's the room's pilot seat. Ctrl+Shift+F8 opens the war map there, to join, commit and fly. Fly goes straight
+   the screen: it's the room's pilot seat.
+4. Yellow lines on the whiteboard can be clicked: a flight to join it, then Commit (its lead), Fly once it's open, and Leave. They do what
+   the war map's buttons do, and the answer shows on the board for 30 s. Ctrl+Shift+F8 still opens the war map there. Fly goes straight
    to the jet, without the ride.
 
 What moves is refreshed every `map_live_s`. The clock on the whiteboard has seconds, so you can see that it is; the units move at the war's pace, so slowly in real time. The ground, the front and the airbases are drawn as you enter: after a capture, leave

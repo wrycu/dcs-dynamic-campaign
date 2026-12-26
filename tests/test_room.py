@@ -1,4 +1,5 @@
 import asyncio
+import math
 import re
 import shutil
 import struct
@@ -132,11 +133,51 @@ class ScreenTests(unittest.TestCase):
         live = live_picture(pic, spec, self.view)
         self.assertEqual(len(live["symbols"]["route"]), 2 * room.ROUTE_DOTS)
         self.assertIn("YOUR FLIGHT: UZI-1", live["text"])
-        self.assertTrue(any("commits it" in t for t in live["text"]))
+        self.assertEqual([(b["k"], live["text"][b["n"] - 1]) for b in live["buttons"]],
+                         [("commit:f:uzi", " > Commit UZI (restarts the mission)"), ("leave:f:uzi", " > Leave UZI (you're UZI-1)")])
         self.assertTrue(all(len(t) <= room.CHARS for t in live["text"]))
         self.assertLessEqual(len(live["text"]), room.LINES)
         pic, spec = picture(w)
         self.assertTrue(any(t.startswith("FLIGHTS TO JOIN") for t in live_picture(pic, spec, self.view)["text"]))
+
+    @unittest.skipUnless(LUAJIT, "luajit not installed")
+    def test_the_pointer_reaches_every_clickable_line(self):
+        """2026-12-26: yellow, but no hand cursor: DCS's own reach is 2 m."""
+        code = ("LockOn_Options = { script_path = arg[1] .. '/' }; class_type = { BTN = 1 }; devices = { PROJECTION_SCREEN = 2 }; "
+                "elements = {}; dofile(arg[1] .. '/campaign_room_clicks.lua'); local n = 0; "
+                "for _, e in pairs(elements) do n = n + 1; assert(#e.box_min_max == 6 and e.device == 2) end; print(n, arm_length)")
+        with tempfile.NamedTemporaryFile("w", suffix=".lua") as f:
+            f.write(code)
+            f.flush()
+            out = subprocess.run([LUAJIT, f.name, str(ROOT / "lua/room")], capture_output=True, text=True, check=True).stdout
+        n, reach = out.split()
+        self.assertEqual(int(n), room.LINES)
+        chair, (x, y, z) = (3.324, 1.161, 2.546), room_install.BOARD_AT   # its eye (Views.lua), and the board's far corners
+        far = max(math.dist(chair, (x, y + dy, z + dz)) for dy in (-0.55, 0.55) for dz in (-0.66, 0.66))
+        self.assertGreater(float(reach), far + 1)
+
+    def test_flights_to_join_are_buttons_and_the_answer_moves_nothing(self):
+        w = self.w
+        w.flight("uzi", "blue_sq", FlightState.PLANNED, takeoff=w.state.clock + 3600, player=True)
+        pic, spec = picture(w)
+        live = live_picture(pic, spec, self.view)
+        (b,) = live["buttons"]
+        self.assertEqual(b["k"], "join:f:uzi")
+        self.assertTrue(live["text"][b["n"] - 1].startswith(" UZI"))
+        told = live_picture(pic, spec, self.view, "You've left UZI. " * 20)
+        self.assertEqual(told["buttons"], live["buttons"])
+        self.assertTrue(any("You've left UZI" in t for t in told["text"]))
+        pic.flyable = set()   # without its module: shown, with why, and no button
+        live = live_picture(pic, spec, self.view)
+        self.assertEqual(live["buttons"], [])
+        self.assertTrue(any("needs the" in t for t in live["text"]))
+
+    def test_the_clickable_points_are_on_the_boards_lines(self):
+        board = (ROOT / "lua/room/campaign_room_board.lua").read_text()
+        self.assertIn("local W, H = 0.656, 0.545 ", board)
+        self.assertIn("LEFT, TOP, LINE, SIZE = -W + 0.035, H - 0.05, 0.043, 0.031", board)
+        self.assertEqual((room_install.BOARD_LINES, room_install.BOARD_LINE), (room.LINES, 0.043))
+        self.assertAlmostEqual(room_install.BOARD_TOP, 0.545 - 0.05)
 
     def test_a_number_is_not_left_on_a_line_of_its_own(self):
         for n in range(1, 60):
@@ -216,6 +257,36 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("static", self.e.rpcs()[-1])       # the front has moved
         self.r.on_player({"kind": "player_slot", "player_id": 7, "slot": "12"})
         self.assertEqual(self.r.inside, set())
+
+    async def test_a_click_on_the_board(self):
+        w = self.e.w
+        f = w.flight("uzi", "blue_sq", FlightState.PLANNED, takeoff=w.state.clock + 3600, player=True)
+        self.e.warmap.session = self.e.session
+        self.e.session.room = self.r
+        async def nothing():
+            pass
+        self.e.session.seats_changed = nothing
+        click = {"kind": "client_click", "player_id": 7, "ucid": "abc", "name": "Tex", "key": "room:join:f:uzi"}
+        async def go():
+            self.r.on_player(click)
+            while self.e.tasks:
+                t, self.e.tasks = self.e.tasks, []
+                await asyncio.gather(*t)
+        await go()
+        self.assertEqual(f.player_seats, {})   # not in the room
+        self.r.on_player({"kind": "player_slot", "player_id": 7, "slot": "44"})
+        await go()
+        self.assertEqual(f.player_seats, {1: "abc"})
+        live = self.e.rpcs()[-1]["live"]       # the board at once, with the answer
+        self.assertTrue(any("You're UZI-1" in t for t in live["text"]), live["text"])
+        self.assertIn("commit:f:uzi", [b["k"] for b in live["buttons"]])
+        maps = [d["args"][0] for _, op, d in self.e.calls if op == "client_rpc" and d["method"] == "campaignMap"]
+        self.assertTrue(maps and not any(m.get("show") for m in maps))   # the war map doesn't open over the room
+        self.e.now += room.ANSWER_S + 1
+        self.assertEqual(self.r.answered(7), "")
+        click["key"] = "room:speed:8"
+        self.r.on_player(click)
+        self.assertEqual(self.e.tasks, [])     # only the board's own buttons
 
     async def test_an_old_client_script_gets_nothing(self):
         self.hello(43)
@@ -297,6 +368,7 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
 
 
 
+MODEL = (b"EDM\n" + room_install.NODES + b"nodes" + struct.pack("<24i", -1, *[0] * 23) + room_install.CONNECTORS + b"rest")
 SCREEN = "{sx_l =  -0.78,\r\n sy_l =  1.62,\r\n sz_l =  2.65,\r\n ry_l =  180}"
 
 
@@ -309,7 +381,7 @@ class InstallTests(unittest.TestCase):
         for rel, (needs, _) in room_install.CHANGES.items():
             (self.sg / rel).parent.mkdir(parents=True, exist_ok=True)
             self.own[rel] = f"-- the mod's\r\n{SCREEN if rel.name == 'device_init.lua' else needs}".encode()
-        self.own[room_install.MODEL] = b"EDM\n" + room_install.NODES + b"rest"
+        self.own[room_install.MODEL] = MODEL
         for rel, own in self.own.items():
             (self.sg / rel).parent.mkdir(parents=True, exist_ok=True)
             (self.sg / rel).write_bytes(own)
@@ -327,7 +399,9 @@ class InstallTests(unittest.TestCase):
                 self.assertTrue((self.sg / rel).read_bytes().startswith(own + b"\r\n" + room_install.MARK.encode()))
         self.assertIn(b"{1e12, 1e12, 1e12, 100}", (self.sg / room_install.MOD / "entry.lua").read_bytes())
         model = (self.sg / room_install.MODEL).read_bytes()
-        self.assertEqual((model[:4], model[-4:], len(model)), (b"EDM\n", b"rest", len(self.own[room_install.MODEL]) + 128))
+        self.assertEqual((model[:4], model[-4:], len(model)), (b"EDM\n", b"rest", len(MODEL) + 128 + 24 * (144 + 4) + sum(24 + len(f"CAMPAIGN_LINE_{i}") for i in range(1, 25))))
+        self.assertIn(struct.pack("<3I", 3, 329, 26), model)
+        self.assertEqual(model.count(b"CAMPAIGN_LINE_"), 24)
         room_install.undo(self.sg)
         self.assertEqual({f: (self.sg / f).read_bytes() for f in self.files()}, self.own)
 
@@ -422,6 +496,8 @@ class EndToEndTests(unittest.TestCase):
         lines = run_screen({"static": static_picture(pic, view, Geography()), "live": live_picture(pic, spec, view)})
         text = "\n".join(lines)
         self.assertNotIn("failed", text)
+        self.assertRegex(text, r"CLICK \d+ room:commit:f:uzi \| Commit UZI")   # clicked, and at the client script's end
+        self.assertRegex(text, r"CLICK \d+ room:leave:f:uzi")
         self.assertIn("YOUR FLIGHT: UZI-1", text)
         self.assertIn("Blue Ab", text)
         self.assertIn(' here', text)

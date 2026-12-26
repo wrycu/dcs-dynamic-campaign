@@ -2,7 +2,8 @@
 The campaign's briefing room (backlog item 41), the part that reads: run at the end of the VNAO Ready
 Room mod's SlideScreen.lua (tools/room_install.py adds the line), in the cockpit's Lua. Reads
 campaign_room_live.lua, which the client script rewrites every few seconds, and sets the parameters
-campaign_room_page.lua draws from. Symbols move smoothly to a new place near their last one.
+campaign_room_page.lua and campaign_room_board.lua draw from. A click on a line of the board goes into
+campaign_room_click.lua, for the client script to pass on. Symbols move smoothly to a new place near their last one.
 ]]
 dofile(LockOn_Options.script_path .. "campaign_room_pool.lua")
 
@@ -18,7 +19,7 @@ local function element(id)
   e.on:set(0)
   return e
 end
-local pools, labels, lines = {}, {}, {}
+local pools, labels, lines, buttons = {}, {}, {}, {}
 for _, p in ipairs(CAMPAIGN_ROOM_POOL) do
   pools[p.kind] = {}
   for i = 1, p.n do pools[p.kind][i] = element(p.kind .. i) end
@@ -31,6 +32,8 @@ end
 for i = 1, CAMPAIGN_ROOM_LINES do
   lines[i] = get_param_handle("ROOM_LINE" .. i)
   lines[i]:set("")
+  buttons[i] = { on = get_param_handle("ROOM_BUTTON" .. i) }
+  buttons[i].on:set(0)
 end
 
 -- Text for a parameter the screen draws as text. DCS keeps a string that reads as a number as a number, and
@@ -57,6 +60,22 @@ local function place(e, u, v)
   end
 end
 
+-- Line i is a button (b: its key and hint) or not: its colour, and whether DCS lets it be clicked. The
+-- clickable points may come up after this script: tried again at the next read until it's done.
+local function button(i, b)
+  local me = buttons[i]
+  me.key = b and type(b.k) == "string" and b.k or nil
+  me.on:set(me.key and 1 or 0)
+  local hint = me.key and tostring(b.h or "") or ""
+  if me.done == hint .. (me.key and "+" or "-") then return end
+  local ok = pcall(function()
+    local point = get_clickable_element_reference("CAMPAIGN_LINE_" .. i)
+    point:hide(not me.key)
+    if me.key then point:set_hint(hint) end
+  end)
+  if ok then me.done = hint .. (me.key and "+" or "-") end
+end
+
 local function apply(d)
   local symbols = type(d.symbols) == "table" and d.symbols or {}
   for kind, pool in pairs(pools) do
@@ -69,6 +88,9 @@ local function apply(d)
     place(e, l.u, l.v)
   end
   for i, p in ipairs(lines) do p:set(words(type(d.text) == "table" and d.text[i])) end
+  local at = {}
+  for _, b in ipairs(type(d.buttons) == "table" and d.buttons or {}) do at[b.n] = b end
+  for i = 1, CAMPAIGN_ROOM_LINES do button(i, at[i]) end
 end
 
 local last_err, reads, changes, seen = nil, 0, 0, nil
@@ -89,10 +111,35 @@ local function read()
   end
 end
 
+-- ----- clicks -----
+
+local function click_file()
+  local ok, dir = pcall(function() return lfs.writedir() end)
+  local name = "campaign_room_click.lua"
+  local f = ok and dir and io.open(dir .. "Mods\\aircraft\\VNAO_Ready_Room\\Cockpit\\Scripts\\" .. name, "wb")
+  return f or assert(io.open(LockOn_Options.script_path .. name, "wb"))
+end
+local clock, clicked = 0, -1   -- seconds in the room; the last click
+local slides_command = SetCommand
+function SetCommand(command, value)
+  local n = command - CAMPAIGN_ROOM_CLICK
+  if n < 1 or n > CAMPAIGN_ROOM_LINES then return slides_command(command, value) end
+  local key = buttons[n].key
+  if not key or value <= 0 or clock - clicked < 0.5 then return end   -- let go, or a double click
+  clicked = clock
+  local ok, err = pcall(function()
+    local f = click_file()
+    f:write("click " .. key .. " end")
+    f:close()
+  end)
+  note(ok and ("clicked line " .. n .. ": " .. key) or ("click failed: " .. tostring(err)))
+end
+for i = 1, CAMPAIGN_ROOM_LINES do dev:listen_command(CAMPAIGN_ROOM_CLICK + i) end
+
 local slides_update, since = update, READ_S
 make_default_activity(STEP)
 local function step()
-  since = since + STEP
+  since, clock = since + STEP, clock + STEP
   if since >= READ_S then since = 0; read() end
   for e, n in pairs(moving) do
     e.cu, e.cv = e.cu + (e.tu - e.cu) / n, e.cv + (e.tv - e.cv) / n
