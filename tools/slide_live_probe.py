@@ -4,7 +4,7 @@ while a pilot sits in it, with the VNAO Ready Room mod as it comes?
     python3 -m tools.slide_live_probe
 
 Writes build/room-live/, laid out like Saved Games/DCS, to copy over it: the pictures and the probe,
-nothing of the mod's. The test is `!live` in lua/devtools/room_probe.lua, which overwrites the mod's
+nothing of the mod's. The test is `-live` in lua/devtools/room_probe.lua, which overwrites the mod's
 slides: back them up first. The steps are in docs/testing-in-dcs.md.
 """
 from __future__ import annotations

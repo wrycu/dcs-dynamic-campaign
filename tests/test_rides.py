@@ -3,6 +3,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from campaign import ride as plan_ride
@@ -15,7 +16,8 @@ from campaign.warmap import Viewer
 from tests.test_session import FakeEngine
 from tests.test_warmap import World
 
-FAST = dict(STUCK_GIVE_UP_S=0.05, STUCK_S=0.02, GATHER_S=0.05, DROP_S=0.01, POS_S=0.001, SPAWN_WAIT_S=0.0, SETTLE_POLL_S=0.001, NEWEST_GAP_S=0.0, PARK_S=0.0, ENTER_S=0.0)
+FAST = dict(STUCK_GIVE_UP_S=0.05, STUCK_S=0.02, GATHER_S=0.05, DROP_S=0.01, POS_S=0.001, SPAWN_WAIT_S=0.0, SETTLE_POLL_S=0.001, NEWEST_GAP_S=0.0, PARK_S=0.0, ENTER_S=0.0, CLEAR_POLL_S=0.001,
+            CLEAR_WAIT_S=0.005, SPOT_WAIT_S=0.0)
 
 
 class RideEngine(FakeEngine):
@@ -98,6 +100,42 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
             if not self.s.rides.rides and all(t.done() for t in self.e.tasks):
                 return
         self.fail("the ride didn't finish")
+
+    async def test_the_stands_are_free_before_the_player_goes_in(self):
+        """2026-12-26: DCS parked the jet a mile from its stand. Busy stands: the ground crews go too."""
+        await self.s.on_mission()
+        r = self.s.rides
+        for j, term in zip(r.jets["bai2"], (47, 76)):
+            j.term = term
+        gone = []
+        async def undress(key):
+            gone.append(key)
+            self.s.dressing.crews.pop(key)
+        free, plain = [{"term": 5}, {"term": 76}], self.e.mission_call
+        async def call(op, data):
+            if op == "query" and data.get("what") == "parking":
+                return {"spots": free + ([{"term": 47}] if gone else [])}
+            return await plain(op, data)
+        self.s.dressing.crews = {"c1": SimpleNamespace(flight_id="bai2"), "other": SimpleNamespace(flight_id="x")}
+        self.e.session = self.s
+        with mock.patch.object(self.e, "mission_call", call), mock.patch.object(self.s.dressing, "undress", undress):
+            self.assertEqual(await r.busy_stands(self.f, r.jets["bai2"]), [47])
+            await r.clear_stands(self.f)
+            self.assertEqual(gone, ["c1"])
+            self.assertEqual(await r.busy_stands(self.f, r.jets["bai2"]), [])
+
+    async def test_a_jet_parked_elsewhere_is_reported(self):
+        await self.s.on_mission()
+        jet, plain = self.s.rides.jets["bai2"][0], self.e.mission_call
+        for off, said in ((2.0, 0), (1815.0, 1)):
+            async def call(op, data, off=off):
+                if op == "query" and data.get("what") == "group":
+                    return {"units": [{"name": jet.unit, "pos": {"x": jet.pos.x + off, "y": jet.pos.y}}]}
+                return await plain(op, data)
+            with mock.patch.object(self.e, "mission_call", call), mock.patch.object(rides, "SPOT_WAIT_S", 5.0), \
+                    mock.patch.object(self.s.rides, "reply", mock.AsyncMock()) as reply:
+                await self.s.rides.check_spot(self.f, 1, 1)
+            self.assertEqual(reply.await_count, said)
 
     async def test_stand_ins_on_every_spot(self):
         await self.s.on_mission()

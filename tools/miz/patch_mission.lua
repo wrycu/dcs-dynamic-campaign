@@ -514,6 +514,36 @@ for _, gg in ipairs(params.ground_groups or {}) do
   local list = ctry.vehicle.group
   list[#list + 1] = g
 end
+-- The briefing room (campaign/room.py): a one-ship blue Client group of the ready room mod, standing on
+-- open ground: { name, type, x, y, alt }.
+if params.room then
+  local r = params.room
+  local ctry = assert(mission.coalition.blue and mission.coalition.blue.country and mission.coalition.blue.country[1],
+                      "room: blue has no country")
+  ctry.helicopter = ctry.helicopter or {}
+  ctry.helicopter.group = ctry.helicopter.group or {}
+  local gmax, umax = max_ids()
+  local list = ctry.helicopter.group
+  list[#list + 1] = {
+    groupId = gmax + 1, name = r.name, task = "Reconnaissance", tasks = {}, x = r.x, y = r.y, hidden = true,
+    uncontrolled = false, uncontrollable = false, communication = true, start_time = 0, frequency = 305,
+    modulation = 0, radioSet = false,
+    units = { {
+      unitId = umax + 1, name = r.name .. "-1", type = r.type, skill = "Client", x = r.x, y = r.y, alt = r.alt,
+      alt_type = "BARO", speed = 0, heading = 0, psi = 0, livery_id = "default", onboard_num = "010",
+      AddPropAircraft = { SoloFlight = false, NetCrewControlPriority = 1 },
+      callsign = { 1, 9, 1, name = "Enfield91" },
+      payload = { pylons = {}, fuel = 362, flare = 0, chaff = 0, gun = 100 },
+    } },
+    route = { points = { {
+      type = "TakeOffGround", action = "From Ground Area", x = r.x, y = r.y, alt = r.alt, alt_type = "BARO",
+      speed = 0, speed_locked = true, ETA = 0, ETA_locked = true, formation_template = "",
+      task = { id = "ComboTask", params = { tasks = {} } },
+    } } },
+  }
+  mission.requiredModules = mission.requiredModules or {}
+  mission.requiredModules[r.type] = r.type
+end
 for side, b in pairs(params.bullseye or {}) do
   if mission.coalition[side] then mission.coalition[side].bullseye = { x = b.x, y = b.y } end
 end

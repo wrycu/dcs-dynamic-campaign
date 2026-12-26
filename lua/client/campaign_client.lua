@@ -38,6 +38,9 @@ RPC methods (server -> this client):
                         updated in place; nil removes it (so does getting in a jet)
   campaignPhoto(spec)   version 37, the host only (backlog item 50, the darkroom): take pictures of
                         targets with DCS's free camera and its own screenshot; see photo_tick
+  campaignRoom(m)       version 44 (item 41, the briefing room): what the room's screen shows, written to the
+                        files it reads (campaign/room.py; see room below). Version 45: the first time in a mission the map
+                        would open by itself, the server's asked for a place in the room instead
 This client -> server:
   campaignClientHello(version, modules)   on each mission load, so the server knows the script is here;
                         modules (version 31): this PC's Mods/aircraft folders, comma separated.
@@ -54,7 +57,7 @@ network (DCS can't send RPC to itself).
 Lua 5.1 (DCS).
 ]]
 
-local VERSION = 43
+local VERSION = 46
 
 local function log_info(msg) log.write("CAMPAIGN-CLIENT", log.INFO, msg) end
 local function log_error(msg) log.write("CAMPAIGN-CLIENT", log.ERROR, msg) end
@@ -2564,6 +2567,96 @@ function callbacks.onSimulationStop()
   if hotkey_window then pcall(function() hotkey_window:kill() end) end
   campaign_window, hotkey_window = nil, nil
 end
+
+-- ---------- Item 41: the briefing room ----------
+-- The room is the VNAO Ready Room mod, its screen changed by tools/room_install.py to draw what's in two
+-- Lua files beside its scripts: campaign_room_static.lua as it loads, campaign_room_live.lua every
+-- moment. This writes them from campaignRoom({ live =, static = or nil }): data only, numbers and
+-- quoted strings, whatever the server sends. On joining blue it asks for the room instead of the map.
+-- In a function of its own for the limit of 200 locals, as the darkroom.
+(function()
+  local ROOM = "VNAO_Ready_Room"
+  local DIR = lfs.writedir() .. "Mods\\aircraft\\" .. ROOM .. "\\Cockpit\\Scripts\\"
+  local failed
+  local ASK_S = 20      -- the server has this long to put the pilot in the room; then the map opens after all
+  local asked = false   -- once a mission
+
+  local function event(text) pcall(to_server, "campaignWebEvent", "room", text) end
+
+  local function lua(v, depth)
+    local t = type(v)
+    if t == "number" then return v == v and math.abs(v) < 1e9 and string.format("%.5g", v) or "0" end
+    if t == "string" then return (string.format("%q", v):gsub("\\\n", "\\n"):gsub("[\r%z]", "")) end
+    if t == "boolean" then return tostring(v) end
+    if t ~= "table" or depth > 8 then return "nil" end
+    local out = {}
+    if #v > 0 then
+      for i = 1, #v do out[i] = lua(v[i], depth + 1) end
+    else
+      for k, x in pairs(v) do
+        if type(k) == "string" and k:match("^[%a_][%w_]*$") then out[#out + 1] = "[\"" .. k .. "\"]=" .. lua(x, depth + 1) end
+      end
+    end
+    return "{" .. table.concat(out, ",") .. "}"
+  end
+
+  local function save(name, global, v)
+    local f, err = io.open(DIR .. name, "wb")
+    if not f then error(tostring(err)) end
+    f:write(global .. " = " .. lua(v, 0) .. "\n")
+    f:close()
+  end
+
+  function RPC.method.campaignRoom(sender_id, m)
+    if not from_server(sender_id) or type(m) ~= "table" then return end
+    local ok, err = pcall(function()
+      if not lfs.attributes(DIR .. "campaign_room_page.lua") then
+        error("the ready room mod isn't set up here (tools/room_install.py)")
+      end
+      if m.static then save("campaign_room_static.lua", "CAMPAIGN_ROOM_STATIC", m.static) end
+      if m.live then save("campaign_room_live.lua", "CAMPAIGN_ROOM_LIVE", m.live) end
+    end)
+    err = not ok and tostring(err) or nil
+    if err and err ~= failed then log_error("room: " .. err); event(err) end   -- once
+    failed = err
+  end
+
+  -- Is there a room in this mission, with its screen set up on this PC?
+  local function room_here()
+    if not lfs.attributes(DIR .. "campaign_room_page.lua") then return false end
+    for _, side in ipairs({ "blue", 2 }) do
+      local ok, list = pcall(Sim.getAvailableSlots, side)
+      for _, s in pairs(ok and type(list) == "table" and list or {}) do
+        if type(s) == "table" and s.type == ROOM then return true end
+      end
+    end
+    return false
+  end
+
+  -- Just joined blue, and the map's about to open by itself: the room instead. If the server doesn't
+  -- (Fly's open: the ride comes; it's away; DCS said no), the map opens when the wait's over. Being put
+  -- in the room's slot cancels it (watch_slot).
+  local function divert()
+    if asked or not auto_open or os.clock() < auto_open or ride or darkroom.active() then return end
+    asked = true
+    if room_here() then
+      auto_open = os.clock() + ASK_S
+      event("joined")
+    end
+  end
+
+  local stopped = callbacks.onSimulationStop
+  function callbacks.onSimulationStop()
+    asked = false
+    stopped()
+  end
+
+  local frame = callbacks.onSimulationFrame
+  function callbacks.onSimulationFrame()
+    pcall(divert)   -- before the map gets to open
+    frame()
+  end
+end)()
 
 Sim.setUserCallbacks(callbacks)
 log_info("campaign client script loaded (version " .. VERSION .. ")")

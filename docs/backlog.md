@@ -31,6 +31,8 @@ code on that date. Update this list when an item is built, seen in DCS or added.
 - Support (14): ELINT, JTAC.
 - Players: late joiners, a commit while others ride or wait (54); a pilot roster (11).
 - Taxi page (47): take-off order, departure, frequencies, AI wingmen following it.
+- The briefing room (41): first version built 2026-12-25 for the host ([server](server.md#the-briefing-room)), DCS check next. Then: players on
+  other PCs, several in one room, the ride from the room, other maps, walking to the jet.
 - Cartridges for other jets (58); a GPS weapons page for the Viper (51).
 - Live kneeboard updates (39); target photos: zoom, status bar and chat hidden (50); SAM sites out of action for
   days after a DEAD (51); whether players really looked at their target (57).
@@ -39,8 +41,6 @@ code on that date. Update this list when an item is built, seen in DCS or added.
 - AI flights ([air](air.md#not-done-yet)): rules of engagement, an attack floor, parking choice, weapons kept over a respawn, fuel.
 
 **Not started**
-- **A briefing room you sit in (41):** a 3D room in DCS, based on the VNAO Ready Room mod (opt-in; it works in 2.9, can show new pictures at each visit, and the server can move you from it to your jet; the rest of
-  its checks in item 41 come first), with the war and the flight's briefing on its screen; walking to the jet. The map and the ride are built.
 - Knowledge and air defence: what each side detects (10; beliefs about struck targets are done, 28), networked air
   defence (23; abstract scrambles are done), SAM emission control, SAMs that move (25), targets in one of several places (65).
 - Players' say in the war: commander priorities (20), mission requests (21), diverts (24), editing the plan and
@@ -1055,7 +1055,18 @@ the v0.181 download (readme and Lua only; nothing run):
     or only from spectators?~~ **Yes, straight there (2026-12-24, the room probe, as the host):**
     room to a hot Hornet in 8 s and back in 1 s, no clicks, not by way of spectators. Not checked:
     a player who joins from another PC.
-  - **Changing seats:** the user has left seat 1 for other seats with the room staying fine. The one time
+  - **Changing seats (cleared up 2026-12-26):** it works in single player only. The user's own test mission was single player
+    (Tacview's file names say `Host` for hosted ones); hosted, the number keys and `LoSetCommand` do nothing. DCS's
+    `multislot.lua` sends everyone in an aircraft without a pilot in seat 1 to spectators, which fits the loss below. Making
+    seat 1 face the screen with the view settings failed twice: its azimuth turns the room as well. Forcing a real chair (seat 6)
+    failed too: DCS had the player in slot `1_6`, then out within the second, also with the desk's role "airboss" (which
+    `multislot.lua` lets through; the slot list has the seats' display names, so it may not have seen it). So the first
+    seat is now a front-row chair, and the room's 3D model is turned round to match. To be checked in DCS.
+  - **It topples (2026-12-26):** Tacview shows the room on the ground at 700 m but turning 0.7 degrees a second in every
+    mission, the user's too: 44 degrees nose up and 77 of roll after 80 s, and the inside is drawn 120 m behind it. The flight
+    model has no landing gear. Changed to a huge moment of inertia and an inside 40 m behind: **it stands level, on the ground
+    (2026-12-26, Tacview and the user's screenshot).**
+  - **The earlier note:** the user has left seat 1 for other seats with the room staying fine. The one time
     the *server* moved the only player from seat 1 to seat 2 (`force_player_slot`, slot `4` to `4_2`,
     2026-12-24) the room was destroyed (`pilot dead`, `crash`) and they landed in spectators. So don't move
     pilots between seats from the server; it doesn't show that a room dies whenever seat 1 empties. Not
@@ -1066,13 +1077,13 @@ the v0.181 download (readme and Lua only; nothing run):
   - ~~Do changed slides also show within one mission?~~ **No (2026-12-24):** neither while seated
     nor after going to the jet and back. The pictures are fixed for the mission once the room has
     been shown. But see the next point.
-  - **A picture whose name DCS hasn't loaded yet does show, mid-mission (2026-12-24, `!names`):**
+  - **A picture whose name DCS hasn't loaded yet does show, mid-mission (2026-12-24, `-names`):**
     with a changed `slide_page.lua` that takes a number from a file, three visits in one mission
     showed three fresh pictures. The files must exist when DCS starts (placeholders, overwritten
     later): a file made during the mission is `texture ... not found`. Pictures written after the
     mission had loaded, 2 s before entering the room, showed. So the screen can have the war as it
     is at each visit, from a pool of numbered files, one used up per update until the next mission.
-  - ~~Can it change while seated, and without changing the mod?~~ **Yes (2026-12-25, `!live`):** DCS
+  - ~~Can it change while seated, and without changing the mod?~~ **Yes (2026-12-25, `-live`):** DCS
     reads each slide when it's first shown, not ahead, then keeps it for the mission. A slide nobody
     has looked at yet can be overwritten, while seated or between visits, and shows when stepped to.
     So the unmodified mod's 20 slides are a pool of up to 20 pictures a mission, and no changed copy
@@ -1080,7 +1091,7 @@ the v0.181 download (readme and Lua only; nothing run):
     starts at slide 1 again, which then shows its old picture. A script can step the
     slides (below). Not checked: getting the pictures to players on other PCs (the files are read from each
     player's own disk).
-  - **A live screen without slides works (2026-12-25, `!screen`, hosted):** with a few lines added to two of
+  - **A live screen without slides works (2026-12-25, `-screen`, hosted):** with a few lines added to two of
     the mod's scripts, the screen drew our map picture with text and symbols on it. Text, places and the number of
     symbols changed while seated (read from a local file within 0.25 s), and were up to date after a trip to
     the jet. No pool to use up, but it needs a changed copy of the mod. The symbol

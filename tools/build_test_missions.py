@@ -187,7 +187,8 @@ def build(template: Path, out: Path, name: str, rel_script: str, preamble: str, 
 
         out.mkdir(parents=True, exist_ok=True)
         dest = out / name
-        with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
+        part = out / f"{name}.part"   # whole or not at all: DCS may be about to load it
+        with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
             z.write(tmpd / "mission", "mission")
             z.write(tmpd / "warehouses", "warehouses")
             if has_dict:
@@ -201,6 +202,7 @@ def build(template: Path, out: Path, name: str, rel_script: str, preamble: str, 
                     z.writestr(info, data)
             for name, data in (files or {}).items():
                 z.writestr(name, data)
+        part.replace(dest)
     return dest
 
 

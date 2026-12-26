@@ -2638,16 +2638,16 @@ mission? Standalone (`lua/devtools/room_probe.lua`); needs the mod, hosted from 
 ```bash
 python3 -m tools.room_probe
 cp build/campaign-room.miz "$SG/Missions/campaign-dev/"
-cp lua/devtools/room_probe.lua "$SG/Scripts/Hooks/"
+cp lua/devtools/room_probe.lua "$SG/Scripts/Hooks/aa_room_probe.lua"
 ```
 
 1. Restart DCS (Hooks load at its start). MULTIPLAYER > New server, `campaign-dev/campaign-room.miz`.
-2. Pick blue, unpause if it's paused, and type `!go` in chat. It puts you in the room.
-3. Follow the messages. When asked, look at the screen and type `!logo` or `!photos`. The moves are automatic.
+2. Pick blue, unpause if it's paused, and type `-go` in chat. It puts you in the room.
+3. Follow the messages. When asked, look at the screen and type `-logo` or `-photos`. The moves are automatic.
    If a move leaves you outside the cockpit for 20 s, it asks you to press Fly (and logs that it had to).
-4. At "Done" the slides are in their normal order. Then `rm "$SG/Scripts/Hooks/room_probe.lua"`.
+4. At "Done" the slides are in their normal order. Then `rm "$SG/Scripts/Hooks/aa_room_probe.lua"`.
 
-Results: the `ROOM-PROBE` lines in dcs.log, `RESULT` for each answer. `!stop` ends it early and puts the slides back. It
+Results: the `ROOM-PROBE` lines in dcs.log, `RESULT` for each answer. `-stop` ends it early and puts the slides back. It
 only tests the host; a player who joins from another PC is a later check.
 
 **Result (2026-12-24, hosted):** room to Hornet and back: OK, straight there, no clicks. Slides changed on disk: still the
@@ -2655,7 +2655,7 @@ old picture, both while seated and after coming back. Second seat: failed, the r
 player landed in spectators; the run was ended there, so "jet from the second seat" is untested. That was a move by the
 server; changing seats yourself is fine. What it means: item 41.
 
-### The filename test (`!names`)
+### The filename test (`-names`)
 
 DCS keeps a slide it has loaded for the whole mission. Does it load one whose *name* it hasn't seen, on coming back to the
 room? Uses a changed copy of the mod's `slide_page.lua`, made from the installed one (no license: keep it in `build/`).
@@ -2667,8 +2667,8 @@ cp -n "$PG" "$PG.orig"
 cp -r build/room-slides/. "$SG/"
 ```
 
-1. Restart DCS, host `campaign-dev/campaign-room.miz`, pick blue, **stay in spectators**, type `!names`.
-2. Three visits to the room: read the big code on slide 1, press Right, read slide 2, type `!see F0 N0` (what you see; X
+1. Restart DCS, host `campaign-dev/campaign-room.miz`, pick blue, **stay in spectators**, type `-names`.
+2. Three visits to the room: read the big code on slide 1, press Right, read slide 2, type `-see F0 N0` (what you see; X
    for blank). It moves you to the Hornet and back between visits.
 3. Slide 1 is a file that was there when DCS started, overwritten just before the visit (Fn: works; Pn: old content).
    Slide 2 didn't exist when DCS started (Nn: works). An old number: the screen page didn't run again, or read an old
@@ -2679,14 +2679,14 @@ Undo:
 
 ```bash
 mv "$PG.orig" "$PG"
-rm -r "$SG/room-probe" "$RR/Cockpit/Scripts/room_probe_next.lua" "$RR"/DROP_SLIDES_HERE/brief_* "$SG/Scripts/Hooks/room_probe.lua"
+rm -r "$SG/room-probe" "$RR/Cockpit/Scripts/room_probe_next.lua" "$RR"/DROP_SLIDES_HERE/brief_* "$SG/Scripts/Hooks/aa_room_probe.lua"
 ```
 
 **Result (2026-12-24, hosted):** F0, F1, F2 on slide 1: overwritten files work, at every visit, also before the first one. Slide 2
 broken each time (`texture 'brief_new_0.tga' not found`): files made after DCS starts aren't found. The cockpit script can
 log, and read the new number each time.
 
-### The seated test (`!live`)
+### The seated test (`-live`)
 
 Can the screen change while you sit there, with the mod **unmodified**? DCS reads a slide at some point before or as it's
 shown, then keeps it for the mission. One it hasn't read yet can be overwritten and stepped to: no changed copy of the mod
@@ -2700,27 +2700,27 @@ cp build/campaign-room.miz "$SG/Missions/campaign-dev/"
 cp -r build/room-live/. "$SG/"
 ```
 
-1. Restart DCS, host `campaign-dev/campaign-room.miz`, pick blue, **take no seat**, type `!live`. It puts you in the room.
+1. Restart DCS, host `campaign-dev/campaign-room.miz`, pick blue, **take no seat**, type `-live`. It puts you in the room.
 2. Follow the messages. Each slide has a big code and its round's colour: A red, B green, C blue, D brown. It asks for the first
-   slide of the new colour (`!see B2`; X for none). Going a slide too far does no harm: the log has which one is showing.
+   slide of the new colour (`-see B2`; X for none). Going a slide too far does no harm: the log has which one is showing.
 3. B2 and C9: slides are read as they're shown, so every update can be seen at once. B4, say: DCS reads two slides ahead, so
    an update has to skip those. X for both: no updates while seated. D15: updates between visits work too.
 
 Results: the `RESULT` and `slide showing` lines of `ROOM-PROBE` in dcs.log. Undo:
 
 ```bash
-cp "$RR/slides.orig/"* "$RR/DROP_SLIDES_HERE/" && rm -r "$RR/slides.orig" "$SG/room-probe" "$SG/Scripts/Hooks/room_probe.lua"
+cp "$RR/slides.orig/"* "$RR/DROP_SLIDES_HERE/" && rm -r "$RR/slides.orig" "$SG/room-probe" "$SG/Scripts/Hooks/aa_room_probe.lua"
 ```
 
 **Result (2026-12-25, hosted):** A1, B2, C9, D15, all as hoped: slides are read as they're first shown, none ahead. The screen
 can change while seated, and between visits, with the mod unmodified. Coming back to the room starts at slide 1 again.
 
-**First try (2026-12-24, hosted), spoiled:** the player was in the room for 25 s before `!live`, so slides 1 to about 4 were the
+**First try (2026-12-24, hosted), spoiled:** the player was in the room for 25 s before `-live`, so slides 1 to about 4 were the
 mod's own, already loaded. The only codes seen were C5 and C6, on the last visit: written while seated, and read before leaving
 for the jet (D had replaced them on disk by the next visit). So DCS does pick up files written while someone's seated; how far
 ahead it reads is open. The test now refuses to start after an earlier visit, and logs the slide showing.
 
-### The live screen test (`!screen`)
+### The live screen test (`-screen`)
 
 Can the screen be a live map instead of slides: a map picture with text and symbols on it that change while you sit there?
 Adds a few lines to two of the mod's scripts (copies made from the installed ones; no license: keep them in `build/`), which
@@ -2734,8 +2734,8 @@ cp -n "$SS/Indicator/init.lua" "$SS/Indicator/init.lua.orig"
 cp -r build/room-screen/. "$SG/"
 ```
 
-1. Restart DCS, host `campaign-dev/campaign-room.miz`, pick blue, **stay in spectators**, type `!screen`.
-2. Five questions, each answered with two words after `!see` (X for anything missing). All well: `K7 A`, `M3 D`, `4 yes`,
+1. Restart DCS, host `campaign-dev/campaign-room.miz`, pick blue, **stay in spectators**, type `-screen`.
+2. Five questions, each answered with two words after `-see` (X for anything missing). All well: `K7 A`, `M3 D`, `4 yes`,
    `yes yes`, `P9 B`. The fourth turns the map off and presses the mod's "next slide" from a script (the fallback that needs
    no change to the mod).
 
@@ -2745,9 +2745,79 @@ line: the changed scripts didn't run. Undo:
 ```bash
 mv "$SS/device/SlideScreen.lua.orig" "$SS/device/SlideScreen.lua"
 mv "$SS/Indicator/init.lua.orig" "$SS/Indicator/init.lua"
-rm "$RR"/Cockpit/Scripts/room_live_*.lua "$RR/DROP_SLIDES_HERE/room_live_map.tga" "$SG/Scripts/Hooks/room_probe.lua"
+rm "$RR"/Cockpit/Scripts/room_live_*.lua "$RR/DROP_SLIDES_HERE/room_live_map.tga" "$SG/Scripts/Hooks/aa_room_probe.lua"
 ```
 
 **Result (2026-12-25, hosted):** `K7 A`, `M3 D`, `4 no`, `yes` (second word missing or X), `P9 B`. So the live map works, on entering, while
 seated and on coming back. Open: how smooth the glide was (it did move there), and whether the picture changed when the slides were
 stepped from the script (the slide number did: 1, 2, 3).
+
+## The briefing room, first version (item 41)
+
+The real war on the room's screen, in the real campaign. Hosted from your DCS, about 10 minutes. DCS closed, the server stopped:
+
+```bash
+python3 -m tools.room_install                      # also clears the probe away
+cp lua/client/campaign_client.lua "$SG/Scripts/Hooks/"     # version 46
+sed -i 's/^briefing_room = false/briefing_room = true/' config/campaign.toml
+```
+
+Start the server (`python3 -m campaign.server --scenario southern_syria`) and host its mission as usual. The mission loaded has no room yet: the next one the server builds has it, so join a flight
+on the war map and commit it (or, for a new campaign, `--new` builds one with the room).
+
+1. Pick blue, take no slot, close the slot screen. Do you end up in the room without typing anything (else `-room`), in the middle of the front row, facing the screen?
+2. The map: are the ground colours, front, water, roads, names and symbols there? Compare with `python3 -m tools.room_preview`
+   (`build/room.png`). **A screenshot please**: the text's size and width are guesses.
+3. The text on the right: your flight's briefing, readable from the chair, nothing cut off or running into the map?
+4. Stay a minute: do the time and the flights move? Any stutter?
+5. Ctrl+Shift+F8: does the war map open over the room, and close again?
+6. When it says FLY IS OPEN: Fly on the war map. Straight into your jet?
+
+Results: `ROOM` in the server's log; `CAMPAIGN-ROOM` and `CAMPAIGN-CLIENT` lines in dcs.log. Undo: `python3 -m tools.room_install --undo`,
+and `briefing_room = false`.
+
+**First try (2026-12-26, hosted):** the room wasn't reached: `-room` answered "Leave your jet first" twice, going by the slot from the mission before
+(fixed: it asks DCS). The ride for Enfield 1 stopped 20 m from its stand (King Abdullah II, spot 47), but DCS put both jets 1.8 km away. Cause not known
+yet. The room stands 44 m from the wingman's stand and 9 m from the Humvee's way, but nobody was in it. Now the server asks DCS whether the
+flight's stands are free before the player goes in (waits, then clears the ground crews there), and says where the jet ended up. **Look for:** `RIDE ... stands
+... free` or `aren't free`, then `is on its stand` or `DCS put it at`.
+
+**Second try (2026-12-26, client script 45):** joining blue went into the room by itself, and the screen loaded; DCS then crashed as it first drew it.
+The dump: "%s" given the number 140.0. DCS keeps a text parameter that reads as a number as a number, and one of the wrapped lines was only
+"140" ("Syria 140"). Fixed in `campaign_room_device.lua` (never such a text) and `campaign/room.py`; the simulated DCS in
+`tests/lua/test_room.lua` now does the same. Install again: `python3 -m tools.room_install`.
+
+**Third try (2026-12-26, client script 45):** in the room, no crash. It seemed to be in the air, and the seats couldn't be changed, though they
+could in the user's own (single player) mission. Tacview: it stands at 700 m but topples, 44 degrees nose up and 77 of roll after 80 s, with its
+inside drawn 120 m behind it. Now (client script 46, and `room_install` again) it should stand still, on grass away from the ramp, with
+seat 1 facing the screen. **Look for:** is the floor level, and still level after two minutes? Outside, is the ground at floor height?
+The server's log says how the ground lies (`ROOM stands at`), and Tacview has the room's angles.
+
+**Fourth try (2026-12-26, client script 46, in VR):** the room stands still on level ground, but the pilot and the map were outside it. From the
+screenshot: turning seat 1 turned the eye and the map about the room's origin and left the room as it was. Both are now given the other
+way round. The letters were 2.5 times too wide (so text was cut off and names ran together): narrowed. Install again
+(`room_install`); nothing else changed. **Look for:** middle of the front row, the map on the projector screen, all the text on it. Do the
+number keys move you in VR?
+
+**Fifth try (2026-12-26, in VR):** in a front-row chair, facing away from the screen. It was only the view of seat 1, and the user wants the real slot.
+Now the server forces slot `<unit>_6` with the mod's own seats untouched. **Look for** in the server's log: `seat 6, and 6 s later in slot`:
+`1_6` is the real chair, `none` means DCS threw the player out (then they're put in seat 1). Needs `room_install`, and a server and DCS restart.
+
+**Sixth try (2026-12-26):** put in `1_6`, thrown out the same second, then in seat 1 as the fallback. Now the module's first seat is the chair
+(the slot list's first entry says "Pilot 5"), with the room's model turned round. `room_install`, then restart the server and DCS.
+**Look for:** in the front row, facing the projector screen with the map on it, and the room itself whole (fans, clock, lights in place).
+
+**Sixth try's result:** in the right chair, facing the screen. But the map didn't seem to update. New data was written every 6 s
+(it should be 3 s; fixed), and the reader works outside DCS, but its log didn't say whether it went on reading. At real time and 140 nm from
+bottom to top, a jet moves about 7% of the map's height a minute, so it may only have been slow to see.
+
+**Seventh try:** the screen's clock now has seconds, and the reader logs its updates. Restart the server, `room_install`, start DCS.
+The mission to host should be the campaign's already: wait for `BASE ... is up to date` in the server's log, then host
+`campaign-dev/campaign-southern_syria.miz`. **Look for:** no second mission load; in the room, the clock at the top right of the map moving
+every 3 s. In `dcs.log`: `CAMPAIGN-ROOM ... update 1`, `update 2`, `update 3 on the screen`, then every 20th; or `update failed`. If the log's updates
+go on and the clock on the screen stands still, DCS isn't redrawing it.
+
+**Seventh try's result (2026-12-26):** one mission load, straight into the room, and the times tick (updates 3 s apart in `dcs.log`, no error).
+In the sixth try they really had stood still, and the cause isn't known: the error guard caught nothing this time. One difference left: the sixth
+try's room was in a mission the server had loaded over another. **Look for** after a Commit (which reloads): do the times still tick? If not,
+the last `CAMPAIGN-ROOM` lines in `dcs.log` say where it stopped.

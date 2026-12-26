@@ -1,0 +1,94 @@
+"""Draw the briefing room's screen (campaign/room.py) from the campaign save, without DCS.
+
+    python3 -m tools.room_preview                  # nobody's flight: the ones to join
+    python3 -m tools.room_preview "Enfield 7"      # as that flight's lead sees it
+
+Writes build/room.png. It runs the client script's and the room's own Lua (tests/lua/test_room.lua) and
+draws the elements they make, so what's wrong there is wrong here; only DCS's fonts are guessed. The save
+is only read.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
+
+from campaign import persist, room
+from campaign.geography import load_geography
+from campaign.model import Side
+from campaign.scenario_file import load_scenario_def
+from campaign.server import AIRBASES_CACHE
+from campaign.settings import ServerConfig
+from campaign.theater import load_theater, theater_dir
+from campaign.warmap import Picture, territory
+from tests.test_room import run_screen
+
+ROOT = Path(__file__).resolve().parent.parent
+PX = 1000   # pixels to a metre
+
+
+def draw(lines: list[str], out: Path) -> None:
+    w, h = (int(x * PX) for x in room.SCREEN)
+    img = Image.new("RGB", (w, h))
+    d = ImageDraw.Draw(img)
+
+    def at(u: str | float, v: str | float) -> tuple[float, float]:
+        return w / 2 + float(u) * PX, h / 2 - float(v) * PX
+    for ln in lines:
+        if ln.startswith("TRI "):
+            p = ln.split()[1:]
+            d.polygon([at(p[i], p[i + 1]) for i in (3, 5, 7)], fill=tuple(int(float(c)) for c in p[:3]))
+        elif ln.startswith("TEXT "):
+            _, u, v, size, align, text = ln.split(" ", 5)
+            d.text(at(u, v), text, font=ImageFont.load_default(size=float(size) * PX), fill="white",
+                   anchor="lm" if align == "LeftCenter" else "mm")
+    img.save(out)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("flight", nargs="?", help="a player flight's callsign or id")
+    ap.add_argument("--save", type=Path, default=Path(ServerConfig().save))
+    ap.add_argument("--out", type=Path, default=ROOT / "build" / "room.png")
+    args = ap.parse_args()
+    snap = persist.load(args.save)
+    st = snap.state
+    sd = load_scenario_def(ROOT / "data" / "scenarios" / f"{snap.extra['scenario']}.toml")
+    th = load_theater(theater_dir(sd.map) / "map.json")
+    cache = AIRBASES_CACHE / f"{st.theater_map.lower()}.json"
+    off = float((json.loads(cache.read_text()) if cache.exists() else {}).get("tod_offset") or 0.0)
+    me, routes = None, []
+    if args.flight:
+        f = next((f for f in st.flights.values() if args.flight.lower() in (f.id.lower(), f.callsign.lower())), None)
+        if f is None:
+            raise SystemExit("no such flight; players': " + ", ".join(sorted(
+                f.callsign for f in st.flights.values() if f.player_preferred)))
+        me = f.player_seats[1] = "preview"
+    held = {s: [th.objectives[o].pos for o, x in st.objectives.items() if x.owner is s and o in th.objectives]
+            for s in (Side.BLUE, Side.RED)}
+    t0 = time.perf_counter()
+    pic = Picture(st, th, Side.BLUE, magvar=sd.magvar, side_names=getattr(sd, "side_names", None) or {}, me=me,
+                  tod_offset=off, terrain=territory(held[Side.BLUE], held[Side.RED]))
+    spec = pic.build()
+    if me:
+        routes = [[p for p, _, _ in pic._plan(f)]]
+    view = room.choose_view(pic._centre(), routes)
+    t1 = time.perf_counter()
+    live = room.live_picture(pic, spec, view)
+    t2 = time.perf_counter()
+    static = room.static_picture(pic, view, load_geography(theater_dir(sd.map)))
+    t3 = time.perf_counter()
+    lines = run_screen({"live": live, "static": static})
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    draw(lines, args.out)
+    kb = {k: len(json.dumps(v, separators=(",", ":"))) / 1000 for k, v in (("live", live), ("static", static))}
+    print(f"{args.out}: {lines[-1]}; live {kb['live']:.0f} kB in {(t2 - t1) * 1000:.0f} ms (the war map's picture "
+          f"{(t1 - t0) * 1000:.0f} ms before it), static {kb['static']:.0f} kB in {(t3 - t2) * 1000:.0f} ms")
+    print("symbols:", {k: len(v) // 2 for k, v in live["symbols"].items()}, "labels:", len(live["labels"]))
+
+
+if __name__ == "__main__":
+    main()

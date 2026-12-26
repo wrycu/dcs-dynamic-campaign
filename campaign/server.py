@@ -60,12 +60,15 @@ from .spawner import GroundSpawner
 from .victory import Result
 from . import comms as comms_mod
 from .weather import CampaignWeather, climate_for
+from .room import BriefingRoom
 from .warmap import Picture, WarMap
 
 log = logging.getLogger("campaign")
 
 DEFAULT_CONFIG = Path("config/campaign.toml")
 DEFAULT_LOG = Path("build/logs/server.log")
+FIRST_WAIT_S = 6         # DCS's scripts reconnect every 5 s: by then it's known whether it has a mission open
+FIRST_TRIES = 20         # how often it's asked again, FIRST_WAIT_S apart, while it has
 AIRBASES_CACHE = Path("build/cache/airbases")   # DCS's airbases, per map, for previews (tools/kneeboard_preview.py)
 
 
@@ -245,6 +248,8 @@ class Engine:
         self.ahead_s = float((snap.extra if snap else {}).get("ahead_s") or 0.0)
         # The last mission loaded to catch DCS's clock up to the campaign's, if it's this run's.
         self.caught_up = False
+        self.first_lacks_jets = False   # the file to host was built with flights committed: without their jets
+        self.refreshing = False
         self.comms.seed = self.campaign_id   # each campaign's frequencies its own
         self.fresh = snap is None
         if self.fresh and scenario.start is not None:
@@ -516,6 +521,9 @@ class Engine:
                         self.warmap.tod_offset = self.wx.tod_offset()   # times of day are the campaign's
                     off_by = self.time_off(info) if new_run else None
                     other = self.not_ours(info)
+                    if not other and new_run and self.first_lacks_jets and self.session is not None \
+                            and self.session.loaded_file.lower() == self.session.base_name().lower() and self.session.waiting():
+                        other = "without the committed flights' jets"
                     if other:
                         off_by = math.inf if off_by is None else off_by
             except (BridgeError, asyncio.TimeoutError) as e:
@@ -591,6 +599,34 @@ class Engine:
         self.caught_up = True
         return await self.session.catch_up(when)
 
+    async def refresh_first(self) -> None:
+        """Bring the file to host (campaign-<scenario>.miz) up to the campaign's time, weather, bases and
+        briefing room, so the first mission loaded needn't be replaced (catch_up). Never while DCS has a
+        mission open: that could be the one."""
+        if self.session is None or self.scenario.start is None or self.calendar() is None or self.over or self.refreshing:
+            return
+        self.refreshing = True
+        try:
+            for _ in range(FIRST_TRIES):
+                await asyncio.sleep(FIRST_WAIT_S)
+                if self.bridge is None or self.bridge.connected(Src.MISSION) or self.session.building:
+                    return
+                if self.bridge.connected(Src.HOOKS):
+                    try:
+                        if as_list(await self.hooks_call("players", {})):   # hosting: loading one, or paused in it
+                            continue
+                    except (BridgeError, asyncio.TimeoutError):
+                        continue
+                path = await self.session.build_first()
+                self.first_lacks_jets = bool(self.session.waiting())
+                log.info("BASE %s is up to date: host it in DCS%s", path,
+                         " (it's replaced once: a flight is committed, and its jets need DCS)" if self.first_lacks_jets else "")
+                return
+        except (Exception, SystemExit) as e:  # noqa: BLE001 - the first mission is replaced then, as before
+            log.warning("BASE the mission to host couldn't be brought up to date: %s", e)
+        finally:
+            self.refreshing = False
+
     def cache_airbases(self) -> None:
         """DCS's airbases (ids, runways, elevation), the weather and the mission clock's offset, for previews made
         without DCS (tools/kneeboard_preview.py). Never raises."""
@@ -606,6 +642,7 @@ class Engine:
         log.info("DISCONNECT %s", conn.src)
         if conn.src == Src.MISSION:
             self.save_if_due(force=True)
+            self.background(self.refresh_first())   # if that was the end of it: ready for the next time
 
     def on_message(self, conn: Connection, env: Envelope) -> None:
         if env.type == "telemetry":
@@ -617,6 +654,7 @@ class Engine:
             self.on_player(env.data)
 
     def on_telemetry(self, t: float | None, data: dict[str, Any]) -> None:
+        data = BriefingRoom.strip(data)   # players in the briefing room aren't in the war
         self.players = [p for p in as_list(data.get("players")) if isinstance(p, dict)]
         if t is not None:
             self.model_t = float(t)
@@ -629,6 +667,8 @@ class Engine:
         self.air_bubble.observe(data)
 
     def on_event(self, data: dict[str, Any]) -> None:
+        if BriefingRoom.is_ours(data):
+            return
         kind = data.get("kind")
         if kind in ("unit_killed", "kill", "birth", "takeoff", "land", "ejection", "unit_removed"):
             u = data.get("unit") or data.get("victim") or {}
@@ -891,6 +931,8 @@ class Engine:
                          "server loads it in place of whatever mission is running", path)
             except (Exception, SystemExit) as e:  # noqa: BLE001 - the server runs without it
                 log.error("BASE the campaign's mission couldn't be built: %s", e)
+        else:
+            self.background(self.refresh_first())
         reporter = asyncio.create_task(self.report_loop())
         try:
             await stop.wait()

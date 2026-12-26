@@ -6,7 +6,7 @@ a live map, with text and symbols that change while the pilot sits there, and no
 Writes build/room-screen/, laid out like Saved Games/DCS, to copy over it. It holds changed copies of
 two of the installed VNAO Ready Room mod's scripts, a few lines added at the end of each: the mod has
 no license, so they stay in build/ (never commit or share them). What they load is ours:
-lua/devtools/room_live_device.lua and room_live_page.lua. The test is `!screen` in
+lua/devtools/room_live_device.lua and room_live_page.lua. The test is `-screen` in
 lua/devtools/room_probe.lua; the steps are in docs/testing-in-dcs.md.
 """
 from __future__ import annotations

@@ -5,7 +5,7 @@ seen the name of, in the middle of a mission?
 
 Writes build/room-slides/, laid out like Saved Games/DCS, to copy over it. It holds a changed copy of
 the installed VNAO Ready Room mod's slide_page.lua: the mod has no license, so the copy stays in
-build/ (never commit or share it). The test is `!names` in lua/devtools/room_probe.lua; the steps are
+build/ (never commit or share it). The test is `-names` in lua/devtools/room_probe.lua; the steps are
 in docs/testing-in-dcs.md.
 """
 from __future__ import annotations

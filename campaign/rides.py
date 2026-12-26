@@ -71,6 +71,10 @@ SETTLE_POLL_S = 0.5        # checked this often,
 NEWEST_GAP_S = 2.0         # then this long after: F7 cycles newest first, and in Run 67 the base's 44-man
                            # garrison spawned in the same second, so F7 walked its soldiers, never the Humvee
 PARK_S = 1.5               # parked this long at a jet before its rider goes in
+CLEAR_POLL_S = 0.5         # before a player's put in, DCS is asked this often whether the flight's stands are free,
+CLEAR_WAIT_S = 3.0         # for this long after their stand-ins go, and again after the crews round them do
+SPOT_WAIT_S = 30.0         # the player's jet looked for this long after that,
+SPOT_FAR_M = 30.0          # and this far from its stand, DCS parked it somewhere else
 ENTER_S = 0.5              # in the slot this long before the client script enters the cockpit
 POS_S = 0.25               # the Humvee's position to the riders' client scripts this often
 STUCK_S = 20.0             # not moving this long: tell the riders
@@ -836,6 +840,71 @@ class Rides:
         first = f.spawn is not SpawnState.SPAWNED
         await self.take_down([j for j in jets if j.seat == seat or (first and j.slot is None)])
 
+    async def busy_stands(self, f: Flight, jets: list[RideJet]) -> list[int] | None:
+        """Which of the jets' stands DCS doesn't count as free now; None if it can't say."""
+        try:
+            res = await self.e.mission_call("query", {"what": "parking", "airbase": self.airbase(f), "free_only": True})
+        except (BridgeError, asyncio.TimeoutError):
+            return None
+        free = {s.get("term") for s in as_list((res or {}).get("spots") if isinstance(res, dict) else None)
+                if isinstance(s, dict)}
+        return [j.term for j in jets if j.term is not None and j.term not in free] if free else None
+
+    async def clear_stands(self, f: Flight) -> None:
+        """The flight's stands free in DCS before its first player goes in: DCS parks the jets somewhere
+        else if they aren't (2026-12-26: a mile from where the Humvee stopped). Its stand-ins have gone just
+        now: wait for DCS to notice, and if it still says no, the ground crews there go too."""
+        jets = [j for j in self.jets.get(f.id, []) if j.term is not None]
+        if not jets or f.spawn is SpawnState.SPAWNED:
+            return
+        loop = asyncio.get_running_loop()
+        for crews in (False, True):
+            if crews:
+                dressing = getattr(getattr(self.e, "session", None), "dressing", None)
+                keys = [k for k, c in dressing.crews.items() if c.flight_id == f.id] if dressing is not None else []
+                log.warning("RIDE %s: DCS says stands %s aren't free: clearing %d ground crews", f.callsign, busy, len(keys))
+                for k in keys:
+                    await dressing.undress(k)
+            until = loop.time() + CLEAR_WAIT_S
+            while True:
+                busy = await self.busy_stands(f, jets)
+                if not busy:
+                    log.info("RIDE %s: stands %s %s", f.callsign, [j.term for j in jets],
+                             "free" if busy is not None else "not known to be free")
+                    return
+                if loop.time() >= until:
+                    break
+                await asyncio.sleep(CLEAR_POLL_S)
+        log.warning("RIDE %s: stands %s still aren't free: DCS may park its jets elsewhere", f.callsign, busy)
+
+    async def check_spot(self, f: Flight, seat: int, pid: int) -> None:
+        """Where DCS put the player's jet, against its stand: logged, and the player told if it's elsewhere."""
+        jet = next((j for j in self.jets.get(f.id, []) if j.seat == seat), None)
+        if jet is None or not f.client_group:
+            return
+        loop = asyncio.get_running_loop()
+        until = loop.time() + SPOT_WAIT_S
+        while loop.time() < until:
+            await asyncio.sleep(1.0)
+            try:
+                res = await self.e.mission_call("query", {"what": "group", "group": f.client_group})
+            except (BridgeError, asyncio.TimeoutError):
+                continue
+            u = next((u for u in as_list((res or {}).get("units")) if isinstance(u, dict) and u.get("name") == jet.unit), None)
+            p = u.get("pos") if u else None
+            if not isinstance(p, dict):
+                continue
+            at = Pos(float(p["x"]), float(p["y"]))
+            far = _dist(at, jet.pos)
+            if far <= SPOT_FAR_M:
+                log.info("RIDE %s is on its stand (%s, %.0f m)", jet.unit, jet.term, far)
+            else:
+                log.warning("RIDE %s: DCS put it at (%.0f, %.0f), %.0f m from its stand %s at (%.0f, %.0f)", jet.unit,
+                            at.x, at.y, far, jet.term, jet.pos.x, jet.pos.y)
+                await self.reply(pid, f"DCS parked {jet.unit} {far / 1852:.1f} nm from its stand: the taxi page starts "
+                                      "from the wrong place", Precedence.FLASH, Station.OPS)
+            return
+
     def done_with(self, f: Flight) -> None:
         """The flight took off, or went to the AI: no more stand-ins, rides or stops for it."""
         for pid in [p for p, fid in self.held.items() if fid == f.id]:
@@ -969,8 +1038,8 @@ class Rides:
                 continue
             pid, slot = p["id"], str(p.get("slot") or "")
             self.slot_of[pid] = slot
-            if slot.isdigit() and slot != "0":
-                self._wait(ucid, f"in a jet (slot {slot})")
+            if slot not in ("", "0"):   # a jet, or the briefing room (its seats are "4_1"): Fly takes them from there
+                self._wait(ucid, f"in a jet or the briefing room (slot {slot})")
                 continue
             if p.get("side") != 2:
                 self._wait(ucid, f"side {p.get('side')}, not blue")
@@ -1306,6 +1375,7 @@ class Rides:
             await self.reply(rider.pid, f"Someone else is in {me}", Precedence.FLASH, Station.OPS)
             return
         await self.getting_in(f, rider.seat)
+        await self.clear_stands(f)
         try:
             res = await self.e.hooks_call("force_slot", {"player_id": rider.pid, "side": 2, "slot": slot})
         except (BridgeError, asyncio.TimeoutError) as e:
@@ -1321,3 +1391,4 @@ class Rides:
         await asyncio.sleep(ENTER_S)
         await self.rpc(rider.pid, "campaignEnter")
         log.info("RIDE player %s into %s (slot %s)", rider.pid, me, slot)
+        self.e.background(self.check_spot(f, rider.seat, rider.pid))

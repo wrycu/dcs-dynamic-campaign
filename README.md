@@ -17,14 +17,18 @@ The 3D briefing room (in development, optional) is **not our work**. It's the
 
 What we changed, starting from v0.181:
 
-| File, under `Cockpit/Scripts/SlideScreen` | Change |
+| File | Change |
 |---|---|
-| `device/SlideScreen.lua` | A line at the end that loads our script, which reads what the screen should show |
-| `Indicator/init.lua` | Lines at the end that add our page, a live map drawn over the slides |
+| `Cockpit/Scripts/SlideScreen/device/SlideScreen.lua` | A line at the end that loads our script, which reads what the screen should show |
+| `Cockpit/Scripts/SlideScreen/Indicator/init.lua` | Lines at the end that add our page, a live map drawn over the slides |
+| `Views.lua` | Lines at the end: the first seat is a front-row chair (swapped with the briefer's), all seats turned with the room, and the inside drawn 40 m behind the unit at ground level, instead of 120 m behind and 6 m below |
+| `VNAO_Ready_Room.lua` | The first seat and the sixth swapped, so the pilot's is a chair |
+| `Cockpit/Scripts/device_init.lua` | The slide screen's place, turned with the room |
+| `Shapes/Cockpit_VNAO_Ready_Room.EDM` | The room turned 180 degrees about its middle, so the chairs face the way DCS faces the pilot |
+| `entry.lua` | A far larger moment of inertia, so the room doesn't slowly topple over |
 
-Those two scripts of ours are in this repository ([room_live_device.lua](lua/devtools/room_live_device.lua) and
-[room_live_page.lua](lua/devtools/room_live_page.lua)). An earlier test also changed the picture names in
-`Indicator/slide_page.lua`; that change isn't used any more.
+The scripts those lines load are ours and in this repository ([lua/room](lua/room)); `tools/room_install.py` makes the changes
+and undoes them. An earlier test also changed the picture names in `Indicator/slide_page.lua`; that change isn't used any more.
 
 The mod came without a license, so its rights stay with its authors, and this project's license doesn't cover it. None of its
 files, original or modified, are in this repository: our tools make the changes to a copy of the mod you installed yourself.

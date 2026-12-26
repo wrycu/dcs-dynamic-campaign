@@ -1,0 +1,447 @@
+import asyncio
+import re
+import shutil
+import struct
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+from campaign import room
+from campaign.geography import Geography, WaterGrid
+from campaign.model import Battle, FlightState, GroundRole, Pos, Side
+from campaign.room import BriefingRoom, View, choose_view, clip, dots, live_picture, static_picture
+from campaign.settings import server_config
+from campaign.warmap import NM, Picture, territory
+from tests.test_session import FakeEngine
+from tests.test_warmap import World
+from tools import room_install
+from tools.build_test_missions import lua_value
+
+ROOT = Path(__file__).resolve().parents[1]
+LUAJIT = shutil.which("luajit")
+K = 1000
+
+
+def picture(w, me=None):
+    st, th = w.state, w.theater
+    pos = lambda side: [th.objectives[o].pos for o, s in st.objectives.items() if s.owner is side]
+    pic = Picture(st, th, Side.BLUE, side_names={Side.BLUE: "Coalition"}, me=me,
+                  terrain=territory(pos(Side.BLUE), pos(Side.RED)))
+    return pic, pic.build()
+
+
+def area(flat):
+    return sum((flat[i + 2] - flat[i]) * (flat[i + 3] - flat[i + 1]) for i in range(0, len(flat), 4))
+
+
+class ScreenTests(unittest.TestCase):
+    def setUp(self):
+        self.w = World()
+        self.view = View(Pos(0, 0), 200 * K)
+
+    def test_north_is_up_and_the_map_is_on_the_left(self):
+        self.assertEqual(self.view(0, 0), (room.MAP_U, 0))
+        u, v = self.view(100 * K, 100 * K)   # the north-east corner
+        self.assertAlmostEqual(u, room.MAP_U + 0.6)
+        self.assertAlmostEqual(v, 0.6)
+        self.assertAlmostEqual(self.view.box[0], -0.9)
+
+    def test_the_view_takes_in_the_flights_and_the_fighting(self):
+        v = choose_view(Pos(0, 0), [[Pos(0, -100 * K), Pos(50 * K, 100 * K)]])
+        for p in (Pos(0, 0), Pos(0, -100 * K), Pos(50 * K, 100 * K)):
+            self.assertTrue(v.inside(*v(p.x, p.y)))
+        self.assertEqual(choose_view(Pos(5, 5), []).across, 140 * NM)
+        self.assertEqual(choose_view(None, [[Pos(0, 0)]]).across, 100 * NM)          # never closer
+        self.assertEqual(choose_view(None, [[Pos(0, 0), Pos(0, 2000 * K)]]).across, 240 * NM)
+
+    def test_clip(self):
+        box = (0, 0, 1, 1)
+        self.assertEqual(clip((-1, 0.5), (2, 0.5), box), (0, 0.5, 1, 0.5))
+        self.assertIsNone(clip((-1, 2), (2, 2), box))
+        self.assertEqual(clip((0.2, 0.2), (0.4, 0.4), box), (0.2, 0.2, 0.4, 0.4))
+
+    def test_dots_are_even_and_end_at_the_ends(self):
+        d = dots([(0, 0), (1, 0), (1, 1)], 5)
+        self.assertEqual([(round(a, 3), round(b, 3)) for a, b in d], [(0, 0), (0.5, 0), (1, 0), (1, 0.5), (1, 1)])
+
+    def test_the_ground_is_painted_by_holder(self):
+        pic, _ = picture(self.w)
+        g = Geography(water=WaterGrid(-100 * K, -100 * K, 1000, [[150, 51]] * 201))   # water from y = 50 km on
+        s = static_picture(pic, View(Pos(10 * K, 0), 40 * K), None)   # inside the shaded ground
+        fills = {f["color"]: f["v"] for f in s["fills"]}
+        self.assertAlmostEqual(area(fills["blue"]), 1.2 * 0.6, delta=0.05)   # the front is in the middle
+        self.assertAlmostEqual(area(fills["red"]), 1.2 * 0.6, delta=0.05)
+        self.assertLess(len(fills["blue"]) / 4, 150)
+        water = {f["color"]: f["v"] for f in static_picture(pic, self.view, g)["fills"]}["water"]
+        self.assertAlmostEqual(area(water), 1.2 * 0.3, delta=0.02)
+        self.assertEqual(len(water), 4)    # the same strip all the way: one rectangle
+        box = self.view.box
+        for i in range(0, len(water), 4):
+            self.assertGreaterEqual(water[i], box[0] - 1e-3)
+            self.assertLessEqual(water[i + 2], box[2] + 1e-3)
+
+    def test_what_moves_is_what_the_side_believes(self):
+        w = self.w
+        w.unit("ours", Side.BLUE, 0, -5 * K, {"M-2 Bradley": 12}, GroundRole.MECH)
+        w.unit("seen", Side.RED, 0, 5 * K, {"T-72B": 20}, GroundRole.ARMOR)
+        w.unit("unseen", Side.RED, 0, 90 * K, {"T-72B": 20}, GroundRole.ARMOR)
+        w.flight("uzi", "blue_sq", FlightState.ENROUTE, Pos(10 * K, -30 * K), player=True)
+        pic, spec = picture(w)
+        live = live_picture(pic, spec, self.view)
+        self.assertEqual({k: len(v) // 2 for k, v in live["symbols"].items()},
+                         {"ground_blue": 1, "ground_red": 1, "air_player": 1})
+        self.assertIn("UZI", [x["t"] for x in live["labels"]])
+        self.w.state.battles["b"] = Battle("east_town", Side.BLUE, 0.0)
+        pic, spec = picture(w)
+        self.assertEqual(len(live_picture(pic, spec, self.view)["symbols"]["battle"]), 2)
+
+    def test_names_do_not_run_into_each_other(self):
+        from tests.test_warmap import obj
+        from campaign.model import ObjectiveState, ObjectiveType
+        for i in range(6):   # airbases 1 km apart, as round Damascus
+            self.w.theater.objectives[f"ab{i}"] = obj(f"ab{i}", i * K, -60 * K, ObjectiveType.AIRBASE)
+            self.w.state.objectives[f"ab{i}"] = ObjectiveState(f"ab{i}", Side.BLUE)
+        s = static_picture(picture(self.w)[0], self.view, None)
+        self.assertEqual(sum(len(b["v"]) // 2 for b in s["bases"]), 7)    # all drawn (red_ab is off the map)
+        names = s["labels"]
+        for i, a in enumerate(names):
+            for b in names[i + 1:]:
+                self.assertFalse(abs(a["v"] - b["v"]) < 0.024 and abs(a["u"] - b["u"]) < 0.04, (a, b))
+
+    def test_a_flight_hours_away_is_briefed_and_airborne_ones_not_offered(self):
+        w = self.w
+        f = w.flight("uzi", "blue_sq", FlightState.PLANNED, takeoff=w.state.clock + 9 * 3600, player=True)
+        f.player_seats = {1: "me"}
+        w.flight("colt", "blue_sq", FlightState.ENROUTE, Pos(0, -30 * K), player=True)
+        pic, spec = picture(w, me="me")
+        self.assertTrue(any(t.startswith("UZI: 2x FA-18C") for t in live_picture(pic, spec, self.view)["text"]))
+        pic, spec = picture(w)
+        self.assertFalse(any("COLT" in t for t in live_picture(pic, spec, self.view)["text"]))
+
+    def test_the_players_flight_is_briefed(self):
+        w = self.w
+        f = w.flight("uzi", "blue_sq", FlightState.PLANNED, takeoff=w.state.clock + 3600, player=True)
+        f.player_seats = {1: "me"}
+        pic, spec = picture(w, me="me")
+        live = live_picture(pic, spec, self.view)
+        self.assertEqual(len(live["symbols"]["route"]), 2 * room.ROUTE_DOTS)
+        self.assertIn("YOUR FLIGHT: UZI-1", live["text"])
+        self.assertTrue(any("commits it" in t for t in live["text"]))
+        self.assertTrue(all(len(t) <= room.CHARS for t in live["text"]))
+        self.assertLessEqual(len(live["text"]), room.LINES)
+        pic, spec = picture(w)
+        self.assertTrue(any(t.startswith("FLIGHTS TO JOIN") for t in live_picture(pic, spec, self.view)["text"]))
+
+    def test_a_number_is_not_left_on_a_line_of_its_own(self):
+        for n in range(1, 60):
+            lines = room.wrap("x" * n + " objectives, Syria 140", " ")
+            self.assertFalse([ln for ln in lines if ln.strip().isdigit()], lines)
+            self.assertTrue(all(len(ln) <= room.CHARS for ln in lines))
+            self.assertIn("Syria 140", " ".join(ln.strip() for ln in lines))
+
+    def test_no_more_than_the_screen_has(self):
+        for i in range(80):
+            self.w.unit(f"u{i}", Side.BLUE, i * 500, -5 * K, {"M-2 Bradley": 12}, GroundRole.MECH)
+        pic, spec = picture(self.w)
+        self.assertEqual(len(live_picture(pic, spec, self.view)["symbols"]["ground_blue"]), 2 * room.POOL["ground_blue"])
+
+    def test_the_screens_pools_are_the_servers(self):
+        text = (ROOT / "lua/room/campaign_room_pool.lua").read_text()
+        self.assertEqual({k: int(n) for k, n in re.findall(r'kind = "(\w+)", n = (\d+)', text)}, room.POOL)
+        self.assertIn(f"CAMPAIGN_ROOM_LABELS = {room.LABELS}\n", text)
+        self.assertIn(f"CAMPAIGN_ROOM_LINES = {room.LINES}\n", text)
+
+
+class RoomEngine(FakeEngine):
+    def __init__(self, w):
+        super().__init__(w)
+        self.w = w
+        self.settings.server.briefing_room = True
+        self.scenario = None
+        self.now = 0.0
+        self.warmap.clock = lambda: self.now
+        self.session = SimpleNamespace(rides=SimpleNamespace(slot_of={}))
+
+    players: list = []
+
+    async def hooks_call(self, op, data):
+        if op == "players":
+            return self.players
+        if op == "force_slot":
+            self.players = [{"id": data["player_id"], "side": 2, "slot": data["slot"]}]
+        return await super().hooks_call(op, data)
+
+    def rpcs(self):
+        return [d["args"][0] for _, op, d in self.calls if op == "client_rpc" and d["method"] == "campaignRoom"]
+
+
+class RoomTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.e = RoomEngine(World())
+        self.r = BriefingRoom(self.e)
+        self.r.geography = Geography()
+        self.hello(room.ROOM_VERSION)
+        self.r.on_mission({"Briefing room": [{"id": "44", "skill": "Client"}]})
+
+    def hello(self, version):
+        from campaign.warmap import Viewer
+        self.e.warmap.viewers[7] = Viewer(7, version=version)
+        self.e.warmap.ucids[7] = "abc"
+
+    async def test_sent_often_only_to_those_inside(self):
+        await self.r.tick()
+        self.assertIn("static", self.e.rpcs()[0])
+        self.e.now = 5
+        await self.r.tick()
+        self.assertEqual(len(self.e.rpcs()), 1)          # outside: every 30 s
+        self.r.on_player({"kind": "player_slot", "player_id": 7, "slot": "44_3"})   # any seat
+        await self.r.tick()
+        self.e.now = 8
+        await self.r.tick()
+        self.assertEqual(len(self.e.rpcs()), 3)
+        self.assertNotIn("static", self.e.rpcs()[-1])    # as before: not again
+        self.e.now = 10.9
+        await self.r.tick()                              # a tick a hair early isn't missed
+        self.assertEqual(len(self.e.rpcs()), 4)
+        self.assertRegex(self.e.rpcs()[-1]["live"]["text"][0], r"^Day \d+  \d\d:\d\d:\d\d")   # to the second
+        self.e.state.objectives["east_town"].owner = Side.BLUE
+        self.e.now = 14
+        await self.r.tick()
+        self.assertIn("static", self.e.rpcs()[-1])       # the front has moved
+        self.r.on_player({"kind": "player_slot", "player_id": 7, "slot": "12"})
+        self.assertEqual(self.r.inside, set())
+
+    async def test_an_old_client_script_gets_nothing(self):
+        self.hello(43)
+        await self.r.tick()
+        self.assertEqual(self.e.rpcs(), [])
+        await self.r.enter(7)
+        self.assertFalse(any(op == "force_slot" for _, op, _ in self.e.calls))
+
+    async def test_walking_in(self):
+        self.e.session.rides.slot_of[7] = "3"   # their jet in the mission before this one: no matter
+        await self.r.enter(7)
+        ops = [(op, d.get("slot") or d.get("method")) for _, op, d in self.e.calls]
+        self.assertEqual(ops, [("client_rpc", "campaignRoom"), ("force_slot", "44"), ("client_rpc", "campaignEnter")])
+        self.e.calls.clear()
+        self.e.players = [{"id": 7, "side": 2, "slot": "12"}]
+        await self.r.enter(7)       # not out of a jet
+        self.assertFalse(any(op == "force_slot" for _, op, _ in self.e.calls))
+
+    async def test_the_ground_under_it_is_logged_once(self):
+        async def heights(pts):
+            asked.append(pts)
+            return {i: 700.0 + i / 10 for i, _ in enumerate(pts)}
+        asked = []
+        self.e.session.ground_heights = heights
+        self.e.scenario = SimpleNamespace(theater=SimpleNamespace(map="Syria"))
+        with self.assertLogs("campaign", "INFO") as logs:
+            await self.r.enter(7)
+            await self.r.enter(7)
+        self.assertEqual(len(asked), 1)
+        self.assertIn("the ground there 700.0 m, under its inside 700.1 to 700.6 m", "\n".join(logs.output))
+
+    async def test_joining_blue_goes_to_the_room(self):
+        asks = {"kind": "client_web", "player_id": 7, "stage": "room", "detail": "joined"}
+        groups = {"Briefing room": [{"id": "44", "skill": "Client"}]}
+        forced = lambda: [d["slot"] for _, op, d in self.e.calls if op == "force_slot"]
+
+        async def settle():
+            await asyncio.gather(*self.e.tasks)
+            self.e.players = []     # and out of it again
+        self.r.on_player(asks)
+        await settle()
+        self.assertEqual(forced(), ["44"])
+        self.r.on_player({"kind": "mission_load", "stage": "begin"})   # the next mission: asked before its slots are known
+        self.r.on_player(asks)
+        await settle()
+        self.assertEqual(forced(), ["44"])
+        self.r.on_mission({"Briefing room": [{"id": "9"}]})
+        await settle()
+        self.assertEqual(forced(), ["44", "9"])
+        f = self.e.w.flight("uzi", "blue_sq", FlightState.PLANNED, takeoff=self.e.state.clock + 3600, player=True)
+        f.committed, f.player_seats = True, {1: "abc"}
+        self.e.session.rides.can_ride = lambda pid: True
+        self.r.on_player(asks)            # an hour to go: the room to wait in
+        await settle()
+        self.assertEqual(forced(), ["44", "9", "9"])
+        f.takeoff_time = self.e.state.clock + 60
+        self.r.on_player(asks)            # Fly is open: the ride
+        await settle()
+        self.assertEqual(forced(), ["44", "9", "9"])
+        self.r.on_mission({})             # a mission without the room
+        self.r.on_player(asks)
+        self.r.on_mission(groups)
+
+    def test_the_room_is_not_in_the_war(self):
+        me = {"type": room.ROOM_TYPE, "name": "Briefing room-1", "player": "Tim"}
+        jet = {"type": "FA-18C_hornet", "name": "Uzi 4-1", "player": "Al"}
+        self.assertEqual(BriefingRoom.strip({"players": [me, jet], "groups": []}), {"players": [jet], "groups": []})
+        self.assertTrue(BriefingRoom.is_ours({"kind": "birth", "unit": me}))
+        self.assertFalse(BriefingRoom.is_ours({"kind": "birth", "unit": jet}))
+        self.assertFalse(BriefingRoom.is_ours({"kind": "menu_select", "key": "status"}))
+
+    def test_off_unless_asked_for(self):
+        self.assertFalse(server_config({}).briefing_room)
+        self.e.settings.server.briefing_room = False
+        self.assertIsNone(self.r.for_mission("Syria"))
+        self.e.settings.server.briefing_room = True
+        self.assertIsNone(self.r.for_mission("Caucasus"))   # no spot there yet
+
+
+
+
+SCREEN = "{sx_l =  -0.78,\r\n sy_l =  1.62,\r\n sz_l =  2.65,\r\n ry_l =  180}"
+
+
+class InstallTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.sg = Path(self.tmp.name)
+        self.own = {}
+        for rel, (needs, _) in room_install.CHANGES.items():
+            (self.sg / rel).parent.mkdir(parents=True, exist_ok=True)
+            self.own[rel] = f"-- the mod's\r\n{SCREEN if rel.name == 'device_init.lua' else needs}".encode()
+        self.own[room_install.MODEL] = b"EDM\n" + room_install.NODES + b"rest"
+        for rel, own in self.own.items():
+            (self.sg / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.sg / rel).write_bytes(own)
+
+    def files(self):
+        return sorted(p.relative_to(self.sg) for p in self.sg.rglob("*") if p.is_file())
+
+    def test_install_again_and_undo(self):
+        room_install.install(self.sg)
+        first = {f: (self.sg / f).read_bytes() for f in self.files()}
+        room_install.install(self.sg)
+        self.assertEqual({f: (self.sg / f).read_bytes() for f in self.files()}, first)
+        for rel, own in self.own.items():
+            if rel not in (*room_install.REPLACE, room_install.MODEL):
+                self.assertTrue((self.sg / rel).read_bytes().startswith(own + b"\r\n" + room_install.MARK.encode()))
+        self.assertIn(b"{1e12, 1e12, 1e12, 100}", (self.sg / room_install.MOD / "entry.lua").read_bytes())
+        model = (self.sg / room_install.MODEL).read_bytes()
+        self.assertEqual((model[:4], model[-4:], len(model)), (b"EDM\n", b"rest", len(self.own[room_install.MODEL]) + 128))
+        room_install.undo(self.sg)
+        self.assertEqual({f: (self.sg / f).read_bytes() for f in self.files()}, self.own)
+
+    def test_after_the_probe(self):
+        for rel, own in list(self.own.items())[:2]:   # the probe's changes in, the originals beside them
+            shutil.copy(self.sg / rel, room_install.original(self.sg / rel))
+            (self.sg / rel).write_bytes(own + b"\r\n-- Room probe (item 41)\r\n")
+        room_install.install(self.sg)
+        for rel, own in self.own.items():
+            self.assertNotIn(b"Room probe", (self.sg / rel).read_bytes())
+            self.assertEqual(room_install.original(self.sg / rel).read_bytes(), own)
+
+    def test_another_version_is_left_alone(self):
+        rel = list(self.own)[1]
+        (self.sg / rel).write_bytes(b"something else")
+        with self.assertRaises(SystemExit):
+            room_install.install(self.sg)
+        self.assertEqual(len(self.files()), len(self.own))   # nothing written
+
+
+    @unittest.skipUnless(LUAJIT, "luajit not installed")
+    def test_the_pilots_seat_is_a_chair_facing_the_screen(self):
+        """The eye, the slide screen and the model are turned round together, and the first seat is a front-row chair."""
+        room_install.install(self.sg)
+        lua = """ViewSettings, SnapViews = {Cockpit = {}}, {}
+        for s = 1, 25 do
+          ViewSettings.Cockpit[s] = {CockpitLocalPointAzimuth = s > 1 and 180 or 0}
+          SnapViews[s] = {[13] = {x_trans = s > 1 and 3.324 or 0.97, z_trans = s == 6 and 2.546 or 4.9}}
+        end
+        """ + room_install.VIEWS + """
+        for _, s in ipairs({1, 6}) do
+          print(ViewSettings.Cockpit[s].CockpitLocalPointAzimuth, SnapViews[s][13].x_trans, SnapViews[s][13].z_trans)
+        end"""
+        out = subprocess.run([LUAJIT, "-e", lua], capture_output=True, text=True, check=True).stdout.split()
+        chair, podium = [float(v) for v in out[:3]], [float(v) for v in out[3:]]
+        m = struct.unpack("<5I16dI", room_install.TURNED)[5:21]
+        turned = lambda x, z: (round(x * m[0] + m[12], 3), round(z * m[10] + m[14], 3))    # as DCS moves the model's points
+        self.assertEqual((chair[0], tuple(chair[1:])), (0, turned(3.324, 2.546)))          # azimuth 0: looks along +x
+        self.assertEqual((podium[0], tuple(podium[1:])), (180, turned(0.97, 4.9)))
+        screen = (self.sg / room_install.SCRIPTS / "device_init.lua").read_text()
+        num = lambda k: float(re.search(k + r"_l =\s+([-\d.]+)", screen).group(1))
+        self.assertEqual((round(1 + num("sx"), 2), num("sz")), turned(0.22, 2.65))           # on the projector screen
+        self.assertGreater(1 + num("sx"), chair[1])                                       # which is in front
+
+    def test_what_an_earlier_version_changed_is_put_back(self):
+        for rel in room_install.EARLIER:
+            (self.sg / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.sg / rel).write_bytes(b"changed")
+            room_install.original(self.sg / rel).write_bytes(b"theirs")
+        room_install.install(self.sg)
+        for rel in room_install.EARLIER:
+            self.assertEqual((self.sg / rel).read_bytes(), b"theirs")
+            self.assertFalse(room_install.original(self.sg / rel).exists())
+
+
+def run_screen(message, client=ROOT / "lua/client/campaign_client.lua"):
+    """What the room's screen shows for a campaignRoom message: tests/lua/test_room.lua's lines."""
+    with tempfile.TemporaryDirectory() as tmp:
+        scripts = Path(tmp) / room_install.SCRIPTS
+        (scripts / "SlideScreen/Indicator").mkdir(parents=True)
+        (scripts / "SlideScreen/Indicator/definitions.lua").write_text(
+            "screenHalfSize = 0.6\nscreenHalfSizeX = 0.9\nfunction AddElement(o) Add(o) end\n")
+        for name in room_install.OURS:
+            shutil.copy(ROOT / "lua/room" / name, scripts)
+        msg = Path(tmp) / "message.lua"
+        msg.write_text("return " + lua_value(message))
+        r = subprocess.run([LUAJIT, str(ROOT / "tests/lua/test_room.lua"), tmp, str(msg), str(client)],
+                           capture_output=True, text=True, timeout=30)
+        if r.returncode:
+            raise AssertionError(r.stdout[-2000:] + r.stderr)
+        return r.stdout.splitlines()
+
+
+@unittest.skipUnless(LUAJIT, "luajit not installed")
+class EndToEndTests(unittest.TestCase):
+    def test_text_that_is_a_number_does_not_crash_dcs(self):
+        """2026-12-26: "Syria 140" wrapped, a line of its own for "140": DCS kept it as a number and drew it with %s."""
+        live = {"view": "x", "symbols": {}, "text": ["   140", "0x10", " 1e5 ", "nan", "", "fine"],
+                "labels": [{"t": "3", "u": 0, "v": 0}, {"t": "TGT", "u": 0, "v": 0.1}]}
+        text = "\n".join(run_screen({"live": live}))
+        for want in ("   140", "fine", "TGT"):
+            self.assertIn(want, text)
+
+    def test_the_screen_shows_what_the_server_sent(self):
+        w = World()
+        w.unit("ours", Side.BLUE, 0, -5 * K, {"M-2 Bradley": 12}, GroundRole.MECH)
+        f = w.flight("uzi", "blue_sq", FlightState.PLANNED, takeoff=w.state.clock + 3600, player=True)
+        f.player_seats = {1: "me"}
+        w.theater.objectives["west_town"].name = 'A "quoted"\nname \\ here'
+        pic, spec = picture(w, me="me")
+        view = View(Pos(0, 0), 200 * K)
+        lines = run_screen({"static": static_picture(pic, view, Geography()), "live": live_picture(pic, spec, view)})
+        text = "\n".join(lines)
+        self.assertNotIn("failed", text)
+        self.assertIn("YOUR FLIGHT: UZI-1", text)
+        self.assertIn("Blue Ab", text)
+        self.assertIn(' here', text)
+        ours = [ln.split() for ln in lines if ln.startswith("TRI 70 145 255 ")]
+        self.assertEqual(len(ours), 2)   # one square: two triangles, where the formation is
+        us = [float(x) for t in ours for x in t[4::2]]
+        self.assertAlmostEqual((min(us) + max(us)) / 2, view(0, -5 * K)[0], places=3)
+
+
+@unittest.skipUnless(LUAJIT, "luajit not installed")
+class MissionTests(unittest.TestCase):
+    def test_the_room_goes_in_the_mission(self):
+        from campaign import base_mission
+        from tools.build_test_missions import build
+        with tempfile.TemporaryDirectory() as tmp:
+            spec = {"name": room.GROUP, "type": room.ROOM_TYPE, "x": 1.5, "y": 2.5, "alt": 700.0}
+            path = build(base_mission.skeleton_for("Syria"), Path(tmp), "r.miz", "lua/mission/campaign_bridge.lua", "", "x",
+                         None, True, None, {"drop_players": True, "room": spec}, {}, None, False, embed=True)
+            import zipfile
+            text = zipfile.ZipFile(path).read("mission").decode()
+        self.assertEqual(text.count('["type"] = "VNAO_Ready_Room"'), 1)
+        self.assertIn('["VNAO_Ready_Room"] = "VNAO_Ready_Room"', text)
+        self.assertIn('["name"] = "Briefing room"', text)
+
+
+if __name__ == "__main__":
+    unittest.main()

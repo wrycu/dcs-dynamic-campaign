@@ -57,6 +57,7 @@ from .dressing import Dressing
 from .warmap import Picture
 from .wrecks import Wrecks
 from .rides import Rides
+from .room import BriefingRoom
 from .seats import FLY_OPEN_S, LATE_S, group_label, leave_seat, seat_name, seat_of, shrink
 
 if TYPE_CHECKING:
@@ -211,6 +212,7 @@ class Session:
         self.damage = Damage(engine)                   # bridges and sites destroyed, put back down near players (item 15)
         self.wrecks = Wrecks(engine)                   # vehicles destroyed, their wrecks in later missions (item 15)
         self.darkroom = Darkroom(engine, self)          # target photos for the kneeboard (item 50)
+        self.room = BriefingRoom(engine)                # the 3D briefing room (item 41)
 
     @property
     def st(self):
@@ -352,9 +354,23 @@ class Session:
         air_start(group, pos, alt, heading)
         log.info("SESSION air_start: %s starts in the air at %s, %.0f ft", group["name"], spec, alt / 0.3048)
 
-    async def build(self, name: str | None = None) -> str:
+    def waiting(self) -> list[Flight]:
+        """The committed flights whose jets a new mission needs."""
+        return [f for f in self.committed() if f.state is FlightState.PLANNED and f.spawn is not SpawnState.SPAWNED]
+
+    async def build_first(self) -> str:
+        """The campaign's own file (base_name), the one to host, as the campaign is now, without DCS:
+        so without the committed flights' jets (their stands come from DCS)."""
+        self.building = True
+        try:
+            return await self.build(self.base_name(), jets=False)
+        finally:
+            self.building = False
+
+    async def build(self, name: str | None = None, jets: bool = True) -> str:
         """Write the session mission for every committed flight still on the ground (``name``: to
-        that file instead of the next session file); returns the file name the Hooks load."""
+        that file instead of the next session file; ``jets``: False for none of them); returns the
+        file name the Hooks load."""
         from tools.build_test_missions import build
         template, out, auto, rel = self.paths()
         if name is not None:
@@ -364,7 +380,7 @@ class Session:
         cal = getattr(self.e, "calendar", None)
         stamp = cal() if cal is not None else None
         # The loaded mission (its clock, if there's no calendar yet; its map): none before DCS is up.
-        info = await self.e.mission_call("query", {"what": "mission"}) if stamp is None or self.committed() else {}
+        info = await self.e.mission_call("query", {"what": "mission"}) if stamp is None or (jets and self.committed()) else {}
         info = info if isinstance(info, dict) else {}
         if stamp is not None:   # the campaign's date and time
             stamp = stamp.replace(microsecond=0)
@@ -378,9 +394,7 @@ class Session:
         self.build_weather = wx.summary(stamp) if wx is not None else None
         groups, files, used = [], {}, {}
         cold = self.e.settings.server.player_start == "cold"
-        for f in sorted(self.committed(), key=lambda f: f.takeoff_time):
-            if f.state is not FlightState.PLANNED or f.spawn is SpawnState.SPAWNED:
-                continue
+        for f in sorted(self.waiting() if jets else [], key=lambda f: f.takeoff_time):
             sq = self.st.squadrons[f.squadron_id]
             self.e.prepare_flight(f)
             takeoff = await self.e.takeoff_for(f, skip=used.setdefault(sq.base_id, set()), take_dressing=False,
@@ -418,6 +432,9 @@ class Session:
         if getattr(self.e.settings.server, "see_all", False):   # test aid: the F10 map shows everything
             extra["forced_options"] = {**(extra.get("forced_options") or {}), **base_mission.SEE_ALL_OPTIONS}
             log.info("SESSION see_all: the F10 map shows every unit, labelled")
+        room = self.room.for_mission(self.st.theater_map)
+        if room is not None:
+            extra["room"] = room
         if wx is not None:
             extra["weather"] = wx.patch(stamp)
             log.info("SESSION weather: %s", wx.text(stamp))
@@ -596,11 +613,13 @@ class Session:
                 log.info("SESSION player %s (%s) rides to %s", player_id, self.pilot(ucid), me)
                 return text
         await self.rides.getting_in(f, seat)
+        await self.rides.clear_stands(f)
         res = await self.e.hooks_call("force_slot", {"player_id": player_id, "side": 2, "slot": slot})
         if not (isinstance(res, dict) and res.get("ok")):
             return f"DCS didn't move you into {me}: pick blue in the slot list first (spectators are fine), or take {me} there"
         await self.e.hooks_call("client_rpc", {"player_id": player_id, "method": "campaignEnter", "args": []})
         log.info("SESSION player %s (%s) into %s (slot %s)", player_id, self.pilot(ucid), me, slot)
+        self.e.background(self.rides.check_spot(f, seat, player_id))
         return f"Into {me}: {f.mission}, take-off {self.tod(f.takeoff_time)}"
 
     # ----- the mission, slots and events -----
@@ -617,6 +636,7 @@ class Session:
             log.warning("SESSION can't list the mission's Client groups (%s): committed flights keep waiting", e)
             return
         groups = {g.get("name"): as_list(g.get("units")) for g in as_list((res or {}).get("groups")) if isinstance(g, dict)}
+        self.room.on_mission(groups)
         for f in self.committed():
             units = groups.get(f.client_group)
             if f.state is not FlightState.PLANNED:   # flown: done with its jets
@@ -711,6 +731,7 @@ class Session:
     def on_player(self, data: dict[str, Any]) -> None:
         """A player took a campaign slot from the slot list: a free seat is theirs now. Also the
         Hooks' mission_load: the file DCS has loaded."""
+        self.room.on_player(data)
         self.darkroom.on_player(data)   # the darkroom loaded, the host's photos
         if data.get("kind") == "mission_load" and data.get("file") and data.get("stage") in ("begin", "end", "start"):
             self.loaded_file = str(data["file"]).replace("/", "\\").rsplit("\\", 1)[-1]
@@ -748,6 +769,7 @@ class Session:
                 self.rides.done_with(f)
                 f.committed, f.slots, f.client_group = False, {}, None
         self.rides.tick()
+        await self.room.tick()
         await self.dressing.tick()
         await self.works.tick()
         await self.camps.tick()

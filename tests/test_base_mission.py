@@ -246,6 +246,20 @@ class Session(test_session.SessionTests):
         self.assertEqual((args[9]["date"], args[9]["start_time"]), ({"Year": 2024, "Month": 6, "Day": 1}, 8 * 3600))
         self.assertEqual(self.w.state.session_builds, 0)               # the session files' turn unchanged
 
+    async def test_built_without_the_committed_flights_when_dcs_is_not_there(self):
+        self.e.calendar = lambda: dt.datetime(2024, 6, 1, 9, 0)
+        self.e.scenario = mock.Mock(name="sc", theater_map="Syria")
+        self.e.scenario.name = "southern_syria"
+        self.e.scenario.base_mission.return_value = {}
+        f = self.f
+        f.committed, f.client_group = True, "before"
+        self.assertEqual(self.s.waiting(), [f])
+        with mock.patch("tools.build_test_missions.build", return_value=Path("out.miz")) as b:
+            await self.s.build_first()
+        self.assertEqual((b.call_args.args[2], b.call_args.args[9]["client_groups"]), ("campaign-southern_syria.miz", []))
+        self.assertFalse([c for c in self.e.calls if c[1] == "query"])
+        self.assertEqual((f.client_group, f.committed, self.s.building), ("before", True, False))
+
     async def test_never_built_over_the_mission_dcs_has_loaded(self):
         self.assertEqual(self.s.paths()[2], "campaign-session-a.miz")
         self.s.on_player({"kind": "mission_load", "stage": "end",
@@ -262,8 +276,20 @@ class Stub:
     def __init__(self):
         self.loaded = []
 
+        self.first, self.building, self.jets, self.loaded_file = 0, False, [], ""
+
     def rebuild_block(self):
         return ""
+
+    def waiting(self):
+        return self.jets
+
+    def base_name(self):
+        return "campaign-x.miz"
+
+    async def build_first(self):
+        self.first += 1
+        return self.base_name()
 
     async def catch_up(self, when):
         self.loaded.append(when)
@@ -296,6 +322,37 @@ class NewCampaignTests(unittest.IsolatedAsyncioTestCase):
         e.scenario.start = None
         self.assertEqual(e.not_ours({}), "")                                 # a scenario without a base
 
+    async def refresh(self, e, connected=(), players=()):
+        async def hooks(op, data):
+            return list(players)
+        e.hooks_call = hooks
+        e.bridge = mock.Mock(connected=lambda src: src in connected)
+        with mock.patch("campaign.server.FIRST_WAIT_S", 0):
+            await e.refresh_first()
+        return e.session.first
+
+    async def test_the_file_to_host_is_brought_up_to_date_unless_dcs_has_a_mission_open(self):
+        from campaign.protocol import Src
+        self.assertEqual(await self.refresh(self.make()), 1)                                 # DCS isn't running
+        self.assertEqual(await self.refresh(self.make(), {Src.HOOKS}), 1)                    # it's at its menu
+        self.assertEqual(await self.refresh(self.make(), {Src.HOOKS}, [{"id": 1}]), 0)       # paused in a mission
+        self.assertEqual(await self.refresh(self.make(), {Src.HOOKS, Src.MISSION}), 0)
+
+    async def test_the_file_to_host_is_replaced_if_a_flight_is_committed(self):
+        for hosted, loads in (("Campaign-X.miz", 1), ("campaign-session-a.miz", 0)):
+            e = self.make()
+            e.session.jets = ["uzi"]
+            await self.refresh(e)
+            e.session.loaded_file = hosted
+            async def mission_call(op, data, real=e._mission_call, mark=e.campaign_id):
+                if op == "query" and data.get("what") == "mission":
+                    return {"date": {"Year": 2024, "Month": 6, "Day": 1}, "abs": 8 * 3600, "campaign": mark}
+                return await real(op, data)
+            e._mission_call = mission_call
+            e.session.on_mission = mock.AsyncMock()
+            await test_server.EngineTests.connect(self, e)
+            self.assertEqual(len(e.session.loaded), loads, hosted)
+
     async def test_a_new_campaign_replaces_the_mission_running(self):
         e = self.make()
         async def mission_call(op, data, real=e._mission_call):
@@ -315,6 +372,7 @@ def load_tests(loader, tests, pattern):
     for case in (ParamsTests, PatchTests, TypeTemplateTests, EmbedTests, NewCampaignTests):
         suite.addTests(loader.loadTestsFromTestCase(case))
     suite.addTest(Session("test_the_base_needs_no_dcs"))
+    suite.addTest(Session("test_built_without_the_committed_flights_when_dcs_is_not_there"))
     suite.addTest(Session("test_never_built_over_the_mission_dcs_has_loaded"))
     return suite
 

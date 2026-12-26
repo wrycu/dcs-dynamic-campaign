@@ -126,7 +126,10 @@ comes up at another time** (the template after a server restart, or any mission 
 at the campaign's date, time and weather, with the committed flights' jets, announces it (FLASH)
 and loads it in 15 s, as Commit does. Not while a player is in a jet (it says so in the log and
 carries on), and once only: if the mission it loaded is off too, it warns (`TIME ...`) and
-carries on. A save from before the calendar takes it from the first mission it sees.
+carries on. **The file to host is kept up to date** so that isn't needed: with a saved campaign, about 6 s after the
+server starts, and after a mission ends, it rebuilds `campaign-<scenario>.miz` at the campaign's time, with its weather, bases
+and briefing room (`BASE ... is up to date` in the log). Start the server, wait for that line, then host. It leaves the file alone while DCS has a
+mission open. With a flight committed there's still one more load: its jets are placed with DCS running. A save from before the calendar takes it from the first mission it sees.
 
 ## Comms
 
@@ -222,6 +225,27 @@ and tankers: frequencies, TACAN, levels) and **Traffic** (the message log, newes
 counts what's not been seen). The client wraps the text and shows what fits. Below the tabs: the
 last button's result, then what was clicked on the map. Selecting a flight players can join or
 fly switches to Flights. Older scripts get the panel as one text.
+
+### The briefing room
+
+A 3D room in DCS with the war on its screen (item 41, `campaign/room.py`): the map (who holds what, the front, water, roads,
+airbases) with units, flights and air defence moving on it, as your side believes them, and beside it your flight's briefing, or
+the flights to join. Off by default: it needs the VNAO Ready Room mod ([credits](../README.md#credits)) **on the server and on every
+player's PC**; a player without it can't join a mission that has the room. So far it's only been built for the host, on Syria.
+
+1. Install the mod in `Saved Games/DCS/Mods/aircraft`, then `python3 -m tools.room_install` (with DCS closed; `--undo` puts the mod back).
+   Client script 46. After an update of ours, run it again and restart DCS.
+2. `briefing_room = true` in `[server]`. The room is in the missions the server builds from then on.
+3. Join blue. The first time in each mission you go straight into the room, where the war map would have opened by itself (unless your
+   flight's Fly is open: then the ride comes). If that fails, the map opens after 20 s. Back in spectators, `-room` or the "Briefing room"
+   slot takes you in again. You sit in the middle of the front row, facing
+   the screen: it's the room's pilot seat. Ctrl+Shift+F8 opens the war map there, to join, commit and fly. Fly goes straight
+   to the jet, without the ride.
+
+What moves is refreshed every `map_live_s`. The clock beside the map has seconds, so you can see that it is; the units move at the war's pace, so slowly in real time. The ground, the front and the airbases are drawn as you enter: after a capture, leave
+and come back to see them. Which part of the map it shows is chosen as a mission loads: the committed flights' routes and
+the fighting. Being in the room doesn't count as being in the war: nothing spawns for you, and fast time works.
+`python3 -m tools.room_preview ["Enfield 7"]` draws the screen from the save to `build/room.png`, without DCS.
 
 ### Debriefs
 
@@ -458,6 +482,7 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
 | `supply_convoys` | `true` | Formations more than 10 km from their supply get it by road in supply columns of trucks, every 6 h: in DCS near players, and targets (item 44). |
 | `darkroom` | `true` | After a strike, BAI, SEAD or DEAD flight is committed, the host's DCS photographs its target in a darkroom mission for a kneeboard page (item 50; client script 37 on the host). |
 | `darkroom_fov` | `80` | The darkroom camera's field of view across the screen, in degrees, for drawing on the photos (Run 77: 80 after DCS's zoom reset). |
+| `briefing_room` | `false` | A 3D briefing room in every mission: see [the briefing room](#the-briefing-room). Every player needs the mod. |
 | `god_view` | `false` | The war map and kneeboards show the enemy's struck targets as they are, not as blue believes them (item 28). With `god_view_toggle`, where each player starts. |
 | `god_view_toggle` | `false` | A God view button on the war map (client script 34) switches god view for each player. |
 

@@ -1,16 +1,17 @@
 --[[
 A probe for item 41 (a briefing room you sit in), with the VNAO Ready Room mod. Standalone: copy it
-to Saved Games/DCS/Scripts/Hooks, restart DCS, host build/campaign-room.miz (tools/room_probe.py)
+to Saved Games/DCS/Scripts/Hooks as aa_room_probe.lua (DCS asks the scripts about chat in the order it
+loads them, and campaign_hooks.lua keeps every "-" line it gets), restart DCS, host build/campaign-room.miz (tools/room_probe.py)
 from your own DCS, and delete it afterwards. See "The briefing room probe" in docs/testing-in-dcs.md.
 
-  !go             the whole test; it tells you what to do at each step
-  !logo, !photos  what the room's screen shows now (its first slide)
-  !stop           stop, and put the slides back
-  !names          the filename test (below); start it from spectators, before entering the room
-  !live           the seated test (below), with the mod as it comes; start it from spectators
-  !screen         the live screen test (below)
-  !see A1         the code on the slide you see (X for a blank or odd one)
-  !see A B        the codes on the room's slides 1 and 2 (X for a blank or odd one)
+  -go             the whole test; it tells you what to do at each step
+  -logo, -photos  what the room's screen shows now (its first slide)
+  -stop           stop, and put the slides back
+  -names          the filename test (below); start it from spectators, before entering the room
+  -live           the seated test (below), with the mod as it comes; start it from spectators
+  -screen         the live screen test (below)
+  -see A1         the code on the slide you see (X for a blank or odd one)
+  -see A B        the codes on the room's slides 1 and 2 (X for a blank or odd one)
 
 It finds out:
 1. Can the server move a player from a room seat straight into a jet, and back?
@@ -34,7 +35,7 @@ The live screen test needs the files of tools/room_live_probe.py: the room's scr
 with a map, a line of text and symbols, and a cockpit script that reads what they show from a file this
 script rewrites. Then it turns that layer off and presses the mod's own "next slide" from here.
 
-!go swaps the mod's first two slides (by renaming them) and leaves them in the mod's own order. All
+-go swaps the mod's first two slides (by renaming them) and leaves them in the mod's own order. All
 results are ROOM-PROBE lines in dcs.log. The mission runs this same file, to log who spawned in what.
 ]]
 
@@ -224,7 +225,7 @@ local function names_test()
   local room, jet = slots()
   if not room or not jet then say("No room or jet in this mission. Host campaign-room.miz."); return end
   if my_unit() == ROOM then
-    say("The room has already loaded its screen. Go to spectators, reload the mission, and type !names from there.")
+    say("The room has already loaded its screen. Go to spectators, reload the mission, and type -names from there.")
     return
   end
   pcall(function() Sim.setPause(false) end)
@@ -235,7 +236,7 @@ local function names_test()
     wait(3)
     answer = nil
     say(string.format("Visit %d of %d. Read the big code on slide 1, press Right, read slide 2. " ..
-      "Then type them, like: !see A1 B2   (X for a blank or odd one)", n + 1, VISITS))
+      "Then type them, like: -see A1 B2   (X for a blank or odd one)", n + 1, VISITS))
     while not answer do wait(0.25) end
     local one, two = answer[1], answer[2]
     note(string.format("RESULT visit %d: overwritten file: saw %s, wanted F%d: %s; new file: saw %s, wanted N%d: %s",
@@ -297,7 +298,7 @@ local function live_test()
   if not room or not jet then say("No room or jet in this mission. Host campaign-room.miz."); return end
   if room_seen then
     say("You've been in the room in this mission, so its slides are already loaded. Reload the mission and type " ..
-      "!live before you take any seat.")
+      "-live before you take any seat.")
     return
   end
   pcall(function() Sim.setPause(false) end)
@@ -306,14 +307,14 @@ local function live_test()
   wait(1)
   if not move("room", room, ROOM) then return fail("Couldn't get you into the room.") end
   wait(3)
-  ask_code("slide 1 (wanted A1)", "1 of 4. Don't press Left or Right yet. Type the code on the screen, like: !see A1   (X if it has none)")
+  ask_code("slide 1 (wanted A1)", "1 of 4. Don't press Left or Right yet. Type the code on the screen, like: -see A1   (X if it has none)")
   say("Now sit still for " .. LOOK_S .. " s. Don't press Left or Right.")
   wait(LOOK_S)
   if not write_round("B", 2) then return fail("Couldn't write the pictures.") end
   wait(1)
   ask_code("first green slide, written while seated at 1",
     "2 of 4. Press Right slowly, one slide at a time, up to number 8 and no further. Which was the first GREEN one? " ..
-    "Type its code, like: !see B2   (X if none)")
+    "Type its code, like: -see B2   (X if none)")
   if not write_round("C", 9) then return fail("Couldn't write the pictures.") end
   wait(1)
   ask_code("first blue slide, written while seated at 8",
@@ -367,14 +368,14 @@ end
 local function screen_test()
   local room, jet = slots()
   if not room or not jet then say("No room or jet in this mission. Host campaign-room.miz."); return end
-  if my_unit() == ROOM then say("Go to spectators first, then type !screen."); return end
+  if my_unit() == ROOM then say("Go to spectators first, then type -screen."); return end
   pcall(function() Sim.setPause(false) end)
   local function fail(msg) say(msg .. " Stopped; see dcs.log.") end
   if not show("K7", "A", 0) then return fail("Couldn't write the screen's data.") end
   wait(1)
   if not move("room", room, ROOM) then return fail("Couldn't get you into the room.") end
   wait(3)
-  local how = " Type the code at the top and the letter of the box the red square is in, like: !see Z1 Q   (X for either if there's none)"
+  local how = " Type the code at the top and the letter of the box the red square is in, like: -see Z1 Q   (X for either if there's none)"
   ask_two("on entering", "1 of 5. The screen should be a green map." .. how, "K7", "A")
 
   say("2 of 5. Watch the red square: it should glide to another box, and the code should change.")
@@ -386,7 +387,7 @@ local function screen_test()
   show("M3", "D", 4)
   wait(2)
   ask_two("symbols appear", "3 of 5. How many blue triangles are there, and did the red square glide smoothly just now? " ..
-    "Like: !see 2 no", "4", "YES")
+    "Like: -see 2 no", "4", "YES")
 
   say("4 of 5. The map goes away now, and the slides should step twice by themselves. Don't press anything.")
   show()
@@ -400,7 +401,7 @@ local function screen_test()
   local after = slide_now()
   note(string.format("RESULT next slide from a script: slide %s, then %s: %s", tostring(before), tostring(after),
     before and after == before + 2 and "WORKS" or "NO"))
-  ask_two("the slides", "4 of 5. Did the map go away, and did the picture change by itself? Like: !see yes no", "YES", "YES")
+  ask_two("the slides", "4 of 5. Did the map go away, and did the picture change by itself? Like: -see yes no", "YES", "YES")
 
   say("5 of 5. To the Hornet and back; don't touch anything.")
   wait(3)
@@ -418,7 +419,7 @@ end
 
 local function ask(when, text)
   answer = nil
-  say(text .. " Which is on the big screen: type !logo or !photos")
+  say(text .. " Which is on the big screen: type -logo or -photos")
   while not answer do wait(0.25) end
   local disk = on_disk()
   note(string.format("RESULT slides %s: screen shows %s, slide 1 on disk is %s: %s", when, answer,
@@ -475,7 +476,7 @@ local function test()
     move("jet from the second seat", jet, JET)
   end
   say(restore() and "Done, thanks. The slides are back in their normal order." or
-      "Done, but the slides are still swapped: type !stop to try again.")
+      "Done, but the slides are still swapped: type -stop to try again.")
 end
 
 local function stop(why)
@@ -487,11 +488,11 @@ local cb = {}
 
 function cb.onPlayerTrySendChat(id, msg)
   if id ~= net.get_my_player_id() or not Sim.isServer() then return end
-  local one, two = string.match(msg or "", "^%s*!see%s+(%w+)%s+(%w+)%s*$")
+  local one, two = string.match(msg or "", "^%s*%-see%s+(%w+)%s+(%w+)%s*$")
   if one then answer = { one:upper(), two:upper() }; return "" end
-  one = string.match(msg or "", "^%s*!see%s+(%w+)%s*$")
+  one = string.match(msg or "", "^%s*%-see%s+(%w+)%s*$")
   if one then answer = { one:upper(), "X" }; return "" end
-  local cmd = string.match(msg or "", "^%s*!(%a+)%s*$")
+  local cmd = string.match(msg or "", "^%s*%-(%a+)%s*$")
   if cmd == "go" then
     stop("started again")
     run, wake = coroutine.create(test), 0
@@ -542,4 +543,4 @@ function cb.onSimulationStop()
 end
 
 Sim.setUserCallbacks(cb)
-note("loaded: host campaign-room.miz and type !go, !names, !live or !screen in chat")
+note("loaded: host campaign-room.miz and type -go, -names, -live or -screen in chat")

@@ -1,0 +1,117 @@
+-- The briefing room's screen, end to end (tests/test_room.py): the client script writes what the server
+-- sent (arg[2], a Lua table), then the room's cockpit scripts load it, as DCS would run them.
+--   luajit test_room.lua <saved games> <message.lua> <client script>
+local SG, MESSAGE, CLIENT = arg[1] .. "/", arg[2], arg[3]
+local SP = SG .. "Mods/aircraft/VNAO_Ready_Room/Cockpit/Scripts/"
+local function fix(p) return (p:gsub("\\", "/")) end
+
+-- ----- the client script: only its room section, with what it uses from the rest -----
+local f = assert(io.open(CLIENT)); local src = f:read("*a"); f:close()
+local a = assert(src:find("-- ---------- Item 41: the briefing room ----------", 1, true))
+local b = assert(src:find("Sim.setUserCallbacks(callbacks)", a, true))
+local events, commands, now, unit, slot = {}, {}, 0, nil, "9"
+local clock, opened, there = 100, 0, true
+local env = setmetatable({
+  RPC = { method = {} }, callbacks = { onSimulationStop = function() end },
+  os = { clock = function() return clock end }, darkroom = { active = function() return false end },
+  lfs = { writedir = function() return SG end,
+          attributes = function(p) local h = io.open(fix(p)); if h then h:close(); return {} end end },
+  io = { open = function(p, m) return io.open(fix(p), m) end },
+  to_server = function(_, stage, text) events[#events + 1] = stage .. ": " .. text end,
+  from_server = function() return true end, log_error = function(m) print("ERROR " .. m) end,
+  Sim = { getRealTime = function() return now end,
+          getAvailableSlots = function(side) return side == "blue" and { { unitId = "9", type = there and "VNAO_Ready_Room" or "A-10C_2" } } or {} end },
+  Export = { LoGetSelfData = function() return unit and { Name = unit } end },
+  export_fn = function() return function(id, v) commands[#commands + 1] = id .. "=" .. v end end,
+  require = function() return { getEnvTable = function() return { Actions = { iCommandViewCockpitChangeSeat = 1602 } } end } end,
+  net = { get_my_player_id = function() return 1 end, get_player_info = function() return slot end },
+}, { __index = _G })
+env.callbacks.onSimulationFrame = function()   -- as auto_open_map
+  if env.auto_open and clock >= env.auto_open then env.auto_open = nil; opened = opened + 1 end
+end
+setfenv(assert(loadstring(src:sub(a, b - 1))), env)()
+env.RPC.method.campaignRoom(1, dofile(MESSAGE))
+for _, e in ipairs(events) do error("client: " .. e) end
+
+-- Joining blue: the room asked for, once a mission, and the map only if that comes to nothing.
+local function join(wait)
+  env.auto_open = clock
+  env.callbacks.onSimulationFrame()
+  clock = clock + wait
+  env.callbacks.onSimulationFrame()
+end
+join(19); assert(#events == 1 and events[1] == "room: joined" and opened == 0, "asked: " .. #events .. " " .. opened)
+clock = clock + 2; env.callbacks.onSimulationFrame(); assert(opened == 1, "the map after all")
+join(0); assert(#events == 1 and opened == 2, "back in spectators: the map, as before")
+env.callbacks.onSimulationStop(); there = false
+join(0); assert(#events == 1 and opened == 3, "no room in this mission: the map at once")
+events = {}
+
+-- In the room it leaves the seat alone: DCS doesn't change it in multiplayer (tools/room_install.py).
+unit = "VNAO_Ready_Room"
+for _ = 1, 100 do now = now + 0.1; env.callbacks.onSimulationFrame() end
+assert(#commands == 0, "seat: " .. table.concat(commands, ","))
+
+-- ----- the cockpit -----
+local params, elements = {}, {}
+local function state()
+  local e = setmetatable({}, { __index = _G }); e._G = e
+  e.LockOn_Options = { script_path = SP, common_script_path = "COMMON/", init_conditions = {} }
+  e.dofile = function(p)
+    if p:match("^COMMON") then return end
+    return setfenv(assert(loadfile(p)), e)()
+  end
+  e.log = { INFO = 1, write = function(_, _, m) print("LOG " .. m) end }
+  return e
+end
+local dev = state()
+dev.get_param_handle = function(n)
+  -- as DCS (crash of 2026-12-26): text that reads as a number is kept as a number
+  return { set = function(_, v) assert(v ~= nil, n); params[n] = tonumber(v) or v end, get = function() return params[n] or 0 end }
+end
+dev.make_default_activity = function(s) dev.step = s end
+dev.update = function() end
+dev.dofile(SP .. "campaign_room_device.lua")
+for _ = 1, 40 do dev.update() end
+
+local page = state()
+page.SetScale, page.METERS, page.GetScale = function() end, 1, function() return 1 end
+page.h_clip_relations = {}
+page.create_guid_string = function() return "e" .. #elements end
+page.CreateElement = function(k) return { kind = k } end
+page.MakeMaterial = function(_, c) return c end
+page.MakeFont = function(_, c) return c end
+page.Add = function(x) elements[#elements + 1] = x end
+page.dofile(SP .. "campaign_room_page.lua")
+
+-- What a pilot would see, as JSON-ish lines for the test and the preview: polygons, then texts.
+local function shown(e)
+  local u, v, text = 0, 0, e.value
+  for _, c in ipairs(e.controllers or {}) do
+    local value = params[e.element_params[c[2] + 1]]
+    if c[1] == "parameter_in_range" and not ((value or 0) >= c[3] and value <= c[4]) then return end
+    if c[1] == "move_left_right_using_parameter" then u = value * c[3] end
+    if c[1] == "move_up_down_using_parameter" then v = value * c[3] end
+    if c[1] == "text_using_parameter" then
+      assert(type(value) == "string", "DCS would crash: %s with the number " .. tostring(value))
+      text = value
+    end
+  end
+  return true, u, v, text
+end
+for _, e in ipairs(elements) do
+  local on, u, v, text = shown(e)
+  if on and e.kind == "ceMeshPoly" then
+    for i = 1, #e.indices, 3 do
+      local out = { "TRI", e.material[1], e.material[2], e.material[3] }
+      for k = 0, 2 do
+        local p = assert(e.vertices[e.indices[i + k] + 1], "index past the vertices")
+        out[#out + 1] = string.format("%.5f", p[1] + u); out[#out + 1] = string.format("%.5f", p[2] + v)
+      end
+      print(table.concat(out, " "))
+    end
+  elseif on and e.kind == "ceStringPoly" and text and text ~= "" then
+    print(string.format("TEXT %.4f %.4f %.4f %s %s", e.init_pos[1] + u, e.init_pos[2] + v, e.stringdefs[1], e.alignment, text))
+  end
+end
+print("ELEMENTS " .. #elements)
