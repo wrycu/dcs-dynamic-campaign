@@ -88,12 +88,17 @@ for _ = 1, 40 do dev.update() end
 dev.SetCommand(10001, 1)
 events = {}
 env.callbacks.onSimulationFrame()
-for n = 1, dev.CAMPAIGN_ROOM_LINES + dev.CAMPAIGN_ROOM_CELLS do
+local LINES, CELLS = dev.CAMPAIGN_ROOM_LINES, dev.CAMPAIGN_ROOM_CELLS
+local function point(n)
+  if n <= LINES then return "CAMPAIGN_LINE_" .. n end
+  return n <= LINES + CELLS and "CAMPAIGN_MAP_" .. n - LINES or "CAMPAIGN_TAB_" .. n - LINES - CELLS
+end
+for n = 1, LINES + CELLS + dev.CAMPAIGN_ROOM_TABS do
   for _ = 1, 20 do dev.update() end
   dev.SetCommand(10100 + n, 1); dev.SetCommand(10100 + n, 0); dev.SetCommand(10100 + n, 1)
   local before = #events
   for _ = 1, 3 do clock = clock + 0.2; env.callbacks.onSimulationFrame() end
-  local p = assert(points[n > dev.CAMPAIGN_ROOM_LINES and "CAMPAIGN_MAP_" .. n - dev.CAMPAIGN_ROOM_LINES or "CAMPAIGN_LINE_" .. n], "no point " .. n)
+  local p = assert(points[point(n)], "no point " .. n)
   assert(#events - before == (p.hidden and 0 or 1), "clicks on line " .. n .. ": " .. #events - before)
   if not p.hidden then print("CLICK " .. n .. " " .. events[#events] .. " | " .. p.hint) end
 end

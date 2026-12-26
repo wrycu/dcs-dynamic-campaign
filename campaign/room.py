@@ -64,7 +64,8 @@ PICK_DOTS = 100              # for the aircraft clicked: its route, and its trac
 MATE_DOTS, MATE_EACH = 120, 40   # for the package's other flights: together, and at most each
 WATER_CELLS = 3              # less water than this across (km) is a speck
 CHAR_W = 0.6                 # a letter's width, of its height (NARROW in the room's Lua)
-CHARS, LINES = 62, 24        # what fits on the whiteboard
+CHARS, LINES = 62, 22        # what fits on the whiteboard, under its tabs
+TABS = ("flights", "news")
 
 GROUND = {"tank", "ifv", "apc", "artillery", "truck", "hq"}
 AIR = {"fighter", "attack", "helo", "awacs", "tanker"}
@@ -428,12 +429,13 @@ def cells(u: float, v: float, r: float = 0.0) -> set[int]:
 
 def live_picture(pic: Picture, spec: dict[str, Any], base: View, answer: str = "",
                  slots: dict[tuple[Any, ...], int] | None = None, names: list[list[dict[str, Any]]] | None = None,
-                 zoom: int = ZOOM_START, center: Pos | None = None, picked: str | None = None) -> dict[str, Any]:
+                 zoom: int = ZOOM_START, center: Pos | None = None, picked: str | None = None,
+                 tab: str = TABS[0], unread: int = 0) -> dict[str, Any]:
     """What moves: ``symbols`` (kind -> u, v, flat), ``labels`` and the ``text`` for the whiteboard with its ``buttons``, from
     the picture's war map ``spec`` (Picture.build), and what can be clicked on the map (``cells``). ``rings``: the ones
     to show, of ``slots`` (ring_slots). Labels keep clear of each other and of the ``names`` already on the map (each
     zoom's). ``zoom`` and ``center``: what it shows of what's drawn of the ``base`` view; ``pan`` moves that.
-    ``picked``: the flight clicked, whose route shows."""
+    ``picked``: the flight clicked, whose route shows. ``tab``: the whiteboard's, with ``unread`` news on the other."""
     view = base.at_zoom(zoom, center)
     f0 = ZOOMS[zoom]
     pan = [round(-x * f0, 4) for x in base(view.c.x, view.c.y)]
@@ -532,7 +534,7 @@ def live_picture(pic: Picture, spec: dict[str, Any], base: View, answer: str = "
         if str(o.get("select") or "").startswith("f:"):
             for n in cells(u, v, 0.012):
                 here.setdefault(n, []).append(o["select"].removeprefix("f:"))
-    text, buttons = briefing(pic, spec, mine, answer or (picked_text(pic, pick) if pick is not None else ""))
+    text, buttons = briefing(pic, spec, mine, answer or (picked_text(pic, pick) if pick is not None else ""), tab)
     first = COLS * CELL_ROWS - len(MAP_BUTTONS) + 1
     clicks = [{"n": first + i, "k": k, "h": h} for i, (k, h) in enumerate(MAP_BUTTONS)]
     for n, ids in sorted(here.items()):
@@ -542,7 +544,8 @@ def live_picture(pic: Picture, spec: dict[str, Any], base: View, answer: str = "
             clicks.append({"n": n, "k": f"pick:{nxt[0]}" if nxt else f"pick:{PICK_NONE}",
                            "h": f"{name}: {'show' if nxt else 'hide'} its route"})
     return {"view": view.key, "zoom": zoom + 1, "pan": pan, "symbols": {k: v for k, v in symbols.items() if v},
-            "labels": labels, "rings": rings, "cells": clicks, "text": text, "buttons": buttons}
+            "labels": labels, "rings": rings, "cells": clicks, "text": text, "buttons": buttons,
+            "tab": TABS.index(tab) + 1, "tabs": board_tabs(tab, unread)}
 
 
 def live_flight(pic: Picture, fid: str | None) -> Any:
@@ -574,9 +577,17 @@ def wrap(text: str, indent: str = "") -> list[str]:
     return [ln.replace("\xa0", " ") for ln in lines] or [""]
 
 
-def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "") -> tuple[list[str], list[dict[str, Any]]]:
-    """The text on the whiteboard: the answer to the last click, then the player's flight or the flights they can
-    join, then the war. And its lines that can be clicked: ``n`` (from 1), ``k`` (the war map's button key), ``h`` (hint)."""
+def board_tabs(tab: str, unread: int) -> list[dict[str, str]]:
+    """The whiteboard's tabs: ``t`` their words, and what clicking one asks for (``k``, not for the one that's open)."""
+    return [{"t": name.upper() + (f" ({unread} new)" if name == "news" and unread and name != tab else ""),
+             **({"k": f"tab:{name}", "h": f"Show the {name}"} if name != tab else {})} for name in TABS]
+
+
+def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", tab: str = TABS[0]) \
+        -> tuple[list[str], list[dict[str, Any]]]:
+    """The text on the whiteboard: the time, the weather and the answer to the last click, then the tab's: the player's
+    flight or the flights they can join; or the war and its news, the latest first. And its lines that can be clicked:
+    ``n`` (from 1), ``k`` (the war map's button key), ``h`` (hint)."""
     out: list[str] = []
     buttons: list[dict[str, Any]] = []
 
@@ -590,7 +601,19 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "") ->
         add(s.replace(now, f"{now}:{int(pic.st.clock + pic.off) % 60:02d}", 1) if i == 0 else s)
     said = wrap(answer)[:2]   # always two lines, so what's below doesn't move under the pointer
     out += said + [""] * (2 - len(said))
-    if mine is not None:
+    if tab == "news":
+        add("THE WAR")
+        for ln in spec["tabs"]["war"]:
+            add(ln, " ")
+        out += ["", "LATEST"]
+        for ln in pic.news[::-1]:
+            lines = wrap(ln, " ")
+            if len(out) + len(lines) > LINES:   # whole ones only
+                break
+            out += lines
+        if not pic.news:
+            add("Nothing yet", " ")
+    elif mine is not None:
         pkg = pic.st.packages.get(mine.package_id)
         own = pic.own_target(mine, pkg)
         info = pic._flight_info(mine, pic.st.squadrons[mine.squadron_id],
@@ -603,8 +626,13 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "") ->
         for ln in info.split("\n"):
             add(ln.strip())
         add("Package: " + (", ".join(f"{f.callsign} {f.mission}" for f in with_) if with_ else "no other flights in it"))
-        for i, (_, eta, w) in enumerate(pic._plan(mine)[1:], 1):
-            add(f"{i} {WP_WORD.get(w.action or '', 'WP'):<5}{hhmm(eta + pic.off)}  {round(w.alt_m / 0.3048, -2):,.0f} ft")
+        plan = [f"{i} {WP_WORD.get(w.action or '', 'WP'):<5}{hhmm(eta + pic.off)}  {round(w.alt_m / 0.3048, -2):,.0f} ft"
+                for i, (_, eta, w) in enumerate(pic._plan(mine)[1:], 1)]
+        if len(out) + len(plan) > LINES:        # two to a line if they don't fit
+            half = (len(plan) + 1) // 2
+            plan = [f"{a:<30}{b}".rstrip() for a, b in zip(plan[:half], plan[half:] + [""])]
+        for ln in plan:
+            add(ln)
     else:
         joinable = [b for b in spec["flights"] if "takeoff_in" in b]
         add("FLIGHTS TO JOIN: click one" if joinable else "FLIGHTS TO JOIN")
@@ -617,13 +645,8 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "") ->
             add(f"{line}  + {with_}" if with_ and len(line) + len(with_) + 6 <= CHARS else line, " ", join)
         if not joinable:
             add(spec["flights_none"], " ")
-    out += ["", "THE WAR"]
-    for ln in spec["tabs"]["war"]:
-        add(ln, " ")
-    if spec["tabs"]["log"]:
-        out += ["", "LATEST"]
-        for ln in spec["tabs"]["log"][:4]:
-            add(ln, " ")
+        elif spec["flights_more"]:
+            add(spec["flights_more"], " ")
     if len(out) > LINES:
         out = out[:LINES - 1] + ["..."]
     return out, [b for b in buttons if b["n"] < LINES]
@@ -650,6 +673,8 @@ class BriefingRoom:
         self.drawn: tuple[str, dict[str, Any]] = ("", {})     # the static picture last made, and what it was made from
         self.zoom, self.center = ZOOM_START, None       # what the screen shows: the same for everyone
         self.picked: dict[int, str] = {}                # player -> the flight whose route they've asked for
+        self.tab: dict[int, str] = {}                   # player -> the whiteboard's tab
+        self.read: dict[int, int] = {}                  # player -> the news they've had in front of them (WarMap.news_total)
 
     @property
     def on(self) -> bool:
@@ -731,6 +756,8 @@ class BriefingRoom:
             self.waiting.discard(pid)
             self.sent_static.pop(pid, None)
             self.sent_live.pop(pid, None)
+            self.tab.pop(pid, None)
+            self.read.pop(pid, None)
         elif kind == "client_web" and data.get("stage") == "room":
             log.info("ROOM player %s: %s", pid, data.get("detail"))
             if data.get("detail") == "joined":
@@ -742,6 +769,10 @@ class BriefingRoom:
             what, _, gid = str(data["key"]).removeprefix("room:").partition(":")
             if pid in self.inside and what in CLICKS and gid.startswith("f:"):
                 self.e.background(self.click(pid, data, what, gid.removeprefix("f:")))
+            elif pid in self.inside and what == "tab" and gid in TABS:
+                self.tab[pid] = gid
+                log.info("ROOM player %s: the %s tab", pid, gid)
+                self.e.background(self.e.warmap._safe(self.send(pid)))
             elif pid in self.inside and what in ("zoom", "pan", "pick"):
                 self.e.background(self.look(pid, what, gid))
         elif kind == "chat_command" and str(data.get("text") or "").lower().split()[:1] == ["room"]:
@@ -901,8 +932,12 @@ class BriefingRoom:
                 self.names = [z["names"] for z in self.drawn[1]["zooms"]]
             out["static"] = self.drawn[1]
             self.sent_static[pid] = key
+        wm, tab = self.e.warmap, self.tab.get(pid, TABS[0])
+        if tab == "news" and pid in self.inside:
+            self.read[pid] = wm.news_total
+        unread = min(wm.news_total - self.read.get(pid, 0), len(wm.news))
         out["live"] = live_picture(pic, spec, self.view, self.answered(pid), self.slots, self.names,
-                                   self.zoom, self.center, self.picked.get(pid))
+                                   self.zoom, self.center, self.picked.get(pid), tab, unread)
         return out
 
     async def send(self, pid: int) -> None:

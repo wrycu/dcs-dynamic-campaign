@@ -166,6 +166,35 @@ class ScreenTests(unittest.TestCase):
         self.assertLessEqual(len(live_picture(*picture(w, me="me"), self.view)["symbols"]["mate"]), 2 * room.MATE_DOTS)
         self.assertNotIn("mate", live_picture(*picture(w), self.view)["symbols"])   # no flight, no package
 
+    def test_the_boards_tabs(self):
+        w = self.w
+        w.flight("uzi", "blue_sq", FlightState.PLANNED, takeoff=w.state.clock + 3600, player=True)
+        pic, spec = picture(w)
+        pic.news = [f"08:{i:02d} Something that takes some words to tell happened near East Town, number {i}" for i in range(30)]
+        live = live_picture(pic, spec, self.view, unread=3)
+        self.assertEqual((live["tab"], [t["t"] for t in live["tabs"]]), (1, ["FLIGHTS", "NEWS (3 new)"]))
+        self.assertEqual([t.get("k") for t in live["tabs"]], [None, "tab:news"])
+        self.assertTrue(any(t.startswith("FLIGHTS TO JOIN") for t in live["text"]))
+        self.assertFalse({"THE WAR", "LATEST"} & set(live["text"]))
+        news = live_picture(pic, spec, self.view, tab="news", unread=3)
+        self.assertEqual((news["tab"], [t["t"] for t in news["tabs"]]), (2, ["FLIGHTS", "NEWS"]))
+        self.assertEqual(news["buttons"], [])
+        self.assertIn("THE WAR", news["text"])
+        self.assertIn("number 29", " ".join(news["text"][news["text"].index("LATEST") + 1:][:2]))   # the latest first
+        self.assertLessEqual(len(news["text"]), room.LINES)
+        self.assertRegex(news["text"][-1], r"number \d+$")          # none cut off
+        pic.news = []
+        self.assertIn(" Nothing yet", live_picture(pic, spec, self.view, tab="news")["text"])
+
+    def test_a_long_route_fits_on_the_board(self):
+        w = self.w
+        f = w.flight("uzi", "blue_sq", FlightState.PLANNED, takeoff=w.state.clock + 3600, player=True)
+        f.waypoints = [Waypoint(Pos(i * K, -20 * K), 7000) for i in range(15)]
+        f.player_seats = {1: "me"}
+        text = live_picture(*picture(w, me="me"), self.view)["text"]
+        self.assertLessEqual(len(text), room.LINES)
+        self.assertTrue(any("15 WP" in t for t in text), text)
+
     def test_the_scale_bar_is_as_long_as_it_says(self):
         for tall in (100, 140, 240):
             view = View(Pos(0, 0), tall * NM)
@@ -262,7 +291,7 @@ class ScreenTests(unittest.TestCase):
             f.flush()
             out = subprocess.run([LUAJIT, f.name, str(ROOT / "lua/room")], capture_output=True, text=True, check=True).stdout
         n, reach = out.split()
-        self.assertEqual(int(n), room.LINES + room.COLS * room.CELL_ROWS)
+        self.assertEqual(int(n), room.LINES + room.COLS * room.CELL_ROWS + len(room.TABS))
         chair, (x, y, z) = (3.324, 1.161, 2.546), room_install.BOARD_AT   # its eye (Views.lua), and the board's far corners
         far = max(math.dist(chair, (x, y + dy, z + dz)) for dy in (-0.55, 0.55) for dz in (-0.66, 0.66))
         self.assertGreater(float(reach), far + 1)
@@ -286,9 +315,9 @@ class ScreenTests(unittest.TestCase):
     def test_the_clickable_points_are_on_the_boards_lines(self):
         board = (ROOT / "lua/room/campaign_room_board.lua").read_text()
         self.assertIn("local W, H = 0.656, 0.545 ", board)
-        self.assertIn("LEFT, TOP, LINE, SIZE = -W + 0.035, H - 0.05, 0.043, 0.031", board)
+        self.assertIn("LEFT, TOP, LINE, SIZE = -W + 0.035, H - 0.136, 0.043, 0.031", board)
         self.assertEqual((room_install.BOARD_LINES, room_install.BOARD_LINE), (room.LINES, 0.043))
-        self.assertAlmostEqual(room_install.BOARD_TOP, 0.545 - 0.05)
+        self.assertAlmostEqual(room_install.BOARD_TOP, 0.545 - 0.136)
 
     def test_a_number_is_not_left_on_a_line_of_its_own(self):
         for n in range(1, 60):
@@ -309,6 +338,11 @@ class ScreenTests(unittest.TestCase):
         self.assertIn(f"CAMPAIGN_ROOM_LABELS = {room.LABELS}\n", text)
         self.assertIn(f"CAMPAIGN_ROOM_LINES = {room.LINES}\n", text)
         self.assertIn(f"CAMPAIGN_ROOM_RINGS = {room.RINGS}\n", text)
+        self.assertRegex(text, rf"CAMPAIGN_ROOM_TABS = {len(room.TABS)} ")
+        tab = {k: float(v) for k, v in re.findall(r"(\w+) = (-?[\d.]+)", re.search(r"CAMPAIGN_ROOM_TAB = \{(.*)\}", text).group(1))}
+        self.assertEqual((tab["u"], tab["v"], tab["step"], len(room.TABS)), (*room_install.TAB_AT, room_install.TAB_STEP, room_install.TABS))
+        self.assertEqual(room_install.BOARD_LINES, room.LINES)
+        self.assertGreater(tab["v"] - tab["h"] / 2, room_install.BOARD_TOP + room_install.BOARD_LINE / 2)   # clear of the first line
         self.assertRegex(text, rf"CAMPAIGN_ROOM_CELL = {room.CELL} ")
         self.assertRegex(text, rf"CAMPAIGN_ROOM_CELLS = {room.COLS * room.CELL_ROWS} ")
         self.assertEqual(re.findall(r'"(\w+)"', re.search(r"CAMPAIGN_ROOM_BUTTONS = \{(.*)\}", text).group(1)),
@@ -413,6 +447,31 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         click["key"] = "room:speed:8"
         self.r.on_player(click)
         self.assertEqual(self.e.tasks, [])     # only the board's own buttons
+
+    async def test_ones_own_tab_and_what_is_new_on_the_other(self):
+        self.r.on_player({"kind": "player_slot", "player_id": 7, "slot": "44"})
+        wm = self.e.warmap
+        wm.add_news("east town has fallen")
+
+        async def tabs(key=None):
+            if key:
+                self.r.on_player({"kind": "client_click", "player_id": 7, "key": f"room:{key}"})
+                tasks, self.e.tasks = self.e.tasks, []
+                await asyncio.gather(*tasks)
+            else:
+                await self.r.send(7)
+            live = self.e.rpcs()[-1]["live"]
+            return live["tab"], live["tabs"][1]["t"], live["text"]
+        self.assertEqual((await tabs())[:2], (1, "NEWS (1 new)"))
+        n, name, text = await tabs("tab:news")
+        self.assertEqual((n, name), (2, "NEWS"))
+        self.assertTrue(any("East town has fallen" in t for t in text))
+        wm.add_news("a bridge is down")           # read as it comes, with the tab open
+        await tabs()
+        self.assertEqual((await tabs("tab:flights"))[:2], (1, "NEWS"))
+        wm.add_news("another")
+        self.assertEqual((await tabs())[:2], (1, "NEWS (1 new)"))
+        self.assertEqual((await tabs("tab:nonsense"))[0], 1)
 
     async def test_the_zoom_is_everyones_and_a_click_on_an_aircraft_ones_own(self):
         from campaign.warmap import Viewer
@@ -559,8 +618,8 @@ class InstallTests(unittest.TestCase):
         self.assertIn(b"{1e12, 1e12, 1e12, 100}", (self.sg / room_install.MOD / "entry.lua").read_bytes())
         model = (self.sg / room_install.MODEL).read_bytes()
         self.assertEqual((model[:4], model[-4:], len(model)), (b"EDM\n", b"rest", len(MODEL) + 128 + sum(144 + 4 + 24 + len(n) for n, _ in room_install.points())))
-        self.assertIn(struct.pack("<3I", 3, 329, 2 + 24 + 600), model)
-        self.assertEqual(model.count(b"CAMPAIGN_LINE_"), 24)
+        self.assertIn(struct.pack("<3I", 3, 329, 2 + 22 + 2 + 600), model)
+        self.assertEqual(model.count(b"CAMPAIGN_LINE_"), 22)
         room_install.undo(self.sg)
         self.assertEqual({f: (self.sg / f).read_bytes() for f in self.files()}, self.own)
 
@@ -657,6 +716,8 @@ class EndToEndTests(unittest.TestCase):
         self.assertNotIn("failed", text)
         self.assertRegex(text, r"CLICK \d+ room:commit:f:uzi \| Commit UZI")   # clicked, and at the client script's end
         self.assertRegex(text, r"CLICK \d+ room:leave:f:uzi")
+        self.assertRegex(text, r"CLICK 624 room:tab:news")
+        self.assertRegex(text, r"TEXT \S+ \S+ \S+ CenterCenter FLIGHTS\n")
         self.assertIn("YOUR FLIGHT: UZI-1", text)
         self.assertIn("Blue Ab", text)
         self.assertIn(' here', text)
@@ -667,7 +728,7 @@ class EndToEndTests(unittest.TestCase):
                 _, u, v, size, _, words = ln.split(" ", 5)
                 self.assertGreaterEqual(float(u), -0.65)
                 self.assertLess(float(u) + len(words) * float(size) * room.CHAR_W, 0.65, words)
-        lowest = 0.545 - 0.05 - (room.LINES - 1) * 0.043   # the last line's middle, inside the board
+        lowest = room_install.BOARD_TOP - (room.LINES - 1) * room_install.BOARD_LINE   # the last line's middle, inside the board
         self.assertGreater(lowest - 0.0155, -0.545)
         ours = [ln.split() for ln in lines if ln.startswith("TRI 70 145 255 ")]
         self.assertEqual(len(ours), 2)   # one square: two triangles, where the formation is

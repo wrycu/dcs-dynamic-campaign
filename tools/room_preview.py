@@ -66,6 +66,8 @@ def main() -> None:
     ap.add_argument("--save", type=Path, default=Path(ServerConfig().save))
     ap.add_argument("--out", type=Path, default=ROOT / "build" / "room.png")
     ap.add_argument("--zoom", type=int, default=room.ZOOM_START, help=f"0 to {len(room.ZOOMS) - 1}")
+    ap.add_argument("--tab", choices=room.TABS, default=room.TABS[0], help="of the whiteboard")
+    ap.add_argument("--news", action="append", default=[], help="news to show (the save has none), the oldest first")
     ap.add_argument("--pick", help="a flight whose symbol has been clicked: its route, and the map centred on it")
     args = ap.parse_args()
     snap = persist.load(args.save)
@@ -84,7 +86,7 @@ def main() -> None:
     held = {s: [th.objectives[o].pos for o, x in st.objectives.items() if x.owner is s and o in th.objectives]
             for s in (Side.BLUE, Side.RED)}
     t0 = time.perf_counter()
-    pic = Picture(st, th, Side.BLUE, magvar=sd.magvar, side_names=getattr(sd, "side_names", None) or {}, me=me,
+    pic = Picture(st, th, Side.BLUE, magvar=sd.magvar, side_names=getattr(sd, "side_names", None) or {}, me=me, news=args.news,
                   tod_offset=off, terrain=territory(held[Side.BLUE], held[Side.RED]))
     spec = pic.build()
     if me:
@@ -98,7 +100,7 @@ def main() -> None:
     static = room.static_picture(pic, view, load_geography(theater_dir(sd.map)), spec, slots)
     t2 = time.perf_counter()
     live = room.live_picture(pic, spec, view, "", slots, [z["names"] for z in static["zooms"]],
-                             args.zoom, center, picked)
+                             args.zoom, center, picked, args.tab, len(args.news))
     t3 = time.perf_counter()
     lines = run_screen({"live": live, "static": static})
     args.out.parent.mkdir(parents=True, exist_ok=True)

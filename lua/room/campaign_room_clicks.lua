@@ -1,5 +1,5 @@
 --[[
-The campaign's briefing room (backlog item 41), what can be clicked: the lines of the whiteboard and a grid of cells on the
+The campaign's briefing room (backlog item 41), what can be clicked: the lines and tabs of the whiteboard and a grid of cells on the
 map, run at the end of the cockpit's clickabledata.lua (tools/room_install.py adds the line, and the named points to the 3D
 model). campaign_room_device.lua shows the ones that do something, names them, and gets the clicks.
 ]]
@@ -17,4 +17,7 @@ end
 for i = 1, CAMPAIGN_ROOM_LINES do clickable("CAMPAIGN_LINE_" .. i, i, 500 + i, 0.021, 0.62) end
 for i = 1, CAMPAIGN_ROOM_CELLS do
   clickable("CAMPAIGN_MAP_" .. i, CAMPAIGN_ROOM_LINES + i, 525, CAMPAIGN_ROOM_CELL / 2, CAMPAIGN_ROOM_CELL / 2)
+end
+for i = 1, CAMPAIGN_ROOM_TABS do
+  clickable("CAMPAIGN_TAB_" .. i, CAMPAIGN_ROOM_LINES + CAMPAIGN_ROOM_CELLS + i, 525, CAMPAIGN_ROOM_TAB.h / 2, CAMPAIGN_ROOM_TAB.w / 2)
 end

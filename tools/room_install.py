@@ -53,7 +53,9 @@ TURNED = struct.pack("<5I16dI", 24, 327, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0,
 NODE_COUNT = 24
 CONNECTORS = struct.pack("<5I", 3, 329, 2, 330, 12) + b"Bounding Box"
 BOARD_AT = (0.2174, 1.684, 4.402)
-BOARD_LINES, BOARD_TOP, BOARD_LINE = 24, 0.545 - 0.05, 0.043
+BOARD_LINES, BOARD_TOP, BOARD_LINE = 22, 0.545 - 0.136, 0.043
+# Its tabs, over the lines (CAMPAIGN_ROOM_TAB in campaign_room_pool.lua): how many, the first one's middle, and to the next.
+TABS, TAB_AT, TAB_STEP = 2, (-0.441, 0.497), 0.37
 # And one for each cell of a grid on the slide screen, row by row from the top left (CELL in campaign/room.py). Seen from
 # the chairs, right is towards smaller z in the model as it came.
 MAP_AT, MAP_CELL, MAP_COLS, MAP_ROWS = (0.22, 1.62, 2.65), 0.06, 30, 20
@@ -63,6 +65,7 @@ def points() -> list[tuple[str, tuple[float, float, float]]]:
     """What can be clicked: the name and place of each point, in the model as it came."""
     x, y, z = BOARD_AT
     out = [(f"CAMPAIGN_LINE_{i + 1}", (x + 0.02, y + BOARD_TOP - i * BOARD_LINE, z)) for i in range(BOARD_LINES)]
+    out += [(f"CAMPAIGN_TAB_{i + 1}", (x + 0.02, y + TAB_AT[1], z - TAB_AT[0] - i * TAB_STEP)) for i in range(TABS)]
     x, y, z = MAP_AT
     return out + [(f"CAMPAIGN_MAP_{row * MAP_COLS + col + 1}",
                    (x + 0.02, y + ((MAP_ROWS - 1) / 2 - row) * MAP_CELL, z - (col - (MAP_COLS - 1) / 2) * MAP_CELL))

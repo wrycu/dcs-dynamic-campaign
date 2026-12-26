@@ -2855,3 +2855,7 @@ map past the screen's edges, on the wall** (the mod's own page should cut it off
 **Twelfth try's result (2026-12-26):** only the moving symbols, the scale bar and the buttons; no ground, roads or names. `dcs.log`: `map failed ... attempt to
 index field 'controllers' (a string value)`: what's set on a screen element can't be read back in DCS. Fixed, and the test's elements can't be either now.
 **To do:** as for the eleventh try's changes, which weren't seen yet; `dcs.log` should say `map drawn`.
+
+**Thirteenth try's result (2026-12-26):** the map's back and working ("I think"). New: the whiteboard's tabs, Flights and News. **To do:**
+`python3 -m tools.room_install` with DCS closed, restart the server. **Look for:** the hand cursor on the tab that's shut; a click changes the text
+within a second; the yellow lines still answer to the pointer where they're drawn (they've moved down 9 cm); `NEWS (n new)` when something happens.

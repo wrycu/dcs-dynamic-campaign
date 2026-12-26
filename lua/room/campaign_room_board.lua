@@ -1,6 +1,6 @@
 --[[
 The campaign's briefing room (backlog item 41), the whiteboard left of the map: the player's flight, or the
-flights to join, and the war in words. Lines of text from the cockpit parameters ROOM_LINE1, 2, ... that
+flights to join, or on its other tab the war in words. Lines of text from the cockpit parameters ROOM_LINE1, 2, ... that
 campaign_room_device.lua sets. The lines that can be clicked are yellow (ROOM_BUTTON1, 2, ... is 1).
 ]]
 dofile(LockOn_Options.script_path .. "SlideScreen/Indicator/definitions.lua")
@@ -8,7 +8,7 @@ dofile(LockOn_Options.script_path .. "campaign_room_pool.lua")
 
 local W, H = 0.656, 0.545   -- half the board's picture (metres), all of it covered
 local M = GetScale()
-local LEFT, TOP, LINE, SIZE = -W + 0.035, H - 0.05, 0.043, 0.031
+local LEFT, TOP, LINE, SIZE = -W + 0.035, H - 0.136, 0.043, 0.031
 local NARROW = 0.38         -- as in campaign_room_page.lua
 
 local function sheet(level, relation, visible, color)
@@ -41,4 +41,34 @@ local function line(i, button)
   AddElement(t)
 end
 for i = 1, CAMPAIGN_ROOM_LINES do line(i, 0); line(i, 1) end
+
+-- The tabs, their words from ROOM_TAB_TEXT1, 2: the open one (ROOM_TAB) lit up, the other yellow, as what can be clicked.
+local T = CAMPAIGN_ROOM_TAB
+local function rect(u0, v0, u1, v1, color, range)
+  local e = CreateElement "ceMeshPoly"
+  e.name = create_guid_string()
+  e.primitivetype = "triangles"
+  e.vertices, e.indices = { { u0, v0 }, { u0, v1 }, { u1, v1 }, { u1, v0 } }, { 0, 1, 2, 0, 2, 3 }
+  e.material = MakeMaterial(nil, color)
+  if range then e.element_params, e.controllers = { "ROOM_TAB" }, { range } end
+  AddElement(e)
+end
+rect(LEFT, T.v - T.h / 2 - 0.004, W - 0.035, T.v - T.h / 2, { 70, 105, 150, 255 })
+for i = 1, CAMPAIGN_ROOM_TABS do
+  local u = T.u + (i - 1) * T.step
+  for tab = 1, CAMPAIGN_ROOM_TABS do
+    local open, range = tab == i, { "parameter_in_range", 0, tab - 0.5, tab + 0.5 }
+    rect(u - T.w / 2, T.v - T.h / 2, u + T.w / 2, T.v + T.h / 2, open and { 70, 105, 150, 255 } or { 34, 42, 52, 255 }, range)
+    local t = CreateElement "ceStringPoly"
+    t.name = create_guid_string()
+    t.material = fonts[open and 0 or 1]
+    t.init_pos = { u, T.v }
+    t.alignment = "CenterCenter"
+    t.stringdefs = { SIZE * M, SIZE * NARROW * M, 0, 0 }
+    t.formats = { "%s" }
+    t.element_params = { "ROOM_TAB", "ROOM_TAB_TEXT" .. i }
+    t.controllers = { range, { "text_using_parameter", 1, 0 } }
+    AddElement(t)
+  end
+end
 pcall(function() log.write("CAMPAIGN-ROOM", log.INFO, "board drawn") end)

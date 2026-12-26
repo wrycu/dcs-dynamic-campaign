@@ -86,7 +86,8 @@ TABS_VERSION = 35          # the client script whose panel has tabs (spec status
 LIVE_VERSION = 36          # the client script that says when the map is shut (map_hidden): live refresh while open
 OLD_TRAFFIC = 8            # traffic in the one-text panel (before TABS_VERSION)
 TAB_TRAFFIC = 20           # in the Log tab (the client shows what fits)
-NEWS_KEPT = 8
+NEWS_KEPT = 30   # for the briefing room; the war map shows the last...
+NEWS_SHOWN = 8
 
 AIRBORNE = {FlightState.TAXI, FlightState.ENROUTE, FlightState.ON_STATION, FlightState.EGRESS}
 DONE = {FlightState.LANDED, FlightState.LOST}
@@ -1188,7 +1189,7 @@ class Picture:
         if self.traffic is not None:
             log = list(self.traffic)
         else:
-            log = list(self.news[::-1])
+            log = list(self.news[::-1][:NEWS_SHOWN])
         return {"status": status, "war": war, "support": sup, "log": log,
                 "more": f"+{more} more in the next {PANEL_AHEAD_S // 3600} h" if more > 0 else ""}
 
@@ -1242,6 +1243,7 @@ class WarMap:
         self.clock = clock
         self.viewers: dict[int, Viewer] = {}
         self.news: deque[str] = deque(maxlen=NEWS_KEPT)
+        self.news_total = 0                 # since the server started: how much of it is new to someone
         self._terrain: tuple[tuple, Territory] | None = None
         self._sending = False
         self.last_bytes = 0
@@ -1312,6 +1314,7 @@ class WarMap:
         return "Later: " + ", then ".join(f"{words} from {hhmm(t + self.tod_offset)}" for t, words in changes)
 
     def add_news(self, text: str) -> None:
+        self.news_total += 1
         self.news.append(f"{hhmm(self.st.clock + self.tod_offset)} {text[:1].upper()}{text[1:]}")
 
     def terrain(self) -> Territory:

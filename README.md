@@ -24,7 +24,7 @@ What we changed, starting from v0.181:
 | `Views.lua` | Lines at the end: the first seat is a front-row chair (swapped with the briefer's), all seats turned with the room, and the inside drawn 40 m behind the unit at ground level, instead of 120 m behind and 6 m below |
 | `VNAO_Ready_Room.lua` | The first seat and the sixth swapped, so the pilot's is a chair |
 | `Cockpit/Scripts/device_init.lua` | The slide screen's place, turned with the room; lines at the end that add a second screen over the whiteboard's picture |
-| `Cockpit/Scripts/clickabledata.lua` | A line at the end that loads our script, which makes the whiteboard's lines and the map clickable |
+| `Cockpit/Scripts/clickabledata.lua` | A line at the end that loads our script, which makes the whiteboard and the map clickable |
 | `Shapes/Cockpit_VNAO_Ready_Room.EDM` | The room turned 180 degrees about its middle, so the chairs face the way DCS faces the pilot; 624 invisible points added on the whiteboard and the slide screen, to click on |
 | `entry.lua` | A far larger moment of inertia, so the room doesn't slowly topple over |
 

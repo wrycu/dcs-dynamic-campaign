@@ -26,6 +26,12 @@ for _, p in ipairs(CAMPAIGN_ROOM_POOL) do
 end
 local zoom, pan_u, pan_v = get_param_handle("ROOM_ZOOM"), get_param_handle("ROOM_PAN_U"), get_param_handle("ROOM_PAN_V")
 zoom:set(0)   -- nothing of the map until it's known which
+local tab, tabs = get_param_handle("ROOM_TAB"), {}
+tab:set(0)
+for i = 1, CAMPAIGN_ROOM_TABS do
+  tabs[i] = { text = get_param_handle("ROOM_TAB_TEXT" .. i) }
+  tabs[i].text:set("")
+end
 local cells = {}
 for i = 1, CAMPAIGN_ROOM_CELLS do cells[i] = {} end
 local rings = {}
@@ -108,6 +114,12 @@ local function apply(d)
   at = {}
   for _, b in ipairs(type(d.cells) == "table" and d.cells or {}) do at[b.n] = b end
   for i = 1, CAMPAIGN_ROOM_CELLS do button(cells[i], "CAMPAIGN_MAP_" .. i, at[i]) end
+  for i, me in ipairs(tabs) do
+    local t = type(d.tabs) == "table" and d.tabs[i] or {}
+    me.text:set(words(t.t))
+    button(me, "CAMPAIGN_TAB_" .. i, t)
+  end
+  tab:set(tonumber(d.tab) or 0)
 end
 
 local last_err, reads, changes, seen = nil, 0, 0, nil
@@ -136,12 +148,21 @@ local function click_file()
   local f = ok and dir and io.open(dir .. "Mods\\aircraft\\VNAO_Ready_Room\\Cockpit\\Scripts\\" .. name, "wb")
   return f or assert(io.open(LockOn_Options.script_path .. name, "wb"))
 end
+-- What command n of ours is: a line of the board, a cell of the map or a tab.
+local COMMANDS = CAMPAIGN_ROOM_LINES + CAMPAIGN_ROOM_CELLS + CAMPAIGN_ROOM_TABS
+local function thing(n)
+  if n <= CAMPAIGN_ROOM_LINES then return buttons[n], "line " .. n end
+  n = n - CAMPAIGN_ROOM_LINES
+  if n <= CAMPAIGN_ROOM_CELLS then return cells[n], "cell " .. n end
+  return tabs[n - CAMPAIGN_ROOM_CELLS], "tab " .. n - CAMPAIGN_ROOM_CELLS
+end
 local clock, clicked = 0, -1   -- seconds in the room; the last click
 local slides_command = SetCommand
 function SetCommand(command, value)
   local n = command - CAMPAIGN_ROOM_CLICK
-  if n < 1 or n > CAMPAIGN_ROOM_LINES + CAMPAIGN_ROOM_CELLS then return slides_command(command, value) end
-  local key = (buttons[n] or cells[n - CAMPAIGN_ROOM_LINES]).key
+  if n < 1 or n > COMMANDS then return slides_command(command, value) end
+  local me, name = thing(n)
+  local key = me.key
   if not key or value <= 0 or clock - clicked < 0.3 then return end   -- let go, or a double click
   clicked = clock
   local ok, err = pcall(function()
@@ -149,9 +170,9 @@ function SetCommand(command, value)
     f:write("click " .. key .. " end")
     f:close()
   end)
-  note(ok and ("clicked " .. (buttons[n] and "line " .. n or "cell " .. n - CAMPAIGN_ROOM_LINES) .. ": " .. key) or ("click failed: " .. tostring(err)))
+  note(ok and ("clicked " .. name .. ": " .. key) or ("click failed: " .. tostring(err)))
 end
-for i = 1, CAMPAIGN_ROOM_LINES + CAMPAIGN_ROOM_CELLS do dev:listen_command(CAMPAIGN_ROOM_CLICK + i) end
+for i = 1, COMMANDS do dev:listen_command(CAMPAIGN_ROOM_CLICK + i) end
 
 local slides_update, since = update, READ_S
 make_default_activity(STEP)
