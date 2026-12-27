@@ -42,6 +42,7 @@ from .bridge import BridgeError
 from .catalog import COUNTRY_FOR_SIDE
 from .ground_spawn import build_ground_spawn
 from .model import Flight, Pos, Side
+from .settings import saved_games
 from .warmap import Picture
 
 if TYPE_CHECKING:
@@ -413,7 +414,6 @@ class Darkroom:
 
     def _develop(self, f: Flight, t: Target) -> bytes | None:
         """The page from the screenshots (moved out of DCS's Screenshots into the save's darkroom folder)."""
-        from tools.build_test_missions import SAVED_GAMES
         keep = Path(self.e.settings.server.save).expanduser().parent / "darkroom"
         keep.mkdir(parents=True, exist_ok=True)
         pics = []
@@ -424,7 +424,7 @@ class Darkroom:
             i = int(r.get("i", 0)) - 1
             if not 0 <= i < len(t.shots):
                 continue
-            src = SAVED_GAMES / Path(str(r.get("dir") or "Screenshots").replace("\\", "/")).name / str(r["file"])
+            src = saved_games(self.e.settings.server) / Path(str(r.get("dir") or "Screenshots").replace("\\", "/")).name / str(r["file"])
             if not src.is_file():
                 log.warning("DARKROOM %s: %s isn't there", f.callsign, src)
                 continue
@@ -445,8 +445,7 @@ class Darkroom:
 
     def _add_page(self, session_rel: str, f: Flight, data: bytes) -> None:
         """Into the built session mission, after the flight's target page (KNEEBOARD/<type>/IMAGES)."""
-        from tools.build_test_missions import SAVED_GAMES
-        path = SAVED_GAMES / "Missions" / Path(session_rel.replace("\\", "/"))
+        path = saved_games(self.e.settings.server) / "Missions" / Path(session_rel.replace("\\", "/"))
         from .kneeboard import file_stem
         stem = file_stem(f)
         with zipfile.ZipFile(path) as z:

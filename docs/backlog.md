@@ -31,7 +31,7 @@ code on that date. Update this list when an item is built, seen in DCS or added.
 - Support (14): ELINT, JTAC.
 - Players: late joiners, a commit while others ride or wait (54); a pilot roster (11).
 - Taxi page (47): take-off order, departure, frequencies, AI wingmen following it.
-- The briefing room (41): first version built 2026-12-25 for the host ([server](server.md#the-briefing-room)), DCS check next. Then: a loadout for each jet (TODO:
+- The briefing room (41): first version built 2026-12-25 for the host ([server](server.md#the-briefing-room)), changing a flight's loadout on its board confirmed in DCS 2026-12-27. Then: a loadout for each jet (TODO:
   the Loadout tab changes the whole flight's; buttons to pick the jet, `Flight.pylons` by seat, and the session mission and kneeboard by jet), players on
   other PCs, several in one room, the ride from the room, other maps, walking to the jet.
 - Cartridges for other jets (58); a GPS weapons page for the Viper (51).

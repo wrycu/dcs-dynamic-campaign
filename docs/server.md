@@ -4,8 +4,8 @@
 part of the war (backlog item 6). It replaces running the demos one at a time.
 
 ```bash
-python3 -m campaign.server --scenario khalkhalah        # first time, or to carry on
-python3 -m campaign.server --new --scenario khalkhalah  # start over (the old save is kept as .1)
+uv run python -m campaign.server --scenario khalkhalah        # first time, or to carry on
+uv run python -m campaign.server --new --scenario khalkhalah  # start over (the old save is kept as .1)
 ```
 
 The log goes to the console and is appended to `build/logs/server.log`. Don't pipe it into
@@ -230,12 +230,12 @@ fly switches to Flights. Older scripts get the panel as one text.
 
 A 3D room in DCS with the war on its screen (item 41, `campaign/room.py`): the map (who holds what, the front, water, roads,
 airbases) with units, flights and air defence moving on it, as your side believes them, and on the whiteboard left of it your
-flight's briefing, or the flights to join. Off by default: it needs the VNAO Ready Room mod ([credits](../README.md#credits)) **on the server and on every
+flight's briefing, or the flights to join. On in `config/campaign.toml`; without the mod on the server's PC, missions have no room. It needs the VNAO Ready Room mod ([credits](../README.md#credits)) **on the server and on every
 player's PC**; a player without it can't join a mission that has the room. So far it's only been built for the host, on Syria.
 
 1. Install the mod in `Saved Games/DCS/Mods/aircraft`, then `python3 -m tools.room_install` (with DCS closed; `--undo` puts the mod back).
    Client script 47. After an update of ours, run it again and restart DCS.
-2. `briefing_room = true` in `[server]`. The room is in the missions the server builds from then on.
+2. `briefing_room = true` in `[server]`, as it comes. The room is in the missions the server builds from then on.
 3. Join blue. The first time in each mission you go straight into the room, where the war map would have opened by itself (unless your
    flight's Fly is open: then the ride comes). If that fails, the map opens after 20 s. Back in spectators, `-room` or the "Briefing room"
    slot takes you in again. You sit in the middle of the front row, facing
@@ -499,6 +499,7 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
 | `slot_sides` | `[0, 2]` | Sides players may take: 0 spectators, 1 red, 2 blue. |
 | `map_refresh_s` | `30` | Real seconds between war map refreshes (at least 5). |
 | `map_live_s` | `3` | Real seconds between war map refreshes while it's open on a player's screen (client script 36); 2 to `map_refresh_s`. |
+| `saved_games` | `""` | DCS's Saved Games folder on this PC, the one with `Logs` and `Missions` in it. `""`: on Windows `Saved Games\DCS` in your user folder. |
 | `mission_template` | `""` | The .miz the session mission is built from (it needs a player aircraft to copy). `""`: `a2a.miz` in Saved Games' Missions, as the test missions. |
 | `missions_dir` | `""` | Where the session mission is written; must be under Saved Games' Missions, where the Hooks load it from. `""`: `Missions/campaign-dev`. |
 
@@ -510,7 +511,7 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
 | `supply_convoys` | `true` | Formations more than 10 km from their supply get it by road in supply columns of trucks, every 6 h: in DCS near players, and targets (item 44). |
 | `darkroom` | `true` | After a strike, BAI, SEAD or DEAD flight is committed, the host's DCS photographs its target in a darkroom mission for a kneeboard page (item 50; client script 37 on the host). |
 | `darkroom_fov` | `80` | The darkroom camera's field of view across the screen, in degrees, for drawing on the photos (Run 77: 80 after DCS's zoom reset). |
-| `briefing_room` | `false` | A 3D briefing room in every mission: see [the briefing room](#the-briefing-room). Every player needs the mod. |
+| `briefing_room` | `true` in `config/campaign.toml` (`false` without that file) | A 3D briefing room in every mission: see [the briefing room](#the-briefing-room). Every player needs the mod. |
 | `god_view` | `false` | The war map and kneeboards show the enemy's struck targets as they are, not as blue believes them (item 28). With `god_view_toggle`, where each player starts. |
 | `god_view_toggle` | `false` | A God view button on the war map (client script 34) switches god view for each player. |
 

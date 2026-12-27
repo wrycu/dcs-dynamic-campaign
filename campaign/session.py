@@ -58,6 +58,7 @@ from .warmap import Picture
 from .wrecks import Wrecks
 from .rides import Rides
 from .room import BriefingRoom
+from .settings import saved_games
 from .seats import FLY_OPEN_S, LATE_S, group_label, leave_seat, seat_name, seat_of, shrink
 
 if TYPE_CHECKING:
@@ -233,18 +234,18 @@ class Session:
 
     def paths(self) -> tuple[Path, Path, str, str]:
         """(template, output folder, file name, the path the Hooks load: relative to Saved Games' Missions)."""
-        from tools.build_test_missions import SAVED_GAMES
         cfg = self.e.settings.server
+        saved = saved_games(cfg)
         theater_map = getattr(getattr(self.e, "scenario", None), "theater_map", "") or "Syria"
         template = Path(cfg.mission_template).expanduser() if cfg.mission_template else base_mission.skeleton_for(theater_map)
-        out = Path(cfg.missions_dir).expanduser() if cfg.missions_dir else SAVED_GAMES / "Missions" / "campaign-dev"
+        out = Path(cfg.missions_dir).expanduser() if cfg.missions_dir else saved / "Missions" / "campaign-dev"
         name = SESSION_FILES[self.st.session_builds % len(SESSION_FILES)]
         if name.lower() == self.loaded_file.lower():   # DCS is running that one: the other
             name = SESSION_FILES[(self.st.session_builds + 1) % len(SESSION_FILES)]
         try:
-            rel = (out / name).resolve().relative_to((SAVED_GAMES / "Missions").resolve())
+            rel = (out / name).resolve().relative_to((saved / "Missions").resolve())
         except ValueError:
-            raise ValueError(f"missions_dir {out} isn't under {SAVED_GAMES / 'Missions'}, where DCS loads missions from")
+            raise ValueError(f"missions_dir {out} isn't under {saved / 'Missions'}, where DCS loads missions from")
         return template, out, name, "\\".join(rel.parts)
 
     # ----- commit -----

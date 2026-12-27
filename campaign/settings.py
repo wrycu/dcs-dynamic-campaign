@@ -86,6 +86,8 @@ class ServerConfig:
     player_start: str = "hot"       # players' flights start on the ramp "hot" (engines running) or "cold"
     map_refresh_s: float = 30.0     # real seconds between war map refreshes (players with the client script)
     map_live_s: float = 3.0         # ...while it's on their screen (client script 36: it says when it's shut); the war moves once per telemetry (3 s)
+    # DCS's Saved Games folder on this PC (the one with Logs and Missions). "": the usual place (tools/build_test_missions.py).
+    saved_games: str = ""
     # The session mission (campaign/session.py), built when a flight lead commits: from this
     # template .miz (it needs a player aircraft to copy), written to this folder (where DCS loads it
     # from). "": the test missions' a2a.miz, and Saved Games/DCS/Missions/campaign-dev.
@@ -186,11 +188,17 @@ class ServerConfig:
 
 SERVER_TYPES: dict[str, type | tuple[type, ...]] = {
     "host": str, "port": int, "save": str, "autosave_s": (int, float), "status_s": (int, float), "slot_sides": list,
-    "player_start": str, "map_refresh_s": (int, float), "map_live_s": (int, float), "mission_template": str, "missions_dir": str,
+    "player_start": str, "map_refresh_s": (int, float), "map_live_s": (int, float), "saved_games": str, "mission_template": str, "missions_dir": str,
     "ride_to_jet": bool, "ride_kmh": (int, float), "darkroom": bool, "darkroom_fov": (int, float), "squadron_statics": int, "ground_crew": bool, "crew_nm": (int, float), "base_works": bool, "field_camps": bool, "depot_yards": bool, "vehicle_wrecks": bool, "supply_convoys": bool, "armed_stand_ins": bool,
     "max_flight_size": int, "parked_nm": (int, float), "max_speed": int, "messages_to_chat": bool,
     "god_view": bool, "god_view_toggle": bool, "see_all": bool, "air_start": str, "briefing_room": bool,
 }
+
+
+def saved_games(cfg: Any) -> Path:
+    """DCS's Saved Games folder: the setting's, or the usual place."""
+    from tools.build_test_missions import SAVED_GAMES
+    return Path(cfg.saved_games).expanduser() if getattr(cfg, "saved_games", "") else SAVED_GAMES
 
 
 def server_config(section: dict[str, Any], base: ServerConfig | None = None) -> ServerConfig:

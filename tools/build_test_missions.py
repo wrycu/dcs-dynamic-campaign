@@ -10,14 +10,12 @@ Each mission has one MISSION START "DO SCRIPT" that loadfile()s the script strai
 through Wine's Z: drive, so editing the Lua only needs a mission restart, not a rebuild.
 
 The template's player aircraft is moved over the probe airbase, and that airbase's warehouse is
-made BLUE with limited aircraft (munitions stay unlimited). Requires luajit.
+made BLUE with limited aircraft (munitions stay unlimited).
 """
 from __future__ import annotations
 
 import argparse
 import os
-import shutil
-import subprocess
 import tempfile
 import zipfile
 from pathlib import Path
@@ -26,7 +24,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 PATCHER = ROOT / "tools" / "miz" / "patch_mission.lua"
 PREFIX = Path.home() / "Games" / "dcs-world"
-SAVED_GAMES = PREFIX / "drive_c" / "users" / "tim" / "Saved Games" / "DCS"  # tim -> steamuser symlink in this prefix
+SAVED_GAMES = (Path.home() / "Saved Games" / "DCS" if os.name == "nt" else   # [server] saved_games for another
+               PREFIX / "drive_c" / "users" / Path.home().name / "Saved Games" / "DCS")
 DEFAULT_TEMPLATE = SAVED_GAMES / "Missions" / "a2a.miz"   # the test missions' (the campaign's: data/missions)
 DICTIONARY = "l10n/DEFAULT/dictionary"
 MAP_RESOURCE = "l10n/DEFAULT/mapResource"
@@ -89,6 +88,8 @@ def wine_roots(repo_path: str | None = None) -> list[str]:
         if len(repo_path) > 1 and repo_path[1] == ":":  # already a Windows path, e.g. C:\dcs-dynamic-campaign
             return [repo_path.rstrip("\\") + "\\"]
         return ["Z:" + repo_path.rstrip("/").replace("/", "\\") + "\\"]
+    if os.name == "nt":
+        return [str(ROOT.resolve()).rstrip("\\") + "\\"]
     paths = {str(ROOT.resolve()), str(ROOT)}
     home, real_home = os.path.expanduser("~"), os.path.realpath(os.path.expanduser("~"))
     for p in list(paths):
@@ -130,6 +131,25 @@ end
 env.error("[loader] could not load " .. rel .. " from the repo")
 trigger.action.outText("LOADER FAILED: could not load " .. rel .. " (see dcs.log)", 120)
 """
+
+
+def patch(params: Path) -> str:
+    """Run the patcher (Lua 5.1, as DCS's own) on its parameters; what it says it did."""
+    try:
+        from lupa.lua51 import LuaError, LuaRuntime
+    except ImportError:
+        raise SystemExit("the lupa package is missing: start this with \"uv run\" (README.md)") from None
+    lua, said = LuaRuntime(encoding=None, register_eval=False), []   # no encoding: bytes, as the files have them
+    g = lua.globals()
+    g[b"PARAMS"] = os.fsencode(params)
+    g[b"read_file"] = lambda path: Path(os.fsdecode(path)).read_bytes()
+    g[b"write_file"] = lambda path, text: Path(os.fsdecode(path)).write_bytes(text) and None
+    g[b"print"] = lambda *a: said.append(b" ".join(a).decode())
+    try:
+        lua.execute(PATCHER.read_bytes())
+    except LuaError as e:
+        raise SystemExit(f"patch failed:\n{e}") from e
+    return "\n".join(said)
 
 
 def build(template: Path, out: Path, name: str, rel_script: str, preamble: str, comment: str,
@@ -176,14 +196,7 @@ def build(template: Path, out: Path, name: str, rel_script: str, preamble: str, 
             f"clients = {'true' if clients else 'false'}",
             f"dynamic = {{ {', '.join(str(i) for i in dynamic or [])} }}",
         ] + [f"{k} = {lua_value(v)}" for k, v in (extra or {}).items()]) + "\n}\n")
-        r = subprocess.run(["luajit", str(PATCHER), str(params)], capture_output=True, text=True)
-        if r.returncode != 0:
-            raise SystemExit(f"patch failed:\n{r.stdout}{r.stderr}")
-        print(f"{name}: {r.stdout.strip()}")
-        for f in ("mission", "warehouses"):  # sanity: output must load as Lua
-            chk = subprocess.run(["luajit", "-bl", str(tmpd / f)], capture_output=True, text=True)
-            if chk.returncode != 0:
-                raise SystemExit(f"{f} output is not valid Lua: {chk.stderr}")
+        print(f"{name}: {patch(params)}")
 
         out.mkdir(parents=True, exist_ok=True)
         dest = out / name
@@ -216,8 +229,6 @@ def main() -> None:
                          "the repo checkout at REPO_PATH on the server (a Linux path, read through Wine's Z: drive, "
                          "or a Windows path such as C:\\dcs-dynamic-campaign), and player aircraft are Client slots")
     args = ap.parse_args()
-    if not shutil.which("luajit"):
-        raise SystemExit("luajit is required")
     if args.server:
         server = build(args.template, args.out, "campaign-server.miz", "lua/mission/campaign_bridge.lua", "",
                        "Load campaign bridge", args.server, clients=True)

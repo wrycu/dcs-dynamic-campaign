@@ -1031,6 +1031,10 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
 
     def test_off_unless_asked_for(self):
         self.assertFalse(server_config({}).briefing_room)
+        from campaign.settings import saved_games
+        from tools.build_test_missions import SAVED_GAMES
+        self.assertEqual(saved_games(server_config({})), SAVED_GAMES)
+        self.assertEqual(saved_games(server_config({"saved_games": "/elsewhere/DCS"})), Path("/elsewhere/DCS"))
         self.e.settings.server.briefing_room = False
         self.assertIsNone(self.r.for_mission("Syria"))
         self.e.settings.server.briefing_room = True

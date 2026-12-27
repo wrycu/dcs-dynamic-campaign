@@ -3,8 +3,84 @@
 A dynamic campaign for DCS World in the style of Falcon BMS: co-op players on blue against an AI red side, in a war
 that carries on between missions. The engine is Python; thin Lua scripts connect it to DCS.
 
-- Running it: [docs/server.md](docs/server.md)
-- What's planned and what's done: [docs/roadmap.md](docs/roadmap.md) and [docs/backlog.md](docs/backlog.md)
+**Contents:** [Players](#for-players) · [Server operators](#for-server-operators) · [The 3D briefing room](#the-3d-briefing-room-optional) ·
+[More documentation](#more-documentation) · [Credits](#credits)
+
+The project is still in development.
+
+## For players
+
+**Set up (once)**
+
+1. Download [`campaign_client.lua`](lua/client/campaign_client.lua) (on GitHub: open it, then "Download raw file")
+2. Put it in `Saved Games\DCS\Scripts\Hooks`, in your Windows user folder. Make the `Scripts` and `Hooks` folders if they aren't there
+3. Restart DCS
+
+The script does nothing in single player. To remove it, delete the file.
+
+## For server operators
+
+The campaign server is a Python program that runs **on the same PC as the DCS that hosts the mission**. DCS connects to it on port 7341,
+only inside that PC, so don't open that port to the internet.
+
+**You need**
+
+- DCS World with the Syria map
+- [uv](https://docs.astral.sh/uv/getting-started/installation/), which manages Python and dependencies
+
+**Set up (once)**
+
+1. **Get this project:** with `git clone https://github.com/wrycu/dcs-dynamic-campaign.git`, or on GitHub Code > Download ZIP and unpack it
+    * Run every command below in PowerShell or Bash in the project's folder
+2. **Install Dependencies** `uv sync`
+    * You may need to open a new PowerShell/Bash window for `uv` to be usable
+3. **Copy the script** into DCS's Hooks folder. If you'll play from this device, you'll need to run through the player setup as well
+    * `copy lua\hooks\campaign_hooks.lua, lua\client\campaign_client.lua $HOME\Saved Games\DCS\Scripts\Hooks`
+4. **Let missions connect to the campaign server.** Open `Scripts\MissionScripting.lua` in DCS's own folder (usually
+   `C:\Program Files\Eagle Dynamics\DCS World`) with a text editor run as administrator, and keep a copy of it. Put `--` in front of these two lines, and leave the others:
+   ```lua
+   --_G['require'] = nil
+   --_G['package'] = nil
+   ```
+   * **This weakens a DCS safety measure:** any mission you run on this PC, including ones from servers you join, could then run programs
+   on your PC
+   * This will need to be done after every DCS update
+
+**Run it**
+
+1. Start the campaign server, and leave its window open:
+   ```powershell
+   uv run python -m campaign.server --scenario southern_syria
+   ```
+2. In DCS: **Multiplayer > New server**, and host `Missions\campaign-dev\campaign-southern_syria.miz` from your Saved Games folder
+3. The campaign server's window should show `HELLO mission` and `HELLO hooks`. Players can now join, and it loads each next mission by itself
+
+All settings and options can be found here: [docs/server.md](docs/server.md).
+
+## The 3D briefing room (optional)
+
+A ready room inside DCS, with the war on its projector screen and a whiteboard to pick flights and loadouts on. It needs the
+[VNAO Ready Room](https://www.digitalcombatsimulator.com/en/files/3310351) mod, **with our changes, on the server's PC and on every player's**. A player
+without the mod can't join a server that uses the room. So far only the hosting player has used it: other players joining it hasn't been tested.
+
+**On each PC**
+
+1. Install the mod from the link above into `Saved Games\DCS\Mods\aircraft`, so that there's a `VNAO_Ready_Room` folder in it
+2. Players: install uv and get this project, as in the operators' steps 1 and 2. You also need `campaign_client.lua`, as above
+3. Close DCS, then in the project's folder:
+   ```powershell
+   uv run python -m tools.room_install
+   ```
+   * For other folders add `--saved-games "D:\Saved Games\DCS"` or `--dcs "D:\DCS World"`
+
+## More documentation
+
+- [The server](docs/server.md): settings, options and how it all works
+- [Roadmap](docs/roadmap.md) and [backlog](docs/backlog.md): what's planned and what's done
+
+**Working on the code:** `uv run --group dev pytest -n auto` runs all the tests, several at a time. Those that run our DCS scripts
+need the [LuaJIT](https://luajit.org) program (`luajit`) and are skipped without it. So do some of the tools that read data out of DCS (`tools/extract_*.py`).
+The packages are in `pyproject.toml`: `uv add NAME`, or `uv add --group dev NAME` for one only developers need.
 
 ## Credits
 

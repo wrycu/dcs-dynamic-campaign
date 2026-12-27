@@ -11,13 +11,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DUMPER = ROOT / "tools" / "miz" / "dump_payloads.lua"
-DEFAULT_DCS = Path.home() / "Games" / "dcs-world" / "drive_c" / "Program Files" / "Eagle Dynamics" / "DCS World"
+DEFAULT_DCS = ((Path("C:/") if os.name == "nt" else Path.home() / "Games" / "dcs-world" / "drive_c")
+               / "Program Files" / "Eagle Dynamics" / "DCS World")
 
 
 def payload_files(dcs: Path) -> list[Path]:

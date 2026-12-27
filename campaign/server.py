@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import importlib
+import importlib.util
 import json
 import logging
 import math
@@ -966,6 +967,8 @@ def main() -> None:
                     help=f"also append the log to this file (default {DEFAULT_LOG}); no need for tee")
     ap.add_argument("-v", "--verbose", action="store_true", help="debug logging")
     args = ap.parse_args()
+    if missing := [m for m in ("lupa", "PIL") if importlib.util.find_spec(m) is None]:
+        ap.error(f"missing Python packages ({', '.join(missing)}): start it with \"uv run python -m campaign.server\" (README.md)")
     handlers: list[logging.Handler] = [logging.StreamHandler()]
     if str(args.log):
         args.log.parent.mkdir(parents=True, exist_ok=True)

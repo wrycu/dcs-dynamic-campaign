@@ -1,8 +1,7 @@
 --[[
 Patches a DCS mission's `mission` and `warehouses` files for the test missions.
-Called by tools/build_test_missions.py; runs under luajit (Lua 5.1).
-
-  luajit patch_mission.lua <params.lua>
+Run by tools/build_test_missions.py in the Lua 5.1 of its lupa package, which gives it PARAMS (params.lua's path),
+read_file(path) and write_file(path, text): Python's, for paths Lua can't open on Windows (a user name with an accent).
 
 params.lua returns a table:
   mission_in, mission_out, warehouses_in, warehouses_out  file paths
@@ -58,11 +57,11 @@ params.lua returns a table:
                   Registered in mapResource (mapresource_in, mapresource_out)
 ]]
 
-local params = dofile(arg[1])
+local params = assert(loadstring(read_file(PARAMS), "params"))()
 
 local function load_table(path, global)
   local env = {}
-  local chunk = assert(loadfile(path))
+  local chunk = assert(loadstring(read_file(path), global))
   setfenv(chunk, env)
   chunk()
   return assert(env[global], path .. " does not define " .. global)
@@ -108,9 +107,9 @@ local function write_table(path, global, t)
   local out = { global .. " = " }
   serialize(out, t, 0)
   out[#out + 1] = " -- end of " .. global .. "\n"
-  local f = assert(io.open(path, "wb"))
-  f:write(table.concat(out))
-  f:close()
+  local text = table.concat(out)
+  assert(loadstring(text, global))   -- it must load as Lua
+  write_file(path, text)
 end
 
 -- ---------- mission ----------
@@ -160,13 +159,18 @@ mission.trig = {
   events = {},
 }
 
+-- In the mission's own order (pairs() has none), so the first template is always the same one.
+local function in_order(t)
+  local keys, i = sorted_keys(t or {}), 0
+  return function() i = i + 1; if keys[i] ~= nil then return keys[i], t[keys[i]] end end
+end
 local function player_groups()
   local found = {}
-  for _, side in pairs(mission.coalition or {}) do
-    for _, ctry in pairs(side.country or {}) do
+  for _, side in in_order(mission.coalition) do
+    for _, ctry in in_order(side.country) do
       for _, cat in ipairs({ "plane", "helicopter" }) do
-        for _, g in pairs((ctry[cat] or {}).group or {}) do
-          for _, u in pairs(g.units or {}) do
+        for _, g in in_order((ctry[cat] or {}).group) do
+          for _, u in in_order(g.units) do
             if u.skill == "Client" or u.skill == "Player" then found[#found + 1] = g break end
           end
         end

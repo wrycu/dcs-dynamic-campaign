@@ -13,6 +13,9 @@ map_live_s = 3            # ...and this often while it's open on their screen (c
 # Every mission the server builds (a new campaign's, Commit's session missions, the catch-up to
 # the campaign's time) starts from this base mission (docs/server.md, "The base mission") and goes
 # in this folder. "": data/missions/campaign-base-<map>.miz and Missions/campaign-dev in Saved Games.
+# DCS's Saved Games folder on this PC (the one with Logs and Missions in it). "": the usual one, on Windows
+# Saved Games\DCS in your user folder. In '...', so \ needs nothing special: 'D:\Saved Games\DCS.dcs_serverrelease'
+saved_games = ""
 mission_template = ""
 missions_dir = ""
 # Fly as a ride in a Humvee from beside the base's tower to the flight's jets (client script 24 or

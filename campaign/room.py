@@ -40,6 +40,7 @@ from .model import FlightState, GroundRole, ObjectiveType, Pos, Side, SpawnState
 from .payloads import STATIONS as STATIONS_BY_TYPE
 from .payloads import KIND_NAMES, allowed, can_change, dcs_payload, kind, options, picture, pylons_of, station_list, store_label, store_name
 from .protocol import as_list
+from .settings import saved_games
 from .seats import FLY_OPEN_S, free_seats, grow_block, seat_name, seat_of
 from .support import RECEIVER_KIND, racetrack, stations
 from .theater import theater_dir
@@ -1127,9 +1128,8 @@ class BriefingRoom:
         the mod isn't here: the mission wouldn't load)."""
         if not self.on:
             return None
-        from tools.build_test_missions import SAVED_GAMES
         spot = SPOTS.get(theater_map.lower())
-        mod = Path(SAVED_GAMES) / "Mods" / "aircraft" / ROOM_TYPE
+        mod = saved_games(self.e.settings.server) / "Mods" / "aircraft" / ROOM_TYPE
         why = f"no spot for it on {theater_map}" if spot is None else f"the mod isn't in {mod}" if not mod.is_dir() else ""
         if why:
             if not self.warned:
