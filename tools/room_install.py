@@ -15,9 +15,9 @@ import shutil
 import struct
 from pathlib import Path
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageDraw
 
-from campaign.payloads import PICTURES
+from campaign.payloads import OTHER, PICTURES
 from tools.build_test_missions import ROOT, SAVED_GAMES
 from tools.extract_payloads import DEFAULT_DCS
 
@@ -61,7 +61,7 @@ BOARD_LINES, BOARD_TOP, BOARD_LINE = 22, 0.545 - 0.136, 0.043
 # Its tabs, over the lines but the first (CAMPAIGN_ROOM_TAB in campaign_room_pool.lua): how many, the first one's middle, and to the next.
 TABS, TAB_AT, TAB_STEP = 4, (-0.471, 0.452), 0.31
 SUBS, SUB_AT, SUB_STEP = 3, (-0.501, 0.380), 0.25   # the details tab's own (CAMPAIGN_ROOM_SUB)
-JETS, JET_AT, JET_STEP = 4, (0.171, 0.323), 0.13     # the loadout's jets (CAMPAIGN_ROOM_JET)
+STATIONS, STATION_V, STATION_STEP = 15, 0.035, 0.082   # the loadout's row (CAMPAIGN_ROOM_STATIONS), about the middle
 CLOCK_V = 0.512   # the first line, the clock, over the tabs
 # And one for each cell of a grid on the slide screen, row by row from the top left (CELL in campaign/room.py). Seen from
 # the chairs, right is towards smaller z in the model as it came.
@@ -74,7 +74,7 @@ def points() -> list[tuple[str, tuple[float, float, float]]]:
     out = [(f"CAMPAIGN_LINE_{i + 1}", (x + 0.02, y + (BOARD_TOP - i * BOARD_LINE if i else CLOCK_V), z)) for i in range(BOARD_LINES)]
     out += [(f"CAMPAIGN_TAB_{i + 1}", (x + 0.02, y + TAB_AT[1], z - TAB_AT[0] - i * TAB_STEP)) for i in range(TABS)]
     out += [(f"CAMPAIGN_SUB_{i + 1}", (x + 0.02, y + SUB_AT[1], z - SUB_AT[0] - i * SUB_STEP)) for i in range(SUBS)]
-    out += [(f"CAMPAIGN_JET_{i + 1}", (x + 0.02, y + JET_AT[1], z - JET_AT[0] - i * JET_STEP)) for i in range(JETS)]
+    out += [(f"CAMPAIGN_STATION_{i + 1}", (x + 0.02, y + STATION_V, z - (i - (STATIONS - 1) / 2) * STATION_STEP)) for i in range(STATIONS)]
     x, y, z = MAP_AT
     return out + [(f"CAMPAIGN_MAP_{row * MAP_COLS + col + 1}",
                    (x + 0.02, y + ((MAP_ROWS - 1) / 2 - row) * MAP_CELL, z - (col - (MAP_COLS - 1) / 2) * MAP_CELL))
@@ -144,6 +144,9 @@ PICTURE_BACK, PICTURE_PX = (134, 155, 158), 128
 def picture(name: str, dcs: Path) -> tuple[Image.Image, bool]:
     """A store's picture as the board shows it, and whether DCS has it (if not, it's plain)."""
     out = Image.new("RGB", (PICTURE_PX, PICTURE_PX), PICTURE_BACK)
+    if name == OTHER:      # ours, for what DCS has no picture for that we know: a plain round store
+        ImageDraw.Draw(out).ellipse((34, 34, 94, 94), outline=(40, 46, 48), width=3)
+        return out, True
     src = next((p for d in PICTURE_DIRS if (p := dcs / d / f"{name}.png").is_file()), None)
     if src is None:
         return out, False
@@ -196,7 +199,7 @@ def undo(sg: Path) -> None:
     for rel in (*CHANGES, MODEL, *EARLIER):
         if original(sg / rel).exists():
             original(sg / rel).replace(sg / rel)
-    for rel in [*(SCRIPTS / n for n in OURS + WRITTEN), *(store_file(n) for n in PICTURES.values()),
+    for rel in [*(SCRIPTS / n for n in OURS + WRITTEN), *(store_file(n) for n in (*PICTURES.values(), OTHER)),
                 *(jet_file(n) for n in JET_PICTURES), *PROBE]:
         (sg / rel).unlink(missing_ok=True)
 
@@ -233,7 +236,7 @@ def install(sg: Path, dcs: Path = DEFAULT_DCS) -> list[str]:
         shutil.copy(ROOT / "lua/room" / name, sg / SCRIPTS / name)
     (sg / SLIDES).mkdir(exist_ok=True)
     missing = []
-    for names, make, file in ((dict.fromkeys(PICTURES.values()), picture, store_file), (JET_PICTURES, jet_picture, jet_file)):
+    for names, make, file in (((*dict.fromkeys(PICTURES.values()), OTHER), picture, store_file), (JET_PICTURES, jet_picture, jet_file)):
         for name in names:
             img, found = make(name, dcs)
             img.save(sg / file(name))

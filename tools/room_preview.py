@@ -86,7 +86,8 @@ def main() -> None:
     ap.add_argument("--tab", choices=room.TABS, default="packages", help="of the whiteboard")
     ap.add_argument("--news", action="append", default=[], help="news to show (the save has none), the oldest first")
     ap.add_argument("--weather", action="append", default=[], help="a line for the weather tab (the server's, not in the save)")
-    ap.add_argument("--jet", type=int, default=0, help="of the loadout tab: the flight's jet 1, 2, ...")
+    ap.add_argument("--station", help="of the loadout tab: its number, to list what fits there")
+    ap.add_argument("--kind", default="", help="with --station: this kind of store")
     ap.add_argument("--god", action="store_true", help="in god view")
     ap.add_argument("--open", help="a flight whose package is open on the whiteboard")
     ap.add_argument("--pick", help="a flight that's been clicked: its route, and the map centred on it if it's in the air")
@@ -132,7 +133,8 @@ def main() -> None:
     t2 = time.perf_counter()
     live = room.live_picture(pic, spec, view, "", slots, [z["names"] for z in static["zooms"]],
                              args.zoom, center, picked,
-                             room.Board(args.tab, opened, len(args.news), args.weather, args.sub, args.jet))
+                             room.Board(args.tab, opened, len(args.news), args.weather, args.sub,
+                                        (args.station, args.kind, 0) if args.station else None))
     t3 = time.perf_counter()
     lines = run_screen({"live": live, "static": static})
     args.out.parent.mkdir(parents=True, exist_ok=True)

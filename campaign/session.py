@@ -676,7 +676,7 @@ class Session:
             self.closed[sid] = f"{f.callsign} has gone to the AI"
         self.rides.done_with(f)
         f.committed, f.slots, f.client_group = False, {}, None
-        f.player_seats = {}
+        f.player_seats, f.pylons = {}, None
         shrink(f)    # the AI flies it as planned
         log.info("SESSION %s goes to the AI: %s", f.id, why)
         self.e.news(f"{f.callsign} {f.mission} goes to the AI: {why}")

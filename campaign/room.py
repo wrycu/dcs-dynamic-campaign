@@ -37,9 +37,10 @@ from .flight_spawn import ATTACK_RADIUS_M
 from .geography import Geography, load_geography
 from .kneeboard import runway_in_use, short_type, weather_lines
 from .model import FlightState, GroundRole, ObjectiveType, Pos, Side, SpawnState
-from .payloads import dcs_payload, picture, station_list
+from .payloads import STATIONS as STATIONS_BY_TYPE
+from .payloads import KIND_NAMES, allowed, can_change, dcs_payload, kind, options, picture, pylons_of, station_list, store_label, store_name
 from .protocol import as_list
-from .seats import FLY_OPEN_S, MAX_FLIGHT, free_seats, grow_block, seat_name, seat_of
+from .seats import FLY_OPEN_S, free_seats, grow_block, seat_name, seat_of
 from .support import RECEIVER_KIND, racetrack, stations
 from .theater import theater_dir
 from .warmap import DONE, MARGIN_M, NM, PANEL_AHEAD_S, SUPPORT_AHEAD_S, TRACK_HALF_M, TYPE_WORD, WP_WORD, YELLOW, Picture, about, few, hhmm, sam_name, t_minus, target_point, territory
@@ -90,6 +91,7 @@ BODY = LINES - 3             # the lines a tab can fill; then two for the answer
 STATION_STEP, STATIONS = 0.082, 15   # the loadout tab's row of stations (CAMPAIGN_ROOM_STATIONS in campaign_room_pool.lua)
 JET_PICTURES = ("A-10C_2", "F-15ESE", "F-16C_50", "FA-18C_hornet")   # over it, for these (CAMPAIGN_ROOM_FRAMES there)
 STATION_LINES = 6            # the lines they cover, under the pilot's name
+MENU = 8                     # lines for what fits on a station
 GREY, OWN = 2, 5             # a line's colour (campaign_room_board.lua): not to be flown; the player's flight, green
 FORECAST_H, FORECASTS, RUNWAYS = 12, 5, 5   # on the weather tab
 PACKAGES = 10                # with flights to join, on the whiteboard
@@ -563,7 +565,7 @@ def live_picture(pic: Picture, spec: dict[str, Any], base: View, answer: str = "
             "labels": labels, "rings": rings, "cells": clicks, "text": text, "buttons": buttons,
             "tab": TABS.index(board.tab) + 1, "tabs": board_tabs(board.tab, board.unread),
             **({"sub": list(SUBS).index(board.sub) + 1, "subs": board_subs(board.sub)} if board.tab == "details" else {}),
-            **({"stations": station_row(pic, seen), "jets": jet_buttons(pic, seen, board.jet),
+            **({"stations": station_row(pic, seen, board.menu),
                 **({"frame": pic.type_of(seen)} if pic.type_of(seen) in JET_PICTURES else {})} if board.tab == "details" and board.sub == "loadout"
                and (seen := details_flight(pic, board, pick, mine)) is not None else {})}
 
@@ -599,7 +601,7 @@ class Board:
     unread: int = 0
     weather: list[str] = field(default_factory=list)
     sub: str = "overview"        # on the details tab
-    jet: int = 0                 # on its loadout tab: the flight's jet they've clicked, 0 for none
+    menu: tuple[str, str, int] | None = None   # on its loadout tab: the station whose stores are listed, their kind, the page
 
 
 def objective(pic: Picture, pkg: Any) -> str:
@@ -725,7 +727,7 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", bo
             add(("You're not in a flight. " if board.sub == "yours" else "") + "Select a package on the PACKAGES tab")
         else:
             if board.sub == "loadout":
-                _loadout(pic, viewed, add, board.jet)
+                _loadout(pic, viewed, add, board.menu)
             else:
                 (_own_flight if board.sub == "yours" else _overview)(pic, viewed, add)
     else:
@@ -963,28 +965,75 @@ def _own_flight(pic: Picture, f: Any, add: Any) -> None:
     _target(pic, f, add)
 
 
-def shown_jet(pic: Picture, f: Any, jet: int) -> int:
-    """The jet of the flight whose loadout is shown: the one they clicked, else their own, else the lead's."""
-    return jet if 1 <= jet <= f.aircraft else seat_of(f, pic.me) or 1
+def can_rearm(pic: Picture, f: Any) -> bool:
+    """Whether the player can change the flight's loadout: the first player in it, until it's committed."""
+    return bool(pic.me) and rearm_refused(f, pic.type_of(f), pic.me) == ""
 
 
-def jet_buttons(pic: Picture, f: Any, jet: int) -> list[dict[str, str]]:
-    """A button for each jet of the flight; the one that's shown can't be clicked."""
-    now = shown_jet(pic, f, jet)
-    return [{"t": f"JET {i}", **({"k": f"jet:{i}", "h": f"{seat_name(f, i)}: its loadout"} if i != now else {})}
-            for i in range(1, min(f.aircraft, MAX_FLIGHT) + 1)]
+def rearm_refused(f: Any, aircraft_type: str, ucid: str | None) -> str:
+    """Why the player can't change the flight's loadout, or ""."""
+    if not can_change(aircraft_type):
+        return f"{f.callsign}'s loadout can't be changed here"
+    lead = min((n for n, who in f.player_seats.items() if who), default=0)     # the first player in it
+    if not lead or not ucid or f.player_seats[lead] != ucid:
+        return f"Only {seat_name(f, lead or 1)} can change {f.callsign}'s loadout"
+    if f.committed or f.state is not FlightState.PLANNED:
+        return f"{f.callsign} is committed: change it in DCS's rearm window"
+    return ""
 
 
-def _loadout(pic: Picture, f: Any, add: Any, jet: int = 0) -> None:
-    """Under LOADOUT: what one of its jets is to carry (all of a flight's are planned the same), by station (the row of pictures over it is ``station_row``)."""
+def _menu(pic: Picture, f: Any, menu: tuple[str, str, int], add: Any) -> None:
+    """In place of the list: what fits on a station, by kind if it's more than fits the board, some at a time.
+    The keys have places in lists, not names: a click's can't have spaces in it (campaign_client.lua)."""
+    t = pic.type_of(f)
+    station, kind_, page = menu
+    on = pylons_of(t, f.loadout, f.pylons)
+    name = dict((str(n), x) for n, x in STATIONS_BY_TYPE[t]).get(station, station)
+    now = on.get(station, "")
+    every = allowed(t, station)
+    fits, blocked = options(t, station, on)
+    line = lambda key, label: {"ok": True, "key": key, "label": label}
+    label, n = store_label(store_name(now))
+    add(f"Station {name}: {f'{n}x ' if n > 1 else ''}{label or 'empty'}  < Back", "", line("kind:" if kind_ else "stn:", "Back"))
+    kinds = list(dict.fromkeys(kind(c) for c in fits))
+    items: list[tuple[str, Any, int]] = []
+    if not kind_ or kind_ not in kinds:
+        if now:
+            items.append(("Empty", line(f"load:{station}.", f"Take it off station {name}"), 0))
+    if kind_ not in kinds and len(fits) > MENU - 2:
+        items += [(f"{k}...", line(f"kind:{KIND_NAMES.index(k)}", f"Show {k[0].lower()}{k[1:]}"), 0) for k in kinds]
+    else:
+        items += [(store_name(c)[:CHARS - 4], line(f"load:{station}.{every.index(c)}", f"Load it on station {name}"), OWN if c == now else 0)
+                  for c in fits if kind_ not in kinds or kind(c) == kind_]
+    if blocked:
+        items.append((f"{blocked} more can't go with what's on the other stations", None, GREY))
+    pages = 1 if len(items) <= MENU else math.ceil(len(items) / (MENU - 1))
+    if pages > 1:
+        page %= pages
+        items = items[page * (MENU - 1):(page + 1) * (MENU - 1)] + [(f"More ({page + 1} of {pages})", line(f"page:{page + 1}", "Show more"), 0)]
+    for text, button, color in items:
+        add(text, "  ", button, color)
+
+
+def _loadout(pic: Picture, f: Any, add: Any, menu: tuple[str, str, int] | None = None) -> None:
+    """Under LOADOUT: what each of its jets is to carry, by station (the row of pictures over it is ``station_row``)."""
     add(_jets(pic, f))
-    seat = shown_jet(pic, f, jet)
-    who = f.player_seats.get(seat)
-    add(f"{seat_name(f, seat)} {_pilot(pic, who) if who else '(AI)'}", "  ", None, OWN if who and who == pic.me else 0)
-    for _ in range(STATION_LINES):
+    add("Planned loadout" if f.pylons is None else "Changed by its lead", "  ")
+    mine = can_rearm(pic, f)
+    left = ["Right-click a station", "to change it"] if mine else ["", ""]      # beside the jet's picture
+    for ln in left:
+        add(ln, "  ")
+    if mine and f.pylons is not None:
+        add("> Planned loadout", "  ", {"ok": True, "key": "stock:", "label": "Put the planned loadout back"})
+    else:
         add("")
+    for _ in range(STATION_LINES - 3):
+        add("")
+    if menu is not None and mine:
+        _menu(pic, f, menu, add)
+        return
     there: dict[tuple[str, int], list[str]] = {}
-    for name, store, n in reversed(station_list(pic.type_of(f), f.loadout)):
+    for _, name, store, n in reversed(station_list(pic.type_of(f), f.loadout, f.pylons)):
         if store:
             there.setdefault((store, n), []).append(name)
     for (store, n), names in there.items():
@@ -995,11 +1044,20 @@ def _loadout(pic: Picture, f: Any, add: Any, jet: int = 0) -> None:
     add(f"Fuel {round(100 * p['fuel_fraction'])}%, gun {p['gun']}%, chaff {p['chaff']}, flares {p['flare']}")
 
 
-def station_row(pic: Picture, f: Any) -> list[dict[str, Any]]:
-    """The loadout tab's row, as DCS's rearm window: each station's name, its place and what's on it (a picture)."""
-    row = station_list(pic.type_of(f), f.loadout)[:STATIONS]
-    return [{"t": name, "u": round((i - (len(row) - 1) / 2) * STATION_STEP, 4), **({"p": p} if (p := picture(store)) else {})}
-            for i, (name, store, _) in enumerate(row)]
+def station_row(pic: Picture, f: Any, menu: tuple[str, str, int] | None = None) -> list[dict[str, Any]]:
+    """The loadout tab's row, as DCS's rearm window: each station's place (``n`` of STATIONS), name and picture, and its click for
+    who can change it. The points to click are fixed, so the row is in the middle to the nearest place."""
+    row = station_list(pic.type_of(f), f.loadout, f.pylons)[:STATIONS]
+    first, mine = (STATIONS - len(row)) // 2 + 1, can_rearm(pic, f)
+    out = []
+    for n, (number, name, store, _) in enumerate(row, first):
+        s: dict[str, Any] = {"n": n, "t": name, "u": round((n - (STATIONS + 1) / 2) * STATION_STEP, 4)}
+        if store:
+            s["p"] = picture(store)
+        if mine:
+            s.update(k=f"stn:{number}", h=f"Station {name}: change it", c=3 if menu and menu[0] == str(number) else 2)
+        out.append(s)
+    return out
 
 
 def _with_players(pic: Picture, pkg: Any) -> bool:
@@ -1053,7 +1111,7 @@ class BriefingRoom:
         self.zoom, self.center = ZOOM_START, None       # what the screen shows: the same for everyone
         self.picked: dict[int, str] = {}                # player -> the flight whose route they've asked for
         self.tab: dict[int, str] = {}                   # player -> the whiteboard's tab
-        self.jet: dict[int, int] = {}                   # player -> the loadout tab's jet, of the flight that's shown
+        self.menu: dict[int, tuple[str, str, int]] = {}   # player -> Board.menu, for the flight that's shown
         self.sub: dict[int, str] = {}                   # player -> the details tab's own tab
         self.open: dict[int, str] = {}                  # player -> the package that's open on it
         self.read: dict[int, int] = {}                  # player -> the news they've had in front of them (WarMap.news_total)
@@ -1140,7 +1198,7 @@ class BriefingRoom:
             self.sent_live.pop(pid, None)
             self.tab.pop(pid, None)
             self.sub.pop(pid, None)
-            self.jet.pop(pid, None)
+            self.menu.pop(pid, None)
             self.open.pop(pid, None)
             self.read.pop(pid, None)
         elif kind == "client_web" and data.get("stage") == "room":
@@ -1154,14 +1212,13 @@ class BriefingRoom:
             what, _, gid = str(data["key"]).removeprefix("room:").partition(":")
             if pid in self.inside and what in CLICKS and gid.startswith("f:"):
                 self.e.background(self.click(pid, data, what, gid.removeprefix("f:")))
-            elif pid in self.inside and what == "jet" and gid.isdigit():
-                self.jet[pid] = int(gid)
-                self.e.background(self.e.warmap._safe(self.send(pid)))
+            elif pid in self.inside and what in ("stn", "kind", "page", "load", "stock"):
+                self.e.background(self.e.warmap._safe(self.rearm(pid, what, gid)))
             elif pid in self.inside and (what == "tab" and gid in TABS or what == "sub" and gid in SUBS or what == "pkg"):
                 {"tab": self.tab, "sub": self.sub, "pkg": self.open}[what][pid] = gid
                 if what == "pkg" or (gid == "yours" and self.seated(pid)):
                     self.picked.pop(pid, None)   # all its flights alike; or back to their own
-                    self.jet.pop(pid, None)
+                    self.menu.pop(pid, None)
                 if gid == "yours" and (own := self.seated(pid)) is not None:
                     self.open[pid] = own.package_id
                 log.info("ROOM player %s: %s %s", pid, what, gid)
@@ -1186,10 +1243,57 @@ class BriefingRoom:
         if what == "join" and f is not None and wm.ucids.get(pid) and seat_of(f, wm.ucids[pid]) is not None:
             self.picked.pop(pid, None)       # their own now, whichever they were looking at
             self.open[pid] = f.package_id
-            self.jet.pop(pid, None)
+            self.menu.pop(pid, None)
             self.sub[pid] = "yours"          # who's in it, and Commit
         if pid in self.inside and self.has_script(pid):
             await wm._safe(self.send(pid))   # now, not at the next tick
+
+    async def rearm(self, pid: int, what: str, arg: str) -> None:
+        """On the loadout tab: a station clicked (what fits there), a kind of store, the next page, or a store to load
+        ("<station>.<its place in what's allowed there>", none to empty it) or the planned loadout, for all the flight's jets."""
+        st = self.e.state
+        f = st.flights.get(self.picked.get(pid, "")) or self.seated(pid)
+        if f is None or f.squadron_id not in st.squadrons:
+            return
+        t = st.squadrons[f.squadron_id].aircraft_type
+        station, kind_, page = self.menu.get(pid) or ("", "", 0)
+        changed = False
+        why = rearm_refused(f, t, self.e.warmap.ucids.get(pid))
+        if why:
+            self.menu.pop(pid, None)
+            self.answer(pid, why)
+        elif what == "stn":
+            if arg != station and arg in {str(n) for n, _ in STATIONS_BY_TYPE[t]}:
+                self.menu[pid] = (arg, "", 0)
+            else:
+                self.menu.pop(pid, None)
+        elif what in ("kind", "page"):
+            n = int(arg) if arg.isdecimal() and len(arg) < 4 else -1
+            if station:
+                self.menu[pid] = ((station, KIND_NAMES[n] if 0 <= n < len(KIND_NAMES) else "", 0) if what == "kind"
+                                  else (station, kind_, max(n, 0)))
+        elif what == "stock":
+            changed, f.pylons = f.pylons is not None, None
+            self.menu.pop(pid, None)
+        else:
+            on = dict(pylons_of(t, f.loadout, f.pylons))
+            at, _, n = arg.partition(".")
+            every, clsid = allowed(t, at), ""
+            if n:
+                clsid = every[int(n)] if n.isdecimal() and int(n) < len(every) else "?"
+            if at not in {str(x) for x, _ in STATIONS_BY_TYPE[t]} or (clsid and clsid not in options(t, at, on)[0]):
+                return      # not what we offered
+            on.pop(at, None)
+            if clsid:
+                on[at] = clsid
+            changed, f.pylons = True, on
+            self.menu.pop(pid, None)
+        if changed:
+            log.info("ROOM player %s: %s's loadout: %s", pid, f.callsign,
+                     "as planned" if f.pylons is None else ", ".join(f"{k} {store_name(v)}" for k, v in f.pylons.items()) or "nothing")
+        for p in sorted(self.inside) if changed else [pid]:
+            if p in self.inside and self.has_script(p):
+                await self.send(p)
 
     def seated(self, pid: int) -> Any:
         """The flight they have a seat in, or None."""
@@ -1204,7 +1308,7 @@ class BriefingRoom:
             return
         if what == "pick":
             self.picked.pop(pid, None)
-            self.jet.pop(pid, None)
+            self.menu.pop(pid, None)
             if arg in self.e.state.flights:
                 self.picked[pid] = arg
                 self.tab[pid] = "details"        # its details
@@ -1383,7 +1487,7 @@ class BriefingRoom:
         out["live"] = live_picture(pic, spec, self.view, self.answered(pid), self.slots, self.names,
                                    self.zoom, self.center, self.picked.get(pid),
                                    Board(tab, self.open.get(pid, ""), unread, self.weather(pic) if tab == "weather" else [],
-                                         self.sub.get(pid, "overview"), self.jet.get(pid, 0)))
+                                         self.sub.get(pid, "overview"), self.menu.get(pid)))
         return out
 
     async def send(self, pid: int) -> None:

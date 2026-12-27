@@ -384,7 +384,7 @@ def build_flight_spawn(flight: Flight, aircraft_type: str, side: Side, *,
                  if w.action == "ORBIT" else w for w in route]
     gname = group_name(PREFIX_FLIGHT, flight.id)
     names = [unit_name(PREFIX_FLIGHT, flight.id, i) for i in range(1, flight.aircraft + 1)]
-    payload = dcs_payload(aircraft_type, flight.loadout, flight.fuel)
+    payload = dcs_payload(aircraft_type, flight.loadout, flight.fuel, flight.pylons)
 
     points: list[dict] = []
     units: list[dict] = []

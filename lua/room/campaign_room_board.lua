@@ -85,11 +85,9 @@ tabs(CAMPAIGN_ROOM_SUB, CAMPAIGN_ROOM_SUBS, "ROOM_SUB", "ROOM_SUB_TEXT")   -- th
 -- The loadout tab: a box for each station with its name over it, then the stores' pictures in them. Each is there while
 -- its ROOM_ON_ parameter is 1, at ROOM_U_ from the middle.
 local ST = CAMPAIGN_ROOM_STATIONS
-local function placed(e, id, text)
-  e.element_params = { "ROOM_ON_" .. id, "ROOM_U_" .. id, text }
-  local c = { { "parameter_in_range", 0, 0.5, 1.5 }, { "move_left_right_using_parameter", 1, M } }
-  if text then c[3] = { "text_using_parameter", 2, 0 } end
-  e.controllers = c
+local function placed(e, id)
+  e.element_params = { "ROOM_ON_" .. id, "ROOM_U_" .. id }
+  e.controllers = { { "parameter_in_range", 0, 0.5, 1.5 }, { "move_left_right_using_parameter", 1, M } }
   AddElement(e)
 end
 local function corners(w, h)
@@ -102,14 +100,19 @@ for i = 1, ST.n do
   e.primitivetype = "triangles"
   e.vertices, e.indices, e.material = corners(ST.w, ST.h), { 0, 1, 2, 2, 3, 0 }, empty
   placed(e, "station" .. i)
-  local t = CreateElement "ceStringPoly"
-  t.name = create_guid_string()
-  t.material = fonts[0]
-  t.init_pos = { 0, ST.name }
-  t.alignment = "CenterCenter"
-  t.stringdefs = { 0.024 * M, 0.024 * NARROW * M, 0, 0 }
-  t.formats = { "%s" }
-  placed(t, "station" .. i, "ROOM_T_station" .. i)
+  for look, font in ipairs { fonts[0], fonts[1], fonts[5] } do   -- ROOM_K_: 1 its name in white, 2 yellow (it can be changed), 3 green (its stores are listed)
+    local t = CreateElement "ceStringPoly"
+    t.name = create_guid_string()
+    t.material = font
+    t.init_pos = { 0, ST.name }
+    t.alignment = "CenterCenter"
+    t.stringdefs = { 0.024 * M, 0.024 * NARROW * M, 0, 0 }
+    t.formats = { "%s" }
+    t.element_params = { "ROOM_K_station" .. i, "ROOM_U_station" .. i, "ROOM_T_station" .. i }
+    t.controllers = { { "parameter_in_range", 0, look - 0.5, look + 0.5 }, { "move_left_right_using_parameter", 1, M },
+                      { "text_using_parameter", 2, 0 } }
+    AddElement(t)
+  end
 end
 local F = CAMPAIGN_ROOM_FRAME
 for _, name in ipairs(CAMPAIGN_ROOM_FRAMES) do
@@ -122,23 +125,6 @@ for _, name in ipairs(CAMPAIGN_ROOM_FRAMES) do
     e.element_params, e.controllers = { "ROOM_FRAME_" .. name }, { { "parameter_in_range", 0, 0.5, 1.5 } }
     AddElement(e)
   end)
-end
-local J = CAMPAIGN_ROOM_JET
-for i = 1, CAMPAIGN_ROOM_JETS do   -- ROOM_JET1, 2, ...: 0 not there, 1 to click, 2 the one that's shown
-  local u = J.u + (i - 1) * J.step
-  for state = 1, 2 do
-    local range = { "parameter_in_range", 0, state - 0.5, state + 0.5 }
-    rect(u - J.w / 2, J.v - J.h / 2, u + J.w / 2, J.v + J.h / 2, state == 2 and { 70, 105, 150, 255 } or { 34, 42, 52, 255 }, "ROOM_JET" .. i, range)
-    local t = CreateElement "ceStringPoly"
-    t.name = create_guid_string()
-    t.material = fonts[state == 2 and 0 or 1]
-    t.init_pos = { u, J.v }
-    t.alignment = "CenterCenter"
-    t.stringdefs = { 0.027 * M, 0.027 * NARROW * M, 0, 0 }
-    t.formats = { "%s" }
-    t.element_params, t.controllers = { "ROOM_JET" .. i, "ROOM_JET_TEXT" .. i }, { range, { "text_using_parameter", 1, 0 } }
-    AddElement(t)
-  end
 end
 for name, n in pairs(CAMPAIGN_ROOM_STORES) do
   pcall(function()   -- one that won't load leaves its boxes empty

@@ -34,6 +34,11 @@
   "name": "BRU-42 - 3 x GBU-12 - 500lb Laser Guided Bomb",
   "source": "dcs"
  },
+ "BRU-42_LS": {
+  "count": 1,
+  "name": "BRU-42 - Triple Ejector Rack (TER)",
+  "source": "dcs"
+ },
  "BR_250": {
   "count": 1,
   "name": "BR-250 - 250kg GP Bomb LD",
@@ -319,6 +324,11 @@
   "name": "FAB-50 - 50kg GP Bomb LD",
   "source": "dcs"
  },
+ "Fuel_Tank_FT600": {
+  "count": 1,
+  "name": "Fuel tank FT600",
+  "source": "dcs"
+ },
  "GUV_VOG": {
   "count": 1,
   "name": "GUV-8700 w AP-30 - 30mm Grenade Launcher",
@@ -349,9 +359,64 @@
   "name": "AO-25SL",
   "source": "dcs"
  },
+ "LAU-105": {
+  "count": 1,
+  "name": "DRA - 2 x LAU-105",
+  "source": "dcs"
+ },
+ "LAU-105_1*AIM-9L_L": {
+  "count": 1,
+  "name": "LAU-105 - 1 x AIM-9L Sidewinder IR AAM",
+  "source": "dcs"
+ },
+ "LAU-105_1*AIM-9L_R": {
+  "count": 1,
+  "name": "LAU-105 - 1 x AIM-9L Sidewinder IR AAM",
+  "source": "dcs"
+ },
+ "LAU-105_1*AIM-9M_L": {
+  "count": 1,
+  "name": "LAU-105 - 1 x AIM-9M Sidewinder IR AAM",
+  "source": "dcs"
+ },
+ "LAU-105_1*AIM-9M_R": {
+  "count": 1,
+  "name": "LAU-105 - 1 x AIM-9M Sidewinder IR AAM",
+  "source": "dcs"
+ },
+ "LAU-105_1*CATM-9M_L": {
+  "count": 1,
+  "name": "LAU-105 - 1 x Captive AIM-9M for ACM",
+  "source": "dcs"
+ },
  "LAU-105_1*CATM-9M_R": {
   "count": 1,
   "name": "LAU-105 - 1 x Captive AIM-9M for ACM",
+  "source": "dcs"
+ },
+ "LAU-105_2*AIM-9L": {
+  "count": 2,
+  "name": "LAU-105 - 2 x AIM-9L Sidewinder IR AAM",
+  "source": "dcs"
+ },
+ "LAU-105_2*CATM-9M": {
+  "count": 2,
+  "name": "LAU-105 - 2 x Captive AIM-9M for ACM",
+  "source": "dcs"
+ },
+ "LAU-105_AIS_ASQ_T50_L": {
+  "count": 1,
+  "name": "LAU-105 - 1 x AN/ASQ-T50 TCTS Pod - ACMI Pod",
+  "source": "dcs"
+ },
+ "LAU-105_AIS_ASQ_T50_R": {
+  "count": 1,
+  "name": "LAU-105 - 1 x AN/ASQ-T50 TCTS Pod - ACMI Pod",
+  "source": "dcs"
+ },
+ "LAU-115_2*LAU-127_AIM-120B": {
+  "count": 2,
+  "name": "LAU-115: 2 x LAU-127 - 2 x AIM-120B AMRAAM - Active Radar AAM",
   "source": "dcs"
  },
  "LAU-115_2*LAU-127_AIM-120C": {
@@ -359,9 +424,64 @@
   "name": "LAU-115: 2 x LAU-127 - 2 x AIM-120C AMRAAM - Active Radar AAM",
   "source": "dcs"
  },
+ "LAU-115_2*LAU-127_AIM-9L": {
+  "count": 2,
+  "name": "LAU-115: 2 x LAU-127 - 2 x AIM-9L Sidewinder IR AAM",
+  "source": "dcs"
+ },
  "LAU-115_2*LAU-127_AIM-9M": {
   "count": 2,
   "name": "LAU-115: 2 x LAU-127 - 2 x AIM-9M Sidewinder IR AAM",
+  "source": "dcs"
+ },
+ "LAU-115_2*LAU-127_AIM-9X": {
+  "count": 2,
+  "name": "LAU-115: 2 x LAU-127 - 2 x AIM-9X Sidewinder IR AAM",
+  "source": "dcs"
+ },
+ "LAU-115_2*LAU-127_CATM-9M": {
+  "count": 2,
+  "name": "LAU-115: 2 x LAU-127 - 2 x Captive AIM-9M for ACM",
+  "source": "dcs"
+ },
+ "LAU-115_LAU-127_AIM-9L": {
+  "count": 1,
+  "name": "LAU-115: 2 x LAU-127 - 1 x AIM-9L Sidewinder IR AAM",
+  "source": "dcs"
+ },
+ "LAU-115_LAU-127_AIM-9L_R": {
+  "count": 1,
+  "name": "LAU-115: 2 x LAU-127 - 1 x AIM-9L Sidewinder IR AAM",
+  "source": "dcs"
+ },
+ "LAU-115_LAU-127_AIM-9M": {
+  "count": 1,
+  "name": "LAU-115: 2 x LAU-127 - 1 x AIM-9M Sidewinder IR AAM",
+  "source": "dcs"
+ },
+ "LAU-115_LAU-127_AIM-9M_R": {
+  "count": 1,
+  "name": "LAU-115: 2 x LAU-127 - 1 x AIM-9M Sidewinder IR AAM",
+  "source": "dcs"
+ },
+ "LAU-115_LAU-127_AIM-9X": {
+  "count": 1,
+  "name": "LAU-115: 2 x LAU-127 - 1 x AIM-9X Sidewinder IR AAM",
+  "source": "dcs"
+ },
+ "LAU-115_LAU-127_AIM-9X_R": {
+  "count": 1,
+  "name": "LAU-115: 2 x LAU-127 - 1 x AIM-9X Sidewinder IR AAM",
+  "source": "dcs"
+ },
+ "LAU-115_LAU-127_CATM-9M": {
+  "count": 1,
+  "name": "LAU-115: 2 x LAU-127 - 1 x Captive AIM-9M for ACM",
+  "source": "dcs"
+ },
+ "LAU-115_LAU-127_CATM-9M_R": {
+  "count": 1,
+  "name": "LAU-115: 2 x LAU-127 - 1 x Captive AIM-9M for ACM",
   "source": "dcs"
  },
  "LAU3_HE151": {
@@ -372,6 +492,16 @@
  "LAU3_HE5": {
   "count": 19,
   "name": "LAU-3 - 19 x UnGd Rkts, 70 mm Hydra 70 Mk 5 HEAT",
+  "source": "dcs"
+ },
+ "LAU3_WP156": {
+  "count": 19,
+  "name": "LAU-3 - 19 x UnGd Rkts, 70 mm Hydra 70 M156 SM",
+  "source": "dcs"
+ },
+ "LAU3_WP1B": {
+  "count": 19,
+  "name": "LAU-3 - 19 x UnGd Rkts, 70 mm Hydra 70 WTU-1/B TP",
   "source": "dcs"
  },
  "LAU3_WP61": {
@@ -419,9 +549,59 @@
   "name": "LAU-117 - TGM-65H - Trg Round for Mav H (CCD)",
   "source": "dcs"
  },
+ "LAU_131x3_HYDRA_70_M151": {
+  "count": 21,
+  "name": "BRU-42: 3 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 M151 HE",
+  "source": "dcs"
+ },
  "LAU_131x3_HYDRA_70_M156": {
   "count": 21,
   "name": "BRU-42: 3 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 M156 SM",
+  "source": "dcs"
+ },
+ "LAU_131x3_HYDRA_70_M257": {
+  "count": 21,
+  "name": "BRU-42: 3 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 M257 IL",
+  "source": "dcs"
+ },
+ "LAU_131x3_HYDRA_70_M274": {
+  "count": 21,
+  "name": "BRU-42: 3 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 M274 TP-SM",
+  "source": "dcs"
+ },
+ "LAU_131x3_HYDRA_70_M278": {
+  "count": null,
+  "name": "LAU-131x3 with M278",
+  "source": "comment"
+ },
+ "LAU_131x3_HYDRA_70_MK1": {
+  "count": 21,
+  "name": "BRU-42: 3 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 1 HE",
+  "source": "dcs"
+ },
+ "LAU_131x3_HYDRA_70_MK5": {
+  "count": 21,
+  "name": "BRU-42: 3 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 5 HEAT",
+  "source": "dcs"
+ },
+ "LAU_131x3_HYDRA_70_MK61": {
+  "count": 21,
+  "name": "BRU-42: 3 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 61 TP",
+  "source": "dcs"
+ },
+ "LAU_131x3_HYDRA_70_WTU1B": {
+  "count": 21,
+  "name": "BRU-42: 3 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 WTU-1/B TP",
+  "source": "dcs"
+ },
+ "LAU_88_AGM_65D_ONE": {
+  "count": 1,
+  "name": "LAU-88 - 1 x AGM-65D - Maverick D (IIR ASM)",
+  "source": "dcs"
+ },
+ "LAU_88_AGM_65H": {
+  "count": 1,
+  "name": "LAU-88 - 1 x AGM-65H - Maverick H (CCD Imp ASM)",
   "source": "dcs"
  },
  "LAU_88_AGM_65H_2_L": {
@@ -462,6 +642,11 @@
  "M261_MK151": {
   "count": 19,
   "name": "M261 - 19 x UnGd Rkts, 70 mm Hydra 70 M151 HE",
+  "source": "dcs"
+ },
+ "MXU-648-TP": {
+  "count": 1,
+  "name": "MXU-648 Travel Pod",
   "source": "dcs"
  },
  "OH58D_AGM_114_L": {
@@ -579,6 +764,11 @@
   "name": "BL-755 CBU - 450kg, 147 Frag/Pen bomblets",
   "source": "dcs"
  },
+ "{0877B74B-5A00-4e61-BA8A-A56450BA9E27}": {
+  "count": 7,
+  "name": "LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 M274 TP-SM",
+  "source": "dcs"
+ },
  "{0B9ABA77-93B8-45FC-9C63-82AFB2CB50A4}": {
   "count": 2,
   "name": "MER2 with 2 x Mk-20 Rockeye - 490lbs CBUs, 247 x HEAT Bomblets",
@@ -638,6 +828,21 @@
   "count": 6,
   "name": "MER6 with 6 x Mk-82 - 500lb GP Bombs LD",
   "source": "dcs"
+ },
+ "{1CA5E00B-D545-4ff9-9B53-5970E292F14D}": {
+  "count": 7,
+  "name": "LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 61 TP",
+  "source": "dcs"
+ },
+ "{1F7136CB-8120-4e77-B97B-945FF01FB67C}": {
+  "count": 7,
+  "name": "LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 WTU-1/B TP",
+  "source": "dcs"
+ },
+ "{1FE353C6-5EB6-4d22-9CFD-6DB384EC7296}": {
+  "count": null,
+  "name": "LAU-131 with M278",
+  "source": "comment"
  },
  "{2234F529-1D57-4496-8BB0-0150F9BDBBD2}": {
   "count": 1,
@@ -774,6 +979,11 @@
   "name": "RBK-250 - 42 x PTAB-2.5M, 250kg CBU Medium HEAT/AP",
   "source": "dcs"
  },
+ "{443364AE-D557-488e-9499-45EDB3BA6730}": {
+  "count": 21,
+  "name": "BRU-42: 3 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 1 HE",
+  "source": "dcs"
+ },
  "{444BA8AE-82A7-4345-842E-76154EFCCA46}": {
   "count": 1,
   "name": "LAU-117 - AGM-65D - Maverick D (IIR ASM)",
@@ -797,6 +1007,11 @@
  "{44EE8698-89F9-48EE-AF36-5FD31896A82F}": {
   "count": 1,
   "name": "L005 Sorbtsiya ECM pod (left)",
+  "source": "dcs"
+ },
+ "{4C044B08-886B-46c8-9B1F-AB05B3ED9C1D}": {
+  "count": 21,
+  "name": "BRU-42: 3 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 M274 TP-SM",
   "source": "dcs"
  },
  "{4D13E282-DF46-4B23-864A-A9423DFDE504}": {
@@ -869,6 +1084,11 @@
   "name": "BRU-42: 3 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 M151 HE",
   "source": "dcs"
  },
+ "{647C5F26-BDD1-41e6-A371-8DE1E4CC0E94}": {
+  "count": 7,
+  "name": "LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 M257 IL",
+  "source": "dcs"
+ },
  "{65396399-9F5C-4ec3-A7D2-5A8F4C1D90C4}": {
   "count": 7,
   "name": "LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 61 TP",
@@ -912,6 +1132,11 @@
  "{6D21ECEA-F85B-4E8D-9D51-31DC9B8AA4EF}": {
   "count": 1,
   "name": "ALQ-131 - ECM Pod",
+  "source": "dcs"
+ },
+ "{6D6D5C07-2A90-4a68-9A74-C5D0CFFB05D9}": {
+  "count": 7,
+  "name": "LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 M274 TP-SM",
   "source": "dcs"
  },
  "{6D778860-7BB8-4ACB-9E95-BA772C6BBC2C}": {
@@ -1014,6 +1239,11 @@
   "name": "Mk-81 - 250lb GP Bomb LD",
   "source": "dcs"
  },
+ "{9115A5AF-6D5C-4b6b-BEA9-31D48B5C6001}": {
+  "count": null,
+  "name": "LAU-68 with M278",
+  "source": "comment"
+ },
  "{96A7F676-F956-404A-AD04-F33FB2C74881}": {
   "count": 8,
   "name": "KMGU-2 - 96 x PTAB-2.5KO Dispenser (CBU) HEAT/AP",
@@ -1027,6 +1257,11 @@
  "{9B25D316-0434-4954-868F-D51DB1A38DF0}": {
   "count": 1,
   "name": "R-27R (AA-10 Alamo A) - Semi-Act Rdr",
+  "source": "dcs"
+ },
+ "{9BC82B3D-FE70-4910-B2B7-3E54EFE73262}": {
+  "count": 21,
+  "name": "BRU-42: 3 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 5 HEAT",
   "source": "dcs"
  },
  "{9BCC2A2B-5708-4860-B1F1-053A18442067}": {
@@ -1069,6 +1304,41 @@
   "name": "AN/AAQ-28 LITENING - Targeting Pod",
   "source": "dcs"
  },
+ "{A1853B38-2160-4ffe-B7E9-9BF81E6C3D77}": {
+  "count": 21,
+  "name": "BRU-42: 3 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 WTU-1/B TP",
+  "source": "dcs"
+ },
+ "{A4BCC903-06C8-47bb-9937-A30FEDB4E741}": {
+  "count": 1,
+  "name": "Smokewinder - red",
+  "source": "dcs"
+ },
+ "{A4BCC903-06C8-47bb-9937-A30FEDB4E742}": {
+  "count": 1,
+  "name": "Smokewinder - green",
+  "source": "dcs"
+ },
+ "{A4BCC903-06C8-47bb-9937-A30FEDB4E743}": {
+  "count": 1,
+  "name": "Smokewinder - blue",
+  "source": "dcs"
+ },
+ "{A4BCC903-06C8-47bb-9937-A30FEDB4E744}": {
+  "count": 1,
+  "name": "Smokewinder - white",
+  "source": "dcs"
+ },
+ "{A4BCC903-06C8-47bb-9937-A30FEDB4E745}": {
+  "count": 1,
+  "name": "Smokewinder - yellow",
+  "source": "dcs"
+ },
+ "{A4BCC903-06C8-47bb-9937-A30FEDB4E746}": {
+  "count": 1,
+  "name": "Smokewinder - orange",
+  "source": "dcs"
+ },
  "{A5BAEAB7-6FAF-4236-AF72-0FD900F493F9}": {
   "count": 1,
   "name": "Fuel tank 800L",
@@ -1077,6 +1347,11 @@
  "{A6FD14D3-6D30-4C85-88A7-8D17BEE120E2}": {
   "count": 6,
   "name": "APU-6 - 6 x 9M127 Vikhr - ATGM, LOSBR, Tandem HEAT/Frag",
+  "source": "dcs"
+ },
+ "{AAQ-28_LEFT}": {
+  "count": 1,
+  "name": "AN/AAQ-28 LITENING - Targeting Pod",
   "source": "dcs"
  },
  "{AB8B8299-F1CC-4359-89B5-2172E0CF4A5A}": {
@@ -1152,7 +1427,7 @@
  "{AGM-154A}": {
   "count": 1,
   "name": "AGM-154A - JSOW CEB (CBU-type)",
-  "source": "dcs-lua"
+  "source": "dcs"
  },
  "{AGM_122_SIDEARM}": {
   "count": 1,
@@ -1189,9 +1464,19 @@
   "name": "AGM-84H SLAM-ER (Expanded Response)",
   "source": "dcs"
  },
+ "{AIM-7F}": {
+  "count": 1,
+  "name": "AIM-7F Sparrow Semi-Active Radar",
+  "source": "dcs"
+ },
  "{AIM-7H}": {
   "count": 1,
   "name": "AIM-7MH Sparrow Semi-Active Radar",
+  "source": "dcs"
+ },
+ "{AIM-7P}": {
+  "count": 1,
+  "name": "AIM-7P Sparrow Semi-Active Radar",
   "source": "dcs"
  },
  "{AIM-9B}": {
@@ -1222,6 +1507,11 @@
  "{AIM-9M}": {
   "count": 1,
   "name": "AIM-9M Sidewinder IR AAM",
+  "source": "dcs"
+ },
+ "{AIM-9P3}": {
+  "count": 1,
+  "name": "AIM-9P3 Sidewinder IR AAM",
   "source": "dcs"
  },
  "{AIM-9P5}": {
@@ -1269,6 +1559,11 @@
   "name": "AN-M64 - 500lb GP Bomb LD",
   "source": "dcs"
  },
+ "{AN_AAQ_33}": {
+  "count": 1,
+  "name": "AN/AAQ-33 - Advanced Targeting Pod",
+  "source": "dcs"
+ },
  "{AN_APG_78}": {
   "count": 1,
   "name": "AN/APG-78 - Fire Control Radar/Radar Frequency Interferometer (FCR/RFI)",
@@ -1282,6 +1577,11 @@
  "{AN_ASQ_228}": {
   "count": 1,
   "name": "AN/ASQ-228 ATFLIR - Targeting Pod",
+  "source": "dcs"
+ },
+ "{AN_AXQ_14}": {
+  "count": 1,
+  "name": "AN/AXQ-14 Data Link Pod",
   "source": "dcs"
  },
  "{AN_M65}": {
@@ -1353,6 +1653,11 @@
   "count": 1,
   "name": "Mercury LLTV Pod",
   "source": "dcs"
+ },
+ "{B2DC636E-5E45-42db-81D9-38F3E059107C}": {
+  "count": null,
+  "name": "LAU-68x3 with M278",
+  "source": "comment"
  },
  "{B4C01D60-A8A3-4237-BD72-CA7655BC0FE9}": {
   "count": 1,
@@ -1447,6 +1752,21 @@
  "{BDU-50LGB}": {
   "count": 1,
   "name": "BDU-50LGB - 500lb Laser Guided Inert Practice Bomb LD",
+  "source": "dcs"
+ },
+ "{BDU_45B}": {
+  "count": 1,
+  "name": "BDU-45B - 500lb Practice Bomb",
+  "source": "dcs"
+ },
+ "{BDU_45LG}": {
+  "count": 1,
+  "name": "BDU-45 LG - 500lb Practice Laser Guided Bomb",
+  "source": "dcs"
+ },
+ "{BDU_45}": {
+  "count": 1,
+  "name": "BDU-45 - 500lb Practice Bomb",
   "source": "dcs"
  },
  "{BELLY AIM-7E}": {
@@ -1629,6 +1949,26 @@
   "name": "3 Mk-82 Snakeye",
   "source": "dcs"
  },
+ "{BRU-42_LS_1*SUU-25_8*LUU-2}": {
+  "count": 8,
+  "name": "BRU-42: 1 x SUU-25 - 8 x Illumination Flare, LUU-2B ",
+  "source": "dcs"
+ },
+ "{BRU-42_LS_2*SUU-25_8*LUU-2_L}": {
+  "count": 16,
+  "name": "BRU-42: 2 x SUU-25 - 8 x Illumination Flare, LUU-2B ",
+  "source": "dcs"
+ },
+ "{BRU-42_LS_2*SUU-25_8*LUU-2_R}": {
+  "count": 16,
+  "name": "BRU-42: 2 x SUU-25 - 8 x Illumination Flare, LUU-2B ",
+  "source": "dcs"
+ },
+ "{BRU-42_LS_3*SUU-25_8*LUU-2}": {
+  "count": 24,
+  "name": "BRU-42: 3 x SUU-25 - 8 x Illumination Flare, LUU-2B",
+  "source": "dcs"
+ },
  "{BRU3242_2*LAU10 R}": {
   "count": 2,
   "name": "2 LAU-10 - 4 ZUNI MK 71",
@@ -1674,6 +2014,26 @@
   "name": "BRU-33: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 5 HEAT",
   "source": "dcs"
  },
+ "{BRU33_2*LAU68}": {
+  "count": 14,
+  "name": "BRU-33: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 M151 HE",
+  "source": "dcs"
+ },
+ "{BRU33_2X_BDU-45B}": {
+  "count": 2,
+  "name": "BRU-33 with 2 x BDU-45B - 500lb Practice Bomb",
+  "source": "dcs"
+ },
+ "{BRU33_2X_BDU-45}": {
+  "count": 2,
+  "name": "BRU-33 with 2 x BDU-45 - 500lb Practice Bomb",
+  "source": "dcs"
+ },
+ "{BRU33_2X_BDU_45LG}": {
+  "count": 2,
+  "name": "BRU-33 with 2 x BDU-45 LG 500lb Practice Laser Guided Bomb",
+  "source": "dcs"
+ },
  "{BRU33_2X_CBU-99}": {
   "count": 2,
   "name": "BRU-33 with 2 x CBU-99 - 490lbs, 247 x HEAT Bomblets",
@@ -1682,6 +2042,11 @@
  "{BRU33_2X_GBU-12}": {
   "count": 2,
   "name": "BRU-33 with 2 x GBU-12 - 500lb Laser Guided Bomb",
+  "source": "dcs"
+ },
+ "{BRU33_2X_MK-82Y}": {
+  "count": 2,
+  "name": "BRU-33 with 2 x Mk-82Y - 500lb GP Chute Retarded HD",
   "source": "dcs"
  },
  "{BRU33_2X_MK-82_Snakeye}": {
@@ -1694,6 +2059,11 @@
   "name": "BRU-33 with 2 x Mk-82 - 500lb GP Bomb LD",
   "source": "dcs"
  },
+ "{BRU33_2X_MK-83AIR}": {
+  "count": 2,
+  "name": "BRU-33 with 2 x Mk-83 AIR (BSU-85) - 1000 lb GP Chute Retarded Bomb HD",
+  "source": "dcs"
+ },
  "{BRU33_2X_MK-83}": {
   "count": 2,
   "name": "BRU-33 with 2 x Mk-83 - 1000lb GP Bomb LD",
@@ -1704,9 +2074,259 @@
   "name": "BRU-33 with 2 x Mk-20 Rockeye - 490lbs CBU, 247 x HEAT Bomblets",
   "source": "dcs"
  },
+ "{BRU33_LAU10}": {
+  "count": 4,
+  "name": "BRU-33: 1 x LAU-10 - 4 x UnGd Rkts, 127 mm Zuni Mk. 24 Mod. 1 HE",
+  "source": "dcs"
+ },
+ "{BRU33_LAU61}": {
+  "count": 19,
+  "name": "BRU-33: 1 x LAU-61 - 19 x UnGd Rkts, 70 mm Hydra 70 M151 HE",
+  "source": "dcs"
+ },
+ "{BRU33_LAU68_MK5}": {
+  "count": 7,
+  "name": "BRU-33: 1 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 5 HEAT",
+  "source": "dcs"
+ },
+ "{BRU33_LAU68}": {
+  "count": 7,
+  "name": "BRU-33: 1 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 M151 HE",
+  "source": "dcs"
+ },
+ "{BRU41_6X_BDU-33}": {
+  "count": 6,
+  "name": "BRU-41A - 6 x BDU-33 - 25lb Practice Bomb LD",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU131_HYDRA_70_M151_L}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 M151 HE",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU131_HYDRA_70_M151_R}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 M151 HE",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU131_HYDRA_70_M156_L}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 M156 SM",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU131_HYDRA_70_M156_R}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 M156 SM",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU131_HYDRA_70_M257_L}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 M257 IL",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU131_HYDRA_70_M257_R}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 M257 IL",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU131_HYDRA_70_M274_L}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 M274 TP-SM",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU131_HYDRA_70_M274_R}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 M274 TP-SM",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU131_HYDRA_70_MK1_L}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 1 HE",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU131_HYDRA_70_MK1_R}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 1 HE",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU131_HYDRA_70_MK5_L}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 5 HEAT",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU131_HYDRA_70_MK5_R}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 5 HEAT",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU131_HYDRA_70_MK61_L}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 61 TP",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU131_HYDRA_70_MK61_R}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 61 TP",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU131_HYDRA_70_WTU1B_L}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 WTU-1/B TP",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU131_HYDRA_70_WTU1B_R}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 WTU-1/B TP",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU68_HYDRA_70_M151_L}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 M151 HE",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU68_HYDRA_70_M151_R}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 M151 HE",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU68_HYDRA_70_M156_L}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 M156 SM",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU68_HYDRA_70_M156_R}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 M156 SM",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU68_HYDRA_70_M257_L}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 M257 IL",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU68_HYDRA_70_M257_R}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 M257 IL",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU68_HYDRA_70_M274_L}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 M274 TP-SM",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU68_HYDRA_70_M274_R}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 M274 TP-SM",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU68_HYDRA_70_MK1_L}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 1 HE",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU68_HYDRA_70_MK1_R}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 1 HE",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU68_HYDRA_70_MK5_L}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 5 HEAT",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU68_HYDRA_70_MK5_R}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 5 HEAT",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU68_HYDRA_70_MK61_L}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 61 TP",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU68_HYDRA_70_MK61_R}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 61 TP",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU68_HYDRA_70_WTU1B_L}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 WTU-1/B TP",
+  "source": "dcs"
+ },
+ "{BRU42LS_2*LAU68_HYDRA_70_WTU1B_R}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 WTU-1/B TP",
+  "source": "dcs"
+ },
+ "{BRU42_1X_GBU-12}": {
+  "count": 1,
+  "name": "BRU-42 - 1 x GBU-12 - 500lb Laser Guided Bomb",
+  "source": "dcs"
+ },
+ "{BRU42_1X_MK-82AIR}": {
+  "count": 1,
+  "name": "BRU-42 - 1 x Mk-82 AIR Ballute - 500lb GP Bomb HD",
+  "source": "dcs"
+ },
+ "{BRU42_1X_MK-82}": {
+  "count": 1,
+  "name": "BRU-42 - 1 x Mk-82 - 500lb GP Bomb LD",
+  "source": "dcs"
+ },
+ "{BRU42_2X_GBU-12_L}": {
+  "count": 2,
+  "name": "BRU-42 - 2 x GBU-12 - 500lb Laser Guided Bomb",
+  "source": "dcs"
+ },
+ "{BRU42_2X_GBU-12_R}": {
+  "count": 2,
+  "name": "BRU-42 - 2 x GBU-12 - 500lb Laser Guided Bomb",
+  "source": "dcs"
+ },
+ "{BRU42_2X_MK-82AIR_L}": {
+  "count": 2,
+  "name": "BRU-42 - 2 x Mk-82 AIR Ballute - 500lb GP Bomb HD",
+  "source": "dcs"
+ },
+ "{BRU42_2X_MK-82AIR_R}": {
+  "count": 2,
+  "name": "BRU-42 - 2 x Mk-82 AIR Ballute - 500lb GP Bomb HD",
+  "source": "dcs"
+ },
+ "{BRU42_2X_MK-82_L}": {
+  "count": 2,
+  "name": "BRU-42 - 2 x Mk-82 - 500lb GP Bomb LD",
+  "source": "dcs"
+ },
+ "{BRU42_2X_MK-82_R}": {
+  "count": 2,
+  "name": "BRU-42 - 2 x Mk-82 - 500lb GP Bomb LD",
+  "source": "dcs"
+ },
+ "{BRU55_2*AGM-154A}": {
+  "count": 2,
+  "name": "BRU-55 with 2 x AGM-154A - JSOW CEB (CBU-type)",
+  "source": "dcs"
+ },
+ "{BRU55_2*AGM-154C}": {
+  "count": 2,
+  "name": "BRU-55 with 2 x AGM-154C - JSOW Unitary BROACH",
+  "source": "dcs"
+ },
+ "{BRU55_2*GBU-32}": {
+  "count": 2,
+  "name": "BRU-55 with 2 x GBU-32(V)2/B - JDAM, 1000lb GPS Guided Bomb",
+  "source": "dcs"
+ },
  "{BRU55_2*GBU-38}": {
   "count": 2,
   "name": "BRU-55 with 2 x GBU-38 - JDAM, 500lb GPS Guided Bomb",
+  "source": "dcs"
+ },
+ "{BRU57_2*AGM-154A}": {
+  "count": 2,
+  "name": "BRU-57 with 2 x AGM-154A - JSOW CEB (CBU-type)",
   "source": "dcs"
  },
  "{BRU57_2*CBU-103}": {
@@ -1724,14 +2344,39 @@
   "name": "BRU-57 with 2 x GBU-38 - JDAM, 500lb GPS Guided Bomb",
   "source": "dcs"
  },
+ "{BRU_42A_x1_ADM_141A}": {
+  "count": 1,
+  "name": "BRU-42 - 1 x ADM-141A TALD",
+  "source": "dcs"
+ },
+ "{BRU_42A_x2_ADM_141A}": {
+  "count": 2,
+  "name": "BRU-42 - 2 x ADM-141A TALD",
+  "source": "dcs"
+ },
+ "{BRU_42A_x3_ADM_141A}": {
+  "count": 3,
+  "name": "BRU-42 - 3 x ADM-141A TALD",
+  "source": "dcs"
+ },
  "{C-101-DEFA553}": {
   "count": 1,
   "name": "DEFA-553 - 30mm Revolver Cannon",
   "source": "dcs"
  },
+ "{C0FA251E-B645-4ce5-926B-F4BC20822F8B}": {
+  "count": 21,
+  "name": "BRU-42: 3 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 61 TP",
+  "source": "dcs"
+ },
  "{C0FF4842-FBAC-11d5-9190-00A0249B6F00}": {
   "count": 1,
   "name": "Fuel tank 1150L MiG-29",
+  "source": "dcs"
+ },
+ "{C2593383-3CA8-4b18-B73D-0E750BCA1C85}": {
+  "count": 21,
+  "name": "BRU-42: 3 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 M156 SM",
   "source": "dcs"
  },
  "{C40A1E3A-DD05-40D9-85A4-217729E37FAE}": {
@@ -1784,6 +2429,11 @@
   "name": "CBU-105 - 10 x SFW, CBU with WCMD",
   "source": "dcs"
  },
+ "{CBU_99}": {
+  "count": 1,
+  "name": "CBU-99 - 490lbs, 247 x HEAT Bomblets",
+  "source": "dcs"
+ },
  "{CCF898C9-5BC7-49A4-9D1E-C3ED3D5166A1}": {
   "count": 1,
   "name": "R-24R (AA-7 Apex SA) - Semi-Act Rdr",
@@ -1794,14 +2444,64 @@
   "name": "Smoke for Christen Eagle II, white",
   "source": "dcs"
  },
+ "{CFT_L_BDU50HD_x_2}": {
+  "count": 2,
+  "name": "BDU-50HD * 2",
+  "source": "dcs"
+ },
+ "{CFT_L_BDU50HD_x_3}": {
+  "count": 3,
+  "name": "BDU-50HD * 3",
+  "source": "dcs"
+ },
+ "{CFT_L_BDU50HD_x_6}": {
+  "count": 6,
+  "name": "BDU-50HD * 6",
+  "source": "dcs"
+ },
+ "{CFT_L_BDU50LD_x_2}": {
+  "count": 2,
+  "name": "BDU-50LD * 2",
+  "source": "dcs"
+ },
+ "{CFT_L_BDU50LD_x_3}": {
+  "count": 3,
+  "name": "BDU-50LD * 3",
+  "source": "dcs"
+ },
+ "{CFT_L_BDU50LD_x_6}": {
+  "count": 6,
+  "name": "BDU-50LD * 6",
+  "source": "dcs"
+ },
  "{CFT_L_BDU50LGB_x_2}": {
   "count": 2,
   "name": "BDU-50LGB * 2",
   "source": "dcs"
  },
+ "{CFT_L_BDU50LGB_x_4}": {
+  "count": 4,
+  "name": "BDU-50LGB * 4",
+  "source": "dcs"
+ },
+ "{CFT_L_BDU56AR_x_2}": {
+  "count": 2,
+  "name": "Mk-84 AIR TP * 2",
+  "source": "dcs"
+ },
+ "{CFT_L_BLU107_x_3}": {
+  "count": 3,
+  "name": "BLU-107 * 3",
+  "source": "dcs"
+ },
  "{CFT_L_BLU107_x_6}": {
   "count": 6,
   "name": "BLU-107 * 6",
+  "source": "dcs"
+ },
+ "{CFT_L_CBU_100_x_3}": {
+  "count": 3,
+  "name": "Mk-20 Rockeye * 3",
   "source": "dcs"
  },
  "{CFT_L_CBU_100_x_6}": {
@@ -1814,9 +2514,64 @@
   "name": "CBU-87 * 3",
   "source": "dcs"
  },
+ "{CFT_L_CBU_87_x_6}": {
+  "count": 6,
+  "name": "CBU-87 * 6",
+  "source": "dcs"
+ },
+ "{CFT_L_CBU_97_x_3}": {
+  "count": 3,
+  "name": "CBU-97 * 3",
+  "source": "dcs"
+ },
+ "{CFT_L_CBU_97_x_6}": {
+  "count": 6,
+  "name": "CBU-97 * 6",
+  "source": "dcs"
+ },
+ "{CFT_L_GBU_10_x_2}": {
+  "count": 2,
+  "name": "GBU-10 * 2",
+  "source": "dcs"
+ },
+ "{CFT_L_GBU_12_x_2}": {
+  "count": 2,
+  "name": "GBU-12 * 2",
+  "source": "dcs"
+ },
  "{CFT_L_GBU_12_x_4}": {
   "count": 4,
   "name": "GBU-12 * 4",
+  "source": "dcs"
+ },
+ "{CFT_L_GBU_31V3B_x_2}": {
+  "count": 2,
+  "name": "GBU-31(V)3/B * 2",
+  "source": "dcs"
+ },
+ "{CFT_L_GBU_31_x_2}": {
+  "count": 2,
+  "name": "GBU-31(V)1/B * 2",
+  "source": "dcs"
+ },
+ "{CFT_L_GBU_38_x_3}": {
+  "count": 3,
+  "name": "GBU-38 * 3",
+  "source": "dcs"
+ },
+ "{CFT_L_GBU_54_x_3}": {
+  "count": 3,
+  "name": "GBU-54B * 3",
+  "source": "dcs"
+ },
+ "{CFT_L_MK82AR_x_2}": {
+  "count": 2,
+  "name": "Mk-82 AIR * 2",
+  "source": "dcs"
+ },
+ "{CFT_L_MK82AR_x_3}": {
+  "count": 3,
+  "name": "Mk-82 AIR * 3",
   "source": "dcs"
  },
  "{CFT_L_MK82AR_x_6}": {
@@ -1824,9 +2579,74 @@
   "name": "Mk-82 AIR * 6",
   "source": "dcs"
  },
+ "{CFT_L_MK82LD_x_2}": {
+  "count": 2,
+  "name": "Mk-82 * 2",
+  "source": "dcs"
+ },
+ "{CFT_L_MK82LD_x_3}": {
+  "count": 3,
+  "name": "Mk-82 * 3",
+  "source": "dcs"
+ },
  "{CFT_L_MK82LD_x_6}": {
   "count": 6,
   "name": "Mk-82 * 6",
+  "source": "dcs"
+ },
+ "{CFT_L_MK82SE_x_2}": {
+  "count": 2,
+  "name": "Mk-82 SnakeEye * 2",
+  "source": "dcs"
+ },
+ "{CFT_L_MK82SE_x_3}": {
+  "count": 3,
+  "name": "Mk-82 SnakeEye * 3",
+  "source": "dcs"
+ },
+ "{CFT_L_MK82SE_x_6}": {
+  "count": 6,
+  "name": "Mk-82 SnakeEye * 6",
+  "source": "dcs"
+ },
+ "{CFT_L_MK84AR_x_2}": {
+  "count": 2,
+  "name": "Mk-84 AIR * 2",
+  "source": "dcs"
+ },
+ "{CFT_L_MK84LD_x_2}": {
+  "count": 2,
+  "name": "Mk-84 * 2",
+  "source": "dcs"
+ },
+ "{CFT_R_BDU50HD_x_2}": {
+  "count": 2,
+  "name": "BDU-50HD * 2",
+  "source": "dcs"
+ },
+ "{CFT_R_BDU50HD_x_3}": {
+  "count": 3,
+  "name": "BDU-50HD * 3",
+  "source": "dcs"
+ },
+ "{CFT_R_BDU50HD_x_6}": {
+  "count": 6,
+  "name": "BDU-50HD * 6",
+  "source": "dcs"
+ },
+ "{CFT_R_BDU50LD_x_2}": {
+  "count": 2,
+  "name": "BDU-50LD * 2",
+  "source": "dcs"
+ },
+ "{CFT_R_BDU50LD_x_3}": {
+  "count": 3,
+  "name": "BDU-50LD * 3",
+  "source": "dcs"
+ },
+ "{CFT_R_BDU50LD_x_6}": {
+  "count": 6,
+  "name": "BDU-50LD * 6",
   "source": "dcs"
  },
  "{CFT_R_BDU50LGB_x_2}": {
@@ -1834,9 +2654,29 @@
   "name": "BDU-50LGB * 2",
   "source": "dcs"
  },
+ "{CFT_R_BDU50LGB_x_4}": {
+  "count": 4,
+  "name": "BDU-50LGB * 4",
+  "source": "dcs"
+ },
+ "{CFT_R_BDU56AR_x_2}": {
+  "count": 2,
+  "name": "Mk-84 AIR TP * 2",
+  "source": "dcs"
+ },
+ "{CFT_R_BLU107_x_3}": {
+  "count": 3,
+  "name": "BLU-107 * 3",
+  "source": "dcs"
+ },
  "{CFT_R_BLU107_x_6}": {
   "count": 6,
   "name": "BLU-107 * 6",
+  "source": "dcs"
+ },
+ "{CFT_R_CBU_100_x_3}": {
+  "count": 3,
+  "name": "Mk-20 Rockeye * 3",
   "source": "dcs"
  },
  "{CFT_R_CBU_100_x_6}": {
@@ -1847,7 +2687,7 @@
  "{CFT_R_CBU_103_x_3}": {
   "count": 3,
   "name": "CBU-103 * 3",
-  "source": "dcs-lua"
+  "source": "dcs"
  },
  "{CFT_R_CBU_87_x_3}": {
   "count": 3,
@@ -1864,9 +2704,19 @@
   "name": "CBU-97 * 3",
   "source": "dcs"
  },
+ "{CFT_R_CBU_97_x_6}": {
+  "count": 6,
+  "name": "CBU-97 * 6",
+  "source": "dcs"
+ },
  "{CFT_R_GBU_10_x_2}": {
   "count": 2,
   "name": "GBU-10 * 2",
+  "source": "dcs"
+ },
+ "{CFT_R_GBU_12_x_2}": {
+  "count": 2,
+  "name": "GBU-12 * 2",
   "source": "dcs"
  },
  "{CFT_R_GBU_12_x_4}": {
@@ -1874,14 +2724,79 @@
   "name": "GBU-12 * 4",
   "source": "dcs"
  },
+ "{CFT_R_GBU_31V3B_x_2}": {
+  "count": 2,
+  "name": "GBU-31(V)3/B * 2",
+  "source": "dcs"
+ },
+ "{CFT_R_GBU_31_x_2}": {
+  "count": 2,
+  "name": "GBU-31(V)1/B * 2",
+  "source": "dcs"
+ },
+ "{CFT_R_GBU_38_x_3}": {
+  "count": 3,
+  "name": "GBU-38 * 3",
+  "source": "dcs"
+ },
+ "{CFT_R_GBU_54_x_3}": {
+  "count": 3,
+  "name": "GBU-54B * 3",
+  "source": "dcs"
+ },
+ "{CFT_R_MK82AR_x_2}": {
+  "count": 2,
+  "name": "Mk-82 AIR * 2",
+  "source": "dcs"
+ },
+ "{CFT_R_MK82AR_x_3}": {
+  "count": 3,
+  "name": "Mk-82 AIR * 3",
+  "source": "dcs"
+ },
  "{CFT_R_MK82AR_x_6}": {
   "count": 6,
   "name": "Mk-82 AIR * 6",
   "source": "dcs"
  },
+ "{CFT_R_MK82LD_x_2}": {
+  "count": 2,
+  "name": "Mk-82 * 2",
+  "source": "dcs"
+ },
+ "{CFT_R_MK82LD_x_3}": {
+  "count": 3,
+  "name": "Mk-82 * 3",
+  "source": "dcs"
+ },
  "{CFT_R_MK82LD_x_6}": {
   "count": 6,
   "name": "Mk-82 * 6",
+  "source": "dcs"
+ },
+ "{CFT_R_MK82SE_x_2}": {
+  "count": 2,
+  "name": "Mk-82 SnakeEye * 2",
+  "source": "dcs"
+ },
+ "{CFT_R_MK82SE_x_3}": {
+  "count": 3,
+  "name": "Mk-82 SnakeEye * 3",
+  "source": "dcs"
+ },
+ "{CFT_R_MK82SE_x_6}": {
+  "count": 6,
+  "name": "Mk-82 SnakeEye * 6",
+  "source": "dcs"
+ },
+ "{CFT_R_MK84AR_x_2}": {
+  "count": 2,
+  "name": "Mk-84 AIR * 2",
+  "source": "dcs"
+ },
+ "{CFT_R_MK84LD_x_2}": {
+  "count": 2,
+  "name": "MK-84 * 2",
   "source": "dcs"
  },
  "{CLB4_BLU107}": {
@@ -2014,6 +2929,11 @@
   "name": "ALARM",
   "source": "dcs"
  },
+ "{E6966004-A525-4f47-AF94-BCFEDF8FDBDA}": {
+  "count": 21,
+  "name": "BRU-42: 3 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 M257 IL",
+  "source": "dcs"
+ },
  "{E6A6262A-CA08-4B3D-B030-E1A993B98452}": {
   "count": 2,
   "name": "LAU-88 - 2 x AGM-65D - Maverick D (IIR ASM)",
@@ -2124,9 +3044,19 @@
   "name": "Tactical Airborne Reconnaissance Pod System",
   "source": "dcs"
  },
+ "{F15E_EXTTANK_EMPTY}": {
+  "count": 1,
+  "name": "Fuel tank 610 gal (Empty)",
+  "source": "dcs"
+ },
  "{F15E_EXTTANK}": {
   "count": 1,
   "name": "Fuel tank 610 gal",
+  "source": "dcs"
+ },
+ "{F16A4DE0-116C-4A71-97F0-2CF85B0313EC}": {
+  "count": 1,
+  "name": "LAU-117 - AGM-65E - Maverick E (Laser ASM - Lg Whd)",
   "source": "dcs"
  },
  "{F376DBEE-4CAE-41BA-ADD9-B2910AC95DEC}": {
@@ -2244,6 +3174,11 @@
   "name": "B-13L - 5 x UnGd Rkts, 122 mm S-13OF Blast/Fragmentation",
   "source": "dcs"
  },
+ "{FC85D2ED-501A-48ce-9863-49D468DDD5FC}": {
+  "count": 7,
+  "name": "LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 1 HE",
+  "source": "dcs"
+ },
  "{FD21B13E-57F3-4C2A-9F78-C522D0B5BCE1}": {
   "count": 1,
   "name": "S530D",
@@ -2304,6 +3239,11 @@
   "name": "GAU 12 Gunpod w/SAPHEI-T",
   "source": "dcs"
  },
+ "{GBU-24}": {
+  "count": 1,
+  "name": "GBU-24B/B Paveway III - 2000lb Laser Guided Bomb",
+  "source": "dcs"
+ },
  "{GBU-31V3B}": {
   "count": 1,
   "name": "GBU-31(V)3/B - JDAM, 2000lb GPS Guided Penetrator Bomb",
@@ -2319,9 +3259,19 @@
   "name": "GBU-38(V)1/B - JDAM, 500lb GPS Guided Bomb",
   "source": "dcs"
  },
+ "{GBU_31_V_2B}": {
+  "count": 1,
+  "name": "GBU-31(V)2/B - JDAM, 2000lb GPS Guided Bomb",
+  "source": "dcs"
+ },
  "{GBU_31_V_4B}": {
   "count": 1,
   "name": "GBU-31(V)4/B - JDAM, 2000lb GPS Guided Penetrator Bomb",
+  "source": "dcs"
+ },
+ "{GBU_32_V_2B}": {
+  "count": 1,
+  "name": "GBU-32(V)2/B - JDAM, 1000lb GPS Guided Bomb",
   "source": "dcs"
  },
  "{GBU_54_V_1B}": {
@@ -2879,6 +3829,16 @@
   "name": "Smoke Generator - blue",
   "source": "dcs"
  },
+ "{INV-SMOKE-GREEN}": {
+  "count": null,
+  "name": "Smoke Generator - green",
+  "source": "dcs"
+ },
+ "{INV-SMOKE-ORANGE}": {
+  "count": null,
+  "name": "Smoke Generator - orange",
+  "source": "dcs"
+ },
  "{INV-SMOKE-RED}": {
   "count": null,
   "name": "Smoke Generator - red",
@@ -2887,6 +3847,11 @@
  "{INV-SMOKE-WHITE}": {
   "count": null,
   "name": "Smoke Generator - white",
+  "source": "dcs"
+ },
+ "{INV-SMOKE-YELLOW}": {
+  "count": null,
+  "name": "Smoke Generator - yellow",
   "source": "dcs"
  },
  "{IR_Deflector}": {
@@ -2909,14 +3874,84 @@
   "name": "Kh-66 Grom (21) - AGM, radar guided APU-68",
   "source": "dcs"
  },
+ "{LAU-115 - AIM-120B_R}": {
+  "count": 1,
+  "name": "LAU-115: 2 x LAU-127 - 1 x AIM-120B AMRAAM - Active Radar AAM",
+  "source": "dcs"
+ },
+ "{LAU-115 - AIM-120B}": {
+  "count": 1,
+  "name": "LAU-115: 2 x LAU-127 - 1 x AIM-120B AMRAAM - Active Radar AAM",
+  "source": "dcs"
+ },
+ "{LAU-115 - AIM-120C_R}": {
+  "count": 1,
+  "name": "LAU-115: 2 x LAU-127 - 1 x AIM-120C AMRAAM - Active Radar AAM",
+  "source": "dcs"
+ },
+ "{LAU-115 - AIM-120C}": {
+  "count": 1,
+  "name": "LAU-115: 2 x LAU-127 - 1 x AIM-120C AMRAAM - Active Radar AAM",
+  "source": "dcs"
+ },
+ "{LAU-115 - AIM-7F}": {
+  "count": 1,
+  "name": "LAU-115C - AIM-7F Sparrow Semi-Active Radar",
+  "source": "dcs"
+ },
+ "{LAU-115 - AIM-7H}": {
+  "count": 1,
+  "name": "LAU-115C - AIM-7MH Sparrow Semi-Active Radar",
+  "source": "dcs"
+ },
  "{LAU-115 - AIM-7M}": {
   "count": 1,
   "name": "LAU-115C - AIM-7M Sparrow Semi-Active Radar",
   "source": "dcs"
  },
+ "{LAU-115 - AIM-7P}": {
+  "count": 1,
+  "name": "LAU-115C - AIM-7P Sparrow Semi-Active Radar",
+  "source": "dcs"
+ },
+ "{LAU-131 - 7 AGR-20 M282}": {
+  "count": 7,
+  "name": "LAU-131 - 7 x Laser Guided Rkts, 70 mm Hydra 70 M282 MPP APKWS",
+  "source": "dcs"
+ },
  "{LAU-131 - 7 AGR-20A}": {
   "count": 7,
   "name": "LAU-131 - 7 x Laser Guided Rkts, 70 mm Hydra 70 M151 HE APKWS",
+  "source": "dcs"
+ },
+ "{LAU-131x2 - 7 AGR-20 M282 L}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-131 - 7 x Laser Guided Rkts, 70 mm Hydra 70 M282 MPP APKWS",
+  "source": "dcs"
+ },
+ "{LAU-131x2 - 7 AGR-20 M282 R}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-131 - 7 x Laser Guided Rkts, 70 mm Hydra 70 M282 MPP APKWS",
+  "source": "dcs"
+ },
+ "{LAU-131x2 - 7 AGR-20A L}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-131 - 7 x Laser Guided Rkts, 70 mm Hydra 70 M151 HE APKWS",
+  "source": "dcs"
+ },
+ "{LAU-131x2 - 7 AGR-20A R}": {
+  "count": 14,
+  "name": "BRU-42: 2 x LAU-131 - 7 x Laser Guided Rkts, 70 mm Hydra 70 M151 HE APKWS",
+  "source": "dcs"
+ },
+ "{LAU-131x3 - 7 AGR-20 M282}": {
+  "count": 21,
+  "name": "BRU-42: 3 x LAU-131 - 7 x Laser Guided Rkts, 70 mm Hydra 70 M282 MPP APKWS",
+  "source": "dcs"
+ },
+ "{LAU-131x3 - 7 AGR-20A}": {
+  "count": 21,
+  "name": "BRU-42: 3 x LAU-131 - 7 x Laser Guided Rkts, 70 mm Hydra 70 M151 HE APKWS",
   "source": "dcs"
  },
  "{LAU-138 wtip - AIM-9L}": {
@@ -3294,6 +4329,26 @@
   "name": "Mk-82 Snakeye - 500lb GP Bomb HD",
   "source": "dcs"
  },
+ "{Mk_82Y}": {
+  "count": 1,
+  "name": "Mk-82Y - 500lb GP Chute Retarded HD",
+  "source": "dcs"
+ },
+ "{Mk_83AIR}": {
+  "count": 1,
+  "name": "Mk-83 AIR (BSU-85) - 1000 lb GP Chute Retarded Bomb HD",
+  "source": "dcs"
+ },
+ "{Mk_84AIR_GP}": {
+  "count": 1,
+  "name": "Mk-84 AIR (BSU-50) - 2000 lb GP Chute Retarded Bomb HD",
+  "source": "dcs"
+ },
+ "{Mk_84AIR_TP}": {
+  "count": 1,
+  "name": "Mk-84 AIR (BSU-50) - 2000 lb TP Chute Retarded Bomb HD",
+  "source": "dcs"
+ },
  "{ORO57K_S5M_HEFRAG}": {
   "count": 8,
   "name": "ORO-57K - S-5M x 8",
@@ -3654,6 +4709,11 @@
   "name": "Telson 8 - 8 x UnGd Rkts, 68 mm SNEB Type 251 H1 HE",
   "source": "dcs"
  },
+ "{TER_9A_2L*BDU-50LGB}": {
+  "count": 2,
+  "name": "TER-9/A - 2 x BDU-50LGB - 500lb Laser Guided Inert Practice Bomb LD",
+  "source": "dcs"
+ },
  "{TER_9A_2L*CBU-87}": {
   "count": 2,
   "name": "TER-9/A - 2 x CBU-87 - 202 x CEM Cluster Bomb",
@@ -3667,6 +4727,56 @@
  "{TER_9A_2L*GBU-12}": {
   "count": 2,
   "name": "TER-9/A - 2 x GBU-12 - 500lb Laser Guided Bomb",
+  "source": "dcs"
+ },
+ "{TER_9A_2L*LAU-131_M151}": {
+  "count": 14,
+  "name": "TER-9/A: 2 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 M151 HE",
+  "source": "dcs"
+ },
+ "{TER_9A_2L*LAU-131_M156}": {
+  "count": 14,
+  "name": "TER-9/A: 2 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 M156 SM",
+  "source": "dcs"
+ },
+ "{TER_9A_2L*LAU-131_MK5}": {
+  "count": 14,
+  "name": "TER-9/A: 2 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 5 HEAT",
+  "source": "dcs"
+ },
+ "{TER_9A_2L*LAU-131_MK61}": {
+  "count": 14,
+  "name": "TER-9/A: 2 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 61 TP",
+  "source": "dcs"
+ },
+ "{TER_9A_2L*LAU-131_WTU-1/B}": {
+  "count": 14,
+  "name": "TER-9/A: 2 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 WTU-1/B TP",
+  "source": "dcs"
+ },
+ "{TER_9A_2L*LAU-68_M151}": {
+  "count": 14,
+  "name": "TER-9/A: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 M151 HE",
+  "source": "dcs"
+ },
+ "{TER_9A_2L*LAU-68_M156}": {
+  "count": 14,
+  "name": "TER-9/A: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 M156 SM",
+  "source": "dcs"
+ },
+ "{TER_9A_2L*LAU-68_MK5}": {
+  "count": 14,
+  "name": "TER-9/A: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 5 HEAT",
+  "source": "dcs"
+ },
+ "{TER_9A_2L*LAU-68_MK61}": {
+  "count": 14,
+  "name": "TER-9/A: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 61 TP",
+  "source": "dcs"
+ },
+ "{TER_9A_2L*LAU-68_WTU-1/B}": {
+  "count": 14,
+  "name": "TER-9/A: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 WTU-1/B TP",
   "source": "dcs"
  },
  "{TER_9A_2L*MK-82AIR}": {
@@ -3684,6 +4794,11 @@
   "name": "TER-9/A - 2 x Mk-82 - 500lb GP Bomb LD",
   "source": "dcs"
  },
+ "{TER_9A_2R*BDU-50LGB}": {
+  "count": 2,
+  "name": "TER-9/A - 2 x BDU-50LGB - 500lb Laser Guided Inert Practice Bomb LD",
+  "source": "dcs"
+ },
  "{TER_9A_2R*CBU-87}": {
   "count": 2,
   "name": "TER-9/A - 2 x CBU-87 - 202 x CEM Cluster Bomb",
@@ -3699,6 +4814,56 @@
   "name": "TER-9/A - 2 x GBU-12 - 500lb Laser Guided Bomb",
   "source": "dcs"
  },
+ "{TER_9A_2R*LAU-131_M151}": {
+  "count": 14,
+  "name": "TER-9/A: 2 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 M151 HE",
+  "source": "dcs"
+ },
+ "{TER_9A_2R*LAU-131_M156}": {
+  "count": 14,
+  "name": "TER-9/A: 2 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 M156 SM",
+  "source": "dcs"
+ },
+ "{TER_9A_2R*LAU-131_MK5}": {
+  "count": 14,
+  "name": "TER-9/A: 2 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 5 HEAT",
+  "source": "dcs"
+ },
+ "{TER_9A_2R*LAU-131_MK61}": {
+  "count": 14,
+  "name": "TER-9/A: 2 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 61 TP",
+  "source": "dcs"
+ },
+ "{TER_9A_2R*LAU-131_WTU-1/B}": {
+  "count": 14,
+  "name": "TER-9/A: 2 x LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 WTU-1/B TP",
+  "source": "dcs"
+ },
+ "{TER_9A_2R*LAU-68_M151}": {
+  "count": 14,
+  "name": "TER-9/A: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 M151 HE",
+  "source": "dcs"
+ },
+ "{TER_9A_2R*LAU-68_M156}": {
+  "count": 14,
+  "name": "TER-9/A: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 M156 SM",
+  "source": "dcs"
+ },
+ "{TER_9A_2R*LAU-68_MK5}": {
+  "count": 14,
+  "name": "TER-9/A: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 5 HEAT",
+  "source": "dcs"
+ },
+ "{TER_9A_2R*LAU-68_MK61}": {
+  "count": 14,
+  "name": "TER-9/A: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 Mk 61 TP",
+  "source": "dcs"
+ },
+ "{TER_9A_2R*LAU-68_WTU-1/B}": {
+  "count": 14,
+  "name": "TER-9/A: 2 x LAU-68 - 7 x UnGd Rkts, 70 mm Hydra 70 WTU-1/B TP",
+  "source": "dcs"
+ },
  "{TER_9A_2R*MK-82AIR}": {
   "count": 2,
   "name": "TER-9/A - 2 x Mk-82 AIR Ballute - 500lb GP Bomb HD",
@@ -3712,6 +4877,31 @@
  "{TER_9A_2R*MK-82}": {
   "count": 2,
   "name": "TER-9/A - 2 x Mk-82 - 500lb GP Bomb LD",
+  "source": "dcs"
+ },
+ "{TER_9A_3*BDU-33}": {
+  "count": 3,
+  "name": "TER-9/A - 3 x BDU-33 - 25lb Practice Bomb LD",
+  "source": "dcs"
+ },
+ "{TER_9A_3*BDU-50HD}": {
+  "count": 3,
+  "name": "TER-9/A - 3 x BDU-50HD - 500lb Inert Practice Bomb HD",
+  "source": "dcs"
+ },
+ "{TER_9A_3*BDU-50LD}": {
+  "count": 3,
+  "name": "TER-9/A - 3 x BDU-50LD - 500lb Inert Practice Bomb LD",
+  "source": "dcs"
+ },
+ "{TER_9A_3*CBU-87}": {
+  "count": 3,
+  "name": "TER-9/A - 3 x CBU-87 - 202 x CEM Cluster Bomb",
+  "source": "dcs"
+ },
+ "{TER_9A_3*CBU-97}": {
+  "count": 3,
+  "name": "TER-9/A - 3 x CBU-97 - 10 x SFW Cluster Bomb",
   "source": "dcs"
  },
  "{TER_9A_3*MK-82AIR}": {

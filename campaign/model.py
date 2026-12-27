@@ -418,6 +418,9 @@ class Flight:
     # A player flight grown past its planned size for its players (campaign/seats.py): that size,
     # what it shrinks back to as they leave. 0: not grown.
     planned_size: int = 0
+    # Its stores as its lead changed them in the briefing room (station -> DCS store id), for all its jets; None: ``loadout``
+    # as planned. The AI flies the planned one (campaign/air.py).
+    pylons: dict[str, str] | None = None
     # Its radio frequency, MHz (campaign/comms.py; blue only). 0: none yet.
     freq_mhz: float = 0.0
 

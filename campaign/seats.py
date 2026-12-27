@@ -73,6 +73,8 @@ def leave_seat(f: Flight, seat: int) -> None:
     jets at its end, down to the size it was planned at (a seat in the middle stays: the AI's)."""
     f.player_seats[seat] = None
     shrink(f)
+    if not f.committed and not any(f.player_seats.values()):
+        f.pylons = None        # nobody's any more: as planned
 
 
 def shrink(f: Flight) -> None:

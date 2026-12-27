@@ -140,6 +140,7 @@ class AirSpawner:
                   else list(flight.airframes))
         if first_launch:   # flown by the AI after all: what works for it
             flight.loadout = ai_loadout(sq.aircraft_type, flight.mission, flight.loadout)
+            flight.pylons = None
         spec = build_flight_spawn(flight, sq.aircraft_type, sq.side, takeoff=takeoff, uncontrolled=uncontrolled,
                                   number=number, orbit_left_s=orbit_left,
                                   speed_ms=flight_cruise_ms(self.state, flight),

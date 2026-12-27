@@ -773,7 +773,7 @@ class Rides:
 
     def payload_of(self, f: Flight, kind: str) -> dict[str, Any] | None:
         try:
-            return dcs_payload(kind, f.loadout, 1.0)
+            return dcs_payload(kind, f.loadout, 1.0, f.pylons)
         except UnknownPayload as e:
             log.warning("RIDE %s's loadout unknown (%s): static stand-ins", f.callsign, e)
             return None

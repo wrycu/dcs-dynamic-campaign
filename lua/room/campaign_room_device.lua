@@ -43,19 +43,18 @@ for i = 1, CAMPAIGN_ROOM_STATIONS.n do
   stations[i] = element("station" .. i)
   stations[i].t = get_param_handle("ROOM_T_station" .. i)
   stations[i].t:set("")
+  stations[i].look = get_param_handle("ROOM_K_station" .. i)
+  stations[i].look:set(0)
+  stations[i].click = {}
 end
 for name, n in pairs(CAMPAIGN_ROOM_STORES) do
   stores[name] = {}
   for i = 1, n do stores[name][i] = element("store_" .. name .. "_" .. i) end
 end
-local frames, jets = {}, {}   -- the jet's picture, and the buttons of the flight's jets
+local frames = {}   -- the jet's picture
 for _, name in ipairs(CAMPAIGN_ROOM_FRAMES) do
   frames[name] = get_param_handle("ROOM_FRAME_" .. name)
   frames[name]:set(0)
-end
-for i = 1, CAMPAIGN_ROOM_JETS do
-  jets[i] = { state = get_param_handle("ROOM_JET" .. i), text = get_param_handle("ROOM_JET_TEXT" .. i) }
-  jets[i].state:set(0); jets[i].text:set("")
 end
 local cells = {}
 for i = 1, CAMPAIGN_ROOM_CELLS do cells[i] = {} end
@@ -158,17 +157,15 @@ local function apply(d)
   end
   sub:set(tonumber(d.sub) or 0)
   for name, p in pairs(frames) do p:set(d.frame == name and 1 or 0) end
-  for i, me in ipairs(jets) do
-    local t = type(d.jets) == "table" and d.jets[i] or {}
-    me.text:set(words(t.t))
-    me.state:set(t.t and (t.k and 1 or 2) or 0)
-    button(me, "CAMPAIGN_JET_" .. i, t)
-  end
   jump = true   -- the loadout's change at once
   local used = {}
+  at = {}
+  for _, s in ipairs(type(d.stations) == "table" and d.stations or {}) do at[s.n] = s end
   for i, me in ipairs(stations) do
-    local s = type(d.stations) == "table" and d.stations[i] or {}
+    local s = at[i] or {}
     me.t:set(station_name(s.t))
+    me.look:set(s.t and (tonumber(s.c) or (s.k and 2 or 1)) or 0)
+    button(me.click, "CAMPAIGN_STATION_" .. i, s)
     place(me, s.u, s.u and 0)
     local copies = s.p and stores[s.p]
     if copies then
@@ -207,8 +204,8 @@ local function click_file()
   local f = ok and dir and io.open(dir .. "Mods\\aircraft\\VNAO_Ready_Room\\Cockpit\\Scripts\\" .. name, "wb")
   return f or assert(io.open(LockOn_Options.script_path .. name, "wb"))
 end
--- What command n of ours is: a line of the board, a cell of the map, a tab, one of the details tab's own or a jet of the loadout.
-local COMMANDS = CAMPAIGN_ROOM_LINES + CAMPAIGN_ROOM_CELLS + CAMPAIGN_ROOM_TABS + CAMPAIGN_ROOM_SUBS + CAMPAIGN_ROOM_JETS
+-- What command n of ours is: a line of the board, a cell of the map, a tab, one of the details tab's own or a station of the loadout.
+local COMMANDS = CAMPAIGN_ROOM_LINES + CAMPAIGN_ROOM_CELLS + CAMPAIGN_ROOM_TABS + CAMPAIGN_ROOM_SUBS + CAMPAIGN_ROOM_STATIONS.n
 local function thing(n)
   if n <= CAMPAIGN_ROOM_LINES then return buttons[n], "line " .. n end
   n = n - CAMPAIGN_ROOM_LINES
@@ -217,7 +214,7 @@ local function thing(n)
   if n <= CAMPAIGN_ROOM_TABS then return tabs[n], "tab " .. n end
   n = n - CAMPAIGN_ROOM_TABS
   if n <= CAMPAIGN_ROOM_SUBS then return subs[n], "sub " .. n end
-  return jets[n - CAMPAIGN_ROOM_SUBS], "jet " .. n - CAMPAIGN_ROOM_SUBS
+  return stations[n - CAMPAIGN_ROOM_SUBS].click, "station " .. n - CAMPAIGN_ROOM_SUBS
 end
 local clock, clicked = 0, -1   -- seconds in the room; the last click
 local slides_command = SetCommand

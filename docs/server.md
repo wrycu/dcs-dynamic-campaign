@@ -245,8 +245,11 @@ player's PC**; a player without it can't join a mission that has the room. So fa
    see its flights (the AI's too) and all their routes on the map. **Details**: click a flight, on the board or on the map, and this tab opens
    with three tabs of its own: **Overview** (what the package is for, when the flight departs, the package's flights with who's in each,
    and the AWACS and tankers up at the time; `(AI)`: a seat without a player, which the AI flies. Click one to join it, which takes you to Your flight; yours is green, and a click on it leaves it) and **Your flight** (its seats and who's in them, and its target, as well as the war map tells it: roughly how many vehicles or launchers and which types, and what's known of a strike on it; in god view exactly how many of each; it also
-   takes you back to your own after looking at another). **Loadout** shows what a jet of the flight is planned to carry (a button for each jet, though all of a flight's are planned the same), with the jet from the front, laid out as DCS's rearm window (seen from the front, station 1 on the right)
-   with its own pictures, which the installer converts from your DCS; what you change in DCS's rearm window isn't shown. The button to commit or fly is at the bottom centre, with the time to take-off; its route is the main one on the map. The Packages tab takes you back.
+   takes you back to your own after looking at another). **Loadout** shows what each jet of the flight is to carry, with the jet from the front, laid out as DCS's rearm window (seen from the front, station 1 on the right)
+   with its own pictures, which the installer converts from your DCS; what you change in DCS's rearm window isn't shown. Until the flight is committed, the first player in it can
+   change the loadout, for all its jets: right-click a station (left works too), then pick from what DCS lets on it (`data/stations.json`),
+   or Empty; stores DCS doesn't allow with what's on the other stations are left out, and counted. "> Planned loadout" puts
+   it back. It goes into the session mission and the kneeboard; a flight the AI ends up flying carries the planned one. The button to commit or fly is at the bottom centre, with the time to take-off; its route is the main one on the map. The Packages tab takes you back.
    Opened by hand it shows the package that's open, else your own flight, else it asks you to select a package. **Weather**: now (the campaign's, as the next mission is built with), the runways in use where
    you'd take off, and the next 12 hours.
    Grey flights are the AI's and ones your DCS doesn't have the module for (a package is grey if that goes for all its players' flights): you can look

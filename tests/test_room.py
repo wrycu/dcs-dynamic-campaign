@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from campaign import payloads, room
+from campaign import payloads, room, seats
 from campaign.geography import Geography, WaterGrid
 from campaign.intel import Intel
 from campaign.model import Battle, FlightState, GroundRole, Pos, Side, Squadron, Waypoint
@@ -339,20 +339,19 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(live["stations"][0]["p"], "us_AIM-9X")
         self.assertAlmostEqual(sum(s["u"] for s in live["stations"]), 0)             # in the middle
         text = [t.replace("\xa0", " ") for t in live["text"]]
-        self.assertEqual(text[2:7], ["UZI - CAP - F/A-18C", "  UZI-1 you", "", "", ""])
+        self.assertEqual(text[2:7], ["UZI - CAP - F/A-18C", "  Planned loadout", "  Right-click a station", "  to change it", ""])
         self.assertEqual(text[3 + room.STATION_LINES + 1], "1, 9: AIM-9X")
         self.assertTrue(any(t.endswith("AGM-154A") for t in text), text)
         self.assertTrue(any(t.startswith("Fuel 100%") for t in text), text)
         self.assertNotIn("stations", live_picture(pic, spec, self.view, board=YOURS))
-        self.assertEqual(live["jets"], [{"t": "JET 1"}, {"t": "JET 2", "k": "jet:2", "h": "UZI-2: its loadout"}])
+        self.assertEqual([(s["n"], s["k"]) for s in live["stations"]][:2], [(4, "stn:9"), (5, "stn:8")])   # the middle 9 of 15 places
         lines = run_screen({"live": live})
         shown = [ln.split()[-1] for ln in lines if ln.startswith("PIC ")]
-        self.assertTrue(any(re.match(r"CLICK 631 room:jet:2 ", ln) for ln in lines))
-        self.assertEqual([ln.split(" ", 5)[5] for ln in lines if ln.startswith("TEXT ") and " JET " in ln], ["JET 1", "JET 2"])
-        second = live_picture(pic, spec, self.view, board=room.Board("details", sub="loadout", jet=2))
-        self.assertEqual((second["text"][3], [b.get("k") for b in second["jets"]]), ("  UZI-2 (AI)", ["jet:1", None]))
-        gone = live_picture(pic, spec, self.view, board=room.Board("details", sub="loadout", jet=4))
-        self.assertEqual(gone["text"][3], "  UZI-1 you")                 # no such jet (any more): their own
+        first = room.LINES + room.COLS * room.CELL_ROWS + len(room.TABS) + len(room.SUBS)
+        self.assertTrue(any(re.match(rf"CLICK {first + 4} room:stn:9 ", ln) for ln in lines), lines)
+        other, _ = picture(w, me="you")                                      # not theirs: to look at only
+        seen = live_picture(other, spec, self.view, board=room.Board("details", sub="loadout"))
+        self.assertFalse([s for s in seen.get("stations", []) if "k" in s])
         self.assertEqual(sorted(shown), sorted(["campaign_jet_FA-18C_hornet.tga"] + [f"campaign_store_{s['p']}.tga" for s in live["stations"] if "p" in s]))
         self.assertFalse([ln for ln in run_screen({"live": dict(live, stations=[], frame="")}) if ln.startswith("PIC ")])
 
@@ -361,21 +360,16 @@ class ScreenTests(unittest.TestCase):
         text = (ROOT / "lua/room/campaign_room_pool.lua").read_text()
         table = text[text.index("CAMPAIGN_ROOM_STORES = {"):]
         copies = {k: int(n) for k, n in re.findall(r'\["([^"]+)"\] = (\d+)', table[:table.index("\n}")])}
-        self.assertEqual(set(copies), set(payloads.PICTURES.values()))
+        self.assertEqual(set(copies), {*payloads.PICTURES.values(), payloads.OTHER})
         spot = {k: float(v) for k, v in re.findall(r"(\w+) = ([\d.]+)", re.search(r"CAMPAIGN_ROOM_STATIONS = \{(.*)\}", text).group(1))}
         self.assertEqual((spot["n"], spot["step"]), (room.STATIONS, room.STATION_STEP))
         self.assertLess(((spot["n"] - 1) * spot["step"] + spot["w"]) / 2, 0.656 - 0.03)
         line = lambda n: room_install.BOARD_TOP - (n - 1) * room_install.BOARD_LINE      # between the flight's name and the list
         self.assertGreater(spot["v"] - spot["h"] / 2, line(5 + room.STATION_LINES) + 0.0155)
-        frame, jet = ({k: float(v) for k, v in re.findall(r"(\w+) = ([\d.]+)", re.search(rf"CAMPAIGN_ROOM_{n} = \{{(.*)\}}", text).group(1))}
-                      for n in ("FRAME", "JET"))
+        frame = {k: float(v) for k, v in re.findall(r"(\w+) = ([\d.]+)", re.search(r"CAMPAIGN_ROOM_FRAME = \{(.*)\}", text).group(1))}
         self.assertAlmostEqual(frame["w"] / frame["h"], room_install.JET_PX[0] / room_install.JET_PX[1], places=2)
-        self.assertLess(frame["v"] + frame["h"] / 2, jet["v"] - jet["h"] / 2)
         self.assertGreater(frame["v"] - frame["h"] / 2, spot["name"] + 0.012)
-        self.assertEqual((jet["u"], jet["v"], jet["step"]), (*room_install.JET_AT, room_install.JET_STEP))
-        self.assertRegex(text, rf"CAMPAIGN_ROOM_JETS = {room.MAX_FLIGHT}\n")
-        self.assertEqual(room_install.JETS, room.MAX_FLIGHT)
-        self.assertLess(jet["u"] + (room.MAX_FLIGHT - 1) * jet["step"] + jet["w"] / 2, 0.656 - 0.02)
+        self.assertEqual((spot["n"], spot["v"], spot["step"]), (room_install.STATIONS, room_install.STATION_V, room_install.STATION_STEP))
         names = re.search(r"CAMPAIGN_ROOM_FRAMES = \{(.*)\}", text).group(1)
         self.assertEqual(re.findall(r'"([^"]+)"', names), list(room.JET_PICTURES))
         self.assertEqual(set(room_install.JET_PICTURES), set(room.JET_PICTURES))
@@ -383,13 +377,45 @@ class ScreenTests(unittest.TestCase):
             for name in payloads.loadouts(t):
                 row = payloads.station_list(t, name)
                 self.assertLessEqual(len(row), room.STATIONS)
-                self.assertNotIn("Unknown store", [s for _, s, _ in row], (t, name))
-                used = [p for _, s, _ in row if (p := payloads.picture(s))]
+                self.assertNotIn("Unknown store", [s for _, _, s, _ in row], (t, name))
+                used = [p for _, _, s, _ in row if (p := payloads.picture(s))]
                 self.assertTrue(all(used.count(p) <= copies[p] for p in used), (t, name, used))
-                lines = [s for _, s, _ in row if s]
+                lines = [s for _, _, s, _ in row if s]
                 self.assertLessEqual(5 + room.STATION_LINES + len(set(lines)), room.BODY)
                 on = {k for k, v in payloads._catalog()[t][name]["pylons"].items() if v != "<CLEAN>"}
                 self.assertEqual(len(lines), len(on), (t, name))       # none on a station we don't show
+
+    def test_everything_that_fits_a_station(self):
+        """All DCS allows on the players' jets: named, with a picture there are enough copies of, by kind, and on the board."""
+        text = (ROOT / "lua/room/campaign_room_pool.lua").read_text()
+        table = text[text.index("CAMPAIGN_ROOM_STORES = {"):]
+        copies = {k: int(n) for k, n in re.findall(r'\["([^"]+)"\] = (\d+)', table[:table.index("\n}")])}
+        for t, row in payloads.STATIONS.items():
+            can = {}
+            for n, _ in row:
+                ids = [c for c in payloads.allowed(t, str(n)) if c != "<CLEAN>"]
+                self.assertTrue(all(payloads.store_name(c) for c in ids), (t, n))
+                for p in {payloads.picture(payloads.store_label(payloads.store_name(c))[0]) for c in ids}:
+                    can[p] = can.get(p, 0) + 1
+                self.assertEqual(len({payloads.store_name(c) for c in ids}), sum((len(x) if isinstance(x, list) else x) for x in payloads.options(t, str(n), {})))
+            self.assertTrue(all(copies[p] >= k for p, k in can.items()), (t, can))
+            f = SimpleNamespace(loadout=payloads.loadouts(t)[0], pylons=None)
+            for n, _ in row:                                         # every page of every list
+                for k in ["", *payloads.KIND_NAMES]:
+                    for page in range(4):
+                        lines = []
+                        room._menu(SimpleNamespace(type_of=lambda _: t), f, (str(n), k, page), lambda *a: lines.append(a[0]))
+                        self.assertLessEqual(4 + room.STATION_LINES + len(lines), room.BODY)
+                        self.assertTrue(all(len(x) <= room.CHARS - 2 for x in lines), lines)
+            for name in payloads.loadouts(t):
+                self.assertEqual(payloads.conflicts(t, payloads.pylons_of(t, name)), set(), (t, name))   # DCS's own go together
+
+    def test_stores_that_cannot_go_together(self):
+        pod, tgp = "{A111396E-D3E8-4b9c-8AC9-2432489304D5}", "{AAQ-28_LEFT}"      # the Hornet's: one targeting pod at a time
+        self.assertIn(pod, payloads.options("FA-18C_hornet", "5", {})[0])
+        ids, blocked = payloads.options("FA-18C_hornet", "5", {"4": tgp})
+        self.assertNotIn(pod, ids)
+        self.assertEqual(blocked, 1)
 
     def test_a_stores_name(self):
         for dcs, want in {"BRU-42 - 3 x Mk-82 - 500lb GP Bomb LD": ("Mk-82", 3), "GBU-12 * 4": ("GBU-12", 4),
@@ -601,13 +627,13 @@ class ScreenTests(unittest.TestCase):
         """2026-12-26: yellow, but no hand cursor: DCS's own reach is 2 m."""
         code = ("LockOn_Options = { script_path = arg[1] .. '/' }; class_type = { BTN = 1 }; devices = { PROJECTION_SCREEN = 2 }; "
                 "elements = {}; dofile(arg[1] .. '/campaign_room_clicks.lua'); local n = 0; "
-                "for _, e in pairs(elements) do n = n + 1; assert(#e.box_min_max == 6 and e.device == 2) end; print(n, arm_length)")
+                "for name, e in pairs(elements) do n = n + 1; assert(#e.box_min_max == 6 and e.device == 2); if name:match('STATION') then assert(#e.action == 2 and e.action[1] == e.action[2] and #e.class == 2) end end; print(n, arm_length)")
         with tempfile.NamedTemporaryFile("w", suffix=".lua") as f:
             f.write(code)
             f.flush()
             out = subprocess.run([LUAJIT, f.name, str(ROOT / "lua/room")], capture_output=True, text=True, check=True).stdout
         n, reach = out.split()
-        self.assertEqual(int(n), room.LINES + room.COLS * room.CELL_ROWS + len(room.TABS) + len(room.SUBS) + room.MAX_FLIGHT)
+        self.assertEqual(int(n), room.LINES + room.COLS * room.CELL_ROWS + len(room.TABS) + len(room.SUBS) + room.STATIONS)
         chair, (x, y, z) = (3.324, 1.161, 2.546), room_install.BOARD_AT   # its eye (Views.lua), and the board's far corners
         far = max(math.dist(chair, (x, y + dy, z + dz)) for dy in (-0.55, 0.55) for dz in (-0.66, 0.66))
         self.assertGreater(float(reach), far + 1)
@@ -776,14 +802,66 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(maps and not any(m.get("show") for m in maps))   # the war map doesn't open over the room
         self.e.now += room.ANSWER_S + 1
         self.assertEqual(self.r.answered(7), "")
-        click["key"] = "room:jet:2"
-        await go()
-        self.assertEqual(self.r.jet[7], 2)
-        await self.r.look(7, "pick", "uzi")        # another flight clicked: its first jet, or their own
-        self.assertNotIn(7, self.r.jet)
+        f.pylons = None
+        await self.r.look(7, "pick", "uzi")
+        self.r.menu[7] = ("2", "", 0)
+        await self.r.look(7, "pick", "uzi")        # another flight clicked: nothing of the last one's listed
+        self.assertNotIn(7, self.r.menu)
         click["key"] = "room:speed:8"
         self.r.on_player(click)
         self.assertEqual(self.e.tasks, [])     # only the board's own buttons
+
+    async def test_changing_the_loadout(self):
+        w, r = self.e.w, self.r
+        f = w.flight("rearm", "blue_sq", FlightState.PLANNED, takeoff=w.state.clock + 3600, player=True)
+        f.loadout = "AIM-9X*2, AIM-120C-5*1, AGM-154A*4, ATFLIR, FUEL"
+        planned = payloads.pylons_of("FA-18C_hornet", f.loadout)
+        f.player_seats = {1: "abc", 2: None}
+        r.on_player({"kind": "player_slot", "player_id": 7, "slot": "44"})
+        r.tab[7], r.sub[7], r.picked[7] = "details", "loadout", "rearm"
+
+        async def click(key):
+            """Its board after: text, and the keys of its lines."""
+            r.on_player({"kind": "client_click", "player_id": 7, "key": f"room:{key}"})
+            tasks, self.e.tasks = self.e.tasks, []
+            await asyncio.gather(*tasks)
+            live = self.e.rpcs()[-1]["live"]
+            keys = [b.get("k", "") for b in live["buttons"]]
+            self.assertFalse([k for k in keys + [s.get("k", "") for s in live["stations"]] if re.search(r"\s", k)])   # the client passes none on
+            return [t.replace("\xa0", " ").strip() for t in live["text"]], keys
+        text, keys = await click("stn:2")
+        self.assertIn("Guided bombs...", text)
+        self.assertIn("load:2.", keys)                                    # Empty
+        text, keys = await click(f"kind:{payloads.KIND_NAMES.index('Guided bombs')}")
+        at = next(i for i, x in enumerate(text) if x.startswith("GBU-12"))
+        key = next(k for k in keys if k.startswith("load:2.") and payloads.allowed("FA-18C_hornet", "2")[int(k[7:])] == next(
+            c for c in payloads.options("FA-18C_hornet", "2", planned)[0] if payloads.store_name(c)[:room.CHARS - 4] == text[at]))
+        text, _ = await click(key)
+        self.assertEqual(payloads.store_label(payloads.store_name(f.pylons["2"]))[0], "GBU-12")
+        self.assertEqual({k: v for k, v in f.pylons.items() if k != "2"}, {k: v for k, v in planned.items() if k != "2"})
+        self.assertIn("Changed by its lead", text)
+        self.assertEqual(payloads._catalog()["FA-18C_hornet"][f.loadout]["pylons"], planned)     # the stock one as it was
+        changed = dict(f.pylons)
+        for bad in ("load:2.9999", "load:2.x", "load:10.0", "load:99.1", "load:", "stn:99", "kind:77", "page:-1"):
+            await click(bad)
+            self.assertEqual(f.pylons, changed, bad)
+        await click("load:2.")
+        self.assertNotIn("2", f.pylons)
+        text, _ = await click("stock:")
+        self.assertIsNone(f.pylons)
+        self.assertIn("Planned loadout", text)
+        f.player_seats = {1: "someone", 2: "abc"}                         # not the first player in it
+        await click(key)
+        self.assertIsNone(f.pylons)
+        f.player_seats = {1: None, 2: "abc"}                              # now they are
+        await click(key)
+        self.assertIsNotNone(f.pylons)
+        f.committed = True
+        await click("stock:")
+        self.assertIsNotNone(f.pylons)
+        f.committed = False
+        seats.leave_seat(f, 2)                                            # nobody's any more
+        self.assertIsNone(f.pylons)
 
     async def test_ones_own_tab_and_what_is_new_on_the_other(self):
         self.r.on_player({"kind": "player_slot", "player_id": 7, "slot": "44"})

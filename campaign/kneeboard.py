@@ -215,11 +215,11 @@ def file_stem(f: Flight) -> str:
     return "campaign_" + "".join(c if c.isalnum() else "_" for c in f.callsign.lower())
 
 
-def payload_lines(loadout: str, width: int = 38, aircraft_type: str = "") -> list[str]:
+def payload_lines(loadout: str, width: int = 38, aircraft_type: str = "", own: dict[str, str] | None = None) -> list[str]:
     """What's on one jet, a few stores to a line: "2x AIM-9X, 4x AGM-88C, fuel tank". Counted from
     the loadout's pylons (campaign/payloads.py stores()); from the loadout's name if a store on them
-    isn't known (its counts can be wrong)."""
-    counted = payloads.stores(aircraft_type, loadout) if aircraft_type else None
+    isn't known (its counts can be wrong). ``own``: as its lead changed it."""
+    counted = payloads.stores(aircraft_type, loadout, own) if aircraft_type else None
     if counted is not None:
         return _pack([f"{n}x {name}" if n > 1 else name for name, n in counted], width)
     items = []
@@ -555,7 +555,7 @@ class Kneeboard:
         sq = self.c.state.squadrons.get(f.squadron_id)
         if sq is None or sq.aircraft_type != "FA-18C_hornet":
             return []
-        stations = payloads.gps_stations(sq.aircraft_type, f.loadout)
+        stations = payloads.gps_stations(sq.aircraft_type, f.loadout, f.pylons)
         tgt = self.pic.own_target(f, self.c.state.packages.get(f.package_id)) if stations else None
         if tgt is None:
             return []
@@ -834,7 +834,7 @@ class Kneeboard:
                 if tk is not None:
                     pg.line(f"Tanker: {tk.flight.callsign} {tk.radio()}, {tk.flight_level()}, "
                             f"near {self.place(tk.center)}", 22, bold=True, gap=2)
-                stores = payload_lines(g.loadout, aircraft_type=gsq.aircraft_type)
+                stores = payload_lines(g.loadout, aircraft_type=gsq.aircraft_type, own=g.pylons)
                 pg.line("Each jet: " + (stores[0] if stores else "clean"), 22, bold=True, gap=2)
                 for more in stores[1:]:
                     pg.line("          " + more, 22, bold=True, gap=2)

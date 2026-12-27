@@ -95,9 +95,9 @@ local function point(n)
   n = n - LINES - CELLS
   if n <= dev.CAMPAIGN_ROOM_TABS then return "CAMPAIGN_TAB_" .. n end
   n = n - dev.CAMPAIGN_ROOM_TABS
-  return n <= dev.CAMPAIGN_ROOM_SUBS and "CAMPAIGN_SUB_" .. n or "CAMPAIGN_JET_" .. n - dev.CAMPAIGN_ROOM_SUBS
+  return n <= dev.CAMPAIGN_ROOM_SUBS and "CAMPAIGN_SUB_" .. n or "CAMPAIGN_STATION_" .. n - dev.CAMPAIGN_ROOM_SUBS
 end
-for n = 1, LINES + CELLS + dev.CAMPAIGN_ROOM_TABS + dev.CAMPAIGN_ROOM_SUBS + dev.CAMPAIGN_ROOM_JETS do
+for n = 1, LINES + CELLS + dev.CAMPAIGN_ROOM_TABS + dev.CAMPAIGN_ROOM_SUBS + dev.CAMPAIGN_ROOM_STATIONS.n do
   for _ = 1, 20 do dev.update() end
   dev.SetCommand(10100 + n, 1); dev.SetCommand(10100 + n, 0); dev.SetCommand(10100 + n, 1)
   local before = #events

@@ -38,13 +38,16 @@ def loadouts(aircraft_type: str) -> list[str]:
     return sorted(_catalog().get(aircraft_type, {}))
 
 
-def dcs_payload(aircraft_type: str, name: str | None, fuel: float = 1.0) -> dict:
+def dcs_payload(aircraft_type: str, name: str | None, fuel: float = 1.0, own: dict[str, str] | None = None) -> dict:
     """The DCS ``payload`` table for a unit: pylons from the named stock loadout ("" or None = clean).
 
-    ``fuel_fraction`` is resolved to kilograms by the mission bridge, which knows each type's tank size.
+    ``own``: these stores instead (``Flight.pylons``). ``fuel_fraction`` is resolved to kilograms by the
+    mission bridge, which knows each type's tank size.
     """
     pylons: dict[str, dict] = {}
-    if name:
+    if own is not None:
+        pylons = {num: {"CLSID": clsid} for num, clsid in own.items()}
+    elif name:
         entry = _catalog().get(aircraft_type, {}).get(name)
         if entry is None:
             raise UnknownPayload(f"no loadout {name!r} for {aircraft_type}; known: {loadouts(aircraft_type)[:8]}...")
@@ -169,26 +172,35 @@ def rack_count(text: str) -> int:
 GPS_WEAPON = re.compile(r"AGM-154|JSOW|GBU-3[128]|GBU-54|JDAM", re.IGNORECASE)
 
 
-def gps_stations(aircraft_type: str, loadout: str | None) -> list[int]:
+def pylons_of(aircraft_type: str, loadout: str | None, own: dict[str, str] | None = None) -> dict[str, str]:
+    """Station -> store id: ``own`` (``Flight.pylons``) if its lead changed them, else the loadout's."""
+    return own if own is not None else (_catalog().get(aircraft_type, {}).get(loadout or "") or {}).get("pylons", {})
+
+
+def gps_stations(aircraft_type: str, loadout: str | None, own: dict[str, str] | None = None) -> list[int]:
     """The stations with GPS-guided bombs (JSOW, JDAM) on one jet with the loadout, in order: each has
     its own pre-planned (PP) missions in the jet."""
-    entry = _catalog().get(aircraft_type, {}).get(loadout or "")
-    if entry is None:
-        return []
     known = _stores()
     out = []
-    for st, clsid in entry["pylons"].items():
+    for st, clsid in pylons_of(aircraft_type, loadout, own).items():
         name = str((known.get(clsid) or {}).get("name") or "")
         if GPS_WEAPON.search(name + clsid):
             out.append(int(st))
     return sorted(out)
 
 
-def stores(aircraft_type: str, loadout: str | None) -> list[tuple[str, int]] | None:
+def stores(aircraft_type: str, loadout: str | None, own: dict[str, str] | None = None) -> list[tuple[str, int]] | None:
     """Each kind of store on one jet with the loadout and how many: [("AIM-9X", 2), ("AGM-88C", 4),
     ("fuel tank", 1)], counted from its pylons (the loadout's name can be wrong: Run 56's "AGM-88C*2"
     had four). Named as the loadout's name spells it where it matches DCS's name for the store.
     None if a store isn't known (data/stores.json): the caller falls back to the loadout's name."""
+    if own is not None:
+        total: dict[str, int] = {}
+        for clsid in own.values():
+            if clsid != "<CLEAN>":
+                name, n = store_label(str((_stores().get(clsid) or {}).get("name") or "Unknown store"))
+                total[name] = total.get(name, 0) + n
+        return sorted(total.items(), key=lambda kv: kv[0].startswith("Fuel"))
     if not loadout:
         return []
     entry = _catalog().get(aircraft_type, {}).get(loadout)
@@ -228,19 +240,23 @@ STATIONS: dict[str, list[tuple[int, str]]] = {
     "FA-18C_hornet": [(i, str(i)) for i in range(1, 10)],
     "A-10C_2": [(i, str(i)) for i in range(1, 12)],
 }
-WEAPON = re.compile(r"(?:AIM|AGM|TGM|CATM|GBU|CBU|BDU|BLU|MXU)-\d+[A-Z]*(?:2/L)?|Mk-\d+(?: (?:AIR|Snakeye|Rockeye))?|ALQ-\d+|AAQ-\d+ \w+"
-                    r"|ASQ-\d+ \w+|AWW-\d+|SUU-\d+")
+WEAPON = re.compile(r"(?:AIM|AGM|TGM|CATM|GBU|CBU|BDU|BLU|MXU|ADM)-\d+[A-Z]*(?:2/L)?|M[kK]-\d+(?: (?:AIR|Snakeye|Rockeye))?|ALQ-\d+|AAQ-\d+ \w+"
+                    r"|AAQ-\d+|ASQ-\w+ \w+|AWW-\d+|AXQ-\d+|SUU-\d+")
 # The picture DCS's rearm window has for a store (MissionEditor/data/images/Loadout/Weapon, tools/room_install.py),
 # by how its name starts. The board's CAMPAIGN_ROOM_STORES are these.
 PICTURES = {
     "AIM-120B": "us_AIM-120B", "AIM-120": "us_AIM-120C", "AIM-9X": "us_AIM-9X", "AIM-9": "us_AIM-9L", "Captive": "us_AIM-9L",
     "AIM-7": "us_AIM-7", "AGM-65": "agm65", "TGM-65": "agm65", "CATM-65": "agm65", "AGM-88": "agm88", "AGM-154": "agm154",
-    "AGM-84": "agm84d", "GBU-10": "gbu10", "GBU-12": "gbu12", "GBU-24": "gbu24", "GBU-31": "gbu31", "GBU-38": "gbu38",
+    "AGM-84": "agm84d", "GBU-10": "gbu10", "GBU-12": "gbu12", "GBU-16": "gbu16", "GBU-24": "gbu24", "GBU-31": "gbu31", "GBU-32": "gbu32", "GBU-38": "gbu38",
     "GBU-54": "gbu54", "CBU-97": "cbu97b", "CBU-105": "cbu97b", "CBU": "CBU", "Mk-20": "Mk20", "Mk-82 AIR": "mk82AIR",
     "Mk-82 Snakeye": "mk82AIR", "Mk-82": "mk82", "Mk-83": "mk83", "Mk-84": "mk84", "BDU-33": "bdu-33", "BDU-50HD": "BDU-50HD",
-    "BDU-50": "BDU-50LD", "BLU-107": "blu107", "Fuel": "ptb", "ALQ-131": "alq131", "ALQ-184": "alq184", "AAQ-28": "AAQ-28",
-    "AAQ-13": "AAQ-13", "AAQ-14": "AAQ-14", "ASQ-228": "ASQ-228", "ASQ-213": "HTS", "LAU": "lau68",
+    "BDU-50": "BDU-50LD", "BDU-45": "BDU-50LD", "ADM-141": "ADM-141", "MXU": "mxu-468", "Smoke": "smoke",
+    "Triple Ejector": "BRU-42LS", "BLU-107": "blu107", "Fuel": "ptb", "ALQ-131": "alq131", "ALQ-184": "alq184", "AAQ-28": "AAQ-28",
+    "AAQ-13": "AAQ-13", "AAQ-14": "AAQ-14", "AAQ-33": "AN_AAQ_33", "ASQ-T50": "ais-pod-t50", "ASQ-228": "ASQ-228", "ASQ-213": "HTS", "LAU": "lau68",
 }
+
+
+OTHER = "other"
 
 
 def store_label(name: str) -> tuple[str, int]:
@@ -259,22 +275,22 @@ def store_label(name: str) -> tuple[str, int]:
         return short_name(name), rack_count(name)
     before, after = re.search(r"(\d+) x (?:Captive )?(?:AN/)?$", name[:m.start()]), re.search(r"\* (\d+)$", name)
     n = int(before[1]) if before else int(after[1]) if after else 1
-    label = {"AWW-13": "AWW-13 datalink pod", "SUU-25": "SUU-25 flares"}.get(m[0], m[0])
+    label = m[0].replace("MK-", "Mk-")
+    label = {"AWW-13": "AWW-13 datalink pod", "SUU-25": "SUU-25 flares", "AXQ-14": "AXQ-14 datalink pod", "AAQ-33": "AAQ-33 targeting pod"}.get(label, label)
     if m[0].startswith("ALQ"):
         label += " jammer"
     return ("Captive " if "Captive AIM" in name else "") + label, n
 
 
 def picture(label: str) -> str:
-    """The picture for a store of that name, or "" (its place stays empty)."""
-    return next((p for start, p in PICTURES.items() if label.startswith(start)), "")
+    """The picture for a store of that name; OTHER for one DCS has none for that we know, "" for nothing."""
+    return next((p for start, p in PICTURES.items() if label.startswith(start)), OTHER if label else "")
 
 
-def station_list(aircraft_type: str, loadout: str | None) -> list[tuple[str, str, int]]:
+def station_list(aircraft_type: str, loadout: str | None, own: dict[str, str] | None = None) -> list[tuple[int, str, str, int]]:
     """Every station of the type as DCS's rearm window shows them, from the left (seen from the front, so the last
-    first): its name, what's on it with the loadout ("" for nothing) and how many."""
-    entry = _catalog().get(aircraft_type, {}).get(loadout or "") or {"pylons": {}}
-    on = {int(k): v for k, v in entry["pylons"].items() if v and v != "<CLEAN>"}
+    first): its number, its name, what's on it with the loadout ("" for nothing) and how many."""
+    on = {int(k): v for k, v in pylons_of(aircraft_type, loadout, own).items() if v and v != "<CLEAN>"}
     places = STATIONS.get(aircraft_type) or [(i, str(i)) for i in range(1, max(
         (int(k) for e in _catalog().get(aircraft_type, {}).values() for k in e["pylons"]), default=0) + 1)]
     known = _stores()
@@ -283,5 +299,72 @@ def station_list(aircraft_type: str, loadout: str | None) -> list[tuple[str, str
         store, n = "", 0
         if number in on:
             store, n = store_label(str((known.get(on[number]) or {}).get("name") or "Unknown store"))
-        out.append((name, store, n))
+        out.append((number, name, store, n))
     return out
+
+
+# ----- changing it: what DCS lets the players' jets carry where (data/stations.json, tools/extract_stations.py) -----
+
+STATIONS_JSON = PAYLOADS_JSON.parent / "stations.json"
+KINDS = (("Air-to-air missiles", ("AIM", "Captive AIM")), ("Air-to-ground missiles", ("AGM", "ADM")), ("Guided bombs", ("GBU",)),
+         ("Bombs", ("Mk-82", "Mk-83", "Mk-84", "BLU")), ("Cluster bombs", ("CBU", "Mk-20")), ("Rockets", ("LAU",)),
+         ("Fuel tanks", ("Fuel",)), ("Pods", ("ALQ", "AAQ", "ASQ-2", "AWW", "AXQ")))
+OTHER_KIND = "Practice, smoke and others"
+KIND_NAMES = [k for k, _ in KINDS] + [OTHER_KIND]
+
+
+@lru_cache(maxsize=1)
+def _allowed(path: Path = STATIONS_JSON) -> dict[str, dict[str, dict[str, dict]]]:
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def can_change(aircraft_type: str) -> bool:
+    return aircraft_type in _allowed()
+
+
+def allowed(aircraft_type: str, station: str) -> list[str]:
+    """Every store DCS lets on the station, in its file's order."""
+    return list(_allowed().get(aircraft_type, {}).get(station, {}))
+
+
+def store_name(clsid: str) -> str:
+    """DCS's own name for a store, as its rearm window lists it."""
+    return str((_stores().get(clsid) or {}).get("name") or "").strip()
+
+
+def kind(clsid: str) -> str:
+    label = store_label(store_name(clsid))[0]
+    return next((k for k, starts in KINDS if label.startswith(starts)), OTHER_KIND)
+
+
+def conflicts(aircraft_type: str, pylons: dict[str, str]) -> set[str]:
+    """The stations whose store can't be there with the others (or lacks one it needs), by DCS's rules."""
+    allowed, out = _allowed().get(aircraft_type, {}), set()
+
+    def there(rule: dict[str, list[str]]) -> list[bool]:   # no stores named: any
+        return [bool(on := pylons.get(n)) and (on in ids or (not ids and on != "<CLEAN>")) for n, ids in rule.items()]
+    for station, clsid in pylons.items():
+        rules = allowed.get(station, {}).get(clsid) or {}
+        if any(there(rules.get("forbidden", {}))) or not all(there(rules.get("required", {}))):
+            out.add(station)
+    return out
+
+
+def options(aircraft_type: str, station: str, pylons: dict[str, str]) -> tuple[list[str], int]:
+    """What can go on the station with what's on the others (store ids, by kind, then name), and how many more
+    could if it weren't for those."""
+    rest = {k: v for k, v in pylons.items() if k != station}
+    before = conflicts(aircraft_type, rest)      # a stock loadout may have some: not this store's doing
+    fits: dict[str, str] = {}
+    for clsid in _allowed().get(aircraft_type, {}).get(station, {}):
+        name = store_name(clsid)
+        if clsid == "<CLEAN>" or not name:
+            continue
+        if conflicts(aircraft_type, {**rest, station: clsid}) <= before:
+            fits.setdefault(name, clsid)
+    ids = sorted(fits.values(), key=lambda c: (KIND_NAMES.index(kind(c)), store_label(store_name(c)), store_name(c)))
+    blocked = {store_name(c) for c in _allowed().get(aircraft_type, {}).get(station, {}) if c != "<CLEAN>"} - set(fits) - {""}
+    return ids, len(blocked)
