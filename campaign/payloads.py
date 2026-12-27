@@ -216,3 +216,72 @@ def stores(aircraft_type: str, loadout: str | None) -> list[tuple[str, int]] | N
         counts[name] = counts.get(name, 0) + n
     order = {it: i for i, it in enumerate(items)}
     return sorted(counts.items(), key=lambda kv: (kv[0] == "fuel tank", order.get(kv[0], len(order))))
+
+
+# ----- the briefing room's LOADOUT page (campaign/room.py), laid out as DCS's rearm window -----
+
+# Stations DCS shows elsewhere than by their number, or under another name: type -> (station, name), from station 1's
+# side to the other. Other types' go by number.
+STATIONS: dict[str, list[tuple[int, str]]] = {
+    "F-16C_50": [(1, "1"), (2, "2"), (3, "3"), (4, "4"), (10, "5L"), (5, "5"), (11, "5R"), (6, "6"), (7, "7"), (8, "8"), (9, "9")],
+    "F-15ESE": list(enumerate(("2A", "2", "2B", "L-CFT", "3C", "4C", "TGP", "5", "NVP", "6C", "7C", "R-CFT", "8A", "8", "8B"), 1)),
+    "FA-18C_hornet": [(i, str(i)) for i in range(1, 10)],
+    "A-10C_2": [(i, str(i)) for i in range(1, 12)],
+}
+WEAPON = re.compile(r"(?:AIM|AGM|TGM|CATM|GBU|CBU|BDU|BLU|MXU)-\d+[A-Z]*(?:2/L)?|Mk-\d+(?: (?:AIR|Snakeye|Rockeye))?|ALQ-\d+|AAQ-\d+ \w+"
+                    r"|ASQ-\d+ \w+|AWW-\d+|SUU-\d+")
+# The picture DCS's rearm window has for a store (MissionEditor/data/images/Loadout/Weapon, tools/room_install.py),
+# by how its name starts. The board's CAMPAIGN_ROOM_STORES are these.
+PICTURES = {
+    "AIM-120B": "us_AIM-120B", "AIM-120": "us_AIM-120C", "AIM-9X": "us_AIM-9X", "AIM-9": "us_AIM-9L", "Captive": "us_AIM-9L",
+    "AIM-7": "us_AIM-7", "AGM-65": "agm65", "TGM-65": "agm65", "CATM-65": "agm65", "AGM-88": "agm88", "AGM-154": "agm154",
+    "AGM-84": "agm84d", "GBU-10": "gbu10", "GBU-12": "gbu12", "GBU-24": "gbu24", "GBU-31": "gbu31", "GBU-38": "gbu38",
+    "GBU-54": "gbu54", "CBU-97": "cbu97b", "CBU-105": "cbu97b", "CBU": "CBU", "Mk-20": "Mk20", "Mk-82 AIR": "mk82AIR",
+    "Mk-82 Snakeye": "mk82AIR", "Mk-82": "mk82", "Mk-83": "mk83", "Mk-84": "mk84", "BDU-33": "bdu-33", "BDU-50HD": "BDU-50HD",
+    "BDU-50": "BDU-50LD", "BLU-107": "blu107", "Fuel": "ptb", "ALQ-131": "alq131", "ALQ-184": "alq184", "AAQ-28": "AAQ-28",
+    "AAQ-13": "AAQ-13", "AAQ-14": "AAQ-14", "ASQ-228": "ASQ-228", "ASQ-213": "HTS", "LAU": "lau68",
+}
+
+
+def store_label(name: str) -> tuple[str, int]:
+    """DCS's name for what's on a station, as a pilot says it, and how many: "BRU-42 - 3 x Mk-82 - 500lb GP Bomb LD"
+    ("Mk-82", 3), "LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 M151 HE" ("LAU-131 rockets, M151 HE", 1)."""
+    if "Rkts" in name:
+        pod = re.search(r"(?:(\d+) x )?(LAU-\d+) - \d+ x", name)
+        if pod:
+            kind = re.sub(r"^.*(?:Hydra 70|mm)\s*", "", name).strip()
+            return f"{pod[2]} rockets, {kind}", int(pod[1] or 1)
+    if any(w in name.lower() for w in FUEL_WORDS):
+        size = re.search(r"\d+(?= gal)", name)
+        return f"Fuel tank{f', {size[0]} gal' if size else ''}", 1
+    m = WEAPON.search(name)
+    if m is None:
+        return short_name(name), rack_count(name)
+    before, after = re.search(r"(\d+) x (?:Captive )?(?:AN/)?$", name[:m.start()]), re.search(r"\* (\d+)$", name)
+    n = int(before[1]) if before else int(after[1]) if after else 1
+    label = {"AWW-13": "AWW-13 datalink pod", "SUU-25": "SUU-25 flares"}.get(m[0], m[0])
+    if m[0].startswith("ALQ"):
+        label += " jammer"
+    return ("Captive " if "Captive AIM" in name else "") + label, n
+
+
+def picture(label: str) -> str:
+    """The picture for a store of that name, or "" (its place stays empty)."""
+    return next((p for start, p in PICTURES.items() if label.startswith(start)), "")
+
+
+def station_list(aircraft_type: str, loadout: str | None) -> list[tuple[str, str, int]]:
+    """Every station of the type as DCS's rearm window shows them, from the left (seen from the front, so the last
+    first): its name, what's on it with the loadout ("" for nothing) and how many."""
+    entry = _catalog().get(aircraft_type, {}).get(loadout or "") or {"pylons": {}}
+    on = {int(k): v for k, v in entry["pylons"].items() if v and v != "<CLEAN>"}
+    places = STATIONS.get(aircraft_type) or [(i, str(i)) for i in range(1, max(
+        (int(k) for e in _catalog().get(aircraft_type, {}).values() for k in e["pylons"]), default=0) + 1)]
+    known = _stores()
+    out = []
+    for number, name in reversed(places):
+        store, n = "", 0
+        if number in on:
+            store, n = store_label(str((known.get(on[number]) or {}).get("name") or "Unknown store"))
+        out.append((name, store, n))
+    return out

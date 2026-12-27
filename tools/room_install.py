@@ -15,7 +15,11 @@ import shutil
 import struct
 from pathlib import Path
 
+from PIL import Image, ImageChops
+
+from campaign.payloads import PICTURES
 from tools.build_test_missions import ROOT, SAVED_GAMES
+from tools.extract_payloads import DEFAULT_DCS
 
 MOD = Path("Mods/aircraft/VNAO_Ready_Room")
 SCRIPTS = MOD / "Cockpit/Scripts"
@@ -56,7 +60,8 @@ BOARD_AT = (0.2174, 1.684, 4.402)
 BOARD_LINES, BOARD_TOP, BOARD_LINE = 22, 0.545 - 0.136, 0.043
 # Its tabs, over the lines but the first (CAMPAIGN_ROOM_TAB in campaign_room_pool.lua): how many, the first one's middle, and to the next.
 TABS, TAB_AT, TAB_STEP = 4, (-0.471, 0.452), 0.31
-SUBS, SUB_AT, SUB_STEP = 2, (-0.501, 0.380), 0.25   # the details tab's own (CAMPAIGN_ROOM_SUB)
+SUBS, SUB_AT, SUB_STEP = 3, (-0.501, 0.380), 0.25   # the details tab's own (CAMPAIGN_ROOM_SUB)
+JETS, JET_AT, JET_STEP = 4, (0.171, 0.323), 0.13     # the loadout's jets (CAMPAIGN_ROOM_JET)
 CLOCK_V = 0.512   # the first line, the clock, over the tabs
 # And one for each cell of a grid on the slide screen, row by row from the top left (CELL in campaign/room.py). Seen from
 # the chairs, right is towards smaller z in the model as it came.
@@ -69,6 +74,7 @@ def points() -> list[tuple[str, tuple[float, float, float]]]:
     out = [(f"CAMPAIGN_LINE_{i + 1}", (x + 0.02, y + (BOARD_TOP - i * BOARD_LINE if i else CLOCK_V), z)) for i in range(BOARD_LINES)]
     out += [(f"CAMPAIGN_TAB_{i + 1}", (x + 0.02, y + TAB_AT[1], z - TAB_AT[0] - i * TAB_STEP)) for i in range(TABS)]
     out += [(f"CAMPAIGN_SUB_{i + 1}", (x + 0.02, y + SUB_AT[1], z - SUB_AT[0] - i * SUB_STEP)) for i in range(SUBS)]
+    out += [(f"CAMPAIGN_JET_{i + 1}", (x + 0.02, y + JET_AT[1], z - JET_AT[0] - i * JET_STEP)) for i in range(JETS)]
     x, y, z = MAP_AT
     return out + [(f"CAMPAIGN_MAP_{row * MAP_COLS + col + 1}",
                    (x + 0.02, y + ((MAP_ROWS - 1) / 2 - row) * MAP_CELL, z - (col - (MAP_COLS - 1) / 2) * MAP_CELL))
@@ -128,6 +134,60 @@ PROBE = (SCRIPTS / "room_live_data.lua", SCRIPTS / "room_live_device.lua", SCRIP
          MOD / "DROP_SLIDES_HERE/room_live_map.tga", Path("Scripts/Hooks/room_probe.lua"))
 
 
+# The stores' pictures of DCS's rearm window, for the board's loadout tab: line drawings on nothing, 64 pixels square.
+# DCS shows the mod's slides from 24 bit TGA files here, so ours are those too, on the window's grey-green.
+PICTURE_DIRS = ("MissionEditor/data/images/Loadout/Weapon", "CoreMods/aircraft/F-15E/ImagesGUI")
+SLIDES = MOD / "DROP_SLIDES_HERE"
+PICTURE_BACK, PICTURE_PX = (134, 155, 158), 128
+
+
+def picture(name: str, dcs: Path) -> tuple[Image.Image, bool]:
+    """A store's picture as the board shows it, and whether DCS has it (if not, it's plain)."""
+    out = Image.new("RGB", (PICTURE_PX, PICTURE_PX), PICTURE_BACK)
+    src = next((p for d in PICTURE_DIRS if (p := dcs / d / f"{name}.png").is_file()), None)
+    if src is None:
+        return out, False
+    with Image.open(src) as im:
+        im = im.convert("RGBA").resize(out.size, Image.Resampling.LANCZOS)
+    r, g, b, a = im.split()
+    # Some are black lines, some light grey ones: all dark here, so they show.
+    dark = Image.merge("RGB", [c.point(lambda x: x * 0.45) for c in (r, g, b)])
+    out.paste(dark, (0, 0), a.point(lambda x: min(255, round(x * 1.6))))
+    return out, True
+
+
+# The jets from the front, with their stations' names, from the same window: by DCS type.
+JET_PICTURES = {"A-10C_2": "A-10/ImagesGUI/A-10A", "F-15ESE": "F-15E/ImagesGUI/F-15E", "F-16C_50": "F-16C/ImagesGUI/F-16C",
+                "FA-18C_hornet": "FA-18C/ImagesGUI/FA-18A"}
+JET_PX = (768, 256)
+
+
+def jet_picture(name: str, dcs: Path) -> tuple[Image.Image, bool]:
+    """A jet's picture without the empty space over it, as big as fits, and whether DCS has it (if not, it's plain)."""
+    out = Image.new("RGB", JET_PX, PICTURE_BACK)
+    src = dcs / "CoreMods/aircraft" / f"{JET_PICTURES[name]}.png"
+    if not src.is_file():
+        return out, False
+    with Image.open(src) as im:
+        im = im.convert("RGB")
+    back = im.getpixel((2, 2))
+    out.paste(back, (0, 0, *out.size))
+    box = ImageChops.difference(im, Image.new("RGB", im.size, back)).convert("L").point(lambda x: 255 if x > 12 else 0).getbbox()
+    im = im.crop(box) if box else im
+    k = min((out.width - 12) / im.width, (out.height - 12) / im.height)
+    im = im.resize((round(im.width * k), round(im.height * k)), Image.Resampling.LANCZOS)
+    out.paste(im, ((out.width - im.width) // 2, (out.height - im.height) // 2))
+    return out, True
+
+
+def jet_file(name: str) -> Path:
+    return SLIDES / f"campaign_jet_{name}.tga"
+
+
+def store_file(name: str) -> Path:
+    return SLIDES / f"campaign_store_{name}.tga"
+
+
 def original(path: Path) -> Path:
     return path.with_name(path.name + ".orig")
 
@@ -136,11 +196,13 @@ def undo(sg: Path) -> None:
     for rel in (*CHANGES, MODEL, *EARLIER):
         if original(sg / rel).exists():
             original(sg / rel).replace(sg / rel)
-    for rel in [*(SCRIPTS / n for n in OURS + WRITTEN), *PROBE]:
+    for rel in [*(SCRIPTS / n for n in OURS + WRITTEN), *(store_file(n) for n in PICTURES.values()),
+                *(jet_file(n) for n in JET_PICTURES), *PROBE]:
         (sg / rel).unlink(missing_ok=True)
 
 
-def install(sg: Path) -> None:
+def install(sg: Path, dcs: Path = DEFAULT_DCS) -> list[str]:
+    """Returns the stores' pictures DCS doesn't have there."""
     if not (sg / MOD).is_dir():
         raise SystemExit(f"the VNAO Ready Room mod isn't in {sg / MOD}: install it first")
     changed = {}
@@ -169,18 +231,30 @@ def install(sg: Path) -> None:
         path.write_bytes(text.encode("latin-1"))
     for name in OURS:
         shutil.copy(ROOT / "lua/room" / name, sg / SCRIPTS / name)
+    (sg / SLIDES).mkdir(exist_ok=True)
+    missing = []
+    for names, make, file in ((dict.fromkeys(PICTURES.values()), picture, store_file), (JET_PICTURES, jet_picture, jet_file)):
+        for name in names:
+            img, found = make(name, dcs)
+            img.save(sg / file(name))
+            if not found:
+                missing.append(name)
+    return missing
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--saved-games", type=Path, default=SAVED_GAMES)
+    ap.add_argument("--dcs", type=Path, default=DEFAULT_DCS, help="DCS's own folder, for the stores' pictures")
     ap.add_argument("--undo", action="store_true", help="put the mod back as it came")
     args = ap.parse_args()
     if args.undo:
         undo(args.saved_games)
         print("the mod is as it came")
     else:
-        install(args.saved_games)
+        missing = install(args.saved_games, args.dcs)
+        if missing:
+            print(f"no picture in {args.dcs} for {', '.join(missing)}: shown without one")
         print(f"briefing room set up in {args.saved_games / MOD}; restart DCS")
 
 

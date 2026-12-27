@@ -26,6 +26,8 @@ from campaign.settings import ServerConfig
 from campaign.theater import load_theater, theater_dir
 from campaign.warmap import Picture, territory
 from tests.test_room import run_screen
+from tools import room_install
+from tools.extract_payloads import DEFAULT_DCS
 
 ROOT = Path(__file__).resolve().parent.parent
 PX = 1000   # pixels to a metre
@@ -55,6 +57,13 @@ def one(lines: list[str], size: tuple[float, float]) -> Image.Image:
         if ln.startswith("TRI "):
             p = ln.split()[1:]
             d.polygon([at(p[i], p[i + 1]) for i in (3, 5, 7)], fill=tuple(int(float(c)) for c in p[:3]))
+        elif ln.startswith("PIC "):
+            _, u0, v0, u1, v1, name = ln.split(" ", 5)
+            (x0, y0), (x1, y1) = at(u0, v0), at(u1, v1)
+            name = name.removesuffix(".tga")
+            pic, _ = room_install.jet_picture(name.removeprefix("campaign_jet_"), DEFAULT_DCS) if name.startswith("campaign_jet_") \
+                else room_install.picture(name.removeprefix("campaign_store_"), DEFAULT_DCS)
+            img.paste(pic.resize((round(x1 - x0), round(y1 - y0))), (round(x0), round(y0)))
         elif ln.startswith("INK "):
             ink = tuple(int(c) for c in ln.split()[1:])
         elif ln.startswith("TEXT "):
@@ -77,6 +86,7 @@ def main() -> None:
     ap.add_argument("--tab", choices=room.TABS, default="packages", help="of the whiteboard")
     ap.add_argument("--news", action="append", default=[], help="news to show (the save has none), the oldest first")
     ap.add_argument("--weather", action="append", default=[], help="a line for the weather tab (the server's, not in the save)")
+    ap.add_argument("--jet", type=int, default=0, help="of the loadout tab: the flight's jet 1, 2, ...")
     ap.add_argument("--god", action="store_true", help="in god view")
     ap.add_argument("--open", help="a flight whose package is open on the whiteboard")
     ap.add_argument("--pick", help="a flight that's been clicked: its route, and the map centred on it if it's in the air")
@@ -122,7 +132,7 @@ def main() -> None:
     t2 = time.perf_counter()
     live = room.live_picture(pic, spec, view, "", slots, [z["names"] for z in static["zooms"]],
                              args.zoom, center, picked,
-                             room.Board(args.tab, opened, len(args.news), args.weather, args.sub))
+                             room.Board(args.tab, opened, len(args.news), args.weather, args.sub, args.jet))
     t3 = time.perf_counter()
     lines = run_screen({"live": live, "static": static})
     args.out.parent.mkdir(parents=True, exist_ok=True)

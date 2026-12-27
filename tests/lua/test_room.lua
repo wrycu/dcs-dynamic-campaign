@@ -93,9 +93,11 @@ local function point(n)
   if n <= LINES then return "CAMPAIGN_LINE_" .. n end
   if n <= LINES + CELLS then return "CAMPAIGN_MAP_" .. n - LINES end
   n = n - LINES - CELLS
-  return n <= dev.CAMPAIGN_ROOM_TABS and "CAMPAIGN_TAB_" .. n or "CAMPAIGN_SUB_" .. n - dev.CAMPAIGN_ROOM_TABS
+  if n <= dev.CAMPAIGN_ROOM_TABS then return "CAMPAIGN_TAB_" .. n end
+  n = n - dev.CAMPAIGN_ROOM_TABS
+  return n <= dev.CAMPAIGN_ROOM_SUBS and "CAMPAIGN_SUB_" .. n or "CAMPAIGN_JET_" .. n - dev.CAMPAIGN_ROOM_SUBS
 end
-for n = 1, LINES + CELLS + dev.CAMPAIGN_ROOM_TABS + dev.CAMPAIGN_ROOM_SUBS do
+for n = 1, LINES + CELLS + dev.CAMPAIGN_ROOM_TABS + dev.CAMPAIGN_ROOM_SUBS + dev.CAMPAIGN_ROOM_JETS do
   for _ = 1, 20 do dev.update() end
   dev.SetCommand(10100 + n, 1); dev.SetCommand(10100 + n, 0); dev.SetCommand(10100 + n, 1)
   local before = #events
@@ -122,7 +124,7 @@ page.CreateElement = function(k)
   raw[e] = own
   return setmetatable(e, { __newindex = own, __index = function(_, f) error("reads an element's " .. tostring(f), 2) end })
 end
-page.MakeMaterial = function(_, c) return c end
+page.MakeMaterial = function(file, c) return { c[1], c[2], c[3], file = file } end
 page.MakeFont = function(_, c) return assert(c, "a font without a colour") end
 page.Add = function(x) elements[#elements + 1] = assert(raw[x], "not an element") end
 page.dofile(SP .. "campaign_room_page.lua")
@@ -159,6 +161,9 @@ for n, e in ipairs(elements) do
       end
       print(table.concat(out, " "))
     end
+  elseif on and e.kind == "ceTexPoly" then
+    local a, b = e.vertices[1], e.vertices[3]
+    print(string.format("PIC %.4f %.4f %.4f %.4f %s", a[1] + u, a[2] + v, b[1] + u, b[2] + v, e.material.file))
   elseif on and e.kind == "ceStringPoly" and text and text ~= "" then
     print(string.format("INK %d %d %d", e.material[1], e.material[2], e.material[3]))   -- the next text's colour
     print(string.format("TEXT %.4f %.4f %.4f %s %s", e.init_pos[1] + u, e.init_pos[2] + v, e.stringdefs[1], e.alignment, text))

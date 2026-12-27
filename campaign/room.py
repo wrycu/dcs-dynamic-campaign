@@ -37,8 +37,9 @@ from .flight_spawn import ATTACK_RADIUS_M
 from .geography import Geography, load_geography
 from .kneeboard import runway_in_use, short_type, weather_lines
 from .model import FlightState, GroundRole, ObjectiveType, Pos, Side, SpawnState
+from .payloads import dcs_payload, picture, station_list
 from .protocol import as_list
-from .seats import FLY_OPEN_S, free_seats, grow_block, seat_name, seat_of
+from .seats import FLY_OPEN_S, MAX_FLIGHT, free_seats, grow_block, seat_name, seat_of
 from .support import RECEIVER_KIND, racetrack, stations
 from .theater import theater_dir
 from .warmap import DONE, MARGIN_M, NM, PANEL_AHEAD_S, SUPPORT_AHEAD_S, TRACK_HALF_M, TYPE_WORD, WP_WORD, YELLOW, Picture, about, few, hhmm, sam_name, t_minus, target_point, territory
@@ -70,7 +71,7 @@ WATER_CELLS = 3              # less water than this across (km) is a speck
 CHAR_W = 0.6                 # a letter's width, of its height (NARROW in the room's Lua)
 CHARS, LINES = 62, 22        # what fits on the whiteboard, under its tabs
 TABS = ("news", "packages", "details", "weather")   # the first is open to start with
-SUBS = {"overview": "OVERVIEW", "yours": "YOUR FLIGHT"}   # the details tab's own, on the second line
+SUBS = {"overview": "OVERVIEW", "yours": "YOUR FLIGHT", "loadout": "LOADOUT"}   # the details tab's own, on the second line
 
 GROUND = {"tank", "ifv", "apc", "artillery", "truck", "hq"}
 AIR = {"fighter", "attack", "helo", "awacs", "tanker"}
@@ -86,6 +87,9 @@ RINGS = 60                   # air defence sites whose reach can be shown
 SCALE_NM = (1, 2, 5, 10, 20, 25, 50, 100)
 SCALE_MAX = 0.35             # the scale bar's length at most
 BODY = LINES - 3             # the lines a tab can fill; then two for the answer to a click, and one for Commit
+STATION_STEP, STATIONS = 0.082, 15   # the loadout tab's row of stations (CAMPAIGN_ROOM_STATIONS in campaign_room_pool.lua)
+JET_PICTURES = ("A-10C_2", "F-15ESE", "F-16C_50", "FA-18C_hornet")   # over it, for these (CAMPAIGN_ROOM_FRAMES there)
+STATION_LINES = 6            # the lines they cover, under the pilot's name
 GREY, OWN = 2, 5             # a line's colour (campaign_room_board.lua): not to be flown; the player's flight, green
 FORECAST_H, FORECASTS, RUNWAYS = 12, 5, 5   # on the weather tab
 PACKAGES = 10                # with flights to join, on the whiteboard
@@ -558,7 +562,10 @@ def live_picture(pic: Picture, spec: dict[str, Any], base: View, answer: str = "
     return {"view": view.key, "zoom": zoom + 1, "pan": pan, "symbols": {k: v for k, v in symbols.items() if v},
             "labels": labels, "rings": rings, "cells": clicks, "text": text, "buttons": buttons,
             "tab": TABS.index(board.tab) + 1, "tabs": board_tabs(board.tab, board.unread),
-            **({"sub": list(SUBS).index(board.sub) + 1, "subs": board_subs(board.sub)} if board.tab == "details" else {})}
+            **({"sub": list(SUBS).index(board.sub) + 1, "subs": board_subs(board.sub)} if board.tab == "details" else {}),
+            **({"stations": station_row(pic, seen), "jets": jet_buttons(pic, seen, board.jet),
+                **({"frame": pic.type_of(seen)} if pic.type_of(seen) in JET_PICTURES else {})} if board.tab == "details" and board.sub == "loadout"
+               and (seen := details_flight(pic, board, pick, mine)) is not None else {})}
 
 
 def live_flight(pic: Picture, fid: str | None) -> Any:
@@ -592,6 +599,7 @@ class Board:
     unread: int = 0
     weather: list[str] = field(default_factory=list)
     sub: str = "overview"        # on the details tab
+    jet: int = 0                 # on its loadout tab: the flight's jet they've clicked, 0 for none
 
 
 def objective(pic: Picture, pkg: Any) -> str:
@@ -716,7 +724,10 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", bo
         if viewed is None:
             add(("You're not in a flight. " if board.sub == "yours" else "") + "Select a package on the PACKAGES tab")
         else:
-            (_own_flight if board.sub == "yours" else _overview)(pic, viewed, add)
+            if board.sub == "loadout":
+                _loadout(pic, viewed, add, board.jet)
+            else:
+                (_own_flight if board.sub == "yours" else _overview)(pic, viewed, add)
     else:
         pkgs = packages(pic)
         if not pkgs:
@@ -952,6 +963,45 @@ def _own_flight(pic: Picture, f: Any, add: Any) -> None:
     _target(pic, f, add)
 
 
+def shown_jet(pic: Picture, f: Any, jet: int) -> int:
+    """The jet of the flight whose loadout is shown: the one they clicked, else their own, else the lead's."""
+    return jet if 1 <= jet <= f.aircraft else seat_of(f, pic.me) or 1
+
+
+def jet_buttons(pic: Picture, f: Any, jet: int) -> list[dict[str, str]]:
+    """A button for each jet of the flight; the one that's shown can't be clicked."""
+    now = shown_jet(pic, f, jet)
+    return [{"t": f"JET {i}", **({"k": f"jet:{i}", "h": f"{seat_name(f, i)}: its loadout"} if i != now else {})}
+            for i in range(1, min(f.aircraft, MAX_FLIGHT) + 1)]
+
+
+def _loadout(pic: Picture, f: Any, add: Any, jet: int = 0) -> None:
+    """Under LOADOUT: what one of its jets is to carry (all of a flight's are planned the same), by station (the row of pictures over it is ``station_row``)."""
+    add(_jets(pic, f))
+    seat = shown_jet(pic, f, jet)
+    who = f.player_seats.get(seat)
+    add(f"{seat_name(f, seat)} {_pilot(pic, who) if who else '(AI)'}", "  ", None, OWN if who and who == pic.me else 0)
+    for _ in range(STATION_LINES):
+        add("")
+    there: dict[tuple[str, int], list[str]] = {}
+    for name, store, n in reversed(station_list(pic.type_of(f), f.loadout)):
+        if store:
+            there.setdefault((store, n), []).append(name)
+    for (store, n), names in there.items():
+        add(f"{', '.join(names)}: " + (f"{n}x " if n > 1 else "") + store)
+    if not there:
+        add("Nothing on its stations")
+    p = dcs_payload(pic.type_of(f), None, f.fuel)
+    add(f"Fuel {round(100 * p['fuel_fraction'])}%, gun {p['gun']}%, chaff {p['chaff']}, flares {p['flare']}")
+
+
+def station_row(pic: Picture, f: Any) -> list[dict[str, Any]]:
+    """The loadout tab's row, as DCS's rearm window: each station's name, its place and what's on it (a picture)."""
+    row = station_list(pic.type_of(f), f.loadout)[:STATIONS]
+    return [{"t": name, "u": round((i - (len(row) - 1) / 2) * STATION_STEP, 4), **({"p": p} if (p := picture(store)) else {})}
+            for i, (name, store, _) in enumerate(row)]
+
+
 def _with_players(pic: Picture, pkg: Any) -> bool:
     """A package with a players' flight in it: not a tanker's or an AWACS's own."""
     return pkg is not None and any(pic.st.flights[i].player_preferred for i in pkg.flight_ids if i in pic.st.flights)
@@ -1003,6 +1053,7 @@ class BriefingRoom:
         self.zoom, self.center = ZOOM_START, None       # what the screen shows: the same for everyone
         self.picked: dict[int, str] = {}                # player -> the flight whose route they've asked for
         self.tab: dict[int, str] = {}                   # player -> the whiteboard's tab
+        self.jet: dict[int, int] = {}                   # player -> the loadout tab's jet, of the flight that's shown
         self.sub: dict[int, str] = {}                   # player -> the details tab's own tab
         self.open: dict[int, str] = {}                  # player -> the package that's open on it
         self.read: dict[int, int] = {}                  # player -> the news they've had in front of them (WarMap.news_total)
@@ -1089,6 +1140,7 @@ class BriefingRoom:
             self.sent_live.pop(pid, None)
             self.tab.pop(pid, None)
             self.sub.pop(pid, None)
+            self.jet.pop(pid, None)
             self.open.pop(pid, None)
             self.read.pop(pid, None)
         elif kind == "client_web" and data.get("stage") == "room":
@@ -1102,10 +1154,14 @@ class BriefingRoom:
             what, _, gid = str(data["key"]).removeprefix("room:").partition(":")
             if pid in self.inside and what in CLICKS and gid.startswith("f:"):
                 self.e.background(self.click(pid, data, what, gid.removeprefix("f:")))
+            elif pid in self.inside and what == "jet" and gid.isdigit():
+                self.jet[pid] = int(gid)
+                self.e.background(self.e.warmap._safe(self.send(pid)))
             elif pid in self.inside and (what == "tab" and gid in TABS or what == "sub" and gid in SUBS or what == "pkg"):
                 {"tab": self.tab, "sub": self.sub, "pkg": self.open}[what][pid] = gid
                 if what == "pkg" or (gid == "yours" and self.seated(pid)):
                     self.picked.pop(pid, None)   # all its flights alike; or back to their own
+                    self.jet.pop(pid, None)
                 if gid == "yours" and (own := self.seated(pid)) is not None:
                     self.open[pid] = own.package_id
                 log.info("ROOM player %s: %s %s", pid, what, gid)
@@ -1130,6 +1186,7 @@ class BriefingRoom:
         if what == "join" and f is not None and wm.ucids.get(pid) and seat_of(f, wm.ucids[pid]) is not None:
             self.picked.pop(pid, None)       # their own now, whichever they were looking at
             self.open[pid] = f.package_id
+            self.jet.pop(pid, None)
             self.sub[pid] = "yours"          # who's in it, and Commit
         if pid in self.inside and self.has_script(pid):
             await wm._safe(self.send(pid))   # now, not at the next tick
@@ -1147,6 +1204,7 @@ class BriefingRoom:
             return
         if what == "pick":
             self.picked.pop(pid, None)
+            self.jet.pop(pid, None)
             if arg in self.e.state.flights:
                 self.picked[pid] = arg
                 self.tab[pid] = "details"        # its details
@@ -1325,7 +1383,7 @@ class BriefingRoom:
         out["live"] = live_picture(pic, spec, self.view, self.answered(pid), self.slots, self.names,
                                    self.zoom, self.center, self.picked.get(pid),
                                    Board(tab, self.open.get(pid, ""), unread, self.weather(pic) if tab == "weather" else [],
-                                         self.sub.get(pid, "overview")))
+                                         self.sub.get(pid, "overview"), self.jet.get(pid, 0)))
         return out
 
     async def send(self, pid: int) -> None:

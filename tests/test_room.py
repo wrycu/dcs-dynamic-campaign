@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from campaign import room
+from campaign import payloads, room
 from campaign.geography import Geography, WaterGrid
 from campaign.intel import Intel
 from campaign.model import Battle, FlightState, GroundRole, Pos, Side, Squadron, Waypoint
@@ -327,6 +327,78 @@ class ScreenTests(unittest.TestCase):
         self.assertIn("result unknown", " ".join(got))
         self.assertEqual(shown("BAI", "CAS", "tanks", here, intel, god=True)[1], "  1x T-72B tank")
 
+    def test_the_loadout(self):
+        w = self.w
+        f = w.flight("uzi", "blue_sq", FlightState.PLANNED, takeoff=w.state.clock + 3600, player=True)
+        f.loadout = "AIM-9X*2, AIM-120C-5*1, AGM-154A*4, ATFLIR, FUEL"
+        f.player_seats = {1: "me"}
+        pic, spec = picture(w, me="me")
+        live = live_picture(pic, spec, self.view, board=room.Board("details", sub="loadout"))
+        self.assertEqual(live["sub"], 3)
+        self.assertEqual([s["t"] for s in live["stations"]], list("987654321"))      # as DCS: seen from the front
+        self.assertEqual(live["stations"][0]["p"], "us_AIM-9X")
+        self.assertAlmostEqual(sum(s["u"] for s in live["stations"]), 0)             # in the middle
+        text = [t.replace("\xa0", " ") for t in live["text"]]
+        self.assertEqual(text[2:7], ["UZI - CAP - F/A-18C", "  UZI-1 you", "", "", ""])
+        self.assertEqual(text[3 + room.STATION_LINES + 1], "1, 9: AIM-9X")
+        self.assertTrue(any(t.endswith("AGM-154A") for t in text), text)
+        self.assertTrue(any(t.startswith("Fuel 100%") for t in text), text)
+        self.assertNotIn("stations", live_picture(pic, spec, self.view, board=YOURS))
+        self.assertEqual(live["jets"], [{"t": "JET 1"}, {"t": "JET 2", "k": "jet:2", "h": "UZI-2: its loadout"}])
+        lines = run_screen({"live": live})
+        shown = [ln.split()[-1] for ln in lines if ln.startswith("PIC ")]
+        self.assertTrue(any(re.match(r"CLICK 631 room:jet:2 ", ln) for ln in lines))
+        self.assertEqual([ln.split(" ", 5)[5] for ln in lines if ln.startswith("TEXT ") and " JET " in ln], ["JET 1", "JET 2"])
+        second = live_picture(pic, spec, self.view, board=room.Board("details", sub="loadout", jet=2))
+        self.assertEqual((second["text"][3], [b.get("k") for b in second["jets"]]), ("  UZI-2 (AI)", ["jet:1", None]))
+        gone = live_picture(pic, spec, self.view, board=room.Board("details", sub="loadout", jet=4))
+        self.assertEqual(gone["text"][3], "  UZI-1 you")                 # no such jet (any more): their own
+        self.assertEqual(sorted(shown), sorted(["campaign_jet_FA-18C_hornet.tga"] + [f"campaign_store_{s['p']}.tga" for s in live["stations"] if "p" in s]))
+        self.assertFalse([ln for ln in run_screen({"live": dict(live, stations=[], frame="")}) if ln.startswith("PIC ")])
+
+    def test_every_loadout_fits_the_board(self):
+        """The players' jets, with any loadout: a name for each store, its picture on the board often enough, all its lines."""
+        text = (ROOT / "lua/room/campaign_room_pool.lua").read_text()
+        table = text[text.index("CAMPAIGN_ROOM_STORES = {"):]
+        copies = {k: int(n) for k, n in re.findall(r'\["([^"]+)"\] = (\d+)', table[:table.index("\n}")])}
+        self.assertEqual(set(copies), set(payloads.PICTURES.values()))
+        spot = {k: float(v) for k, v in re.findall(r"(\w+) = ([\d.]+)", re.search(r"CAMPAIGN_ROOM_STATIONS = \{(.*)\}", text).group(1))}
+        self.assertEqual((spot["n"], spot["step"]), (room.STATIONS, room.STATION_STEP))
+        self.assertLess(((spot["n"] - 1) * spot["step"] + spot["w"]) / 2, 0.656 - 0.03)
+        line = lambda n: room_install.BOARD_TOP - (n - 1) * room_install.BOARD_LINE      # between the flight's name and the list
+        self.assertGreater(spot["v"] - spot["h"] / 2, line(5 + room.STATION_LINES) + 0.0155)
+        frame, jet = ({k: float(v) for k, v in re.findall(r"(\w+) = ([\d.]+)", re.search(rf"CAMPAIGN_ROOM_{n} = \{{(.*)\}}", text).group(1))}
+                      for n in ("FRAME", "JET"))
+        self.assertAlmostEqual(frame["w"] / frame["h"], room_install.JET_PX[0] / room_install.JET_PX[1], places=2)
+        self.assertLess(frame["v"] + frame["h"] / 2, jet["v"] - jet["h"] / 2)
+        self.assertGreater(frame["v"] - frame["h"] / 2, spot["name"] + 0.012)
+        self.assertEqual((jet["u"], jet["v"], jet["step"]), (*room_install.JET_AT, room_install.JET_STEP))
+        self.assertRegex(text, rf"CAMPAIGN_ROOM_JETS = {room.MAX_FLIGHT}\n")
+        self.assertEqual(room_install.JETS, room.MAX_FLIGHT)
+        self.assertLess(jet["u"] + (room.MAX_FLIGHT - 1) * jet["step"] + jet["w"] / 2, 0.656 - 0.02)
+        names = re.search(r"CAMPAIGN_ROOM_FRAMES = \{(.*)\}", text).group(1)
+        self.assertEqual(re.findall(r'"([^"]+)"', names), list(room.JET_PICTURES))
+        self.assertEqual(set(room_install.JET_PICTURES), set(room.JET_PICTURES))
+        for t in payloads.STATIONS:
+            for name in payloads.loadouts(t):
+                row = payloads.station_list(t, name)
+                self.assertLessEqual(len(row), room.STATIONS)
+                self.assertNotIn("Unknown store", [s for _, s, _ in row], (t, name))
+                used = [p for _, s, _ in row if (p := payloads.picture(s))]
+                self.assertTrue(all(used.count(p) <= copies[p] for p in used), (t, name, used))
+                lines = [s for _, s, _ in row if s]
+                self.assertLessEqual(5 + room.STATION_LINES + len(set(lines)), room.BODY)
+                on = {k for k, v in payloads._catalog()[t][name]["pylons"].items() if v != "<CLEAN>"}
+                self.assertEqual(len(lines), len(on), (t, name))       # none on a station we don't show
+
+    def test_a_stores_name(self):
+        for dcs, want in {"BRU-42 - 3 x Mk-82 - 500lb GP Bomb LD": ("Mk-82", 3), "GBU-12 * 4": ("GBU-12", 4),
+                          "CBU-97 - 10 x SFW Cluster Bomb": ("CBU-97", 1), "Fuel tank 370 gal": ("Fuel tank, 370 gal", 1),
+                          "LAU-131 - 7 x UnGd Rkts, 70 mm Hydra 70 M151 HE": ("LAU-131 rockets, M151 HE", 1),
+                          "LAU-115: 2 x LAU-127 - 2 x AIM-120C AMRAAM - Active Radar AAM": ("AIM-120C", 2),
+                          "AN/AAQ-28 LITENING - Targeting Pod": ("AAQ-28 LITENING", 1)}.items():
+            self.assertEqual(payloads.store_label(dcs), want)
+
     def test_what_a_package_is_for(self):
         w = self.w
         w.unit("tanks", Side.RED, 0, 5 * K, {"T-72B": 20}, GroundRole.ARMOR)
@@ -362,7 +434,7 @@ class ScreenTests(unittest.TestCase):
         pic, spec = picture(w, me="me")
         pic.pilots = {"a": "Tex", "b": "Ace", "me": "Joe"}
         live = live_picture(pic, spec, self.view, board=FLIGHT)
-        self.assertEqual((live["sub"], [s.get("k") for s in live["subs"]]), (1, [None, "sub:yours"]))
+        self.assertEqual((live["sub"], [s.get("k") for s in live["subs"]]), (1, [None, "sub:yours", "sub:loadout"]))
         text = live["text"][live["text"].index("Flights:") + 1:]
         self.assertEqual(text[:6], ["  UZI - CAP - F/A-18C  > Leave", "    UZI-1 (AI)", "    UZI-2 Joe", text[3], "    COLT-1 Tex", "    COLT-2 Ace"])
         self.assertTrue(text[3].startswith("  COLT - CAP - F/A-18C"))
@@ -535,7 +607,7 @@ class ScreenTests(unittest.TestCase):
             f.flush()
             out = subprocess.run([LUAJIT, f.name, str(ROOT / "lua/room")], capture_output=True, text=True, check=True).stdout
         n, reach = out.split()
-        self.assertEqual(int(n), room.LINES + room.COLS * room.CELL_ROWS + len(room.TABS) + len(room.SUBS))
+        self.assertEqual(int(n), room.LINES + room.COLS * room.CELL_ROWS + len(room.TABS) + len(room.SUBS) + room.MAX_FLIGHT)
         chair, (x, y, z) = (3.324, 1.161, 2.546), room_install.BOARD_AT   # its eye (Views.lua), and the board's far corners
         far = max(math.dist(chair, (x, y + dy, z + dz)) for dy in (-0.55, 0.55) for dz in (-0.66, 0.66))
         self.assertGreater(float(reach), far + 1)
@@ -704,6 +776,11 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(maps and not any(m.get("show") for m in maps))   # the war map doesn't open over the room
         self.e.now += room.ANSWER_S + 1
         self.assertEqual(self.r.answered(7), "")
+        click["key"] = "room:jet:2"
+        await go()
+        self.assertEqual(self.r.jet[7], 2)
+        await self.r.look(7, "pick", "uzi")        # another flight clicked: its first jet, or their own
+        self.assertNotIn(7, self.r.jet)
         click["key"] = "room:speed:8"
         self.r.on_player(click)
         self.assertEqual(self.e.tasks, [])     # only the board's own buttons
@@ -906,9 +983,9 @@ class InstallTests(unittest.TestCase):
         return sorted(p.relative_to(self.sg) for p in self.sg.rglob("*") if p.is_file())
 
     def test_install_again_and_undo(self):
-        room_install.install(self.sg)
+        room_install.install(self.sg, self.sg / "dcs")
         first = {f: (self.sg / f).read_bytes() for f in self.files()}
-        room_install.install(self.sg)
+        room_install.install(self.sg, self.sg / "dcs")
         self.assertEqual({f: (self.sg / f).read_bytes() for f in self.files()}, first)
         for rel, own in self.own.items():
             if rel not in (*room_install.REPLACE, room_install.MODEL):
@@ -916,7 +993,7 @@ class InstallTests(unittest.TestCase):
         self.assertIn(b"{1e12, 1e12, 1e12, 100}", (self.sg / room_install.MOD / "entry.lua").read_bytes())
         model = (self.sg / room_install.MODEL).read_bytes()
         self.assertEqual((model[:4], model[-4:], len(model)), (b"EDM\n", b"rest", len(MODEL) + 128 + sum(144 + 4 + 24 + len(n) for n, _ in room_install.points())))
-        self.assertIn(struct.pack("<3I", 3, 329, 2 + 22 + 4 + 2 + 600), model)
+        self.assertIn(struct.pack("<3I", 3, 329, 2 + len(room_install.points())), model)
         self.assertEqual(model.count(b"CAMPAIGN_LINE_"), 22)
         room_install.undo(self.sg)
         self.assertEqual({f: (self.sg / f).read_bytes() for f in self.files()}, self.own)
@@ -925,7 +1002,7 @@ class InstallTests(unittest.TestCase):
         for rel, own in list(self.own.items())[:2]:   # the probe's changes in, the originals beside them
             shutil.copy(self.sg / rel, room_install.original(self.sg / rel))
             (self.sg / rel).write_bytes(own + b"\r\n-- Room probe (item 41)\r\n")
-        room_install.install(self.sg)
+        room_install.install(self.sg, self.sg / "dcs")
         for rel, own in self.own.items():
             self.assertNotIn(b"Room probe", (self.sg / rel).read_bytes())
             self.assertEqual(room_install.original(self.sg / rel).read_bytes(), own)
@@ -934,14 +1011,14 @@ class InstallTests(unittest.TestCase):
         rel = list(self.own)[1]
         (self.sg / rel).write_bytes(b"something else")
         with self.assertRaises(SystemExit):
-            room_install.install(self.sg)
+            room_install.install(self.sg, self.sg / "dcs")
         self.assertEqual(len(self.files()), len(self.own))   # nothing written
 
 
     @unittest.skipUnless(LUAJIT, "luajit not installed")
     def test_the_pilots_seat_is_a_chair_facing_the_screen(self):
         """The eye, the slide screen and the model are turned round together, and the first seat is a front-row chair."""
-        room_install.install(self.sg)
+        room_install.install(self.sg, self.sg / "dcs")
         lua = """ViewSettings, SnapViews = {Cockpit = {}}, {}
         for s = 1, 25 do
           ViewSettings.Cockpit[s] = {CockpitLocalPointAzimuth = s > 1 and 180 or 0}
@@ -967,7 +1044,7 @@ class InstallTests(unittest.TestCase):
             (self.sg / rel).parent.mkdir(parents=True, exist_ok=True)
             (self.sg / rel).write_bytes(b"changed")
             room_install.original(self.sg / rel).write_bytes(b"theirs")
-        room_install.install(self.sg)
+        room_install.install(self.sg, self.sg / "dcs")
         for rel in room_install.EARLIER:
             self.assertEqual((self.sg / rel).read_bytes(), b"theirs")
             self.assertFalse(room_install.original(self.sg / rel).exists())

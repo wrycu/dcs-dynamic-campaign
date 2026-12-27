@@ -2863,5 +2863,5 @@ within a second; the yellow lines still answer to the pointer where they're draw
 **Fourteenth try (to do):** News (open first), Packages, Details and Weather tabs, the clock over them. `python3 -m tools.room_install` with DCS
 closed, restart the server. **Look for:** the clock not cut off at the top; a click on a package opens it and draws all its flights' routes in
 yellow; a click on a flight goes to the Details tab by itself, its route white with times and the others yellow; that tab's own tabs (Overview
-and Your flight) answer to the pointer and are gone on the other tabs; join (which goes to Your flight by itself; does its target match what you find there?) and leave under Overview, the flight you're in green; Commit at the
+and Your flight) answer to the pointer and are gone on the other tabs; join (which goes to Your flight by itself; does its target match what you find there?), Loadout (are the jet's and the stores' pictures there, the right way up, readable from the chair, and do they match the jet's rearm window? do the JET buttons answer where they're drawn? Look for `campaign_store` or `campaign_jet` in dcs.log if a picture is missing) and leave under Overview, the flight you're in green; Commit at the
 bottom centre; AI flights and those without the module grey; the runway in use agreeing with ATC's.

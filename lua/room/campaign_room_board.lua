@@ -81,4 +81,76 @@ local T = CAMPAIGN_ROOM_TAB
 rect(LEFT, T.v - T.h / 2 - 0.004, W - 0.035, T.v - T.h / 2, { 70, 105, 150, 255 })
 tabs(T, CAMPAIGN_ROOM_TABS, "ROOM_TAB", "ROOM_TAB_TEXT")
 tabs(CAMPAIGN_ROOM_SUB, CAMPAIGN_ROOM_SUBS, "ROOM_SUB", "ROOM_SUB_TEXT")   -- the details tab's own
+
+-- The loadout tab: a box for each station with its name over it, then the stores' pictures in them. Each is there while
+-- its ROOM_ON_ parameter is 1, at ROOM_U_ from the middle.
+local ST = CAMPAIGN_ROOM_STATIONS
+local function placed(e, id, text)
+  e.element_params = { "ROOM_ON_" .. id, "ROOM_U_" .. id, text }
+  local c = { { "parameter_in_range", 0, 0.5, 1.5 }, { "move_left_right_using_parameter", 1, M } }
+  if text then c[3] = { "text_using_parameter", 2, 0 } end
+  e.controllers = c
+  AddElement(e)
+end
+local function corners(w, h)
+  return { { -w / 2, ST.v + h / 2 }, { w / 2, ST.v + h / 2 }, { w / 2, ST.v - h / 2 }, { -w / 2, ST.v - h / 2 } }
+end
+local empty = MakeMaterial(nil, { 44, 54, 66, 255 })
+for i = 1, ST.n do
+  local e = CreateElement "ceMeshPoly"
+  e.name = create_guid_string()
+  e.primitivetype = "triangles"
+  e.vertices, e.indices, e.material = corners(ST.w, ST.h), { 0, 1, 2, 2, 3, 0 }, empty
+  placed(e, "station" .. i)
+  local t = CreateElement "ceStringPoly"
+  t.name = create_guid_string()
+  t.material = fonts[0]
+  t.init_pos = { 0, ST.name }
+  t.alignment = "CenterCenter"
+  t.stringdefs = { 0.024 * M, 0.024 * NARROW * M, 0, 0 }
+  t.formats = { "%s" }
+  placed(t, "station" .. i, "ROOM_T_station" .. i)
+end
+local F = CAMPAIGN_ROOM_FRAME
+for _, name in ipairs(CAMPAIGN_ROOM_FRAMES) do
+  pcall(function()
+    local e = CreateElement "ceTexPoly"
+    e.name = create_guid_string()
+    e.vertices = { { -F.w / 2, F.v + F.h / 2 }, { F.w / 2, F.v + F.h / 2 }, { F.w / 2, F.v - F.h / 2 }, { -F.w / 2, F.v - F.h / 2 } }
+    e.indices, e.tex_coords = { 0, 1, 2, 2, 3, 0 }, { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } }
+    e.material = MakeMaterial("campaign_jet_" .. name .. ".tga", { 230, 230, 230, 255 })
+    e.element_params, e.controllers = { "ROOM_FRAME_" .. name }, { { "parameter_in_range", 0, 0.5, 1.5 } }
+    AddElement(e)
+  end)
+end
+local J = CAMPAIGN_ROOM_JET
+for i = 1, CAMPAIGN_ROOM_JETS do   -- ROOM_JET1, 2, ...: 0 not there, 1 to click, 2 the one that's shown
+  local u = J.u + (i - 1) * J.step
+  for state = 1, 2 do
+    local range = { "parameter_in_range", 0, state - 0.5, state + 0.5 }
+    rect(u - J.w / 2, J.v - J.h / 2, u + J.w / 2, J.v + J.h / 2, state == 2 and { 70, 105, 150, 255 } or { 34, 42, 52, 255 }, "ROOM_JET" .. i, range)
+    local t = CreateElement "ceStringPoly"
+    t.name = create_guid_string()
+    t.material = fonts[state == 2 and 0 or 1]
+    t.init_pos = { u, J.v }
+    t.alignment = "CenterCenter"
+    t.stringdefs = { 0.027 * M, 0.027 * NARROW * M, 0, 0 }
+    t.formats = { "%s" }
+    t.element_params, t.controllers = { "ROOM_JET" .. i, "ROOM_JET_TEXT" .. i }, { range, { "text_using_parameter", 1, 0 } }
+    AddElement(t)
+  end
+end
+for name, n in pairs(CAMPAIGN_ROOM_STORES) do
+  pcall(function()   -- one that won't load leaves its boxes empty
+    local picture = MakeMaterial("campaign_store_" .. name .. ".tga", { 230, 230, 230, 255 })
+    for i = 1, n do
+      local e = CreateElement "ceTexPoly"
+      e.name = create_guid_string()
+      e.vertices, e.indices = corners(ST.w, ST.h), { 0, 1, 2, 2, 3, 0 }
+      e.tex_coords = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 } }
+      e.material = picture
+      placed(e, "store_" .. name .. "_" .. i)
+    end
+  end)
+end
 pcall(function() log.write("CAMPAIGN-ROOM", log.INFO, "board drawn") end)
