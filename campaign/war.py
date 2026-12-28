@@ -17,6 +17,7 @@ from .air import AirSpawner
 from .air_bubble import AirBubble
 from .air_war import AirWar
 from .bubble import BubbleConfig, strength
+from .diverts import Diverts
 from .ground_war import MANEUVER, GroundWar, sides_from
 from .intel import Intel
 from .model import FlightState, GroundRole, Side, SpawnState
@@ -35,6 +36,7 @@ class War:
     spawner: AirSpawner
     intel: Intel
     victory: Victory
+    diverts: Diverts
 
     def step(self, dt: float) -> None:
         st = self.state
@@ -52,6 +54,7 @@ class War:
         self.air.advance(t0, t1)
         self.intel.advance(t0, t1)
         self.planner.advance(t0, t1)
+        self.diverts.advance(t0, t1)
         self.victory.advance(t0, t1)
 
 
@@ -74,7 +77,7 @@ def build(sd, built, seed: int = 1, notify=None, convoys: bool = True) -> War:
     bubble.on_waypoint = air.on_waypoint
     names = {s: v["name"] for s, v in sd.sides.items() if v.get("name")}
     victory = Victory(st, built.theater, sd.victory, side_names=names)
-    return War(st, ground, air, planner, bubble, spawner, intel, victory)
+    return War(st, ground, air, planner, bubble, spawner, intel, victory, Diverts(st, planner, ground, air))
 
 
 def main() -> None:

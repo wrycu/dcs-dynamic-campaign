@@ -45,6 +45,7 @@ from .seats import FLY_OPEN_S, LATE_S
 from .bridge import Bridge, BridgeError, Connection
 from .bubble import NM, attack_targets, strength
 from .debrief import DEBRIEF_VERSION, Debriefs
+from .diverts import Desk, Diverts
 from .history import History
 from .pilots import PilotRecords
 from .flight_spawn import Takeoff
@@ -241,6 +242,12 @@ class Engine:
         planner = next((s for s in self.systems if s.name == "planner"), None)
         if planner is not None:
             planner.goals.told = self.air_goal
+        # Flights sent to something urgent in the air (campaign/diverts.py, item 24): players are asked.
+        self.diverts: Diverts | None = next((s for s in self.systems if s.name == "diverts"), None)
+        if self.diverts is not None:
+            self.diverts.flown = lambda f: f.id in self.air.client and f.spawn is SpawnState.SPAWNED
+            self.diverts.desk = Desk(self)
+            self.diverts.reroute = self.reroute
         self.clock = WarClock()
         # DCS stopped under players: the next mission is built with their jets (interrupted).
         self.lost_jets = any(f.resume is not None for f in self.state.flights.values())
@@ -418,6 +425,11 @@ class Engine:
         """An AI flight is held on the ramp before its take-off: ground crew round it (item 49)."""
         if self.session is not None:
             await self.session.dressing.dress_flight(f)
+
+    async def reroute(self, f: Flight) -> None:
+        """An AI flight in the air in DCS has new waypoints (campaign/diverts.py)."""
+        self.prepare_flight(f)
+        await self.air.reroute(f)
 
     def prepare_flight(self, f: Flight) -> None:
         """Before a flight goes into DCS: its LAND waypoint needs DCS's id for its base (planned

@@ -211,6 +211,17 @@ class Debriefs:
             p.seat, p.out, p.how = seat, None, ""
             p.flew = p.flew or self.air_start()
 
+    def retask(self, f: Flight, keep: bool = False) -> None:
+        """Sent to something else in the air (campaign/diverts.py), or given back what it had: its players are asked
+        about that. ``keep``: about what it had before as well (it had attacked it)."""
+        sq = self.state.squadrons.get(f.squadron_id)
+        d = next((d for d in self.all if d.flight_id == f.id and not d.over), None)
+        if d is None or sq is None or any(p.filed is not None for p in d.pilots.values()):
+            return
+        d.mission, new = f.mission, self.targets(f, sq.side)
+        had = {(t.name, t.id) for t in d.targets} if keep else set()
+        d.targets = (d.targets if keep else []) + [t for t in new if (t.name, t.id) not in had]
+
     def _out(self, d: Debrief, p: Pilot, how: str) -> None:
         if not p.flew or p.out is not None:
             return

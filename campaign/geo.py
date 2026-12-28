@@ -60,6 +60,24 @@ def ll_to_xy(terrain: str, lat: float, lon: float) -> Pos:
     return Pos(northing + p.false_northing, easting + p.false_easting)
 
 
+def mgrs(lat: float, lon: float, digits: int = 4) -> str:
+    """A military grid, "37S BT 1234 5678": ``digits`` of easting and northing each (4: to 10 m). Not for the poles, nor
+    the zones round Norway that break the pattern."""
+    zone = int((lon + 180) // 6) + 1
+    phi, lam = math.radians(lat), math.radians(lon - (zone * 6 - 183))
+    n = A / math.sqrt(1 - E2 * math.sin(phi) ** 2)
+    t, c, a = math.tan(phi) ** 2, EP2 * math.cos(phi) ** 2, lam * math.cos(phi)
+    east = 500_000 + 0.9996 * n * (a + (1 - t + c) * a ** 3 / 6 + (5 - 18 * t + t * t + 72 * c - 58 * EP2) * a ** 5 / 120)
+    north = 0.9996 * (_meridian_arc(phi) + n * math.tan(phi) * (
+        a * a / 2 + (5 - t + 9 * c + 4 * c * c) * a ** 4 / 24 + (61 - 58 * t + t * t + 600 * c - 330 * EP2) * a ** 6 / 720))
+    north += 10_000_000 if lat < 0 else 0
+    band = "CDEFGHJKLMNPQRSTUVWX"[min(19, int((lat + 80) // 8))]
+    col = ("ABCDEFGH", "JKLMNPQR", "STUVWXYZ")[(zone - 1) % 3][int(east // 100_000) - 1]
+    row = "ABCDEFGHJKLMNPQRSTUV"[(int(north // 100_000) + (5 if zone % 2 == 0 else 0)) % 20]
+    step = 10 ** (5 - digits)
+    return f"{zone}{band} {col}{row} {int(east % 100_000 // step):0{digits}d} {int(north % 100_000 // step):0{digits}d}"
+
+
 def xy_to_ll(terrain: str, pos: Pos) -> tuple[float, float]:
     """Latitude and longitude (degrees) of a map position: the inverse of ``ll_to_xy``."""
     p = TERRAINS[terrain]

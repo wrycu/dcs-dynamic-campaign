@@ -2901,3 +2901,24 @@ Only the server and its settings changed. In `config/campaign.toml` set one squa
 2. Commit, and ride to the jet. **Look for:** the right jet at a stand it fits in, others of its squadron parked there; its fuel and stores matching the kneeboard;
    its route in the jet; the radio presets. Fly it.
 3. Start the server again without `--new` and with another airframe set. **Expect:** the same squadrons as before, and a warning in the log.
+
+## Diverts (item 24; confirmed 2026-12-28, but for the supply column and declining)
+
+**Confirmed by the user 2026-12-28:** troops in contact, asked, accepted and given back (steps 1 and 2), and an AI flight sent elsewhere in
+DCS (step 4). Steps 3 and 5 are to do.
+
+No sortie needed. Stop the campaign server; have any mission running in DCS as the host. Then `uv run python -m tools.divert_test` (`--jet F-16C_50`, `FA-18C_hornet`
+or `F-15ESE` for another jet than the A-10C). It loads its own mission on a war of its own; your campaign isn't touched. The first mission
+is replaced by one with your jet: wait for that second load, then pick blue: you're put in a jet in the air. (First try, 2026-12-28: it wasn't replaced, so there was no jet and no
+menu; fixed.)
+
+1. **F10 > Other > Divert test > Troops in contact.** **Look for:** OPS's text, long enough on screen to read and write down; the Divert menu under F10 > Other;
+   a bearing and distance that agree with the F10 map; coordinates the jet takes.
+2. **Divert > Accept.** **Look for:** the mark on the F10 map at the place it said; enemy vehicles there once you're near. Then **Say again** (the distance is less now)
+   and **Give it back** (the menu and the mark go).
+3. **Supply column**, the same. **Look for:** trucks on the road where the mark is; Say again moves the mark along the road.
+4. **Divert an AI flight.** Two F-16s appear 3 nm to your right, and 30 s later turn across your nose. **Look for:** a clean turn, not a turn back to where they came
+   from first, nor going home. The screen says OK or FAILED after 2.5 minutes.
+5. Decline one, and leave one unanswered for 3 minutes: the menu goes, with a short text.
+
+In a real war: `DIVERT` lines in `build/logs/server.log` say who was asked and sent, and why.

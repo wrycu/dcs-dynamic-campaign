@@ -230,7 +230,7 @@ class PilotRecords:
                           and (p.out is None or s.born <= p.out)), None)
                 if s is None or not d.targets:
                     continue
-                if not s.targets:
+                if p.filed is None and [t["id"] or t["name"] for t in s.targets] != [t.id or t.name for t in d.targets]:   # or sent elsewhere since
                     s.targets = [{"name": t.name, "id": t.id, "kind": t.kind, "before": dict(t.before), "state": None,
                                   "recon": "", "worse": False} for t in d.targets]
                 if p.filed is not None:

@@ -25,7 +25,7 @@ from __future__ import annotations
 import logging
 import math
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, Callable
 
 from .catalog import flight_cruise_ms
@@ -231,6 +231,16 @@ class AirSpawner:
             if who is not None and who[1] is not None:
                 out[role] = {**unit, "name": unit_name(PREFIX_FLIGHT, *who)}
         return out
+
+    async def reroute(self, flight: Flight) -> None:
+        """An AI flight in the air in DCS flies its waypoints as they are now (campaign/diverts.py)."""
+        if flight.spawn is not SpawnState.SPAWNED or flight.id in self.client or flight.pos is None:
+            raise ValueError(f"{flight.id} isn't an AI flight in the air in DCS")
+        sq = self.state.squadrons[flight.squadron_id]
+        spec = build_flight_spawn(replace(flight, start=StartMode.AIR), sq.aircraft_type, sq.side, number=flight.number or None,
+                                  speed_ms=flight_cruise_ms(self.state, flight), radio_mhz=ai_radio(self.state, flight))
+        await self.call(Op.SET_ROUTE, {"group": flight.dcs_group, "points": spec.data["group"]["route"]["points"]})
+        self._notify(flight, "has a new route")
 
     async def start(self, flight: Flight) -> None:
         """Start an uncontrolled (held) flight: it starts up, taxis and flies its route."""

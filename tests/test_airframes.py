@@ -102,7 +102,7 @@ class Campaign(unittest.IsolatedAsyncioTestCase):
         for s in e.systems:
             s.advance(0.0, 60.0)
         flown = {e.state.squadrons[f.squadron_id].aircraft_type for f in e.state.flights.values()}
-        self.assertIn("JF-17", flown)
+        self.assertTrue(flown & {"JF-17", "F-14B"})   # which goes first is each war's own
         snap = dumps(e.snapshot())
         with self.assertLogs("campaign", "WARNING") as logs:      # other settings since: said, and nothing changes
             again = self.engine({1: "F-16C"}, loads(snap))

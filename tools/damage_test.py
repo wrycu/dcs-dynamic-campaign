@@ -109,7 +109,15 @@ class DamageTest:
         e.fresh = False                       # no mission of its own to host: it takes over the running one
         e.settings.server.ride_to_jet = False
         e.settings.server.air_start = "test"  # place_air_start, below
-        catch_up, connected, on_event = s.catch_up, e.mission_connected, e.on_event
+        catch_up, connected, on_event, not_ours = s.catch_up, e.mission_connected, e.on_event, e.not_ours
+
+        async def leave_it() -> None:
+            """The mission to host stays the campaign's. (Built for the test's war, and then hosted, it was taken for
+            the test's own mission: no jets, no menu.)"""
+
+        def replace(info: dict[str, Any]) -> str:
+            """Whatever's running is replaced, till it's the one with the players' jets."""
+            return not_ours(info) if self.up else "not the test's mission"
 
         async def with_jets(when: Any) -> bool:
             await self.new_flight()
@@ -148,6 +156,7 @@ class DamageTest:
             air_start(group, *self.start())
 
         s.catch_up, e.mission_connected, e.on_event, s.place_air_start = with_jets, then_menu, event, place
+        e.refresh_first, e.not_ours = leave_it, replace
 
     def start(self) -> tuple[Pos, float, float]:
         """Where the players' jets start: the position, height (m) and heading (radians)."""
@@ -429,6 +438,7 @@ def make(jet: str, save: Path | None = SAVE, test: type[DamageTest] = DamageTest
     """The server on a new war of its own, and the test on it."""
     settings = load_settings(DEFAULT_CONFIG if DEFAULT_CONFIG.exists() else None)
     settings.server.see_all = True
+    settings.server.briefing_room = False   # straight into the jets
     settings.squadrons = {}   # its jets are the scenario's
     scenario = load_scenario("southern_syria")
     new_state = scenario.new_state

@@ -275,6 +275,28 @@ and come back to see them. Which part of the map it shows is chosen as a mission
 the fighting. Being in the room doesn't count as being in the war: nothing spawns for you, and fast time works.
 `python3 -m tools.room_preview ["Enfield 7"]` draws the whiteboard and the screen from the save to `build/room.png`, without DCS.
 
+### Diverts
+
+Something urgent can come up while a flight is in the air (`campaign/diverts.py`, backlog item 24). Once a minute the campaign looks for:
+
+| | What | Who can go |
+|---|---|---|
+| Troops in contact | A battle where blue's troops are attacked, or their attack is losing, and no CAS is due within 25 minutes | CAS and BAI flights |
+| Supply column | An enemy column on the road nobody's going for, with 5 minutes or more left on the road when the flight gets there | CAS and BAI flights |
+| Enemy fighters | Interceptors that AWACS (or GCI) sees, within 54 nm of a flight of ours that has no fighters near it | CAP flights |
+
+The nearest flight that can is sent: within 60 nm (50 for fighters), 10 nm or more from its base, with the range for it, armed for it, and a way there clear of
+the SAM sites blue knows. AI flights go by themselves, but only from something worth less; the CAP guarding the tankers stays. The war has as many of these as
+it has: many sorties see none.
+
+**Players are asked.** OPS says on their screens what it is, the bearing (magnetic) and distance from the jet, the coordinates (a grid for the A-10C) with
+the elevation, and whether known SAM sites reach the way there. Anyone in the flight answers in the radio menu, **F10 > Other > Divert**: Accept, Decline or Say
+again. Declining, or no answer in 3 minutes, sends the next best flight, and costs nothing. After accepting, Say again gives where it is
+now, and Give it back returns the flight to its plan. The new target is on the war map, marked on the F10 map for the flight, and what the
+debrief asks about. The jet's own waypoints and the kneeboard stay as they were: DCS can't change them in the air. No client script is needed.
+
+`tools/divert_test.py` tries it without waiting for the war: [testing](testing-in-dcs.md), last section.
+
 ### Debriefs
 
 When your sortie is over (you've landed, been shot down or left the jet), a PRIORITY message says your debrief is

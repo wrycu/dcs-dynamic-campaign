@@ -11,13 +11,14 @@ gaps live in each area's "Not done yet" section ([air](air.md#not-done-yet),
 What's left, in short; the details are in each item below. Doubtful entries were checked against the
 code on that date. Update this list when an item is built, seen in DCS or added.
 
-**Next (2026-12-27):** polish the immersive side before the user starts playing and testing: crash recovery (18) and the ride from the briefing room (41) are built (DCS check put off, below).
+**Next (2026-12-28):** the flight itself: diverts (24) are built; then packages that hold at the rendezvous and push together (46), the user's choice. After those, suggested: air defences that react as a network (23), squadron life (34).
 
 **Built, to be seen in DCS**
-- Crash recovery (18) and the Humvee ride from the briefing room (41): steps in [testing](testing-in-dcs.md), last section (put off by the user 2026-12-27).
+- Crash recovery (18) and the Humvee ride from the briefing room (41): steps in [testing](testing-in-dcs.md) (put off by the user 2026-12-27).
 - Shares of the sorties, shared strike packages and air goals (2026-12-28, [planner](planner.md)): steps in [testing](testing-in-dcs.md).
-- Airframes picked for the players' squadrons (2026-12-28, [server](server.md#players-squadrons)): steps in [testing](testing-in-dcs.md), last section.
+- Airframes picked for the players' squadrons (2026-12-28, [server](server.md#players-squadrons)): steps in [testing](testing-in-dcs.md) (put off by the user 2026-12-28).
   Not for the new ones: loadout changes (their stations aren't in `data/stations.json`), pictures of the jets, cartridges.
+- Diverts (24): being asked, accepting, giving it back, and an AI flight in DCS turning onto its new route confirmed 2026-12-28. Left, low risk: the supply column, declining. `tools/divert_test.py`, steps in [testing](testing-in-dcs.md), last section.
 - Campaign history, war news held back, pilot records (16); SEAD and DEAD in a real campaign session (51).
 - Depot yards in full, their stock destroyed, supply columns (44); ground crew at other bases, stores hit, the blow-up (64).
 - Recon and its BDA (28); the Viper's threat rings and front (58, needs the module); each campaign's own start (63).
@@ -48,7 +49,7 @@ code on that date. Update this list when an item is built, seen in DCS or added.
 **Not started**
 - Knowledge and air defence: what each side detects (10; beliefs about struck targets are done, 28), networked air
   defence (23; abstract scrambles are done), SAM emission control, SAMs that move (25), targets in one of several places (65).
-- Players' say in the war: commander priorities (20), mission requests (21), diverts (24), editing the plan and
+- Players' say in the war: commander priorities (20), mission requests (21), editing the plan and
   loadout (26), building a package (27), flyable recon (56).
 - War: planned offensives (22), carriers (13), CSAR (30), helicopters (31), naval war (32), electronic warfare (33),
   deeper abstract combat (40).
@@ -681,9 +682,10 @@ air plan provides CAS and CAP over the front. Depends on the ground war (item 8)
 Airborne flights get new tasks when something important comes up: a SAM site that just showed
 itself, troops in contact needing CAS, a moving convoy, an intercept (item 23).
 
-- AI flights: new route and task, in DCS or in the engine.
-- Player flights: a message with the new task and a new cartridge to load; accepting or declining
-  is up to the player.
+**Built 2026-12-28** (`campaign/diverts.py`, [server](server.md#diverts)), confirmed in DCS the same day (asking, accepting, giving back, an AI flight's new route): troops in contact, supply columns, and
+enemy fighters going for a flight with no cover. AI flights get a new route, in DCS or in the engine; players are
+asked, in text and the F10 radio menu. Not yet: a SAM site that shows itself (with item 23), SEAD or STRIKE flights, a
+divert to another airfield, a new cartridge (the server can't push one in the air).
 
 ## 25. Mobile SAMs that move
 

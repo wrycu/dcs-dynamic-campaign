@@ -31,6 +31,8 @@ class World:
             return {"airbases": [{"name": self.home, "id": 65, "pos": {"x": self.base.x, "y": self.base.y}, "alt": 700,
                                   "runways": [{"name": "31", "pos": {"x": self.base.x, "y": self.base.y}, "course": COURSE,
                                                "length": 2500, "width": 45}]}]}
+        if op == "query" and d["what"] == "mission":   # at the campaign's time, with its marker
+            return {"campaign": e.campaign_id, "abs": 28800.0, "date": {"Year": 2024, "Month": 6, "Day": 1}}
         if op == "query" and d["what"] == "client_groups":
             g = self.t.flight
             return {"groups": [{"name": g.client_group, "units": [
@@ -109,12 +111,18 @@ class DamageTestTests(unittest.IsolatedAsyncioTestCase):
         self.t.s.dressing.on_mission = mock.AsyncMock()
 
     async def mission(self, run):
-        """A mission connects: the first isn't the campaign's, so the engine loads its own."""
+        """A mission connects. The first is the campaign's own to host, right down to its marker and time (as it was in
+        DCS on 2026-12-28, when it was taken for the test's): it's still replaced, by the one with the jets."""
         e = self.t.e
-        e.not_ours = lambda info: "" if run else "not the campaign's mission"
         await e.mission_connected(mock.Mock(run_id=run or "0", map="Syria", spawned=[]), True)
         for _ in range(30):
             await dt.asyncio.sleep(0)
+
+    async def test_the_mission_to_host_is_left_alone(self):
+        self.t.s.build_first = mock.AsyncMock()
+        await self.t.e.refresh_first()
+        self.t.s.build_first.assert_not_called()
+        self.assertFalse(self.t.e.settings.server.briefing_room)
 
     async def test_every_step_is_noticed_and_there_in_the_next_mission(self):
         t = self.t
