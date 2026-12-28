@@ -1000,7 +1000,9 @@ class Picture:
             taken = sum(1 for v in f.player_seats.values() if v)
             name, tail = f"{f.callsign}  {f.mission}", f"{taken}/{f.aircraft} seats"
             button = {"select": f"f:{f.id}", "info": infos[f.id], "name": name, "tail": tail, **_bounds(plan_pts)}
-            if f.state is FlightState.PLANNED:
+            if f.mid_air:
+                when = "waiting in the air"
+            elif f.state is FlightState.PLANNED:
                 # Counted down by the client between refreshes, on DCS model time (as the campaign clock).
                 button["takeoff_in"] = round(f.takeoff_time - st.clock)
                 when = t_minus(f.takeoff_time - st.clock)
@@ -1163,7 +1165,7 @@ class Picture:
         if opens > 0:
             return {"label": f"Fly {me} from {hhmm(f.takeoff_time - FLY_OPEN_S + self.off)}", "key": f"fly:{gid}",
                     "ok": False, "opens_in": round(opens), "ready": f"Fly {me}"}
-        return {"label": f"Fly {me}", "key": f"fly:{gid}", "ok": True}
+        return {"label": f"Fly {me}" + (" (in the air, where DCS stopped)" if f.mid_air else ""), "key": f"fly:{gid}", "ok": True}
 
     def _sections(self, seen: int, coming: list[Flight], support: list[Station] | None = None) -> dict[str, Any]:
         """The side panel's parts: the status at its top, then a tab each (client version TABS_VERSION)."""

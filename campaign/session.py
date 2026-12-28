@@ -87,6 +87,7 @@ def cartridge_name(f: Flight, seat: int) -> str:
 AIR_START_FT = 6000
 AIR_START_MS = 150       # about 300 kt
 AIR_START_SPACING_M = 400
+BACK_MIN_M = 600          # over the ground, at least, for a flight put back in the air after a crash
 
 
 def parse_air_start(spec: str) -> tuple[str, tuple[float, float] | None, float]:
@@ -103,7 +104,7 @@ def parse_air_start(spec: str) -> tuple[str, tuple[float, float] | None, float]:
     return where.strip(), None, alt
 
 
-def air_start(group: dict[str, Any], pos: Pos, alt_m: float, heading: float) -> None:
+def air_start(group: dict[str, Any], pos: Pos, alt_m: float, heading: float, speed_ms: float = AIR_START_MS) -> None:
     """Make a client group start in the air at ``pos`` (test aid: [server] air_start): its first
     point a turning point there, its jets in echelon behind the lead, at speed, on ``heading``
     (radians, true)."""
@@ -111,7 +112,7 @@ def air_start(group: dict[str, Any], pos: Pos, alt_m: float, heading: float) -> 
     for k in ("airdromeId", "helipadId", "linkUnit"):
         first.pop(k, None)
     first.update({"x": pos.x, "y": pos.y, "alt": alt_m, "alt_type": "BARO", "type": "Turning Point",
-                  "action": "Turning Point", "speed": AIR_START_MS})
+                  "action": "Turning Point", "speed": speed_ms})
     group["points"] = [first] + list(group["points"][1:])
     group["x"], group["y"] = pos.x, pos.y
     back = (-math.cos(heading), -math.sin(heading))
@@ -119,8 +120,17 @@ def air_start(group: dict[str, Any], pos: Pos, alt_m: float, heading: float) -> 
     for i, u in enumerate(group["units"]):
         d = AIR_START_SPACING_M * i
         u.update({"x": pos.x + d * (back[0] + right[0]), "y": pos.y + d * (back[1] + right[1]),
-                  "alt": alt_m, "speed": AIR_START_MS, "heading": heading})
+                  "alt": alt_m, "speed": speed_ms, "heading": heading})
         u.pop("parking", None)
+
+
+def back_in_the_air(group: dict[str, Any], f: Flight, ground_m: float | None) -> None:
+    """A flight DCS stopped under (``Flight.mid_air``) starts where it was: its place, height, heading and speed, but not
+    so low or slow that its players come in to a crash."""
+    low = (ground_m + BACK_MIN_M) if ground_m is not None else BACK_MIN_M
+    air_start(group, f.pos, max(f.alt_m or 0.0, low), math.radians(f.hdg or 0.0), max(f.speed_ms or 0.0, AIR_START_MS))
+    if group["units"][0]["skill"] != "Client":   # an AI leads it: on from here, not back to the first steerpoint
+        group["points"] = group["points"][:1] + (group["points"][1 + f.next_wp:] or group["points"][-1:])
 
 
 def client_group(f: Flight, aircraft_type: str, side: Side, takeoff: Takeoff, *, cold: bool = False,
@@ -408,13 +418,18 @@ class Session:
                 log.warning("SESSION fuel of %s unknown (%s)", sq.aircraft_type, e)
             ground = await self.ground_heights([wp.pos for wp in f.waypoints if wp.action in kneeboard.ATTACKS])
             # Its jets are the squadron's airframes, held for it: their tails on them.
-            f.airframes = sq.hold(f.aircraft, self.st.held(sq.id, f.id), f.airframes)
+            if not f.mid_air:       # those are with it already
+                f.airframes = sq.hold(f.aircraft, self.st.held(sq.id, f.id), f.airframes)
             sa = (await asyncio.to_thread(self.sa_picture, f, takeoff.pos, sq.aircraft_type)
                   if sq.aircraft_type in (HORNET, VIPER) else None)
             group, more = client_group(f, sq.aircraft_type, sq.side, takeoff, cold=cold, fuel_kg=fuel, ground_m=ground,
                                        cruise_ms=flight_cruise_ms(self.st, f), theatre=str(info.get("theatre") or ""),
                                        tails=[sq.tail(n) for n in f.airframes] or None, sa=sa)
-            if getattr(self.e.settings.server, "air_start", ""):   # test aid: start in the air somewhere
+            if f.mid_air:
+                heights = await self.ground_heights([f.pos])
+                back_in_the_air(group, f, next(iter(heights.values()), None))
+                log.info("SESSION %s goes back in the air where DCS stopped: %.0f ft", f.callsign, group["units"][0]["alt"] / 0.3048)
+            elif getattr(self.e.settings.server, "air_start", ""):   # test aid: start in the air somewhere
                 self.place_air_start(group, takeoff.pos)
             pre = await self.radio_presets(f, str(info.get("theatre") or ""))
             if pre:   # the flight's channels in its jets' UHF radios, starting on its own
@@ -423,7 +438,7 @@ class Session:
                 group["presets2"] = [{"mhz": p.mhz, "name": p.name} for p in comms.second_radio(pre)]
             groups.append(group)
             files.update(more)
-            taxi = await self.taxi_plan(f, takeoff, str(info.get("theatre") or ""))
+            taxi = await self.taxi_plan(f, takeoff, str(info.get("theatre") or "")) if not f.mid_air else None
             files.update(await self.kneeboard_pages(f, sq.aircraft_type, str(info.get("theatre") or ""), taxi))
             f.client_group = group["name"]
         extra = {"client_groups": groups, "drop_players": True, **when}
@@ -607,6 +622,10 @@ class Session:
             return f"{f.callsign} has taken off"
         if self.st.clock < f.takeoff_time - FLY_OPEN_S:
             return f"Fly opens at {self.tod(f.takeoff_time - FLY_OPEN_S)}, {FLY_OPEN_S // 60} min before take-off"
+        if player_id in self.room.inside and self.rides.comes(player_id, f, seat):
+            await self.rides.ride_soon(player_id, self.committed())   # or the map opens as they leave the room
+            if await self.room.leave(player_id):
+                self.rides.slot_of[player_id] = ""
         if self.rides.can_ride(player_id):
             text = self.rides.board(player_id, ucid, f, seat)
             if text is not None:
@@ -621,7 +640,7 @@ class Session:
         await self.e.hooks_call("client_rpc", {"player_id": player_id, "method": "campaignEnter", "args": []})
         log.info("SESSION player %s (%s) into %s (slot %s)", player_id, self.pilot(ucid), me, slot)
         self.e.background(self.rides.check_spot(f, seat, player_id))
-        return f"Into {me}: {f.mission}, take-off {self.tod(f.takeoff_time)}"
+        return f"Into {me}: {f.mission}, " + ("in the air" if f.mid_air else f"take-off {self.tod(f.takeoff_time)}")
 
     # ----- the mission, slots and events -----
 
@@ -652,7 +671,9 @@ class Session:
                      ", ".join(f"{seat_name(f, s)} slot {i}" for s, i in sorted(f.slots.items())) or "no Client seats")
         await self.push_rules()   # now, not after the extras below: they take seconds (Run 79)
         try:
-            await self.rides.on_mission(groups, [f for f in self.committed() if f.slots])
+            for pid in list(self.rides.hellos):   # who's here already: their hello came before the mission's jets were known
+                await self.tell_back(pid)
+            await self.rides.on_mission(groups, [f for f in self.committed() if f.slots and not f.mid_air])
         except Exception as e:  # noqa: BLE001 - stand-ins and rides are extras: Fly still works without them
             log.warning("RIDE setup failed: %s", e)
         try:
@@ -671,14 +692,31 @@ class Session:
             log.warning("CAMP/DEPOT setup failed: %s", e)
         await self.push_rules()
 
+    async def tell_back(self, pid: int) -> None:
+        """A player whose flight DCS stopped under is back: how they get back in."""
+        ucid = self.e.warmap.ucids.get(pid) if self.e.warmap is not None else None
+        for f in self.committed():
+            seat = seat_of(f, ucid) if ucid else None
+            if f.resume is None or f.state is not FlightState.PLANNED or seat not in f.slots:
+                continue
+            where = "in the air where you were" if f.mid_air else "at its base"
+            await self.e.messages.send(Message(
+                Precedence.PRIORITY, Station.OPS, f"DCS stopped while you were in {seat_name(f, seat)}. It's waiting {where}: "
+                f"press Fly by {self.tod(f.resume.by)}, or the AI takes it.", players=(pid,)))
+
     def release(self, f: Flight, why: str) -> None:
         """The flight goes to the AI: its slots close, its seats empty."""
         for sid in f.slots.values():
             self.closed[sid] = f"{f.callsign} has gone to the AI"
         self.rides.done_with(f)
         f.committed, f.slots, f.client_group = False, {}, None
-        f.player_seats, f.pylons = {}, None
-        shrink(f)    # the AI flies it as planned
+        f.player_seats = {}
+        if f.mid_air:      # the AI flies on from there, with what it has
+            f.state = f.resume.state
+        else:
+            f.pylons = None
+            shrink(f)      # the AI flies it as planned
+        f.resume = None
         log.info("SESSION %s goes to the AI: %s", f.id, why)
         self.e.news(f"{f.callsign} {f.mission} goes to the AI: {why}")
 
@@ -738,6 +776,8 @@ class Session:
             self.loaded_file = str(data["file"]).replace("/", "\\").rsplit("\\", 1)[-1]
             return
         self.rides.on_player(data, self.committed())
+        if data.get("kind") == "client_hello" and isinstance(data.get("player_id"), int):
+            self.e.background(self.tell_back(data["player_id"]))
         if data.get("kind") != "player_slot" or not data.get("ucid") or not data.get("slot"):
             return
         ucid, slot = str(data["ucid"]), str(data["slot"])
@@ -762,8 +802,8 @@ class Session:
         """The deadline, and the slot rules as seats open."""
         for f in self.committed():
             if (f.state is FlightState.PLANNED and f.spawn is SpawnState.AGGREGATED
-                    and self.st.clock > f.takeoff_time + LATE_S):
-                self.release(f, f"nobody got in by {self.tod(f.takeoff_time + LATE_S)}")
+                    and self.st.clock > (by := f.resume.by if f.resume is not None else f.takeoff_time + LATE_S)):
+                self.release(f, f"nobody got in by {self.tod(by)}")
             elif f.state in (FlightState.LANDED, FlightState.LOST) and f.spawn is SpawnState.AGGREGATED:
                 for sid in f.slots.values():   # flown: its jets aren't campaign flights any more
                     self.closed[sid] = f"{f.callsign} has flown its mission"

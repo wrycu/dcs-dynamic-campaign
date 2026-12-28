@@ -32,7 +32,7 @@ from .catalog import flight_cruise_ms
 from .comms import ai_radio
 from .flight_spawn import (ATTACK_RADIUS_M, ESCORT_POS, ORBIT_DEFAULT_S, Takeoff, ai_loadout, build_flight_spawn, escort_orbit,
                            flight_number_hint)
-from .model import CampaignState, Flight, FlightState, Pos, Side, SpawnState, StartMode
+from .model import CampaignState, Flight, FlightState, Pos, Resume, Side, SpawnState, StartMode
 from .protocol import PREFIX_FLIGHT, Hello, Op, as_list, group_name, parse_dcs_name, unit_name
 
 log = logging.getLogger(__name__)
@@ -189,7 +189,8 @@ class AirSpawner:
         if flight.spawn is SpawnState.SPAWNED:
             raise ValueError(f"{flight.id} is already in DCS")
         sq = self.state.squadrons[flight.squadron_id]
-        if flight.state is FlightState.PLANNED:
+        back, flight.resume = flight.resume if flight.mid_air else None, None
+        if flight.state is FlightState.PLANNED and back is None:
             if sq.aircraft_ready < flight.aircraft:
                 log.warning("%s: %s has %d aircraft ready for %d seats; flying anyway", flight.id, sq.name,
                             sq.aircraft_ready, flight.aircraft)
@@ -197,11 +198,11 @@ class AirSpawner:
             flight.airframes = sq.take(flight.aircraft, self.state.held(sq.id, flight.id), flight.airframes)
         flight.spawn = SpawnState.SPAWNED
         flight.dcs_group = group
-        flight.state = FlightState.TAXI
+        flight.state = FlightState.TAXI if back is None else back.state
         # started_at None: no taxi watchdog, the players take off when they're ready.
         self.live[flight.id] = _Live(names=list(unit_names), spawned_at=self.clock(), started_at=None,
                                      dead=set(), landed=set(), shutdown=set(), number=flight.number,
-                                     frames=list(flight.airframes))
+                                     took_off=back is not None, frames=list(flight.airframes))
         self._name_client(flight, group, unit_names)
         self._notify(flight, "in DCS: players in its jets")
 
@@ -555,6 +556,26 @@ class AirSpawner:
                             f"{f.aircraft} {sq.aircraft_type}")
         else:
             self._notify(f, "no longer in DCS")
+
+    def interrupt(self, f: Flight, by: float) -> bool:
+        """DCS stopped under a players' flight: it waits for them (until ``by``), in the air where it was last seen or at
+        its base. False if it had landed: nothing to go back to."""
+        live = self.live.get(f.id)
+        if f.spawn is not SpawnState.SPAWNED or f.id not in self.client or live is None or f.state in (
+                FlightState.LANDED, FlightState.LOST):
+            return False
+        if live.took_off and f.pos is not None:
+            left = [i for i, n in enumerate(live.names, 1) if n not in live.dead]
+            f.player_seats = {new: f.player_seats.get(old) for new, old in enumerate(left, 1)}   # closed up, as its jets are
+            f.resume, f.start = Resume(by, f.state), StartMode.AIR
+            f.takeoff_time = min(f.takeoff_time, self.state.clock)   # it has gone: Fly is open, however early it left
+        else:
+            self.state.squadrons[f.squadron_id].back(f.airframes)
+            f.resume, f.fuel = Resume(by), 1.0
+        f.state = FlightState.PLANNED
+        self._detach(f)
+        self._notify(f, "DCS stopped with players in it: waiting for them " + ("in the air" if f.mid_air else "at its base"))
+        return True
 
     def _gone(self, f: Flight) -> None:
         self.state.squadrons[f.squadron_id].lose(f.airframes)

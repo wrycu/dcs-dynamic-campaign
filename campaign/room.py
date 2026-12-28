@@ -746,7 +746,7 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", bo
                  "label": "Hide its flights" if is_open else "Show its flights"}, 0 if any(pic.can_fly(f) for f in players) else GREY)
             for f in flights if is_open else ():
                 what = f"{f.callsign}  {f.mission}  {f.aircraft}x {jet_name(pic.type_of(f))}  "
-                what += t_minus(f.takeoff_time - pic.st.clock) if f.state is FlightState.PLANNED \
+                what += "waiting in the air" if f.mid_air else t_minus(f.takeoff_time - pic.st.clock) if f.state is FlightState.PLANNED \
                     else f.state.name.lower().replace("_", " ")
                 what += seats_text(pic, f)
                 add(what, "  ",
@@ -764,7 +764,7 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", bo
     if act is not None:     # Commit or Fly, or why not yet: in the middle of the last line
         label = act["label"]
         if mine.state is FlightState.PLANNED:    # with the time to take-off
-            left = "  " + t_minus(mine.takeoff_time - pic.st.clock)
+            left = "  " + t_minus(mine.takeoff_time - pic.st.clock) if not mine.mid_air else f"  by {hhmm(mine.resume.by + pic.off)}"
             label += left if len(label) + len(left) <= CHARS else ""
         out.append(label)
         buttons.append({"n": LINES, "k": act["key"], "h": act["label"], "c": 3} if act["ok"] and act["key"]
@@ -1351,7 +1351,7 @@ class BriefingRoom:
         rides = self.e.session.rides
         for f in self.e.state.flights.values():
             if ucid and f.committed and ucid in f.player_seats.values() and f.state is FlightState.PLANNED \
-                    and f.spawn is not SpawnState.SPAWNED and self.e.state.clock >= f.takeoff_time - FLY_OPEN_S \
+                    and not f.mid_air and f.spawn is not SpawnState.SPAWNED and self.e.state.clock >= f.takeoff_time - FLY_OPEN_S \
                     and rides.can_ride(pid):
                 log.info("ROOM player %s: Fly is open for %s, so the ride instead", pid, f.callsign)
                 return
@@ -1390,6 +1390,19 @@ class BriefingRoom:
         """The player's slot as DCS has it now: the rides' own note can be the last mission's."""
         res = await self.e.hooks_call("players", {})
         return next((str(p.get("slot") or "") for p in as_list(res) if isinstance(p, dict) and p.get("id") == pid), "")
+
+    async def leave(self, pid: int) -> bool:
+        """Out of the room into spectators, where a ride can take them. False if DCS wouldn't."""
+        try:
+            res = await self.e.hooks_call("force_slot", {"player_id": pid, "side": 0, "slot": ""})
+        except (BridgeError, asyncio.TimeoutError) as e:
+            log.warning("ROOM player %s can't leave: %s", pid, e)
+            return False
+        if not (isinstance(res, dict) and res.get("ok")):
+            return False
+        self.inside.discard(pid)
+        log.info("ROOM player %s leaves for their ride", pid)
+        return True
 
     async def sit(self, pid: int, slot: str) -> bool:
         res = await self.e.hooks_call("force_slot", {"player_id": pid, "side": 2, "slot": slot})

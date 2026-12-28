@@ -114,6 +114,8 @@ class Debriefs:
     def on_hello(self, hello: Any, new_run: bool) -> None:
         if new_run:   # another mission: whoever was flying in the last one isn't
             for d in self.all:
+                if self._waits(d):    # DCS stopped under it: its players may still go back
+                    continue
                 for p in d.pilots.values():
                     self._out(d, p, "left")
 
@@ -172,12 +174,16 @@ class Debriefs:
             return
         for d in self.all:
             p = d.pilots.get(ucid)
-            if d.over or p is None:
+            if d.over or p is None or self._waits(d):
                 continue
             f = self.state.flights.get(d.flight_id)
             if kind == "player_slot" and f is not None and str(data.get("slot") or "") == f.slots.get(p.seat):
                 continue
             self._out(d, p, "left")
+
+    def _waits(self, d: Debrief) -> bool:
+        f = self.state.flights.get(d.flight_id)
+        return f is not None and f.mid_air
 
     # ---------- a sortie ----------
 

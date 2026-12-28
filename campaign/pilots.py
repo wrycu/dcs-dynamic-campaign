@@ -73,21 +73,31 @@ class PilotRecords:
         self.state, self.debriefs, self.intel, self.tod, self.air_start = state, debriefs, intel, tod, air_start
         self.names: dict[str, str] = {}      # ucid -> name, in the order they first flew
         self.sorties: list[Sortie] = []      # oldest first
+        self.paused: set[str] = set()        # flights DCS stopped under, their sorties to go on
         self.grounded: set[str] = set()      # flights not in the air at the last step
 
     # ---------- System ----------
 
     def export(self) -> dict[str, Any]:
-        return {"names": self.names, "sorties": [vars(s) for s in self.sorties]}
+        return {"names": self.names, "paused": sorted(self.paused), "sorties": [vars(s) for s in self.sorties]}
 
     def restore(self, data: dict[str, Any]) -> None:
         self.names = dict(data.get("names") or {})
+        self.paused = set(data.get("paused") or [])
         self.sorties = [Sortie(**s) for s in data.get("sorties") or []]
 
     def on_hello(self, hello: Any, new_run: bool) -> None:
         if new_run:   # another mission: whoever was flying in the last one isn't
             for s in self.flying():
-                self.end(s, "left")
+                if self.waits(s):    # DCS stopped under it: the same sortie goes on
+                    self.paused.add(s.flight_id)
+                else:
+                    self.end(s, "left")
+
+    def waits(self, s: Sortie) -> bool:
+        """Its flight waits in the air for its players, after a crash (Flight.resume)."""
+        f = self.state.flights.get(s.flight_id)
+        return f is not None and f.mid_air
 
     async def tick(self) -> None:
         """Jets whose flight is over without DCS saying so."""
@@ -140,7 +150,7 @@ class PilotRecords:
         for s in self.flying():
             f = self.state.flights.get(s.flight_id)
             own = kind == "player_slot" and f is not None and str(data.get("slot") or "") == f.slots.get(s.seat)
-            if s.ucid == ucid and not own:
+            if s.ucid == ucid and not own and not self.waits(s):
                 self.end(s, "left")
 
     # ---------- a sortie ----------
@@ -159,6 +169,13 @@ class PilotRecords:
         ucid, sq = f.player_seats.get(seat) if seat is not None else None, self.state.squadrons.get(f.squadron_id)
         if not ucid or sq is None:
             return
+        if f.id in self.paused:   # back in after a crash: the same sortie goes on
+            s = next((s for s in reversed(self.sorties) if s.ucid == ucid and s.flight_id == f.id), None)
+            if s is not None and (s.out is None or s.how == "left"):
+                if s.out is not None:   # ended when another of the flight got back in first
+                    s.out, s.how, s.up = None, "", now
+                s.unit, s.seat, s.born = name, seat, now
+                return
         for s in self.flying():
             if s.ucid == ucid and s.unit == name and now - s.born < BOUNCE_S and s.began in (None, s.born):
                 return   # told twice

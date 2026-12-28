@@ -33,6 +33,16 @@ One JSON file:
 | Mission only | A new run: everything the engine thought was spawned is aggregated, then the bubble respawns it from the state, losses included. Airborne flights resume in the air, and flights that never took off go back to their squadron. |
 | Both | As for a mission restart, after loading the save. |
 
+**DCS stopping under players** (a crash, or the mission ended with them in their jets; 2026-12-27, not seen in DCS yet): their flights
+wait for them in the next mission (`Flight.resume`, `Engine.interrupted`). Start DCS again and host any campaign mission: the server
+replaces it once with one that has their jets.
+- **In the air:** the jets are where they were, at that height (at least 2,000 ft over the ground), heading, speed and fuel. Fly is open at
+  once and goes straight in, without the ride. The sortie, its record and its debrief carry on.
+- **On the ground:** back on a stand, still committed; the ride comes.
+- Nobody back within 10 minutes of campaign time: the AI flies on from there. The war stands still while DCS is down.
+- Not kept: weapons used (the jets have their full loadout again), damage, and each wingman's own place (they're beside the lead).
+- One player's own DCS crashing, with the server running, isn't covered.
+
 **Limits:**
 - The mission replays at most the last 2000 events. An engine that's down long enough for more to happen loses the oldest, and the bridge logs a seq gap.
 - A save made while a spawn or despawn command is waiting on its ack stores the pre-command state. If the engine stops before the ack, the group it spawned is removed as an orphan on reconnect. A group it despawned is respawned when the bubble next wants it.

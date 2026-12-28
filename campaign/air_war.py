@@ -625,7 +625,7 @@ class AirWar:
     def _interceptors(self, side: Side, pos: Pos):
         reserved = defaultdict(int)
         for f in self.state.flights.values():
-            if f.state is FlightState.PLANNED:
+            if f.state is FlightState.PLANNED and not f.mid_air:
                 reserved[f.squadron_id] += f.aircraft
         best = None
         for sq in self.state.squadrons.values():

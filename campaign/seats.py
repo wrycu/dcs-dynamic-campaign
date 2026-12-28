@@ -41,7 +41,7 @@ def spare_jets(st: CampaignState, f: Flight) -> int:
     if sq is None:
         return 0
     planned = sum(o.aircraft for o in st.flights.values()
-                  if o.squadron_id == sq.id and o.state is FlightState.PLANNED)
+                  if o.squadron_id == sq.id and o.state is FlightState.PLANNED and not o.mid_air)
     return sq.aircraft_ready - planned
 
 

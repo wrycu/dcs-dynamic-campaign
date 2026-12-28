@@ -279,13 +279,13 @@ class Planner:
     def reserved(self) -> dict[str, int]:
         out: dict[str, int] = defaultdict(int)
         for f in self.state.flights.values():
-            if f.state is FlightState.PLANNED:
+            if f.state is FlightState.PLANNED and not f.mid_air:
                 out[f.squadron_id] += f.aircraft
         return out
 
     def size(self, sq: Squadron) -> int:
         out = sum(f.aircraft for f in self.state.flights.values() if f.squadron_id == sq.id
-                  and f.state not in (FlightState.PLANNED, FlightState.LANDED, FlightState.LOST))
+                  and (f.mid_air or f.state not in (FlightState.PLANNED, FlightState.LANDED, FlightState.LOST)))
         return sq.aircraft_ready + len(sq.aircraft_turning) + out
 
     def available(self, sq: Squadron, reserved: dict[str, int]) -> int:

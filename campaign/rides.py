@@ -996,7 +996,7 @@ class Rides:
         for f in flights:
             # its jets read from the mission, or (Run 68: the client's hello comes first, the map opens
             # 1 s after the player joins blue) slots in the session mission already
-            if ((f.id in self.jets or f.slots) and f.state is FlightState.PLANNED
+            if ((f.id in self.jets or f.slots) and f.state is FlightState.PLANNED and not f.mid_air
                     and f.spawn is not SpawnState.SPAWNED
                     and ucid in f.player_seats.values() and (f.id, ucid) not in self.boarded):
                 hold = max(0.0, f.takeoff_time - FLY_OPEN_S - self.st.clock) + SOON_HOLD_S
@@ -1067,6 +1067,14 @@ class Rides:
         if self.waiting.get(ucid) != why:
             self.waiting[ucid] = why
             log.info("RIDE player %s: %s", ucid, why)
+
+    def comes(self, pid: int, f: Flight, seat: int) -> bool:
+        """There's a place on a ride to that seat's jet for this player, once they're out of the room."""
+        if f.id not in self.jets or f.spawn is SpawnState.SPAWNED or not self.can_ride(pid):
+            return False
+        r = self.rides.get(ride_for(f, seat)[0])
+        return r is None or (r.boarding and len(r.riders) < len(CHAIRS)
+                             and all(x.seat != seat or x.pid == pid for x in r.riders.values()))
 
     def board(self, pid: int, ucid: str | None, f: Flight, seat: int) -> str | None:
         """Fly with the ride. The reply, or None if this player can't ride now (Fly goes straight in)."""

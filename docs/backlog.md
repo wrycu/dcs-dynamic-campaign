@@ -11,7 +11,7 @@ gaps live in each area's "Not done yet" section ([air](air.md#not-done-yet),
 What's left, in short; the details are in each item below. Doubtful entries were checked against the
 code on that date. Update this list when an item is built, seen in DCS or added.
 
-**Next:** balance Southern Syria (60).
+**Next (2026-12-27):** polish the immersive side before the user starts playing and testing: DCS crashing without losing the evening (18), the ride from the briefing room and the debrief back in it (41). Built: crash recovery and the ride from the room (DCS check next). Left: the debrief, what the strike did and the news back in the room.
 
 **Built, to be seen in DCS**
 - Campaign history, war news held back, pilot records (16); SEAD and DEAD in a real campaign session (51).
@@ -21,7 +21,7 @@ code on that date. Update this list when an item is built, seen in DCS or added.
 - A 4-ship alone; growing flights and two Humvees with 3-4 players (54).
 
 **Left over from built items**
-- Planner: strikes are rare after day 1 and the F-15Es sit idle (44; goes with 60); urgent recon (28);
+- Planner: strikes are rare after day 1 and the F-15Es sit idle (44); urgent recon (28);
   road interdiction (44); holds at the RV, TARCAP/BARCAP (46); terrain masking, SHORAD and AAA in routes (45).
 - Weather: its effect on the war; climates for other maps (12).
 - Ground war (8): march order, smaller mixed groups, several roads, off-road at the end, MANPADS, delaying
@@ -619,7 +619,8 @@ ground fight resolved in the engine.
   give or remove aircraft, show status.
 - Scheduled mission restarts that rebuild the .miz (item 12) and bring players back.
 - Recovery when either side crashes: the engine restarting against a running mission is done
-  (see [saves](saves.md)); DCS crashing mid-session needs the reverse.
+  (see [saves](saves.md)). DCS crashing under players: built 2026-12-27, DCS check next (their flights wait for
+  them where they were). Left: a player's own DCS crashing while the server's runs.
 - Server settings for a campaign: pause when no players are connected (the campaign clock only
   runs while people play, D1), and F10 showing only your own side (already the case for
   coalition slots on the Run 8 server). Document them, and check them at connect.
@@ -1819,7 +1820,9 @@ tankers first.
 
 ## 60. Balance Southern Syria (asked for 2026-12-13)
 
-To think on some more. With the ground replacements and the 4:1 rule for worn formations
+**Dropped 2026-12-27, by the user:** the war isn't tuned to need the players; they're a cog in it, not its main player. Kept for the numbers:
+
+With the ground replacements and the 4:1 rule for worn formations
 ([ground war](ground-war.md)), the 30-day war with no players (seeds 1-12) goes to the coalition
 every time, on days 7-12 (median 8): it takes Damascus with 172-208 of its 212 vehicles left,
 Syria with 245-369 of its 605. Players would have little left to win. Before those two changes

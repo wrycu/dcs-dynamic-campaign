@@ -41,7 +41,7 @@ from typing import Any, Iterable
 
 from .air import AirSpawner
 from .air_bubble import AIRBORNE, MAX_STEP_S, AirBubble
-from .seats import FLY_OPEN_S
+from .seats import FLY_OPEN_S, LATE_S
 from .bridge import Bridge, BridgeError, Connection
 from .bubble import NM, attack_targets, strength
 from .debrief import DEBRIEF_VERSION, Debriefs
@@ -226,6 +226,8 @@ class Engine:
                                side_names=dict(scenario.side_names), tod=self.messages.tod_now)
         self.systems.append(self.history)
         self.clock = WarClock()
+        # DCS stopped under players: the next mission is built with their jets (interrupted).
+        self.lost_jets = any(f.resume is not None for f in self.state.flights.values())
         self.ready = bool(extra.get("scenario_ready"))
         self.ground.restore(extra.get("ground") or {})
         self.air.restore(extra.get("air") or {})
@@ -480,6 +482,8 @@ class Engine:
         if conn.src == Src.MISSION:
             await self.mission_connected(hello, new_run)
         elif conn.src == Src.HOOKS:
+            if new_run and self.bridge is not None and not self.bridge.connected(Src.MISSION):
+                self.interrupted()   # DCS started again: before its players' slots say they've left their jets
             if self.session is not None:   # the sides, and the committed flights' seats
                 self.session._rules_sent = None
                 await self.session.push_rules()
@@ -491,6 +495,9 @@ class Engine:
 
     async def mission_connected(self, hello: Hello, new_run: bool) -> None:
         self.mission_run = hello.run_id
+        if new_run:
+            self.interrupted()
+            self.players = []   # the last mission's: nobody is flying in this one yet (Session.rebuild_block)
         self.ground.on_hello(hello, new_run)
         self.air.on_hello(hello, new_run)
         for s in self.systems:
@@ -525,6 +532,9 @@ class Engine:
                     if not other and new_run and self.first_lacks_jets and self.session is not None \
                             and self.session.loaded_file.lower() == self.session.base_name().lower() and self.session.waiting():
                         other = "without the committed flights' jets"
+                    if self.lost_jets and new_run:
+                        self.lost_jets = False
+                        other = other or "without the jets players were flying when DCS stopped"
                     if other:
                         off_by = math.inf if off_by is None else off_by
             except (BridgeError, asyncio.TimeoutError) as e:
@@ -545,6 +555,20 @@ class Engine:
         except (BridgeError, asyncio.TimeoutError) as e:
             log.error("mission setup failed: %s", e)
         self.save_if_due(force=True)
+
+    def interrupted(self) -> None:
+        """DCS stopped (a crash, say) with players in their jets: nobody told us they got out. Their flights wait for them
+        in the next mission (Flight.resume), in the air where they were."""
+        if self.session is None or self.over:
+            return
+        # Not those who had landed: they're home.
+        flying = {s.flight_id for s in self.pilots.flying() if s.up is not None or s.began is None}
+        for f in list(self.state.flights.values()):
+            if f.id in flying and f.committed and self.air.interrupt(f, self.state.clock + LATE_S):
+                self.lost_jets = True
+                f.slots = {}
+        if self.lost_jets:
+            self.save_if_due(force=True)
 
     # ---------- the calendar ----------
 

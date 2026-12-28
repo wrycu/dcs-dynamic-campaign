@@ -376,6 +376,13 @@ class Waypoint:
 
 
 @dataclass
+class Resume:
+    """A players' flight DCS stopped under (a crash): committed again, waiting for them in the next mission."""
+    by: float                          # campaign time its players must be back in by; then the AI flies it
+    state: FlightState | None = None   # what it was doing in the air, where the flight's ``pos`` says; None: still on the ground
+
+
+@dataclass
 class Flight:
     id: str
     package_id: str
@@ -423,6 +430,13 @@ class Flight:
     pylons: dict[str, str] | None = None
     # Its radio frequency, MHz (campaign/comms.py; blue only). 0: none yet.
     freq_mhz: float = 0.0
+    # DCS stopped with players in its jets: it's PLANNED and committed again until they're back (server.py ``interrupted``).
+    resume: Resume | None = None
+
+    @property
+    def mid_air(self) -> bool:
+        """Waiting for its players to be put back in the air, not at its base."""
+        return self.resume is not None and self.resume.state is not None
 
 
 @dataclass

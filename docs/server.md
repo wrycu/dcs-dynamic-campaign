@@ -465,7 +465,8 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
     The map doesn't open by itself for a player whose ride is coming (client script 25: the server
     says so as they connect). Nobody has to press anything: after the reload, a committed player who picks blue
     spectators waits on the map (the "briefing room"; chat says when the ride comes) and is
-    boarded by themselves when Fly opens, 20 min before take-off; Fly does the same by hand. The
+    boarded by themselves when Fly opens, 20 min before take-off; Fly does the same by hand, from the 3D briefing room
+    too (since 2026-12-27: they're moved to spectators, then into the Humvee; nobody is taken out of the room unasked). The
     first of a flight starts its ride: a Humvee beside the base's tower or the
     building nearest the jets, the player's view in its passenger seat. It waits 15 s for the
     rest of the flight (each Fly boards too, up to three), then drives the base's taxiways

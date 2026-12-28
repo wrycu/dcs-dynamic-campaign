@@ -2866,3 +2866,18 @@ closed, restart the server. **Look for:** the clock not cut off at the top; a cl
 yellow; a click on a flight goes to the Details tab by itself, its route white with times and the others yellow; that tab's own tabs (Overview
 and Your flight) answer to the pointer and are gone on the other tabs; join (which goes to Your flight by itself; does its target match what you find there?), Loadout (are the jet's and the stores' pictures there, the right way up, readable from the chair, and do they match the jet's rearm window? as the first player in the flight, does right-clicking a station list what fits, loading one change its picture, and the jet carry it after Commit, its wingman too, with the kneeboard saying the same? does left-click work too? (Changing the loadout: confirmed by the user, 2026-12-27.) Look for `campaign_store` or `campaign_jet` in dcs.log if a picture is missing) and leave under Overview, the flight you're in green; Commit at the
 bottom centre; AI flights and those without the module grey; the runway in use agreeing with ATC's.
+
+## The ride from the briefing room, and DCS crashing in flight (items 41, 18; to do)
+
+Only the server changed: restart it (`uv run python -m campaign.server --scenario southern_syria`); no mod reinstall. One sortie does both.
+
+1. In the briefing room, join a flight as its lead and commit. After the reload, get back into the room (`-room`) if the Humvee hasn't taken
+   you, and press **Fly** on the whiteboard once it's open. **Expect:** out of the room, then into the Humvee. **Look for:** the war map or
+   DCS's slot screen coming up in between. Server log: `ROOM player ... leaves for their ride`.
+2. Take off, climb, fly a few minutes away from the base. Note height, heading and fuel. End DCS from the task manager (not Esc > Quit: that may
+   count as leaving the jet). Leave the server running. **Expect** in its log: `DISCONNECT mission`.
+3. Start DCS, host `campaign-southern_syria.miz` again. **Expect:** `DCS stopped with players in it: waiting for them in the air`, then the
+   mission replaced once by itself, then `goes back in the air where DCS stopped`.
+4. Pick blue; a message says your jet is waiting. Press **Fly**. **Expect:** in the air where you were, same heading and about the same height and
+   fuel, engines running, full loadout. Land: the debrief and the pilot record show one sortie, not two.
+5. Another time: the same, stopping DCS while taxiing. **Expect:** back at a stand, the ride comes, still your flight.

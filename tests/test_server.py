@@ -1,6 +1,7 @@
 import asyncio
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from campaign.bubble import NM
@@ -9,6 +10,7 @@ from campaign.persist import dumps, loads
 from campaign.protocol import Hello
 from campaign.scenarios.khalkhalah import Khalkhalah
 from campaign.server import Engine, Scenario, System, WarClock, load_scenario
+from campaign.session import Session
 from campaign.settings import SettingsError, load_settings, server_config
 from tests.test_spawner import FakeDCS
 
@@ -291,6 +293,28 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
 
         await e.on_hello(Conn(), Hello(run_id="h1"), True)
         self.assertEqual(self.hooks, [("slot_rules", {"allowed_sides": [0, 2]})])
+
+    async def test_a_crash_under_players_gets_a_mission_with_their_jets(self):
+        e = self.make()
+        real = e.mission_call
+
+        async def call(op, data, **kw):
+            if op == "query" and data["what"] == "mission":
+                return {"date": {"Year": 1991, "Month": 6, "Day": 1}, "abs": 0.0, "campaign": e.campaign_id}
+            return await real(op, data, **kw)
+        e.mission_call = call
+        await self.connect(e)
+        loads = []
+
+        async def catch_up(when):
+            loads.append(when)
+            return True
+        e.session = mock.Mock(catch_up=catch_up, building=False, e=e, loaded_file="")
+        e.session.rebuild_block = lambda: Session.rebuild_block(e.session)
+        e.lost_jets = True
+        e.players = [{"player": "Viper", "type": "FA-18C_hornet"}]     # DCS's last report before it stopped
+        await self.connect(e)
+        self.assertEqual((len(loads), e.lost_jets), (1, False))     # once: the one it loads has them
 
     async def test_status(self):
         e = self.make()

@@ -9,6 +9,7 @@ from campaign.air import AirSpawner
 from campaign.air_bubble import AirBubble
 from campaign.flight_spawn import Takeoff
 from campaign.model import FlightState, Pos, SpawnState
+from campaign.pilots import PilotRecords
 from campaign.seats import FLY_OPEN_S, LATE_S, free_seats
 from campaign.session import Session, client_group, mission_now
 from campaign.settings import ServerConfig
@@ -323,6 +324,28 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("pick blue in the slot list first", await self.s.fly(1, "abc", "bai2"))
         self.assertEqual(await self.s.fly(1, "zzz", "bai2"), "You aren't in that flight")
 
+    async def test_fly_from_the_briefing_room_goes_by_humvee(self):
+        await self.loaded()
+        self.w.state.clock = self.f.takeoff_time - FLY_OPEN_S
+        self.s.rides.jets = {"bai2": [SimpleNamespace(seat=1, slot="41", term=None)]}
+        self.s.rides.can_ride = lambda pid: True
+        self.s.rides.run = mock.AsyncMock()
+        self.s.rides.slot_of[1] = "4_1"
+        self.s.room.inside.add(1)
+        self.assertIn("by Humvee", await self.s.fly(1, "abc", "bai2"))
+        self.assertEqual(self.e.hooks("force_slot"), [{"player_id": 1, "side": 0, "slot": ""}])
+        self.assertNotIn(1, self.s.room.inside)
+        # DCS won't let them out: straight to the jet, as before.
+        self.s.rides.rides, self.e.calls = {}, []
+        self.s.rides.slot_of[1] = "4_1"
+        self.s.room.inside.add(1)
+        with mock.patch.object(self.s.room, "leave", mock.AsyncMock(return_value=False)), \
+                mock.patch.object(self.s.rides, "check_spot", mock.AsyncMock()), \
+                mock.patch.object(self.s.rides, "clear_stands", mock.AsyncMock()), \
+                mock.patch.object(self.s.rides, "getting_in", mock.AsyncMock()):
+            self.assertIn("Into Uzi 4-1", await self.s.fly(1, "abc", "bai2"))
+            await self.settle()
+
     async def test_the_jet_born_is_the_flight_and_the_ai_doesnt_fly_it(self):
         await self.loaded()
         bubble = AirBubble(self.w.state, self.e.air, base_pos=lambda sq: Pos(0, -60_000), takeoff_for=self.e.takeoff_for)
@@ -362,6 +385,94 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.f.state, FlightState.LANDED)
         self.assertEqual(len(self.w.state.squadrons["blue_sq"].aircraft_turning), 2)   # home, turning round
         self.assertEqual(self.f.spawn, SpawnState.AGGREGATED)
+
+    async def crash(self, up=True):
+        """DCS stops with Viper in Uzi 4-1 (``up``: in the air), and a new mission is built and loaded. Its Client group."""
+        from campaign.server import Engine
+        await self.loaded()
+        self.f.player_seats = {1: "abc", 2: None}
+        self.records = PilotRecords(self.w.state)
+        born = {"kind": "birth", "unit": {"name": "Uzi 4-1", "group": "Uzi 4 BAI", "player": "Viper"}}
+        self.s.on_event(born)
+        self.records.on_event(born)
+        if up:
+            off = {"kind": "takeoff", "unit": {"name": "Uzi 4-1"}}
+            self.e.air.on_event(off)
+            self.records.on_event(off)
+            self.e.air.on_telemetry({"groups": [{"id": "Uzi 4 BAI", "pos": {"x": 5.0, "y": -40_000.0}, "alt": 7000,
+                                                 "hdg": 90.0, "spd": 220.0, "fuel": 0.5}]})
+        self.ready = self.w.state.squadrons["blue_sq"].aircraft_ready
+        engine = SimpleNamespace(session=self.s, over=False, pilots=self.records, state=self.w.state, air=self.e.air,
+                                 lost_jets=False, save_if_due=lambda force: None)
+        Engine.interrupted(engine)
+        self.e.air.on_hello(SimpleNamespace(spawned=[]), True)
+        self.records.on_hello(None, True)
+        self.assertTrue(engine.lost_jets)
+        self.records.on_player({"kind": "player_slot", "ucid": "abc", "slot": ""})     # back on the server
+        with mock.patch("tools.build_test_missions.build", return_value=Path("out.miz")) as build:
+            await self.s.build()
+        for i, u in enumerate(self.e.client_groups[0]["units"]):
+            u.update({"x": 10.0 + i, "y": -60_010.0, "heading": 0.0, "parking": 31 + i, "type": "FA-18C_hornet"})
+        await self.s.on_mission()
+        return build.call_args.args[9]["client_groups"][0]
+
+    async def test_dcs_crashes_with_a_player_in_the_air(self):
+        g = await self.crash()
+        lead = g["units"][0]
+        self.assertEqual((lead["x"], lead["y"], lead["alt"], lead["speed"]), (5.0, -40_000.0, 7000, 220.0))
+        self.assertAlmostEqual(lead["heading"], 1.5708, places=3)
+        self.assertAlmostEqual(lead["payload"]["fuel"], 2450.0)
+        self.assertNotIn("parking", lead)
+        self.assertEqual(g["points"][0]["type"], "Turning Point")
+        self.assertEqual((self.f.state, self.f.committed, self.f.mid_air, self.f.slots), (FlightState.PLANNED, True, True, {1: "41"}))
+        self.assertEqual(self.w.state.squadrons["blue_sq"].aircraft_ready, self.ready)     # its jets aren't home
+        self.assertNotIn("bai2", self.s.rides.jets)                                        # no Humvee to a jet in the air
+        self.e.warmap.ucids[1] = "abc"
+        self.e.said.clear()
+        await self.s.tell_back(1)
+        text = str(self.e.calls[-1])
+        self.assertIn("in the air where you were", text)
+        self.assertEqual(await self.s.fly(1, "abc", "bai2"), "Into Uzi 4-1: BAI, in the air")   # though it left early
+        born = {"kind": "birth", "unit": {"name": "Uzi 4-1", "group": "Uzi 4 BAI", "player": "Viper"}}
+        self.s.on_event(born)
+        self.records.on_event(born)
+        self.assertEqual((self.f.state, self.f.resume, self.f.spawn), (FlightState.ENROUTE, None, SpawnState.SPAWNED))
+        self.assertEqual(self.w.state.squadrons["blue_sq"].aircraft_ready, self.ready)
+        self.assertEqual([s.out for s in self.records.sorties], [None])                    # the same sortie, still flying
+
+    async def test_nobody_comes_back_after_a_crash(self):
+        await self.crash()
+        self.w.state.clock = self.f.resume.by - 1
+        await self.s.tick()
+        self.assertTrue(self.f.committed)
+        self.w.state.clock += 2
+        await self.s.tick()
+        self.assertEqual((self.f.committed, self.f.state, self.f.resume, self.f.pos),
+                         (False, FlightState.ENROUTE, None, Pos(5.0, -40_000.0)))          # the AI flies on from there
+
+    async def test_dcs_crashes_on_the_ground(self):
+        g = await self.crash(up=False)
+        self.assertEqual((g["units"][0]["parking"], g["points"][0]["type"]), (31, "TakeOffParkingHot"))
+        self.assertEqual((self.f.state, self.f.mid_air, self.f.committed), (FlightState.PLANNED, False, True))
+        self.assertEqual(self.w.state.squadrons["blue_sq"].aircraft_ready, self.ready + 2)   # held for it again
+        self.assertIn("bai2", self.s.rides.jets)                                           # the ride goes there
+
+    async def test_a_lead_shot_down_before_the_crash(self):
+        await self.loaded()
+        self.f.player_seats = {1: "abc", 2: "def"}
+        self.s.on_event({"kind": "birth", "unit": {"name": "Uzi 4-1", "group": "Uzi 4 BAI", "player": "Viper"}})
+        for n in ("Uzi 4-1", "Uzi 4-2"):
+            self.e.air.on_event({"kind": "takeoff", "unit": {"name": n}})
+        self.e.air.on_telemetry({"groups": [{"id": "Uzi 4 BAI", "pos": {"x": 5.0, "y": -40_000.0}, "alt": 7000}]})
+        self.e.air.on_event({"kind": "unit_killed", "unit": {"name": "Uzi 4-1"}})
+        self.assertTrue(self.e.air.interrupt(self.f, self.w.state.clock + 600))
+        self.assertEqual((self.f.aircraft, self.f.player_seats), (1, {1: "def"}))
+
+    async def test_a_crash_is_kept_in_the_save(self):
+        from campaign import persist
+        await self.crash()
+        f = persist.loads(persist.dumps(persist.Snapshot(self.w.state, runs={}, extra={}))).state.flights["bai2"]
+        self.assertEqual((f.mid_air, f.resume), (True, self.f.resume))
 
     async def test_nobody_in_by_the_deadline_the_ai_flies_it(self):
         await self.loaded()
