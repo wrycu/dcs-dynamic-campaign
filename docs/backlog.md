@@ -15,7 +15,9 @@ code on that date. Update this list when an item is built, seen in DCS or added.
 
 **Built, to be seen in DCS**
 - Crash recovery (18) and the Humvee ride from the briefing room (41): steps in [testing](testing-in-dcs.md), last section (put off by the user 2026-12-27).
-- Shares of the sorties, shared strike packages and air goals (2026-12-28, [planner](planner.md)): steps in [testing](testing-in-dcs.md), last section.
+- Shares of the sorties, shared strike packages and air goals (2026-12-28, [planner](planner.md)): steps in [testing](testing-in-dcs.md).
+- Airframes picked for the players' squadrons (2026-12-28, [server](server.md#players-squadrons)): steps in [testing](testing-in-dcs.md), last section.
+  Not for the new ones: loadout changes (their stations aren't in `data/stations.json`), pictures of the jets, cartridges.
 - Campaign history, war news held back, pilot records (16); SEAD and DEAD in a real campaign session (51).
 - Depot yards in full, their stock destroyed, supply columns (44); ground crew at other bases, stores hit, the blow-up (64).
 - Recon and its BDA (28); the Viper's threat rings and front (58, needs the module); each campaign's own start (63).

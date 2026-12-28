@@ -2891,3 +2891,13 @@ Only the server changed; start a new war to have it from the opening (`uv run py
    map and in its details; `Part of: ...`.
 3. Fly one with the AI in the others. **Look for:** room on the ramp and taxiways for 6 F-15Es with everyone else; the flights two minutes
    apart over the target; the debrief asking about your flight's target, not the package's.
+
+## Other airframes in the players' squadrons (to do)
+
+Only the server and its settings changed. In `config/campaign.toml` set one squadron to a jet you own that isn't in the scenario (for example
+`squadron_1 = "JF-17"`), and start a new war: `uv run python -m campaign.server --scenario southern_syria --new`. The log lists the four squadrons.
+
+1. Join one of its flights in the briefing room. **Expect:** not grey, no picture of the jet, no changing of its loadout.
+2. Commit, and ride to the jet. **Look for:** the right jet at a stand it fits in, others of its squadron parked there; its fuel and stores matching the kneeboard;
+   its route in the jet; the radio presets. Fly it.
+3. Start the server again without `--new` and with another airframe set. **Expect:** the same squadrons as before, and a warning in the log.

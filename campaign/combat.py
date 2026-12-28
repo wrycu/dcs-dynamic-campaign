@@ -247,6 +247,12 @@ AIR_TYPES: dict[str, AirType] = {
     "Su-17M4": AirType(1, 0.5, dead=0.4),      # DCS's Su-22 (the export Su-17)
     "Su-24M": AirType(1, 0.6, ecm=0.9, dead=0.7),
     "F-15ESE": AirType(8, 0.8, ecm=0.7, dead=1.2),
+    # players' squadrons may fly these too (campaign/airframes.py)
+    "F-14B": AirType(9, 0.4, ecm=0.9, dead=0.4),
+    "AV8BNA": AirType(2, 0.8, ecm=0.9, dead=0.5),
+    "F-4E-45MC": AirType(5, 0.7, sead=0.2, ecm=0.9, dead=0.6),     # Shrikes: shorter-legged and easier to fool than HARMs
+    "M-2000C": AirType(7, 0.4, ecm=0.8),
+    "JF-17": AirType(8, 0.6, sead=0.3, ecm=0.8, dead=0.7),
     # support: unarmed
     "E-3A": AirType(0, 0), "A-50": AirType(0, 0), "E-2C": AirType(0, 0), "KJ-2000": AirType(0, 0),
     "KC-135": AirType(0, 0), "KC135MPRS": AirType(0, 0), "KC130": AirType(0, 0), "IL-78M": AirType(0, 0),

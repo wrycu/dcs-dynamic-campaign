@@ -516,6 +516,32 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
 | `god_view` | `false` | The war map and kneeboards show the enemy's struck targets as they are, not as blue believes them (item 28). With `god_view_toggle`, where each player starts. |
 | `god_view_toggle` | `false` | A God view button on the war map (client script 34) switches god view for each player. |
 
+### Players' squadrons
+
+`[squadrons]` picks the airframe of each squadron players can fly, for a **new** campaign: `squadron_1 = "JF-17"`. A campaign that's
+under way keeps its squadrons, and the server's log says so if the settings differ; start over with `--new`. `""` leaves the scenario's.
+
+In `southern_syria`: squadron 1 is F-16Cs (16 aircraft), 2 F/A-18Cs (12), 3 A-10Cs (12) and 4 F-15Es (12). A squadron with another
+airframe keeps its bases and its number of aircraft; its name and missions follow the airframe. Several may have the same one.
+
+| Airframe | Flies |
+|---|---|
+| `F-16C`, `F/A-18C`, `JF-17` | CAP and escort, strikes and DEAD, CAS and BAI, SEAD, recon |
+| `F-4E` | CAP and escort, strikes and DEAD, CAS and BAI, SEAD (Shrikes) |
+| `F-14B` | CAP and escort, strikes and DEAD, recon (TARPS) |
+| `M-2000C` | CAP and escort, strikes (plain bombs) |
+| `AV-8B` | CAS and BAI, strikes and DEAD |
+| `A-10C` (the A-10C II) | CAS and BAI |
+| `F-15E` | Strikes and DEAD |
+| `F-15C` | CAP and escort |
+
+Nothing makes up for a job no squadron can do: without any of the SEAD airframes there's no SEAD, and strikes into SAM cover mostly
+aren't flown. The log warns of it when the campaign starts. The AI's own squadrons (F-15Cs, AWACS, tankers) stay.
+
+What only some airframes have: changing the loadout on the whiteboard, and the jet's picture there (F-16C, F/A-18C, A-10C, F-15E); waypoints
+and threats in a data cartridge (F/A-18C; the F-16C threats only). The others take the mission's route and their stock loadout. Of these,
+only the scenario's own four are set up in DCS so far; the rest are untested there. How they're tabled: `campaign/airframes.py`.
+
 `[bubble]` is in [bubble](bubble.md). Unknown keys and sections are an error.
 
 ## Checked locally (2026-11-20)

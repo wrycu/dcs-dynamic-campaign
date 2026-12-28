@@ -121,6 +121,14 @@ class Scenario:
         """A new campaign's state; ``seed`` (its id) makes it unlike other campaigns (campaign/variety.py)."""
         return CampaignState(theater_map=self.theater_map, clock=0.0, sides={}, seed=seed)
 
+    def choose_airframes(self, picks: dict[int, str]) -> None:
+        """Before ``new_state``: the airframes the settings give its player squadrons (number from 1 -> name)."""
+        log.warning("[squadrons] settings not used: scenario %s has no squadrons to choose for", self.name)
+
+    def squadrons_kept(self, state: CampaignState, picks: dict[int, str]) -> list[str]:
+        """A loaded campaign's player squadrons that fly something else than the settings say, in words."""
+        return []
+
     def systems(self, engine: Engine) -> list[System]:
         return []
 
@@ -184,7 +192,12 @@ class Engine:
         # its. Also its seed (campaign/variety.py): where units start, which targets go first.
         extra = snap.extra if snap else {}
         self.campaign_id = str(extra.get("campaign_id") or uuid.uuid4().hex[:12])
+        picks = getattr(settings, "squadrons", None) or {}
+        if picks and snap is None:
+            scenario.choose_airframes(picks)
         self.state: CampaignState = snap.state if snap else scenario.new_state(seed=self.campaign_id)
+        if picks and snap is not None and (kept := scenario.squadrons_kept(self.state, picks)):
+            log.warning("[squadrons] settings are for new campaigns; this one keeps %s (--new starts over)", ", ".join(kept))
         if not self.state.seed:   # a save from before seeds
             self.state.seed = self.campaign_id
         self.bridge: Bridge | None = None

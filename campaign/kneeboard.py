@@ -329,7 +329,7 @@ def weather_lines(weather: dict[str, Any] | None, magvar: float) -> list[str]:
 
 def short_type(aircraft_type: str) -> str:
     """"FA-18C_hornet" -> "FA-18C"."""
-    return aircraft_type.split("_")[0]
+    return {"AV8BNA": "AV-8B", "F-4E-45MC": "F-4E"}.get(aircraft_type) or aircraft_type.split("_")[0]
 
 
 def labels(wps: list[Waypoint]) -> list[str]:

@@ -429,6 +429,7 @@ def make(jet: str, save: Path | None = SAVE, test: type[DamageTest] = DamageTest
     """The server on a new war of its own, and the test on it."""
     settings = load_settings(DEFAULT_CONFIG if DEFAULT_CONFIG.exists() else None)
     settings.server.see_all = True
+    settings.squadrons = {}   # its jets are the scenario's
     scenario = load_scenario("southern_syria")
     new_state = scenario.new_state
     scenario.new_state = lambda seed="": new_state(seed=SEED)

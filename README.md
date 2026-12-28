@@ -55,6 +55,10 @@ only inside that PC, so don't open that port to the internet.
 2. In DCS: **Multiplayer > New server**, and host `Missions\campaign-dev\campaign-southern_syria.miz` from your Saved Games folder
 3. The campaign server's window should show `HELLO mission` and `HELLO hooks`. Players can now join, and it loads each next mission by itself
 
+**Pick the players' squadrons:** before you start a campaign, open `config\campaign.toml` in a text editor and give any of `squadron_1` to
+`squadron_4` another airframe, such as `squadron_1 = "JF-17"`. The choices are listed there. A campaign that's under way keeps its
+squadrons: add `--new` to the command above to start over (the old save is kept).
+
 All settings and options can be found here: [docs/server.md](docs/server.md).
 
 ## The 3D briefing room (optional)

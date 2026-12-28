@@ -13,7 +13,7 @@ from __future__ import annotations
 import copy
 import logging
 
-from campaign import base_mission
+from campaign import airframes, base_mission
 from campaign.air_war import AirWar
 from campaign.ground_war import GroundWar, sides_from
 from campaign.intel import Intel
@@ -55,6 +55,23 @@ class SouthernSyria(Scenario):
     def new_state(self, seed: str = "") -> CampaignState:
         # Each campaign its own staging areas, bases and deployments (data/scenarios/*.toml lists the options).
         return build_state(self.sd, self.theater, seed=seed).state if seed else self.built.state
+
+    def choose_airframes(self, picks: dict[int, str]) -> None:
+        before = self.sd.squadrons
+        self.sd.squadrons = airframes.choose(before, picks)
+        self.built = build_state(self.sd, self.theater)
+        for n, q in enumerate(airframes.player_squadrons(self.sd.squadrons), 1):
+            log.info("Squadron %d: %s, %d aircraft, flies %s", n, q["name"], q["aircraft"], ", ".join(q["roles"]))
+        for job in airframes.missing_jobs(before, self.sd.squadrons, "blue"):
+            log.warning("No squadron left for %s: the coalition won't fly any (settings, [squadrons])", job)
+
+    def squadrons_kept(self, state: CampaignState, picks: dict[int, str]) -> list[str]:
+        kept = []
+        for n, q in enumerate(airframes.player_squadrons(self.sd.squadrons), 1):
+            sq = state.squadrons.get(q["id"])
+            if n in picks and sq is not None and airframes.find(picks[n]).type != sq.aircraft_type:
+                kept.append(f"squadron {n}, {sq.name}")
+        return kept
 
     def systems(self, engine: Engine) -> list[System]:
         def news(text: str) -> None:

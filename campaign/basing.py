@@ -34,7 +34,7 @@ log = logging.getLogger(__name__)
 # Runway needed to take off loaded for a mission, metres (approximate, with some margin).
 TAKEOFF_M: dict[str, float] = {
     "F-16C_50": 1000, "FA-18C_hornet": 1000, "F-15C": 900, "F-15ESE": 1300, "A-10C": 1200, "A-10C_2": 1200,
-    "AV8BNA": 500, "M-2000C": 1000, "F-4E-45MC": 1400, "F-5E-3": 1200, "F-14A-135-GR": 1200, "F-14B": 1000,
+    "AV8BNA": 500, "M-2000C": 1000, "F-4E-45MC": 1400, "F-5E-3": 1200, "F-14A-135-GR": 1200, "F-14B": 1000, "JF-17": 1000,
     "MiG-29A": 800, "MiG-29S": 800, "MiG-23MLD": 1000, "MiG-21Bis": 1100, "Su-27": 900, "Su-24M": 1400,
     "Su-17M4": 1300, "Su-25": 1000, "Su-25T": 1000, "MiG-25PD": 1400, "MiG-31": 1300,
     "E-3A": 2400, "A-50": 2200, "KJ-2000": 2200, "KC-135": 2400, "KC135MPRS": 2400, "IL-78M": 2200,

@@ -60,6 +60,16 @@ god_view_toggle = true
 # server and on every player's PC (a player without the mod can't join). docs/server.md, "The briefing room".
 briefing_room = true
 
+[squadrons]
+# The airframes players' squadrons fly, for a NEW campaign (start the server with --new): one that's
+# under way keeps what it has. "": the scenario's own, given here for southern_syria. Any of:
+#   F-16C   F/A-18C   A-10C   F-15E   F-15C   F-14B   AV-8B   F-4E   M-2000C   JF-17
+# What each flies, and what works only with some of them: docs/server.md, "Players' squadrons".
+squadron_1 = ""           # F-16C, 16 aircraft
+squadron_2 = ""           # F/A-18C, 12
+squadron_3 = ""           # A-10C, 12
+squadron_4 = ""           # F-15E, 12
+
 [bubble]
 # Ordinary ground formations exist in DCS while a player is within these distances.
 # They spawn inside ground_spawn_nm and despawn only once every player is beyond

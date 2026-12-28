@@ -61,7 +61,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import air_goals, combat, industry, replacements, routing, support, variety
+from . import air_goals, airframes, combat, industry, replacements, routing, support, variety
 from .basing import Basing
 from .air_war import AIRBORNE, AirWar, seg_dist
 from .bubble import strength
@@ -161,6 +161,10 @@ STRIKE_LOADOUT = {"Su-24M": "FAB-500*4,R-60M*2"}
 
 
 def pick_loadout(aircraft_type: str, mission: str) -> str:
+    frame = airframes.BY_TYPE.get(aircraft_type)
+    chosen = frame.loadouts.get("CAP" if mission in ("ESCORT", "INTERCEPT") else "CAS" if mission == "BAI" else mission) if frame else None
+    if chosen in loadouts(aircraft_type):
+        return chosen
     if mission == "STRIKE" and STRIKE_LOADOUT.get(aircraft_type) in loadouts(aircraft_type):
         return STRIKE_LOADOUT[aircraft_type]
     if mission == "DEAD" and DEAD_LOADOUT.get(aircraft_type) in loadouts(aircraft_type):

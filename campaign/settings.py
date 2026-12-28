@@ -6,11 +6,13 @@ silently fall back to a default.
 """
 from __future__ import annotations
 
+import re
 import tomllib
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from . import airframes
 from .bubble import NM, BubbleConfig
 
 # TOML key in [bubble] -> (BubbleConfig field, multiplier to engine units)
@@ -217,16 +219,38 @@ def server_config(section: dict[str, Any], base: ServerConfig | None = None) -> 
         raise SettingsError(f"[server]: {e}") from e
 
 
+# ---------- [squadrons] ----------
+
+def squadron_picks(section: dict[str, Any]) -> dict[int, str]:
+    """A ``[squadrons]`` table: player squadron number -> airframe. "" leaves the scenario's."""
+    out: dict[int, str] = {}
+    for key, value in section.items():
+        m = re.fullmatch(r"squadron_([1-9]\d*)", key)
+        if m is None:
+            raise SettingsError(f"unknown [squadrons] setting: {key}; they're squadron_1, squadron_2...")
+        if not isinstance(value, str):
+            raise SettingsError(f"[squadrons] {key} must be an airframe in quotes, got {value!r}")
+        if value.strip():
+            try:
+                airframes.find(value)
+            except ValueError as e:
+                raise SettingsError(f"[squadrons] {key}: {e}") from e
+            out[int(m[1])] = value
+    return out
+
+
 @dataclass
 class Settings:
     server: ServerConfig
     bubble: BubbleConfig
+    squadrons: dict[int, str] = field(default_factory=dict)   # airframes for a new campaign's player squadrons
 
 
 def load_settings(path: Path | None) -> Settings:
     """The whole settings file; without one, the defaults. Unknown sections are an error too."""
     doc = _read(path) if path else {}
-    unknown = set(doc) - {"server", "bubble"}
+    unknown = set(doc) - {"server", "bubble", "squadrons"}
     if unknown:
-        raise SettingsError(f"unknown sections: {', '.join(sorted(unknown))}; known: server, bubble")
-    return Settings(server=server_config(doc.get("server", {})), bubble=bubble_config(doc.get("bubble", {})))
+        raise SettingsError(f"unknown sections: {', '.join(sorted(unknown))}; known: server, bubble, squadrons")
+    return Settings(server=server_config(doc.get("server", {})), bubble=bubble_config(doc.get("bubble", {})),
+                    squadrons=squadron_picks(doc.get("squadrons", {})))
