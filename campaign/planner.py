@@ -13,7 +13,10 @@
 - **Size.** Each squadron flies ``SORTIES_PER_DAY`` sorties per aircraft per day for its side's air
   posture, scaled by its base's runway and (for a side that fights by attrition) by how well its
   trade with the enemy is going (``AirWar.attrition_ok``).
-- **What.** Missions are scored and the best flown while there are aircraft:
+- **Shares.** An offensive side divides those sorties between the kinds of work (``SHARES``: air defence,
+  ground attack, strikes, recon). Each kind saves what it doesn't fly (up to ``CARRY``; what's over that
+  goes to the best of the rest). Strikes save up for a big package, and are planned first when they've enough.
+- **What.** Missions are scored and, in each kind, the best flown while it has sorties:
   - offensive (blue here): CAP over the front, CAS over battles and ahead of its own attacks,
     interdiction of enemy columns moving up and of formations massed at the front, strikes on
     enemy airbases, and DEAD against air defences near the front and those that stopped a
@@ -25,7 +28,9 @@
   if a SAM site covers its way in or its target, and an escort if enemy fighters can reach it.
   SEAD (anti-radiation missiles) only flies with a package, to keep the sites' heads down while
   it passes; a DEAD package (guided bombs) goes after one site to destroy it, with its own SEAD
-  against that site, which doesn't count against its way in (backlog item 51).
+  against that site, which doesn't count against its way in (backlog item 51). A strike package takes up
+  to ``STRIKE_FLIGHTS`` strike flights with the one SEAD flight and escort, on its target and those near it.
+- **Goals.** An offensive side's strikes work towards one thing for days (campaign/air_goals.py).
 - **Routes (backlog items 45, 46):** round the enemy's SAM rings (campaign/routing.py). The IP,
   ``IP_M`` from the target, is on the side the way in is least exposed from; the package meets at
   a rendezvous (RV) ``RV_BACK_M`` back along that way, clear of the rings and over our ground
@@ -56,7 +61,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import combat, industry, replacements, routing, support, variety
+from . import air_goals, combat, industry, replacements, routing, support, variety
 from .basing import Basing
 from .air_war import AIRBORNE, AirWar, seg_dist
 from .bubble import strength
@@ -92,6 +97,18 @@ MAX_RISK = 0.15              # tasks riskier than this (summed shot-down chances
 SORTIES_PER_DAY = {"offensive": 2.5, "defensive": 2.0, "cautious": 1.2}
 # The opening's first hour has this many more hours' sorties to fly (planned and saved up for).
 OPENING_EXTRA_H = {"offensive": 2.0, "defensive": 1.0, "cautious": 0.0}
+# How an offensive side divides its sorties between the kinds of work (docs/planner.md): each kind earns its
+# share every hour, and what it doesn't fly it saves. Without shares the best scored tasks take everything, and
+# strikes, whose targets can wait, came last every hour. A side not listed has one purse for it all.
+KINDS = {"CAP": "air", "CAS": "ground", "BAI": "ground", "STRIKE": "strike", "DEAD": "strike", "RECON": "recon"}
+SHARES = {"offensive": {"air": 0.46, "ground": 0.22, "strike": 0.25, "recon": 0.07}}
+OPENING_SHARES = {"offensive": {"air": 0.35, "ground": 0.12, "strike": 0.48, "recon": 0.05}}
+CARRY = {"strike": 8.0}      # the most a kind saves up, in aircraft (4 for the rest); what's over it any kind may fly
+STRIKE_FROM = 4              # strikes go once this much is saved...
+STRIKE_BORROW = 4            # ... and may take this much of the hours to come: a big package now and then, not a small one often
+STRIKE_FLIGHTS = 3           # the most strike flights in one package, sharing its SEAD and escort
+STRIKE_NEAR_M = 25_000.0     # their targets are this near its first one's
+STRIKE_APART_S = 120.0       # and they're on target this far apart
 ALT_M = {"CAP": 26_000 * FT, "ESCORT": 24_000 * FT, "CAS": 16_000 * FT, "BAI": 16_000 * FT,
          "STRIKE": 22_000 * FT, "SEAD": 20_000 * FT, "DEAD": 20_000 * FT, "RECON": 18_000 * FT}
 ROLE = {"CAP": "CAP", "ESCORT": "CAP", "CAS": "CAS", "BAI": "CAS", "STRIKE": "STRIKE", "SEAD": "SEAD", "DEAD": "STRIKE",
@@ -173,6 +190,7 @@ class Task:
     sead: bool = False    # may need SEAD (offensive side)
     escort: bool = False
     params: dict = field(default_factory=dict)
+    near: list["Task"] = field(default_factory=list)   # the other strikes its package may take on as well
     lead_s: float = 0.0   # want the time on target at least this long after takeoff slot start
 
 
@@ -214,10 +232,12 @@ class Planner:
         self.air = air
         self.seed = seed
         self.planned_until: dict[Side, float] = {}
-        self.carry: dict[Side, float] = defaultdict(float)
+        # What each kind of work (SHARES; "all": a side without) has saved, in aircraft.
+        self.carry: dict[Side, dict[str, float]] = defaultdict(dict)
         self.h_hour: dict[Side, float] = {}       # the opening's: no package on target before it
         self.counter = 0
         self.support = support.Support(self)
+        self.goals = air_goals.AirGoals(self)     # what its strikes work towards
         self.basing = Basing(self)                # cratered runways: who can fly, who moves
         air.can_fly = self.basing.can_fly
         # Per side: enemy SAM sites that stopped a package (too dangerous, no way in), and the
@@ -229,12 +249,19 @@ class Planner:
 
     def export(self) -> dict[str, Any]:
         return {"planned_until": {s.name: t for s, t in self.planned_until.items()},
-                "carry": {s.name: c for s, c in self.carry.items()}, "counter": self.counter,
+                "carry": {s.name: dict(c) for s, c in self.carry.items()}, "counter": self.counter,
+                "goals": self.goals.export(),
                 "h_hour": {s.name: t for s, t in self.h_hour.items()}}
 
     def restore(self, data: dict[str, Any]) -> None:
         self.planned_until = {Side[k]: float(v) for k, v in (data.get("planned_until") or {}).items()}
-        self.carry = defaultdict(float, {Side[k]: float(v) for k, v in (data.get("carry") or {}).items()})
+        self.carry = defaultdict(dict)
+        for k, v in (data.get("carry") or {}).items():
+            side = Side[k]
+            if not isinstance(v, dict):   # a save from before the shares: one number for it all
+                v = {kind: float(v) * share for kind, share in self.shares(side).items()}
+            self.carry[side] = {str(kind): float(c) for kind, c in v.items()}
+        self.goals.restore(data.get("goals"))
         self.counter = int(data.get("counter", 0))
         self.h_hour = {Side[k]: float(v) for k, v in (data.get("h_hour") or {}).items()}
 
@@ -292,15 +319,29 @@ class Planner:
         keep = ALERT if self.postures.get(sq.side) == "defensive" and "CAP" in sq.roles else 0
         return max(0, sq.aircraft_ready - reserved[sq.id] - keep)
 
+    def shares(self, side: Side, opening: bool = False) -> dict[str, float]:
+        return (OPENING_SHARES if opening else SHARES).get(self.postures.get(side, ""), {"all": 1.0})
+
+    def kind(self, side: Side, mission: str) -> str:
+        """The kind of work whose sorties a package of this main mission flies."""
+        kind = KINDS.get(mission, "air")
+        return kind if kind in self.shares(side) else "all"
+
+    def refund(self, side: Side, mission: str, n: int) -> None:
+        """``n`` aircraft of a package (its main ``mission``) didn't go: theirs to fly another way."""
+        purse, kind = self.carry[side], self.kind(side, mission)
+        purse[kind] = purse.get(kind, 0.0) + n
+
     def squadron_for(self, side: Side, mission: str, target: Pos, n: int, reserved: dict[str, int],
-                     ing: "Ingress | None" = None, when: float | None = None) -> Squadron | None:
+                     ing: "Ingress | None" = None, when: float | None = None,
+                     only: Squadron | None = None) -> Squadron | None:
         """The best squadron for the mission with ``n`` aircraft free that can fly the whole sortie
         on its fuel (``sortie_m`` within twice its type's combat radius). With ``ing`` (the
         package's way in), only one whose own way to the RV is clear enough (``ROUTE_MAX``): the
         best fit first, then the cheapest way to the RV; so the best aircraft for the job goes
         when it can join the package, and a closer one when it can't. Without, the nearest.
         With ``when`` (its takeoff), a tanker of its kind on its way out (campaign/support.py)
-        gives it ``support.TANKER_FACTOR`` times the range."""
+        gives it ``support.TANKER_FACTOR`` times the range. ``only``: that squadron or none."""
         role = ROLE[mission]
 
         def fit(sq: Squadron) -> float:
@@ -310,7 +351,7 @@ class Planner:
             return {"CAP": t.a2a, "ESCORT": t.a2a, "SEAD": t.sead, "DEAD": t.dead}.get(mission, t.cas_kills)
 
         options = [sq for sq in self.state.squadrons.values() if sq.side is side and role in sq.roles
-                   and self.available(sq, reserved) >= n and self.basing.can_fly(sq, when)
+                   and only in (None, sq) and self.available(sq, reserved) >= n and self.basing.can_fly(sq, when)
                    and (mission != "SEAD" or combat.atype(sq.aircraft_type).sead > 0)
                    and (mission != "DEAD" or combat.atype(sq.aircraft_type).dead > 0)]
         if ing is not None:
@@ -376,8 +417,8 @@ class Planner:
         return out
 
     def held(self, side: Side, target_id: str) -> bool:
-        """Struck, the result unknown: not again yet (``Intel.held``)."""
-        return self.intel is not None and self.intel.held(side, target_id)
+        """Struck, the result unknown: not again yet (``Intel.held``), but for a goal's depot (``AirGoals.presses``)."""
+        return self.intel is not None and not self.goals.presses(side, target_id) and self.intel.held(side, target_id)
 
     def recon_tasks(self, side: Side) -> list[Task]:
         """A look at each struck target whose result is unknown (item 28), if the side has
@@ -434,38 +475,97 @@ class Planner:
         factor = 1.0 if posture == "offensive" else self.air.attrition_ok(side)
         hourly = factor * sum(self.size(sq) * rate / 24 * self.runway(sq) * self.supplies(sq) for sq in squadrons
                               if self.basing.can_fly(sq, s0))
-        budget = self.carry[side] + hourly * (1 + (OPENING_EXTRA_H.get(posture, 0.0) if opening else 0.0))
+        shares = self.shares(side, opening)
+        earned = hourly * (1 + (OPENING_EXTRA_H.get(posture, 0.0) if opening else 0.0))
+        purse = self.carry[side]
+        for kind, share in shares.items():
+            purse[kind] = purse.get(kind, 0.0) + earned * share
         tasks = self.offensive_tasks(side) if posture == "offensive" else self.defensive_tasks(side)
         tasks += self.recon_tasks(side)
         tasks += self.support.cover_tasks(side, s0)
         tasks += self.support.escort_tasks(side, s0, s1)
         sites = self.enemy_sites(side)
+        if "strike" in shares:
+            goal = self.goals.step(side, tasks, lambda t: self.risk(side, t, sites))
+            for t in tasks:   # before its risk: what's in the goal's way is worth as much (``block``)
+                if goal is not None and t.mission in ("STRIKE", "RECON") and t.target_id in goal.targets:
+                    t.score += air_goals.GOAL_SCORE
         for t in tasks:
             r = self.risk(side, t, sites)
             if r > MAX_RISK and t.mission != "DEAD":
                 self.block(side, t, sites)
             t.score = -1 if r > MAX_RISK else t.score / (1 + RISK_WEIGHT * r) * self.lean(side, t)
-        tasks = [t for t in tasks if t.score > 0]
+        tasks = sorted((t for t in tasks if t.score > 0), key=lambda t: (-t.score, t.mission, t.target_id))
+        if "strike" in shares:
+            self._pair(side, tasks)
+            # The support's cover, then the strikes that have saved up enough: their SEAD and escort come from
+            # the squadrons that fly everything else, so the hour's other work goes round them.
+            tasks.sort(key=lambda t: 0 if t.score >= support.COVER_SCORE / 2 and t.target_id == "support_cover"
+                       else 1 if KINDS.get(t.mission) == "strike" else 2)
         flown: list[str] = []
         skipped: list[str] = []
+        waiting: list[Task] = []
+        struck: set[str] = set()     # a shared package took them on
         k = 0
-        for task in sorted(tasks, key=lambda t: (-t.score, t.mission, t.target_id)):
-            used = 0
-            if budget >= 2:
-                takeoff = s0 + (k * SPACING_S) % SLOT_S
-                used = self._package(side, task, takeoff, reserved, budget)
+
+        def fly(task: Task, budget: float, borrow: float) -> int:
+            nonlocal k
+            n0 = set(self.state.flights)
+            used = self._package(side, task, s0 + (k * SPACING_S) % SLOT_S, reserved, budget, borrow)
             if used:
-                budget -= used
                 k += 1
                 flown.append(f"{'ESCORT' if 'escort_of' in task.params else task.mission} {self._name(task)}")
-            elif "escort_of" in task.params:
+                if task.mission == "STRIKE":
+                    for f in [self.state.flights[i] for i in self.state.flights.keys() - n0]:
+                        if f.mission == "STRIKE":
+                            struck.add(self.state.target_id(f))
+                            self.goals.struck(side, self.state.target_id(f))
+            return used
+
+        for task in tasks:
+            if task.mission == "STRIKE" and task.target_id in struck:
+                continue
+            kind = self.kind(side, task.mission)
+            strike = kind == "strike"
+            if purse[kind] < (STRIKE_FROM if strike else 2):
+                waiting.append(task)
+                continue
+            used = fly(task, purse[kind], STRIKE_BORROW if strike else BORROW)
+            purse[kind] -= used
+            if not used and "escort_of" in task.params:
                 skipped.append(self._name(task))
-        self.carry[side] = max(-BORROW, min(budget, 4.0))
+        # What a kind has saved beyond its limit goes to the best of what's left, whatever kind it is.
+        spare = 0.0
+        for kind in shares:
+            over = max(0.0, purse[kind] - CARRY.get(kind, 4.0))
+            purse[kind] -= over
+            spare += over
+        if len(shares) == 1:
+            spare = 0.0
+        for task in sorted(waiting, key=lambda t: (-t.score, t.mission, t.target_id)):
+            used = fly(task, spare, 0) if spare >= 2 and task.target_id not in struck else 0
+            spare -= used
+            if not used and "escort_of" in task.params:
+                skipped.append(self._name(task))
+        for kind in shares:
+            purse[kind] = max(-float(STRIKE_BORROW if kind == "strike" else BORROW), purse[kind])
+        if spare > 0 and "strike" in shares:     # nothing else could fly it now: it's not lost
+            purse["ground"] = min(purse["ground"] + spare, 2 * CARRY.get("ground", 4.0))
         if flown:
             log.info("PLAN %s T+%dh: %s", side.name.lower(), int(s0 // 3600), ", ".join(flown))
         if skipped:
             log.info("PLAN %s T+%dh: %s skipped (the fighters went to higher tasks, or none could go)",
                      side.name.lower(), int(s0 // 3600), ", ".join(skipped))
+
+    def _pair(self, side: Side, tasks: list[Task]) -> None:
+        """What else each strike's package may take on: the strikes near its target, best first, that no SAM site
+        covers but those over its own (its SEAD is for one place)."""
+        strikes = [t for t in tasks if t.mission == "STRIKE"]
+        th = self.threats(side)
+        rings = {t.target_id: {r.id for r in th.covering([t.target])} for t in strikes}
+        for t in strikes:
+            t.near = [x for x in strikes if x is not t and _d(x.target, t.target) <= STRIKE_NEAR_M
+                      and rings[x.target_id] <= rings[t.target_id]]
 
     def lean(self, side: Side, task: Task) -> float:
         """This campaign's preference for a task's target (the same all campaign), as a factor."""
@@ -566,7 +666,7 @@ class Planner:
         for score, u in sorted(dead, key=lambda p: (-p[0], p[1].id))[:DEAD_PER_SLOT]:
             tasks.append(Task(score, "DEAD", u.pos, u.id, sead=True, escort=escort,
                               params={"site": u.id, "radius_m": DEAD_RADIUS_M}))
-        return self._dedupe(tasks)
+        return self._dedupe(tasks, side)
 
     def convoy_tasks(self, side: Side, near_only: bool = False) -> list[Task]:
         """BAI on the enemy's supply columns on the road (item 44), worth what they carry, if they'll
@@ -619,6 +719,21 @@ class Planner:
                               sead=True, escort=bool(self.enemy_fighters(side))))
         return tasks
 
+    def supply_bridges(self, side: Side, depot: str) -> list[str]:
+        """The bridges on the enemy's supply roads from a depot to the formations it supplies, the most needed first."""
+        enemy = _enemy(side)
+        sources = self.gw.sources(enemy)
+        need: dict[str, float] = defaultdict(float)
+        for u in self.gw.maneuver(enemy):
+            if not u.location_id or u.route or self.gw.supplier(u.location_id, sources)[0] != depot or not self.gw.by_road(u, depot):
+                continue
+            path = self.gw.path(depot, u.location_id, enemy) or []
+            for a, b in zip(path, path[1:]):
+                ln = self.gw.g.links.get((a, b)) or self.gw.g.links.get((b, a))
+                for br in (ln.via if ln else ()):
+                    need[br] += self.gw.fighter(u).power()
+        return sorted(need, key=lambda b: (-need[b], b))
+
     def site_tasks(self, side: Side) -> list[Task]:
         """STRIKEs on the enemy's industry (item 15, campaign/industry.py): each worth what the enemy gets
         from it, as much of it as the side believes still works."""
@@ -644,6 +759,9 @@ class Planner:
                 src, _ = self.gw.supplier(u.location_id, sources)
                 if src is not None and self.objs[src].type is ObjectiveType.DEPOT:
                     fed[src] += self.gw.fighter(u).power()
+        for oid, os_ in self.state.objectives.items():   # hurt, its formations go to the next one: a goal's is kept down
+            if os_.owner is enemy and self.goals.presses(side, oid):
+                fed[oid] += 0.0
         tasks = []
         for oid in sorted(fed):
             seen = self.intel.believed(side, oid) if self.intel is not None else None
@@ -703,7 +821,7 @@ class Planner:
             if u.route and self.air.owner_near(u.pos) is side:
                 exposed = not self.covered(enemy, u.pos)
                 tasks.append(Task(5 if exposed else 2, "BAI", u.pos, u.id, escort=not exposed, params={"moving": True}))
-        return self._dedupe(tasks)
+        return self._dedupe(tasks, side)
 
     def risk(self, side: Side, task: Task, sites: list) -> float:
         """Summed SAM shot-down chances on the way to a task's target and there, from the side's
@@ -758,19 +876,23 @@ class Planner:
                     return True
         return False
 
-    def _dedupe(self, tasks: list[Task]) -> list[Task]:
+    def _dedupe(self, tasks: list[Task], side: Side) -> list[Task]:
         """At most one task per target and mission; skip targets already planned for in the horizon."""
-        planned = {(p.target_id, self.state.flights[p.flight_ids[0]].mission) for p in self.state.packages.values()
-                   if p.flight_ids and p.flight_ids[0] in self.state.flights
-                   and self.state.flights[p.flight_ids[0]].state is FlightState.PLANNED}
+        planned = set()
+        for f in self.state.flights.values():
+            # A strike until it's been: once it has struck, the target's ``held`` until someone has looked.
+            going = f.state not in (FlightState.EGRESS, FlightState.LANDED, FlightState.LOST) \
+                if f.mission in ("STRIKE", "DEAD") else f.state is FlightState.PLANNED
+            if going:
+                planned.add((self.state.target_id(f), f.mission))
         out, seen = [], set()
         for t in sorted(tasks, key=lambda t: -t.score):
             key = (t.target_id, t.mission)
             if key in seen:
                 continue
             seen.add(key)
-            # Already planned: still worth a second flight only for the very top (CAS over battles, CAP).
-            if key in planned and t.mission not in ("CAP",):
+            # Already planned: still worth a second one only for a CAP, and a goal's depot.
+            if key in planned and t.mission != "CAP" and not self.goals.presses(side, t.target_id):
                 continue
             out.append(t)
         return out
@@ -837,7 +959,8 @@ class Planner:
                 return first if first is not None else rv
             back = min(total, back + 5000.0)
 
-    def _package(self, side: Side, task: Task, takeoff: float, reserved: dict[str, int], budget: float) -> int:
+    def _package(self, side: Side, task: Task, takeoff: float, reserved: dict[str, int], budget: float,
+                 borrow: float = BORROW) -> int:
         th_all = self.threats(side)
         # A DEAD package's own SEAD keeps its target's head down: its ring isn't in the way.
         # So does a RECON package's over the site it looks at.
@@ -877,10 +1000,10 @@ class Planner:
                                                       combat.SAM_TYPES[p[1]].pk, -_d(p[0].pos, task.target), p[0].id))[0]
         escort = task.escort
         # Short of aircraft this hour: the escort goes first, then SEAD (and then maybe the package).
-        # A package may borrow up to BORROW aircraft from the next hour.
-        if escort and task.n + (2 if sead_site else 0) + 2 > budget + BORROW:
+        # A package may borrow up to ``borrow`` aircraft from the next hours.
+        if escort and task.n + (2 if sead_site else 0) + 2 > budget + borrow:
             escort = False
-        sead_short = sead_site is not None and task.n + 2 > budget + BORROW
+        sead_short = sead_site is not None and task.n + 2 > budget + borrow
         reserved_try = defaultdict(int, reserved)
         reserved_try[main_sq.id] += task.n
         sead_sq = self.squadron_for(side, "SEAD", sead_site.pos, 2, reserved_try, ing, takeoff) if sead_site else None
@@ -896,12 +1019,18 @@ class Planner:
                 if task.mission != "DEAD" and sead_site.id != task.target_id:
                     self.block(side, task, [], routing.Ring(sead_site.pos, 0, 0, sead_site.id))
                 return 0   # too dangerous without SEAD
+        more = self._more_strikes(side, task, main_sq, reserved_try, ing, takeoff,
+                                  budget + borrow - task.n - 2 * bool(sead_sq) - 2 * bool(esc_sq))
         self.counter += 1
         pid = f"pkg_{side.name.lower()}_{self.counter}"
         pkg = Package(pid, side, task.target_id, 0.0, [])
         self.state.packages[pid] = pkg
         mission = "ESCORT" if "escort_of" in task.params else task.mission
         flights = [self._flight(pkg, main_sq, mission, task.target, task.n, task.params, ing)]
+        for t in more:
+            f = self._flight(pkg, main_sq, "STRIKE", t.target, t.n, t.params, ing)
+            f.target_id = t.target_id if t.target_id != task.target_id else ""
+            flights.append(f)
         if sead_sq:
             flights.append(self._flight(pkg, sead_sq, "SEAD", sead_site.pos, 2, {"radius_m": 15_000}, ing))
         if esc_sq:
@@ -913,8 +1042,8 @@ class Planner:
             tot = float(task.params["arrive_at"])
         elif task.mission != "CAP":                     # the opening: not on target before H-hour
             tot = max(tot, self.h_hour.get(side, tot))
-        for f in flights:
-            early = 120 if f.mission == "SEAD" else 0
+        for i, f in enumerate(flights):
+            early = 120 if f.mission == "SEAD" else -STRIKE_APART_S * i if 0 < i <= len(more) else 0
             f.takeoff_time = tot - early - self._to_target(f, speed)
         shift = max(0.0, self.state.clock + LEAD_S / 3 - min(f.takeoff_time for f in flights))
         if task.params.get("moving"):
@@ -927,6 +1056,31 @@ class Planner:
             f.tanker = tk.id if tk else ""
         pkg.tot = tot + shift
         return sum(f.aircraft for f in flights)
+
+    def _more_strikes(self, side: Side, task: Task, sq: Squadron, reserved: dict[str, int], ing: "Ingress | None",
+                      takeoff: float, room: float) -> list[Task]:
+        """The other strike flights of a shared package, from the same squadron, for ``room`` aircraft: all on the
+        same target if it's the air goal's, else a second one on an airbase (two jets don't close a
+        runway), then the targets near it (``Task.near``), then the same one again."""
+        if task.mission != "STRIKE" or KINDS["STRIKE"] not in self.shares(side) or ing is None:
+            return []
+        same = [task] * (STRIKE_FLIGHTS - 1)
+        o = self.objs.get(task.target_id)
+        goal = self.state.air_goals.get(side)
+        first = len(same) if goal is not None and task.target_id in goal.targets \
+            else 1 if o is not None and o.type is ObjectiveType.AIRBASE else 0
+        if o is not None and o.type is ObjectiveType.BRIDGE:
+            same, first = same[:1], min(first, 1)
+        out: list[Task] = []
+        for t in same[:first] + task.near + same[first:]:
+            if len(out) >= STRIKE_FLIGHTS - 1 or room < t.n:
+                break
+            if self.squadron_for(side, "STRIKE", t.target, t.n, reserved, ing, takeoff, only=sq) is None:
+                continue
+            reserved[sq.id] += t.n
+            room -= t.n
+            out.append(t)
+        return out
 
     def _aim_moving(self, f: Flight, task: Task, tot: float) -> None:
         u = self.state.ground_units.get(task.target_id)

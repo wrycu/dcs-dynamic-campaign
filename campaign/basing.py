@@ -238,12 +238,14 @@ class Basing:
             sq = self.state.squadrons.get(f.squadron_id)
             if sq is not None and f.mission != "FERRY" and self._idle(f) and not self.can_fly(sq, f.takeoff_time):
                 bad.add(f.package_id)
+        mains = {p.id: self.state.flights[p.flight_ids[0]].mission for p in self.state.packages.values()
+                 if p.id in bad and p.flight_ids and p.flight_ids[0] in self.state.flights}
         for f in [f for f in self.state.flights.values() if f.package_id in bad and self._idle(f)]:
             sq = self.state.squadrons[f.squadron_id]
             log.info("AIR %s %s cancelled: %s", f.callsign, f.mission,
                      "its runway is cratered" if not self.can_fly(sq, f.takeoff_time) else "its package can't go")
             if not support.is_support(sq):
-                self.p.carry[sq.side] += f.aircraft   # to fly another way
+                self.p.refund(sq.side, mains.get(f.package_id, f.mission), f.aircraft)   # to fly another way
             self.p.air._drop(f)
 
     def _redirect(self, sq: Squadron, to: str) -> None:

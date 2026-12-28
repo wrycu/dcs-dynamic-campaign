@@ -235,7 +235,7 @@ class Debriefs:
                         if u.side is not side and u.role is GroundRole.SAM and strength(u) > 0]
                 tid = min(((m, i) for m, i in near if m <= SITE_FIND_M), default=(0, ""))[1]
         else:
-            tid = pkg.target_id
+            tid = self.state.target_id(f)
         name = self.name_of(f) or (self.intel._name(tid) if self.intel is not None and tid else tid) or "the target"
         if f.mission == "CAS" and tid not in self.state.ground_units:
             return [Target(f"enemy forces at {name}")]

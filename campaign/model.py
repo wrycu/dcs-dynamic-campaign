@@ -430,6 +430,9 @@ class Flight:
     pylons: dict[str, str] | None = None
     # Its radio frequency, MHz (campaign/comms.py; blue only). 0: none yet.
     freq_mhz: float = 0.0
+    # What it attacks, when that isn't its package's target: the other strike flights of a shared package
+    # (campaign/planner.py). "": the package's (``CampaignState.target_id``).
+    target_id: str = ""
     # DCS stopped with players in its jets: it's PLANNED and committed again until they're back (server.py ``interrupted``).
     resume: Resume | None = None
 
@@ -447,6 +450,18 @@ class Package:
     tot: float
     flight_ids: list[str]
     freq_mhz: float = 0.0   # its radio frequency, MHz (campaign/comms.py; blue only). 0: none yet
+
+
+@dataclass
+class AirGoal:
+    """What a side's strikes are working towards for days (campaign/air_goals.py)."""
+    kind: str                 # "airbase", "supply", "industry"
+    targets: list[str]        # objective ids; the first gives it its name
+    text: str                 # "Shut down An Nasiriyah airbase"
+    since: float              # campaign clock
+    held_s: float = 0.0       # how long it's been done, as the side believes
+    seen_at: float = 0.0      # when that was last looked at
+    strike_at: float = 0.0    # the last time a strike was planned for it (``since`` at first)
 
 
 @dataclass
@@ -599,6 +614,7 @@ class CampaignState:
     atos: dict[Side, ATO] = field(default_factory=dict)
     pilots: dict[str, Pilot] = field(default_factory=dict)
     event_log: list[Event] = field(default_factory=list)
+    air_goals: dict[Side, AirGoal] = field(default_factory=dict)
     # The session mission the server last built for committed flights (campaign/session.py), and
     # how many it has built (they alternate between two file names).
     session_mission: str | None = None
@@ -615,6 +631,11 @@ class CampaignState:
             if sq is not None and not f.airframes and f.aircraft > 0 and f.state in OUT:
                 f.airframes = [sq.add_airframe(AirframeState.FLYING).n for _ in range(f.aircraft)]
         self.number_squadrons()
+
+    def target_id(self, f: Flight) -> str:
+        """What a flight's package sent it to attack: its own target, else the package's; "" for neither."""
+        pkg = self.packages.get(f.package_id)
+        return f.target_id or (pkg.target_id if pkg is not None else "")
 
     def number_squadrons(self) -> None:
         """Each squadron without a tail prefix gets the next free one on its side: "1", "2", ..."""

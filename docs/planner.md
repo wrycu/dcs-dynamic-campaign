@@ -57,6 +57,12 @@ to shoot it down.
   offensive side, 1 for a defensive one, none for a cautious one (`OPENING_EXTRA_H`). Southern
   Syria, seed 1: blue's support up at T+0:01 (H-hour T+0:06), its CAPs and first strike off at
   T+0:06, two strikes with SEAD and escort on target at T+0:31 and T+0:40, CAS at T+0:49.
+- **Shares (2026-12-28):** an offensive side divides its sorties between the kinds of work, and each saves
+  what it doesn't fly: air defence (CAPs, the AWACS's escort) 46%, ground attack (CAS, BAI) 22%, strikes and DEAD 25%,
+  recon 7% (`SHARES`; the opening is heavier on strikes, `OPENING_SHARES`). SEAD and escorts count in their
+  package's share. Before, all shared one purse, best score first: the patrols (about 4 of 7 aircraft
+  an hour) and ground attack took it all, and strikes scored last, so the F-15Es sat idle. A
+  defensive side still has one purse: its work is what the enemy brings.
 - **Clock:** the war runs at 1× while players fly (D1), so the plan only needs to look a few hours
   ahead. Item 42 (faster war while players are picking) comes later.
 
@@ -107,6 +113,19 @@ here; "cautious" or "offensive" elsewhere), so the same planner can play other k
 - **A package** is one target and one time on target (TOT): the main flight, plus SEAD if its
   route or target is inside a known SAM envelope, plus an escort if enemy fighters can reach it.
   SEAD arrives 2 minutes before the TOT and an escort with the main flight.
+- **Shared strike packages (2026-12-28):** strikes save up for a big package every few hours rather than
+  small ones often: up to 3 strike flights of one squadron with one SEAD flight and one escort, two minutes
+  apart over the target. The others attack the same target or ones within 25 km that no other SAM site
+  covers; each has its own (`Flight.target_id`) on the map, the kneeboard and in its debrief.
+- **Air goals (2026-12-28, `campaign/air_goals.py`):** an offensive side's strikes work towards one thing
+  for days: shut down an airbase (24 h with its runway cut or its squadrons gone), cut a depot's
+  supply (the depot and the bridges on its roads, 12 h), or knock out some industry. The goal's targets, and
+  recon of them, come first, and the whole package goes on one. A supply goal's depot is struck again without
+  waiting for the last result: it's restocked faster than that. All by what the side believes. Its
+  players see it on the war map and in the news, history and flight details ("Part of: ...").
+  Measured offline (Southern Syria, 8 wars, 5 days, before and after): strike sorties about 5 to 22 a day; 21 goals
+  done, 2 called off, 1 taken by the army; blue lost about 13 aircraft against 12, red 25 against 15; ground
+  held the same. The cost: a CAP over the front 60-70% of the time (80%), an AWACS escorted about half (95%).
 - **Flights** are 2-ships (strikes up to 4), from a squadron with the role and ready aircraft, at
   the squadron's base. Each gets its flight number when it's planned (`Flight.number`): blue a
   callsign of its own among the side's flights still planned or flying (Enfield 1 to Pontiac 9),

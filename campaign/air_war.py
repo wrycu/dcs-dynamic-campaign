@@ -387,9 +387,12 @@ class AirWar:
         ab = next((oid for oid, o in self.objs.items() if o.type is ObjectiveType.AIRBASE and _d(o.pos, wp.pos) < 3_000
                    and self.state.objectives.get(oid) and self.state.objectives[oid].owner is _enemy(side)), None)
         if ab is None:
-            place = next((oid for oid, o in self.objs.items() if o.type in damage.LASTING and o.features
-                          and _d(o.pos, wp.pos) < (500 if o.type is ObjectiveType.BRIDGE else 1_500)
-                          and oid in self.state.objectives), None)
+            # Its own target, else the nearest: some sites stand side by side (a refinery and its fuel depot).
+            mine = self.state.target_id(f)
+            place = min((oid for oid, o in self.objs.items() if o.type in damage.LASTING and o.features
+                         and _d(o.pos, wp.pos) < (500 if o.type is ObjectiveType.BRIDGE else 1_500)
+                         and oid in self.state.objectives),
+                        key=lambda oid: (oid != mine, _d(self.objs[oid].pos, wp.pos), oid), default=None)
             if place is not None and self.objs[place].type is ObjectiveType.BRIDGE:
                 self._bomb_bridge(f, place, rng)
                 return

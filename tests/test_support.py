@@ -175,6 +175,7 @@ class SupportTests(unittest.TestCase):
         self.assertNotIn(aw.id, self.s.air.cooldown)
 
     def test_a_cap_covers_the_tracks_every_other_hour(self):
+        self.planner.carry[Side.BLUE]["air"] = 4.0     # so small a side saves up for one
         self.planner.plan_slot(Side.BLUE, 0.0, SLOT_S)
         cover = [p for p in self.s.state.packages.values() if p.target_id == "support_cover"]
         self.assertEqual(len(cover), 1)

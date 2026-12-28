@@ -42,7 +42,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Iterable
 
-from . import damage, industry
+from . import air_goals, damage, industry
 from . import messages as msg
 from .bubble import strength
 from .catalog import THREAT_RANGE_M, flight_cruise_ms, flyable_types, module_for, threat_range
@@ -577,7 +577,8 @@ class Picture:
                    or (f.mission == "ESCORT" and w.params.get("target"))), None)
         if wp is None:
             return None
-        main = self.target_name(pkg.target_id) if pkg else ""
+        tid = f.target_id or (pkg.target_id if pkg else "")     # a shared package's flights have their own
+        main = self.target_name(tid)
         if f.mission in ("SEAD", "DEAD"):
             mine = self.st.ground_units.get(str(wp.params.get("site", "")))
             sites = [mine] if mine is not None and strength(mine) > 0 else [
@@ -587,11 +588,28 @@ class Picture:
                 u = min(sites, key=lambda u: math.hypot(u.pos.x - wp.pos.x, u.pos.y - wp.pos.y))
                 return u.pos, f"{sam_name(u)} site" + (f" near {self.near(u.pos)}" if self.near(u.pos) else "")
             return wp.pos, "air defence" + (f" near {self.near(wp.pos)}" if self.near(wp.pos) else "")
-        if pkg and pkg.target_id in self.st.ground_units and f.mission != "ESCORT":
-            return self.st.ground_units[pkg.target_id].pos, main    # where it is now
+        if tid in self.st.ground_units and f.mission != "ESCORT":
+            return self.st.ground_units[tid].pos, main    # where it is now
         if f.mission == "ESCORT":
             return wp.pos, f"escort to {main}" if main else "escort"
         return wp.pos, main
+
+    def goal_part(self, f: Flight) -> str:
+        """"Part of: shut down An Nasiriyah airbase", for a flight of a package that strikes one of our air goal's targets."""
+        goal, pkg = self.st.air_goals.get(self.side), self.st.packages.get(f.package_id)
+        if goal is None or pkg is None or pkg.side is not self.side:
+            return ""
+        mine = [m for i in pkg.flight_ids if (m := self.st.flights.get(i)) is not None and m.mission == "STRIKE"]
+        return f"Part of: {decap(goal.text)}" if any(self.st.target_id(m) in goal.targets for m in mine) else ""
+
+    def goal_line(self) -> str:
+        """Our air goal and how far along it is, as we believe: "Air goal: shut down X airbase (1 of 1 out)"."""
+        goal = self.st.air_goals.get(self.side)
+        if goal is None or self.ended:
+            return ""
+        out = air_goals.out(self.st, self.th.objectives, self.intel, self.side, goal)
+        done = {"airbase": "closed for now" if out else "still open"}.get(goal.kind, f"{out} of {len(goal.targets)} out")
+        return f"Air goal: {decap(goal.text)} ({done})"
 
     def near(self, p: Pos) -> str:
         """The nearest objective's name, within 15 km. Not a bridge's: "Bridge 95994514" says nothing."""
@@ -963,7 +981,7 @@ class Picture:
             sq = st.squadrons[f.squadron_id]
             pkg = st.packages.get(f.package_id)
             own = self.own_target(f, pkg)
-            target, tpos = (own[1], own[0]) if own else (self.target_name(pkg.target_id) if pkg else "", None)
+            target, tpos = (own[1], own[0]) if own else (self.target_name(st.target_id(f)), None)
             plan = self._plan(f)
             gid = f"f:{f.id}"
             mates = [m for m in (pkg.flight_ids if pkg else []) if m != f.id and m in selectable]
@@ -1022,8 +1040,7 @@ class Picture:
                                      "select": f"f:{f.id}"})
             elif self.god:   # every enemy flight, as it is
                 alt = f", {f.alt_m / FT:,.0f} ft" if f.alt_m is not None else ""
-                pkg = st.packages.get(f.package_id)
-                target = self.target_name(pkg.target_id) if pkg else ""
+                target = self.target_name(st.target_id(f))
                 self.objects.append({"kind": "icon", "sym": flight_sym(f, sq.aircraft_type),
                                      "color": SIDE_COLOR[sq.side], **xy(f.pos), "heading": round(hdg),
                                      "label": f.callsign,
@@ -1088,9 +1105,11 @@ class Picture:
 
     def _flight_info(self, f: Flight, sq, target: str) -> str:
         lines = [f"{f.callsign}: {f.aircraft}x {sq.aircraft_type}", self.task_text(f, target)]
-        pkg = self.st.packages.get(f.package_id)
-        if pkg is not None and pkg.target_id:
-            lines += [f"Target: {decap(x)}" for x in self.bda_lines(pkg.target_id)]
+        tid = self.st.target_id(f)
+        if tid:
+            lines += [f"Target: {decap(x)}" for x in self.bda_lines(tid)]
+        if part := self.goal_part(f):
+            lines.append(part)
         if f.state is FlightState.PLANNED:
             lines.append(self.takeoff_text(f, sq))
         else:
@@ -1190,6 +1209,8 @@ class Picture:
             war.append("No battles")
         if seen:
             war.append(f"{seen} enemy formations in contact")
+        if goal := self.goal_line():
+            war.append(goal)
         sup = []
         for s in support or ():
             when = "" if s.t0 <= st.clock else f", from {hhmm(s.t0 + self.off)}"

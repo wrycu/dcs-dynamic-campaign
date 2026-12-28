@@ -313,8 +313,8 @@ class Darkroom:
         t = Target(f.id, name or f.mission, pos, heading, plan[k][1], enemy)
         # The formation there, laid out as the spawner will put it.
         unit = None
-        if pkg is not None and pkg.target_id in st.ground_units:
-            unit = st.ground_units[pkg.target_id]
+        if st.target_id(f) in st.ground_units:
+            unit = st.ground_units[st.target_id(f)]
         w = plan[k][2]
         if f.mission in ("SEAD", "DEAD") and w is not None and str(w.params.get("site", "")) in st.ground_units:
             unit = st.ground_units[str(w.params["site"])]

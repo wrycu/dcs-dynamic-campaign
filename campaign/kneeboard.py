@@ -680,7 +680,7 @@ class Kneeboard:
         else:
             pos, what = tgt
             pg.line(what or f.mission, 26, bold=True)
-            o = self.c.theater.objectives.get(pkg.target_id) if pkg is not None else None
+            o = self.c.theater.objectives.get(st.target_id(f))
             if o is not None and o.type is ObjectiveType.DEPOT:   # item 44
                 pg.line("Supply depot: fuel, ammunition and trucks for the army round it", 22, FAINT)
             elif o is not None and o.type is ObjectiveType.BRIDGE:   # item 15
@@ -694,8 +694,11 @@ class Kneeboard:
                 pg.line(more, 24, FAINT)
         if tot is not None:
             pg.line(f"{'On station' if tgt is None else 'Time on target'} {self.tod(tot)}", 26, bold=True)
-        if pkg is not None and pkg.target_id:   # item 28: what the side knows of a target it struck
-            for x in self.pic.bda_lines(pkg.target_id):
+        if part := self.pic.goal_part(f):
+            for row in wrap(part, 52):
+                pg.line(row, 22, FAINT)
+        if st.target_id(f):   # item 28: what the side knows of a target it struck
+            for x in self.pic.bda_lines(st.target_id(f)):
                 for row in wrap(x, 52):
                     pg.line(row, 22, RED if "unknown" in x else INK)
         pg.section("Air defence on the route")

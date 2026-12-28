@@ -625,7 +625,9 @@ def objective(pic: Picture, pkg: Any) -> str:
         return f"Escort {who.callsign}" if who is not None else "Escort"
     verb = {"STRIKE": "Strike", "BAI": "Attack", "CAS": "Close air support at", "SEAD": "Suppress", "DEAD": "Destroy",
             "RECON": "Recon of"}.get(f.mission)
-    return f"{verb} {what}" if verb and what else f.mission
+    more = {t for i in pkg.flight_ids if (x := pic.st.flights.get(i)) is not None and x.mission == f.mission
+            and (t := pic.st.target_id(x)) != pkg.target_id}
+    return (f"{verb} {what}" if verb and what else f.mission) + (f" and {len(more)} more" if more else "")
 
 
 def packages(pic: Picture) -> list[tuple[Any, list[Any]]]:
@@ -775,7 +777,7 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", bo
 def _flight_target(pic: Picture, f: Any) -> str:
     pkg = pic.st.packages.get(f.package_id)
     own = pic.own_target(f, pkg)
-    return own[1] if own else pic.target_name(pkg.target_id) if pkg else ""
+    return own[1] if own else pic.target_name(pic.st.target_id(f))
 
 
 def jet_name(aircraft_type: str) -> str:
@@ -905,7 +907,8 @@ def _target(pic: Picture, f: Any, add: Any) -> None:
         add("Target: none on the ground")
         return
     _, what = pic.own_target(f, pkg)
-    target = st.ground_units.get(pkg.target_id)
+    tid = st.target_id(f)
+    target = st.ground_units.get(tid)
     dist = lambda u: math.hypot(u.pos.x - wp.pos.x, u.pos.y - wp.pos.y)
     if f.mission in ("SEAD", "DEAD"):
         site = st.ground_units.get(str(wp.params.get("site", "")))
@@ -937,11 +940,11 @@ def _target(pic: Picture, f: Any, add: Any) -> None:
             add("None known there now", "  ")
         return
     add(f"Target: {what}" if what else "Target:")
-    o = pic.th.objectives.get(pkg.target_id)
+    o = pic.th.objectives.get(tid)
     kind = o.type if o is not None else None
     if kind is ObjectiveType.AIRBASE:
         add("The runway", "  ")
-        there = [sq for sq in st.squadrons.values() if sq.base_id == pkg.target_id and sq.side is pic.enemy]
+        there = [sq for sq in st.squadrons.values() if sq.base_id == tid and sq.side is pic.enemy]
         jets = [f"{sq.aircraft_ready} {short_type(sq.aircraft_type)} ready" for sq in there] if pic.god \
             else sorted({short_type(sq.aircraft_type) for sq in there})
         if jets:
@@ -952,7 +955,7 @@ def _target(pic: Picture, f: Any, add: Any) -> None:
         add("The bridge: drop a span", "  ")
     elif kind is not None:
         add(TYPE_WORD[kind].capitalize(), "  ")
-    for ln in pic.bda_lines(pkg.target_id):
+    for ln in pic.bda_lines(tid):
         add(ln, "  ")
 
 

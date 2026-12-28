@@ -11,9 +11,11 @@ gaps live in each area's "Not done yet" section ([air](air.md#not-done-yet),
 What's left, in short; the details are in each item below. Doubtful entries were checked against the
 code on that date. Update this list when an item is built, seen in DCS or added.
 
-**Next (2026-12-27):** polish the immersive side before the user starts playing and testing: DCS crashing without losing the evening (18), the ride from the briefing room and the debrief back in it (41). Built: crash recovery and the ride from the room (DCS check next). Left: the debrief, what the strike did and the news back in the room.
+**Next (2026-12-27):** polish the immersive side before the user starts playing and testing: crash recovery (18) and the ride from the briefing room (41) are built (DCS check put off, below).
 
 **Built, to be seen in DCS**
+- Crash recovery (18) and the Humvee ride from the briefing room (41): steps in [testing](testing-in-dcs.md), last section (put off by the user 2026-12-27).
+- Shares of the sorties, shared strike packages and air goals (2026-12-28, [planner](planner.md)): steps in [testing](testing-in-dcs.md), last section.
 - Campaign history, war news held back, pilot records (16); SEAD and DEAD in a real campaign session (51).
 - Depot yards in full, their stock destroyed, supply columns (44); ground crew at other bases, stores hit, the blow-up (64).
 - Recon and its BDA (28); the Viper's threat rings and front (58, needs the module); each campaign's own start (63).
@@ -21,7 +23,7 @@ code on that date. Update this list when an item is built, seen in DCS or added.
 - A 4-ship alone; growing flights and two Humvees with 3-4 players (54).
 
 **Left over from built items**
-- Planner: strikes are rare after day 1 and the F-15Es sit idle (44); urgent recon (28);
+- Planner: urgent recon (28);
   road interdiction (44); holds at the RV, TARCAP/BARCAP (46); terrain masking, SHORAD and AAA in routes (45).
 - Weather: its effect on the war; climates for other maps (12).
 - Ground war (8): march order, smaller mixed groups, several roads, off-road at the end, MANPADS, delaying
@@ -33,9 +35,9 @@ code on that date. Update this list when an item is built, seen in DCS or added.
 - Taxi page (47): take-off order, departure, frequencies, AI wingmen following it.
 - The briefing room (41): first version built 2026-12-25 for the host ([server](server.md#the-briefing-room)), changing a flight's loadout on its board confirmed in DCS 2026-12-27. Then: a loadout for each jet (TODO:
   the Loadout tab changes the whole flight's; buttons to pick the jet, `Flight.pylons` by seat, and the session mission and kneeboard by jet), players on
-  other PCs, several in one room, the ride from the room, other maps, walking to the jet.
+  other PCs, several in one room, other maps.
 - Cartridges for other jets (58); a GPS weapons page for the Viper (51).
-- Live kneeboard updates (39); target photos: zoom, status bar and chat hidden (50); SAM sites out of action for
+- Target photos: zoom, status bar and chat hidden (50); SAM sites out of action for
   days after a DEAD (51); whether players really looked at their target (57).
 - Fast time by itself, a cap per session (42); the next campaign without `--new`, area control for COIN (19).
 - Theater (7): rail and sea links, ports, FARPs.
@@ -50,10 +52,12 @@ code on that date. Update this list when an item is built, seen in DCS or added.
   deeper abstract combat (40).
 - Content and progress: peer and COIN scenarios (1), difficulty settings (38), squadron life (34), stats page,
   time-lapse replay, scenario editor (37).
-- Server (18): scheduled restarts, admin commands, recovery when DCS crashes.
+- Server (18): scheduled restarts, admin commands, recovery when a player's own DCS crashes.
 - SAM sites on the map's own revetments.
 
-**Dropped:** AWACS calls (36), Discord notifications.
+**Dropped:** AWACS calls (36), Discord notifications, live kneeboard updates (39, by the user 2026-12-27); for the briefing room (41, by the user 2026-12-27): coming back to it after a sortie
+with the debrief, the strike's effect and the news, background sound, walking to the jet (the Humvee does it), and looking for why its map
+once froze (test it if it's seen again).
 
 ## 1. Scenarios
 

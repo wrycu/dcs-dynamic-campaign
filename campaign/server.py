@@ -225,6 +225,9 @@ class Engine:
         self.history = History(self.state, scenario.theater, intel=self.debriefs.intel, victory=self.victory,
                                side_names=dict(scenario.side_names), tod=self.messages.tod_now)
         self.systems.append(self.history)
+        planner = next((s for s in self.systems if s.name == "planner"), None)
+        if planner is not None:
+            planner.goals.told = self.air_goal
         self.clock = WarClock()
         # DCS stopped under players: the next mission is built with their jets (interrupted).
         self.lost_jets = any(f.resume is not None for f in self.state.flights.values())
@@ -317,6 +320,13 @@ class Engine:
             bda = kind == "bda"
             self.messages.post(Message(Precedence.PRIORITY if bda else Precedence.ROUTINE,
                                        Station.INTEL if bda else Station.WING, text, side=side))
+
+    def air_goal(self, side: Side, text: str) -> None:
+        """A side's air goal set or over (campaign/air_goals.py): in its history, and its players' news."""
+        self.history.goal(side, text)
+        if self.warmap is not None and side is self.warmap.side:
+            self.warmap.add_news(text)
+            self.messages.post(Message(Precedence.PRIORITY, Station.OPS, text, side=side))
 
     @property
     def over(self) -> bool:

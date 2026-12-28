@@ -2881,3 +2881,13 @@ Only the server changed: restart it (`uv run python -m campaign.server --scenari
 4. Pick blue; a message says your jet is waiting. Press **Fly**. **Expect:** in the air where you were, same heading and about the same height and
    fuel, engines running, full loadout. Land: the debrief and the pilot record show one sortie, not two.
 5. Another time: the same, stopping DCS while taxiing. **Expect:** back at a stand, the ride comes, still your flight.
+
+## Shared strike packages and air goals (to do)
+
+Only the server changed; start a new war to have it from the opening (`uv run python -m campaign.server --scenario southern_syria --new`).
+
+1. War map, and the briefing room's News tab: `Air goal: shut down ... airbase (still open)`; the news and the history say `New air goal: ...`.
+2. Open the opening's strike package: 2 or 3 STRIKE flights, one SEAD and (if it could be spared) one ESCORT. **Look for:** each flight's own target on the
+   map and in its details; `Part of: ...`.
+3. Fly one with the AI in the others. **Look for:** room on the ramp and taxiways for 6 F-15Es with everyone else; the flights two minutes
+   apart over the target; the debrief asking about your flight's target, not the package's.

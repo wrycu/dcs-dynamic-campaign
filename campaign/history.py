@@ -6,6 +6,7 @@ side's objectives held, its army, and the vehicles and aircraft it lost, and wha
 
 - objectives changing hands, attacks that failed, and the war's end: everyone knows these;
 - a side's own losses: a formation destroyed, a runway, bridge, site or depot of its knocked out;
+- the goals its strikes work towards, set and over (campaign/air_goals.py);
 - a side's results on the enemy, as it believes them (campaign/intel.py: recon, players' debriefs).
 
 ``page`` is one side's page of it. The enemy's losses aren't on it until the war is over (or in god
@@ -173,6 +174,10 @@ class History:
         d.entries.append(e)
         log.info("HISTORY day %d%s: %s", d.n, f" ({side.name.lower()})" if side else "", text)
 
+    def goal(self, side: Side, text: str) -> None:
+        """A side's air goal set or over (campaign/air_goals.py): its own to know."""
+        self.add(self.day(), text, side, f"goal:{text}")
+
     # ---------- reading it ----------
 
     def side_name(self, side: Side) -> str:
@@ -193,7 +198,7 @@ class History:
         said: list[str] = []
         for e in d.entries:
             text = e.text
-            if e.side and not e.key.startswith("look:"):   # a side's own loss
+            if e.side and not e.key.startswith(("look:", "goal:")):   # a side's own loss
                 if e.side != side.name and not truth:
                     continue
                 text += " (ours)" if e.side == side.name else f" ({self.side_name(Side[e.side])}'s)"
