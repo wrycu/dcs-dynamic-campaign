@@ -44,9 +44,8 @@ class RideHomeTests(tr.unittest.IsolatedAsyncioTestCase):
             return await plain(op, data)
         self.e.hooks_call = self.s.rides.e.hooks_call = hooks
 
-        async def start(airbase, base, jets):
-            return Pos(1000.0, -400.0), "the tower", None, True
-        self.s.rides.start_at = start
+        self.s.rides.theatre = "Syria"
+        self.s.rides.starts.add("Syria", "Base", Pos(1000.0, -400.0))
 
     def ready(self, unit="Uzi 4-1", ucid="abc"):
         return self.homes.ready(unit, "Uzi 4 BAI", ucid, "FA-18C_hornet", Pos(1000.0, 0.0), 0.0, "Base", Side.BLUE)
@@ -57,6 +56,14 @@ class RideHomeTests(tr.unittest.IsolatedAsyncioTestCase):
             if all(h.task.done() for h in self.homes.homes.values()):
                 return
         self.fail("it never got there")
+
+    async def put_down(self):
+        """The Humvee's planned its way, and is there."""
+        for _ in range(1000):
+            if self.cars():
+                return
+            await asyncio.sleep(0.002)
+        self.fail("no Humvee")
 
     def rpc(self, method):
         return [d["args"] for d in self.e.hooks("client_rpc") if d["method"] == method]
@@ -240,7 +247,7 @@ class RideHomeTests(tr.unittest.IsolatedAsyncioTestCase):
         self.e.stuck = True
         with mock.patch.multiple(tr.rides, STUCK_GIVE_UP_S=5.0, STUCK_S=5.0), mock.patch.object(rh, "NUDGE_S", 0.02):
             self.ready()
-            await asyncio.sleep(0.01)
+            await self.put_down()
             self.assertLess(self.e.car[1], -300)
             self.e.stuck = False
             await self.there()
@@ -250,7 +257,7 @@ class RideHomeTests(tr.unittest.IsolatedAsyncioTestCase):
     async def test_the_route_waits_till_the_humvee_is_there(self):
         with mock.patch.object(rh, "FETCH_WAIT_S", 0.05):
             self.ready()
-            await asyncio.sleep(0.02)
+            await self.put_down()
             self.assertEqual((len(self.cars()), self.mission("set_route")), (1, []))
             await self.there()
         self.assertTrue(self.mission("set_route"))
@@ -267,7 +274,7 @@ class RideHomeTests(tr.unittest.IsolatedAsyncioTestCase):
     async def test_no_way_there_straight_to_the_room(self):
         async def none(*a):
             raise ValueError("no start")
-        self.s.rides.start_at = none
+        self.s.rides.route = none
         self.ready()
         await self.there()
         self.assertTrue(self.homes.ask(1))
@@ -295,8 +302,8 @@ class RideHomeTests(tr.unittest.IsolatedAsyncioTestCase):
 
     def test_the_way_back(self):
         a, b, c = Pos(0, 0), Pos(100, 0), Pos(100, 50)
-        back = rh.reversed_leg(plan_ride.Leg(c, [a, b, c], 0, road_end=b))
-        self.assertEqual((back.points, back.to, back.road_from, back.road_end), ([c, b, a], a, b, None))
+        back = rh.reversed_leg(plan_ride.Leg(c, [a, b, c], 0))
+        self.assertEqual((back.points, back.to, back.jet), ([c, b, a], a, None))
 
 
 if __name__ == "__main__":

@@ -1253,12 +1253,19 @@ function commands.query(d)
     local vol = { id = world.VolumeType.SPHERE,
                   params = { point = { x = d.center.x, y = land.getHeight({ x = d.center.x, y = d.center.y }),
                                        z = d.center.y }, radius = d.radius } }
+    -- d.placed_only: statics and units on the ground alone, each with its name (what a ride has to go round now).
     local cats = d.scenery_only and { Object.Category.SCENERY }
+                 or d.placed_only and { Object.Category.STATIC, Object.Category.UNIT }
                  or { Object.Category.SCENERY, Object.Category.STATIC, Object.Category.UNIT }
     world.searchObjects(cats, vol, function(o)
       if #found >= limit then return false end
       local e = {}
       local big = min_size <= 0
+      if d.placed_only then
+        local ok, up = pcall(function() return o.inAir and o:inAir() end)
+        if ok and up then return true end
+        pcall(function() e.name = o:getName() end)
+      end
       pcall(function()
         e.type = o:getTypeName()
         local P = o:getPosition()

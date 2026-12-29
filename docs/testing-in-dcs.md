@@ -2946,6 +2946,20 @@ The screen says OK or FAILED after each step; the log is `build/push_test.log`.
 In a real war, join a strike with SEAD: `PUSH` lines in `build/logs/server.log` say who pushed, waited or was left behind. **Look for:** the push time on the kneeboard;
 the AI flights circling at the RV when you get there; SEAD going first; no HARMs fired from the hold.
 
+## The Humvee's way (rewritten 2026-12-29, to be seen)
+
+It drives on tarmac and roads only, round buildings, parked aircraft, crew kit and whatever else is there (`campaign/drive.py`). Stop the campaign server; have any mission running in DCS as the host. Then `uv run python -m tools.road_test` (`--jet` as for the other tests). Pick blue once its mission has loaded and stay a spectator: your view goes into the Humvee. Nobody's put in the jet, so it can go again from the chat: `-out`, `-back` (from the nose to the start), `-block` (a fuel truck is left in its way first).
+
+The planned way is an orange line on the F10 map (F10 while you ride; it goes when the run ends).
+
+Watch for: anything it drives through or touches; jerks or wandering on narrow roads; the way it comes up to the nose; whether the start looks like somewhere pilots would come out. It says how each run ended and how near it came to anything (`build/road_test.log`). To draw a run: `uv run python -m tools.ride_check --draw build/rides build/rides/road_test_out.json`.
+
+Without DCS: `uv run python -m tools.ride_check` plans a ride to every stand near each saved ride's jets, and checks each.
+
+First run (2026-12-29): it got there, but through a concrete wall (several times), two parked cars and a van, all on the tarmac: DCS's object search doesn't return them. It also left its line by up to 22 m on the first straight, and held it to 2.5 m where the points were closer together. Since then they're read from the terrain's scene file (`campaign/scene.py`), and DCS gets a point at least every 25 m. Laid over that run's track, the file's walls and cars are where the video shows them, to the second. The same stand now starts from another building, 263 m across the open apron. To be seen.
+
+Tried first (2026-12-29): leaving the way to DCS, "On Road" between the start and the nose. It never moved: DCS has no road route between them, and the nearest road spot was 270 m from the jet.
+
 ## Home again (item 70; works, 2026-12-28)
 
 No sortie needed. Stop the campaign server; have any mission running in DCS as the host. Then `uv run python -m tools.home_test --fly` (without `--fly` it's only the debrief in the briefing room, as `tools.debrief_test`; `--jet` as for the divert

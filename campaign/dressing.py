@@ -136,6 +136,7 @@ class Spot:
     airframe: int | None = None   # the squadron's airframe its static is (Airframe.n)
     heading: float | None = None  # the way its jet faces (radians from north), as parked
     crew_set: str | None = None   # the crew set round it now (by its airframe's state: ``crew_for``)
+    shut: bool = False            # nothing's parked here: the rides' only way to a stand goes past (``make_way``)
     name: str | None = None       # its stand's name as DCS shows it ("HS03"), if known
 
     def as_dict(self) -> dict[str, Any]:
@@ -421,7 +422,7 @@ class Dressing:
         # Not where a players' jet is coming back to, nor where another has just stopped.
         held = self.arrivals.held(line.airbase) if self.arrivals is not None else set()
         held |= {t for (s, n), (at, t) in self.kept.items() if at == line.airbase and (s, n) not in {(sq_id, a.n) for a in todo}}
-        open_ = [s for s in line.spots if not s.static and not s.wreck and s.term in free and s.term not in held]
+        open_ = [s for s in line.spots if not s.static and not s.wreck and not s.shut and s.term in free and s.term not in held]
         todo.sort(key=lambda a: (a.state is not AirframeState.DAMAGED, a.n))   # the damaged into the shelters first
         for a in todo:
             if not open_:
@@ -716,6 +717,24 @@ class Dressing:
         jet = self.outlines.get(key)
         if jet:
             self.outlines[key] = jet[:2]   # the jet and its lane stay while it's there
+
+    def movable(self) -> list[set[str]]:
+        """What can go if it's in a ride's only way (campaign/rides.py): the crews' kit, and the parked aircraft."""
+        return [{n for c in self.crews.values() for n in c.names},
+                {s.static for line in self.lines.values() for s in line.spots if s.static and not s.wreck}]
+
+    async def make_way(self, names: list[str]) -> None:
+        """These go; an aircraft's spot stays empty."""
+        for spot in [s for line in self.lines.values() for s in line.spots if s.static in names and not s.wreck]:
+            spot.shut = True
+            await self.unpark(spot)
+        for c in self.crews.values():
+            for name in [n for n in c.names if n in names]:
+                c.names.remove(name)
+                try:
+                    await self.e.mission_call("remove_static", {"name": name})
+                except (BridgeError, asyncio.TimeoutError) as e:
+                    log.warning("DRESS removing %s: %s", name, e)
 
     async def dress_flight(self, f: Any) -> None:
         """An AI flight held on the ramp before its take-off (campaign/air_bubble.py): a "ready" set

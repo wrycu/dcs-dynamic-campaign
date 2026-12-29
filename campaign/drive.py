@@ -1,0 +1,559 @@
+"""Where the rides' Humvee may drive, and its way there: only on tarmac and roads, round everything solid.
+
+Asked 2026-12-29, after a ride went through a container, a hedge, two fences, a hangar and past an A-10. DCS's object search
+doesn't return walls, fences, containers or parked cars; those come from the terrain's scene file (campaign/scene.py). DCS says
+where tarmac and roads are, and the ride never leaves them: if there's no way on them, there's no ride.
+
+- ``Ground`` is what doesn't change: DCS's surface types (``surface_grid``), the taxiways' and roads' own lines, the runways
+  (kept off), and the buildings (``ride.Footprint``).
+- ``Space`` is that and what's parked and placed there now, on a grid of CELL, with ``clear`` metres kept from everything.
+- ``plan`` finds the start and the way together: a search out from the stops by the jets' noses to every place a ride could
+  start at, so a building there's no clean way from is never the start.
+- ``faults`` checks the points as they're sent against the outlines themselves, not the grid.
+
+DCS's driver keeps within about 2.5 m of "Off Road" lines if it's given points often enough (``waypoints``).
+Pure planning; campaign/rides.py asks DCS and drives.
+"""
+from __future__ import annotations
+
+import heapq
+import math
+from dataclasses import dataclass
+from typing import Any, Iterable
+
+from . import ride
+from .model import Pos
+from .ride import Footprint, Leg
+from .taxinet import TaxiNet
+
+CELL = 2.5               # the grid
+WIDE = 5.0               # DCS's surface types are asked for this far apart
+TAXI_HALF_M = 6.0        # tarmac this far to each side of a taxiway's line, whatever DCS's surface types say
+ROAD_HALF_M = 3.0        # and road, of a road's
+RUNWAY_HALF_M = 35.0     # not this near a runway's line
+CLEARS = (3.0, 2.0)      # kept from everything solid, from the Humvee's middle (it's 2.2 m wide): the second if there's no way
+EVEN_M = 2.5             # little bends are straightened out by up to this much
+SLACK_M = 0.6            # a line may come this much nearer than that: the grid's coarseness
+OFF_OK_M = 2             # a way may be off the tarmac for this far in all: a corner of the grid
+NEAR_M = 4.0             # within this much more it's dearer
+NEAR_COST, EDGE_COST = 1.8, 1.5
+LONGEST_M = 2000.0       # no longer a ride than this (2.5 min), but from a start the user marked
+LONGEST_MARKED_M = 4000.0
+SHORT_M = 300.0          # a shorter one is hardly a ride: only if there's nothing farther near enough
+BUILDING_M = 60.0        # a start is this near its building's middle
+MARK_M = 40.0            # and this near the user's mark, if that's off the tarmac
+JET_START_M = 60.0       # no start this near the jets
+OPEN_M = (250.0, 500.0)  # nothing to start beside: somewhere this far along
+ACROSS_M = (25.0, 15.0)  # it comes up to the nose from the side, straight for this far
+AWAY_M = (150.0, 300.0)  # after the last stop: on to somewhere this far off
+OUT_M = (0.0, 4.0, 8.0, 12.0, 18.0, 25.0)              # the stop: this much further out than it should be,
+SIDE_M = (0.0, 5.0, -5.0, 10.0, -10.0, 15.0, -15.0)    # and to a side, if something's there
+JET_HALF_L, JET_HALF_W = 9.5, 8.5                      # a fighter's outline
+SHED_M = 8.0              # a building this big can have a taxiway into it
+PIN_M = 25.0              # DCS is given a point at least this often: on a 140 m straight it went its own way, by 22 m (2026-12-29)
+HUGE_M = 400.0           # a "building" this big is ground
+Cell = tuple[int, int]
+
+
+class NoWay(ValueError):
+    """There's no clean way."""
+
+
+@dataclass
+class Jet:
+    pos: Pos
+    heading: float
+    stop_m: float = ride.STOP_M
+
+
+@dataclass
+class Start:
+    """A place a ride could start at: a building, or the user's mark."""
+    pos: Pos
+    what: str
+    cost: float = 0.0        # metres of driving it's worse than the best
+    marked: bool = False
+
+
+@dataclass
+class Plan:
+    start: Pos
+    beside: str
+    legs: list[Leg]
+
+
+def cell(p: Pos) -> Cell:
+    return round(p.x / CELL), round(p.y / CELL)
+
+
+def at(c: Cell) -> Pos:
+    return Pos(c[0] * CELL, c[1] * CELL)
+
+
+def _d(a: Pos, b: Pos) -> float:
+    return math.hypot(a.x - b.x, a.y - b.y)
+
+
+def _band(points: list[Pos], half: float, size: float) -> Iterable[Cell]:
+    """The cells (of ``size``) within ``half`` of a line."""
+    r = int(math.ceil(half / size))
+    for a, b in zip(points, points[1:]):
+        n = max(1, int(_d(a, b) / size) + 1)
+        for k in range(n + 1):
+            x, y = a.x + (b.x - a.x) * k / n, a.y + (b.y - a.y) * k / n
+            i0, j0 = round(x / size), round(y / size)
+            for i in range(i0 - r, i0 + r + 1):
+                for j in range(j0 - r, j0 + r + 1):
+                    if math.hypot(i * size - x, j * size - y) <= half:
+                        yield i, j
+
+
+def jet_outline(pos: Pos, heading: float) -> Footprint:
+    c, s = math.cos(heading), math.sin(heading)
+    return Footprint(pos, [Pos(pos.x + c * f - s * r, pos.y + s * f + c * r) for f, r in (
+        (-JET_HALF_L, -JET_HALF_W), (JET_HALF_L, -JET_HALF_W), (JET_HALF_L, JET_HALF_W), (-JET_HALF_L, JET_HALF_W))], type="jet")
+
+
+def _reach(f: Footprint) -> tuple[float, float, float, float]:
+    if f.corners:
+        xs, ys = [c.x for c in f.corners], [c.y for c in f.corners]
+        return min(xs), max(xs), min(ys), max(ys)
+    return f.pos.x - f.radius, f.pos.x + f.radius, f.pos.y - f.radius, f.pos.y + f.radius
+
+
+def _marks(things: Iterable[Footprint], clear: float) -> tuple[set[Cell], set[Cell]]:
+    """The cells too near them, and those only just far enough."""
+    shut: set[Cell] = set()
+    near: set[Cell] = set()
+    m = clear + NEAR_M
+    for f in things:
+        x0, x1, y0, y1 = _reach(f)
+        for i in range(math.floor((x0 - m) / CELL), math.ceil((x1 + m) / CELL) + 1):
+            for j in range(math.floor((y0 - m) / CELL), math.ceil((y1 + m) / CELL) + 1):
+                if (i, j) not in shut and (d := f.distance(at((i, j)))) < m:
+                    (shut if d < clear else near).add((i, j))
+    return shut, near
+
+
+class Ground:
+    def __init__(self, net: TaxiNet | None = None, roads: Iterable[list[Pos]] = ()) -> None:
+        self.net = net
+        self.wide: set[Cell] = set()          # DCS's tarmac and road, WIDE apart
+        self.lines: set[Cell] = set()         # along the taxiways and roads
+        self.runway: set[Cell] = set()
+        self.buildings: list[Footprint] = []
+        self._seen: set[tuple[str, int, int]] = set()
+        self._marked: dict[float, tuple[set[Cell], set[Cell]]] = {}
+        for e in net.edges if net is not None else ():
+            if e.runway:
+                self.runway.update(_band(e.points, RUNWAY_HALF_M, CELL))
+            else:
+                self.lines.update(_band(e.points, TAXI_HALF_M, CELL))
+        for pts in roads:
+            self.lines.update(_band(pts, ROAD_HALF_M, CELL))
+
+    def add_rows(self, x0: float, y0: float, rows: list[str]) -> int:
+        """A ``surface_grid`` answer (WIDE cells, rows north): how much of it is tarmac or road."""
+        i0, j0, n = round(x0 / WIDE), round(y0 / WIDE), 0
+        for i, row in enumerate(rows):
+            for j, ch in enumerate(row):
+                if ch in (ride.SURFACE_RUNWAY, ride.SURFACE_ROAD):
+                    self.wide.add((i0 + i, j0 + j))
+                    n += 1
+        return n
+
+    def add_buildings(self, things: Iterable[Footprint]) -> None:
+        for f in things:
+            k = (f.type.lower(), round(f.pos.x), round(f.pos.y))
+            x0, x1, y0, y1 = _reach(f)
+            if k in self._seen or max(x1 - x0, y1 - y0) > HUGE_M:
+                continue
+            self._seen.add(k)
+            self.buildings.append(f)
+            if f.corners and self.net is not None and min(x1 - x0, y1 - y0) >= SHED_M:   # a shelter's own line isn't a taxiway others use (TaxiNet.through)
+                for e in self.net.edges:
+                    if not e.runway and not e.inside and any(f.distance(ride._seg_point(f.pos, a, b)) == 0.0
+                                                             for a, b in zip(e.points, e.points[1:])):
+                        e.inside = True
+        self._marked.clear()
+
+    def surface(self, c: Cell) -> bool:
+        """Tarmac or road, and not the runway."""
+        if c in self.runway:
+            return False
+        if c in self.lines:
+            return True
+        i, j = c   # between two of DCS's points: both of them
+        return all((a, b) in self.wide for a in {i // 2, (i + 1) // 2} for b in {j // 2, (j + 1) // 2})
+
+    def marks(self, clear: float) -> tuple[set[Cell], set[Cell]]:
+        if clear not in self._marked:
+            self._marked[clear] = _marks(self.buildings, clear)
+        return self._marked[clear]
+
+
+NEXT = [(i, j, math.hypot(i, j) * CELL) for i in (-1, 0, 1) for j in (-1, 0, 1) if i or j]
+
+
+class Space:
+    """The ground with what stands on it now."""
+
+    def __init__(self, ground: Ground, placed: Iterable[Footprint] = (), clear: float = CLEARS[0]) -> None:
+        self.ground, self.placed, self.clear = ground, list(placed), clear
+        self.shut, self.near = ground.marks(clear)
+        self.shut2, self.near2 = _marks(self.placed, clear)
+        self._cost: dict[Cell, float] = {}
+
+    def cost(self, c: Cell) -> float:
+        """What a metre there counts as; 0: not to be driven on."""
+        v = self._cost.get(c)
+        if v is None:
+            if c in self.shut or c in self.shut2 or not self.ground.surface(c):
+                v = 0.0
+            else:
+                v = NEAR_COST if c in self.near or c in self.near2 else 1.0
+                if not self.inner(c):
+                    v *= EDGE_COST
+            self._cost[c] = v
+        return v
+
+    def inner(self, c: Cell) -> bool:
+        """With tarmac or road all round it."""
+        s = self.ground.surface
+        return s((c[0] + 1, c[1])) and s((c[0] - 1, c[1])) and s((c[0], c[1] + 1)) and s((c[0], c[1] - 1))
+
+    def free(self, p: Pos) -> bool:
+        return self.cost(cell(p)) > 0
+
+    def line(self, a: Pos, b: Pos, edge: set[Cell] | frozenset[Cell] | None = frozenset()) -> bool:
+        """Straight from a to b, well on the tarmac and well clear of everything, but in the cells of ``edge`` (None: anywhere it
+        can drive will do)."""
+        n = max(1, math.ceil(_d(a, b)))
+        for k in range(n + 1):
+            c = cell(Pos(a.x + (b.x - a.x) * k / n, a.y + (b.y - a.y) * k / n))
+            v = self.cost(c)
+            if not v or edge is not None and v > 1.0 and c not in edge:
+                return False
+        return True
+
+    def search(self, sources: dict[Cell, float], goals: dict[Cell, float], longest: float,
+               short: float = 0.0) -> tuple[dict[Cell, float], dict[Cell, Cell | None], Cell | None]:
+        """Out from ``sources`` (what each costs to begin with) to the cheapest of ``goals`` (likewise): what every cell reached
+        costs, where it was reached from, and the goal. A way shorter than ``short`` counts for more."""
+        dist = dict(sources)
+        prev: dict[Cell, Cell | None] = {c: None for c in sources}
+        heap = [(d, c) for c, d in sources.items()]
+        heapq.heapify(heap)
+        done: set[Cell] = set()
+        best, won = math.inf, None
+        least = min(goals.values(), default=0.0)
+        cost = self.cost
+        while heap:
+            d, c = heapq.heappop(heap)
+            if c in done:
+                continue
+            if d > longest or d + least >= best:
+                break
+            done.add(c)
+            if c in goals and (total := d + goals[c] + 2 * max(0.0, short - d)) < best:
+                best, won = total, c
+            i, j = c
+            for di, dj, m in NEXT:
+                q = (i + di, j + dj)
+                if q in done:
+                    continue
+                k = cost(q)
+                if not k or di and dj and not (cost((i + di, j)) and cost((i, j + dj))):
+                    continue
+                nd = d + m * k
+                if nd < dist.get(q, math.inf):
+                    dist[q], prev[q] = nd, c
+                    heapq.heappush(heap, (nd, q))
+        return {c: dist[c] for c in done}, prev, won
+
+    def pull(self, cells: list[Cell]) -> list[Pos]:
+        """Straight where it can be, from each point as far on as there's a good line to; then the little bends the grid leaves
+        in a narrow road out."""
+        edge = {c for c in cells if self.cost(c) > 1.0}
+        pts = [at(c) for c in cells]
+        out, i = [pts[0]], 0
+        while i < len(pts) - 1:
+            good, step = i + 1, 8
+            while i + step < len(pts) and self.line(pts[i], pts[i + step], edge):
+                good, step = i + step, step * 2
+            lo, hi = good, min(len(pts) - 1, i + step)
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                if self.line(pts[i], pts[mid], edge):
+                    lo = mid
+                else:
+                    hi = mid - 1
+            i = max(lo, i + 1)
+            out.append(pts[i])
+        even, i = [out[0]], 0
+        while i < len(out) - 1:
+            j = i + 1
+            while (j + 1 < len(out) and all(_d(q, ride._seg_point(q, out[i], out[j + 1])) <= EVEN_M for q in out[i + 1:j + 1])
+                   and self.line(out[i], out[j + 1], None)):
+                j += 1
+            i = j
+            even.append(out[i])
+        return even
+
+
+def _chain(prev: dict[Cell, Cell | None], c: Cell) -> list[Cell]:
+    out = [c]
+    while (p := prev[out[-1]]) is not None:
+        out.append(p)
+    return out
+
+
+def stops(space: Space, jet: Jet) -> dict[Cell, tuple[float, Pos | None]]:
+    """Where the Humvee can come up to a jet's nose: a cell to be at, what's wrong with it (metres), and the stop straight on
+    from there, across the nose (None: that cell's the stop)."""
+    c, s = math.cos(jet.heading), math.sin(jet.heading)
+    out: dict[Cell, tuple[float, Pos | None]] = {}
+
+    def add(p: Pos, cost: float, stop: Pos | None) -> None:
+        k = cell(p)
+        if k not in out or cost < out[k][0]:
+            out[k] = (cost, stop)
+    for x in OUT_M:
+        for y in SIDE_M:
+            f = jet.stop_m + x
+            p = Pos(jet.pos.x + c * f - s * y, jet.pos.y + s * f + c * y)
+            if not space.free(p):
+                continue
+            bad = 4 * x + 5 * abs(y)
+            for way in (1, -1):
+                for m in ACROSS_M:
+                    q = Pos(p.x + s * m * way, p.y - c * m * way)
+                    if space.line(q, p, None):
+                        add(q, bad + ACROSS_M[0] - m, p)
+                        break
+            add(p, bad + 80, None)
+    if not out:      # nowhere ahead of it: anywhere near
+        for r in range(12, 62, 5):
+            for k in range(24):
+                a = jet.heading + k * math.pi / 12
+                p = Pos(jet.pos.x + r * math.cos(a), jet.pos.y + r * math.sin(a))
+                if space.free(p):
+                    add(p, 200 + 5 * r + 60 * (1 - math.cos(a - jet.heading)), None)
+    return out
+
+
+def _near_cells(space: Space, p: Pos, within: float) -> Iterable[tuple[Cell, float]]:
+    r, (i0, j0) = int(within / CELL), cell(p)
+    for i in range(i0 - r, i0 + r + 1):
+        for j in range(j0 - r, j0 + r + 1):
+            d = _d(at((i, j)), p)
+            if d <= within and space.cost((i, j)):
+                yield (i, j), d
+
+
+def _begin(space: Space, here: Pos) -> tuple[Cell, Pos]:
+    """The cell to set off from, and the first point: ``here`` itself if it's all right."""
+    if space.free(here):
+        return cell(here), here
+    c = min(_near_cells(space, here, MARK_M), key=lambda t: t[1], default=None)
+    if c is None:
+        raise NoWay("no tarmac or road there")
+    return c[0], at(c[0])
+
+
+def _leg(space: Space, cells: list[Cell], first: Pos, stop: Pos | None, jet: int | None) -> Leg:
+    pts = space.pull(cells)
+    if _d(first, pts[0]) > 0.1:
+        pts[0] = first
+    if stop is not None:
+        pts.append(stop)
+    elif len(pts) == 1:
+        pts.append(pts[0])
+    return Leg(pts[-1], pts, jet)
+
+
+def way(space: Space, here: Pos, to: Pos) -> Leg:
+    """From one place to another."""
+    c, first = _begin(space, here)
+    if not space.free(to):
+        raise NoWay("it's not clear there")
+    _, prev, won = space.search({c: 0.0}, {cell(to): 0.0}, LONGEST_MARKED_M)
+    if won is None:
+        raise NoWay("no way there on tarmac and roads")
+    cells = _chain(prev, won)[::-1]
+    return _leg(space, cells, first, to if _d(at(cells[-1]), to) > 0.1 else None, 0)
+
+
+def _start(space: Space, jets: list[Jet], starts: list[Start]) -> tuple[Pos, str, list[Cell], Pos | None, int]:
+    """The best start with a clean way to one of the jets: the start, what it's beside, the way, the stop and which jet."""
+    seeds: dict[Cell, tuple[float, Pos | None, int]] = {}
+    for n, jet in enumerate(jets):
+        for c, (cost, stop) in stops(space, jet).items():
+            if c not in seeds or cost < seeds[c][0]:
+                seeds[c] = (cost, stop, n)
+    if not seeds:
+        raise NoWay("nowhere clear to stop by the jet")
+    sources = {c: v[0] for c, v in seeds.items()}
+
+    def found(prev: dict[Cell, Cell | None], c: Cell, first: Pos, what: str) -> tuple[Pos, str, list[Cell], Pos | None, int]:
+        cells = _chain(prev, c)
+        _, stop, n = seeds[cells[-1]]
+        return first, what, cells, stop, n
+    for marked in (True, False):
+        goals: dict[Cell, float] = {}
+        whose: dict[Cell, Start] = {}
+        for s in starts:
+            if s.marked != marked:
+                continue
+            for c, d in _near_cells(space, s.pos, MARK_M if marked else BUILDING_M):
+                cost = s.cost + (20 if marked else 2) * d
+                if (c not in goals or cost < goals[c]) and (marked or all(_d(at(c), j.pos) >= JET_START_M for j in jets)):
+                    goals[c], whose[c] = cost, s
+        if marked and not goals:
+            continue
+        dist, prev, won = space.search(sources, goals, LONGEST_MARKED_M if marked else LONGEST_M, 0.0 if marked else SHORT_M)
+        if won is not None:
+            s = whose[won]
+            return found(prev, won, s.pos if marked and cell(s.pos) == won else at(won), s.what)
+    far = {c: d for c, d in dist.items() if all(_d(at(c), j.pos) >= JET_START_M for j in jets)}
+    there = {c: d for c, d in far.items() if OPEN_M[0] <= d <= OPEN_M[1]} or {c: d for c, d in far.items() if d >= SHORT_M / 2}
+    if not there:
+        raise NoWay("the jet's cut off from the rest of the tarmac and roads")
+    c = min(there, key=lambda c: (not space.inner(c), abs(there[c] - sum(OPEN_M) / 2), c))
+    return found(prev, c, at(c), "the tarmac")
+
+
+def _away(space: Space, last: Leg) -> Leg | None:
+    """On from the last stop, the way it was going, out of the way."""
+    try:
+        c, first = _begin(space, last.to)
+    except NoWay:
+        return None
+    dist, prev, _ = space.search({c: 0.0}, {}, AWAY_M[1])
+    a = last.points[-2] if len(last.points) > 1 else last.to
+    u = ride._unit(a, last.to)
+
+    def ahead(q: Cell) -> float:
+        v = ride._unit(first, at(q))
+        return v[0] * u[0] + v[1] * u[1]
+    far = [q for q, d in dist.items() if d >= AWAY_M[0]]
+    if not far:
+        return None
+    best = max(far, key=lambda q: (round(ahead(q), 2), dist[q], q))
+    return _leg(space, _chain(prev, best)[::-1], first, None, None)
+
+
+def plan(space: Space, jets: list[Jet], starts: list[Start] = (), here: Pos | None = None, away: bool = True) -> Plan:
+    """The ride: from ``here``, or the best of ``starts``, to each jet, nearest next, and off. NoWay if there's none that's clean."""
+    left = dict(enumerate(jets))
+    legs: list[Leg] = []
+    begin, beside = here, ""
+    if here is None:
+        begin, beside, cells, stop, n = _start(space, jets, list(starts))
+        legs.append(_leg(space, cells, begin, stop, n))
+        del left[n]
+        here = legs[-1].to
+    while left:
+        c, first = _begin(space, here)
+        if not legs:
+            begin = first
+        goals: dict[Cell, float] = {}
+        ends: dict[Cell, tuple[Pos | None, int]] = {}
+        for n, jet in left.items():
+            for q, (cost, stop) in stops(space, jet).items():
+                if q not in goals or cost < goals[q]:
+                    goals[q], ends[q] = cost, (stop, n)
+        _, prev, won = space.search({c: 0.0}, goals, LONGEST_MARKED_M)
+        if won is None:
+            raise NoWay("no way to the jet on tarmac and roads")
+        stop, n = ends[won]
+        legs.append(_leg(space, _chain(prev, won)[::-1], first, stop, n))
+        del left[n]
+        here = legs[-1].to
+    if away and legs and (off := _away(space, legs[-1])) is not None:
+        legs.append(off)
+    for leg in legs:
+        if bad := faults(space, leg.points):
+            raise NoWay(bad[0])
+    return Plan(begin, beside, legs)
+
+
+def faults(space: Space, points: list[Pos]) -> list[str]:
+    """What's wrong with a way as it's sent: anything solid nearer than it should be, or off the tarmac."""
+    out = []
+    keep = space.clear - SLACK_M
+    x0, x1 = min(p.x for p in points) - keep, max(p.x for p in points) + keep
+    y0, y1 = min(p.y for p in points) - keep, max(p.y for p in points) + keep
+    things = [f for f in (*space.ground.buildings, *space.placed)
+              if (r := _reach(f))[0] <= x1 and r[1] >= x0 and r[2] <= y1 and r[3] >= y0]
+    hit: set[int] = set()
+    off = 0
+    for a, b in zip(points, points[1:]):
+        n = max(1, math.ceil(_d(a, b)))
+        for k in range(n + 1):
+            p = Pos(a.x + (b.x - a.x) * k / n, a.y + (b.y - a.y) * k / n)
+            off += not space.ground.surface(cell(p))
+            for t, f in enumerate(things):
+                if t not in hit and math.hypot(p.x - f.pos.x, p.y - f.pos.y) < 150 and f.distance(p) < keep:
+                    hit.add(t)
+                    out.append(f"{f.type or 'something'} in the way at x {p.x:.0f} y {p.y:.0f}")
+    if off > OFF_OK_M:
+        out.append(f"{off} m off the tarmac and roads")
+    return out
+
+
+def hits(space: Space, points: list[Pos], things: Iterable[Footprint]) -> list[Footprint]:
+    """Which of ``things`` a way comes too near."""
+    one = Space(space.ground, [], space.clear)
+    out = []
+    for f in things:
+        one.placed = [f]
+        if any(" in the way " in x and x.startswith(f.type or "something") for x in faults(one, points)):
+            out.append(f)
+    return out
+
+
+def waypoints(points: list[Pos], speed_ms: float) -> list[dict[str, Any]]:
+    """DCS's route points: these, and more between them (PIN_M)."""
+    points = [Pos(a.x + (b.x - a.x) * k / n, a.y + (b.y - a.y) * k / n) for a, b in zip(points, points[1:])
+              for n in [max(1, math.ceil(_d(a, b) / PIN_M))] for k in range(n)] + points[-1:]
+    return [{"x": round(p.x, 1), "y": round(p.y, 1), "action": "Off Road", "type": "Turning Point", "speed": speed_ms,
+             "speed_locked": True, "ETA": 0, "ETA_locked": False, "formation_template": ""} for p in points]
+
+
+def wait_spot(space: Space, stand: Pos, heading: float, stop_m: float, jet_way: list[Pos], others: Iterable[Pos],
+              start: Pos) -> Pos | None:
+    """Where a Humvee waits for a jet to come in to ``stand``: to a side of its way in, a short clean drive from the stop by its
+    nose; the side ``start`` is on if it can."""
+    c, s = math.cos(heading), math.sin(heading)
+    others = list(others)
+    near = 1.0 if (start.x - stand.x) * -s + (start.y - stand.y) * c >= 0 else -1.0
+    stop = Pos(stand.x + c * stop_m, stand.y + s * stop_m)
+    for side in (near, -near):
+        for y in ride.WAIT_SIDE_M:
+            for x in ride.WAIT_OUT_M:
+                p = Pos(stop.x + c * x - s * side * y, stop.y + s * x + c * side * y)
+                if ride.off_way(p, jet_way) >= ride.WAY_IN_M and all(_d(p, o) >= ride.WAIT_JET_M for o in others) and space.line(p, stop, None):
+                    return p
+    return None
+
+
+def starts_from(found: Iterable[dict[str, Any]], jets: list[Pos], marked: Iterable[Pos] = ()) -> list[Start]:
+    """Where a ride could start: the user's marks, the briefing and administrative buildings, and any other but a shelter."""
+    c = Pos(sum(j.x for j in jets) / len(jets), sum(j.y for j in jets) / len(jets))
+    out = [Start(p, "the mapped start", 0.0, True) for p in sorted(marked, key=lambda p: _d(p, c))]
+    for o in found:
+        if not isinstance(o.get("pos"), dict):
+            continue
+        kind = str(o.get("type") or "")
+        tier = ride.building_tier(kind)
+        if str(o.get("id")) in ride.BRIEFING_IDS:
+            cost = 0.0
+        elif kind.lower() in ride.ADMIN_MODELS:
+            cost = 500.0 + ride.ADMIN_MODELS[kind.lower()]
+        elif tier is not None:
+            cost = (1100.0, 1300.0, 1600.0)[tier]
+        else:
+            continue
+        out.append(Start(Pos(float(o["pos"]["x"]), float(o["pos"]["y"])), kind, cost))
+    return out

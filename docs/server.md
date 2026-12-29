@@ -503,16 +503,19 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
   - **The ride to the jet** (`ride_to_jet`, client script version 24 or later; campaign/rides.py):
     Fly doesn't put the player straight in. A static of the flight's type stands on each of its
     spots from the mission's load (Client jets aren't in the world until their player takes the
-    slot). The ride starts at the base's **mapped start** nearest the jets (below). A base with
-    none (the usual case) starts at an **administrative building**: the airfield models the user
-    called out in Run 32 (the briefing buildings and the admin block), the best near the jets
-    (`ADMIN_MODELS` in campaign/ride.py: each model's allowance in metres). It starts **on the road
-    beside it** and drives DCS's own road route towards the jets, then onto the taxiways. Walls and
-    fences aren't in DCS's object search, so a compound's way out is its road, through the gate.
-    With no road within 120 m, the spot is the nearest one 4 m clear of every building, static and
-    unit there, with a way onto the taxiways round them. Sizes come from the models' own boxes in the terrain's files,
-    `data/theaters/<map>/model_boxes.json` (`python3 -m tools.extract_model_boxes`), because DCS
-    gives scenery none. A base without any of those models uses the building nearest the jets.
+    slot). The Humvee drives **only on tarmac and roads** (`campaign/drive.py`, since 2026-12-29): DCS says where those are
+    (`surface_grid`). Walls, fences, containers and parked cars, which its object search leaves out, are read from the
+    terrain's own scene file (`campaign/scene.py`; needs the terrain installed where the server runs). It keeps 3 m
+    (2 m if there's no other way) from every building (sizes from the models' own boxes in the terrain's files,
+    `data/theaters/<map>/model_boxes.json`, `python3 -m tools.extract_model_boxes`) and from everything parked or placed there
+    at that moment: aircraft, crews and their kit, camps, vehicles, wrecks. Never along or across a runway. It looks again
+    before each leg, and plans anew if something's in the way. If only our own kit or a parked aircraft is in the only way, that
+    goes. No clean way: no ride, straight into the jet. Moving traffic isn't looked out for.
+    The ride starts at the base's **mapped start** nearest the jets that has a clean way (below); else by a building with one:
+    a known briefing building, an administrative one (`ADMIN_MODELS` in campaign/ride.py), then any other but a shelter, the
+    nearer the better but at least 300 m if it can; else somewhere on the tarmac.
+    The planned way is on its side's F10 map while it drives: orange to the jets, purple once it's empty.
+    `uv run python -m tools.ride_check` checks this without DCS, `tools.road_test` in it.
   - **Mapping where rides start:** on the F10 map, put a mark with the text `ride start` where the
     Humvee should wait, and the server saves it for the nearest airbase (within about 3 nm).
     Chat confirms it, and the saved starts show on the F10 map as read-only marks reading
@@ -526,10 +529,8 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
     spectators waits on the map (the "briefing room"; chat says when the ride comes) and is
     boarded by themselves when Fly opens, 20 min before take-off; Fly does the same by hand, from the 3D briefing room
     too (since 2026-12-27: they're moved to spectators, then into the Humvee; nobody is taken out of the room unasked). The
-    first of a flight starts its ride: a Humvee beside the base's tower or the
-    building nearest the jets, the player's view in its passenger seat. It waits 15 s for the
-    rest of the flight (each Fly boards too, up to three), then drives the base's taxiways
-    (DCS's own taxiway file) to the row of jets. It stops beside each nose, nearest first,
+    first of a flight starts its ride: a Humvee at the start, the player's view in its passenger seat. It waits 15 s for the
+    rest of the flight (each Fly boards too, up to three), then drives to the row of jets. It stops beside each nose, nearest first,
     putting each rider into their own jet and stopping a moment at the others, then drives
     straight on and is removed 250 m later. A Fly after it has left goes straight in. A seat's
     stand-in goes just before its player is put in; the AI seats' go with the first player (they

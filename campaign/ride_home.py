@@ -24,12 +24,13 @@ import math
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from . import drive
 from . import ride as plan_ride
 from .bridge import BridgeError
 from .catalog import COUNTRY_FOR_SIDE
 from .model import Pos, Side
 from .protocol import as_list
-from .rides import CLEAR_S, KMH, POS_S, SPAWN_WAIT_S, VEHICLE, Ride, RideJet, Rider, eye_for
+from .rides import CLEAR_S, KMH, POS_S, SHELTER_LOOK_M, SPAWN_WAIT_S, VEHICLE, Ride, RideJet, Rider, Route, eye_for
 
 if TYPE_CHECKING:
     from .room import BriefingRoom
@@ -68,8 +69,8 @@ class Home:
     ride: Ride
     way_in: list[Pos] = field(default_factory=list)      # the jet's, to its stand
     parked: list[Pos] = field(default_factory=list)      # the aircraft parked round it
-    start: tuple[Pos, str, list[Pos] | None, bool] | None = None
-    stop_m: float = plan_ride.STOP_M
+    start: tuple[Pos, str] | None = None
+    way: Route | None = None
     out: plan_ride.Leg | None = None  # to the jet
     planned_at: RideJet | None = None   # the jet as ``out`` has it
     waits: Pos | None = None          # beside the stand
@@ -87,9 +88,9 @@ class Home:
 
 
 def reversed_leg(leg: plan_ride.Leg) -> plan_ride.Leg:
-    """The same way back: what was DCS's road at its start is at its end."""
+    """The same way back."""
     pts = list(reversed(leg.points))
-    return plan_ride.Leg(pts[-1], pts, None, None, leg.road_end)
+    return plan_ride.Leg(pts[-1], pts, None)
 
 
 def _heading(pts: list[Pos]) -> float:
@@ -156,12 +157,10 @@ class RidesHome:
     async def _plan(self, h: Home) -> None:
         """The way from the start to the jet's nose, as the jet stands (or is to stand), and back."""
         base = await self.rides.base_at(h.airbase, [h.jet])
-        if h.start is None:
-            h.start = await self.rides.start_at(h.airbase, base, [h.jet])
-        start, _, way, road = h.start
         jet = h.jet
-        h.stop_m = await self.rides.stop_distance(jet)
-        h.out = plan_ride.plan(base.net, start, [jet.pos], [jet.heading], lead=way, stop_m=[h.stop_m], lead_road=road)[0]
+        h.way = await self.rides.route(h.airbase, base, [jet], h.start[0] if h.start else None, {jet.unit}, away=False)
+        h.start = h.start or (h.way.start, h.way.beside)
+        h.out = h.way.legs[0]
         h.back, h.planned_at = reversed_leg(h.out), jet
 
     def _as_planned(self, h: Home) -> bool:
@@ -191,14 +190,18 @@ class RidesHome:
 
     async def _meet(self, h: Home) -> None:
         """As near the stand as it can be without the jet coming across it."""
-        base, jet, speed = await self.rides.base_at(h.airbase, [h.jet]), h.jet, self._speed()
+        jet, speed, space = h.jet, self._speed(), h.way.space
         others = [o.waits for o in self.homes.values() if o is not h and o.waits is not None]
-        obs = await self.rides.scenery_round(jet)
-        spot = plan_ride.wait_spot(base.net, jet.pos, jet.heading, h.stop_m, h.way_in, [*h.parked, *others], obs, h.start[0])
-        if spot is not None:   # as to a jet whose nose is there
-            at = Pos(spot.x - plan_ride.STOP_M * math.cos(jet.heading), spot.y - plan_ride.STOP_M * math.sin(jet.heading))
-            leg = plan_ride.plan(base.net, h.start[0], [at], [jet.heading], lead=h.start[2], lead_road=h.start[3])[0]
-            if not (h.way_in and plan_ride.meets(leg.points, speed, h.way_in, JET_MS, OFF_S)):
+        near = [b for b in space.ground.buildings if math.hypot(b.pos.x - jet.pos.x, b.pos.y - jet.pos.y) < SHELTER_LOOK_M + 40]
+        spot = drive.wait_spot(space, jet.pos, jet.heading, plan_ride.out_of_shelter(jet.pos, jet.heading, near), h.way_in,
+                               [*h.parked, *others], h.start[0])
+        if spot is not None:
+            try:
+                leg = await asyncio.to_thread(drive.way, space, h.start[0], spot)
+            except drive.NoWay:
+                leg = None
+            if leg is not None and not drive.faults(space, leg.points) \
+                    and not (h.way_in and plan_ride.meets(leg.points, speed, h.way_in, JET_MS, OFF_S)):
                 h.waits = spot
                 log.info("RIDE HOME %s: it waits beside the stand, x %.0f y %.0f", jet.unit, spot.x, spot.y)
                 await self._drive(h, leg, f"{jet.unit}'s stand (to wait for it)")
@@ -209,8 +212,7 @@ class RidesHome:
         if far >= HELD_M:
             h.held_m = far
             pts = plan_ride.cut(h.out.points, far)
-            road = h.out.road_end if h.out.road_end in pts else pts[-1] if h.out.road_end is not None else None
-            await self._drive(h, plan_ride.Leg(pts[-1], pts, 0, road), f"{jet.unit} (held clear of its way)")
+            await self._drive(h, plan_ride.Leg(pts[-1], pts, 0), f"{jet.unit} (held clear of its way)")
 
     async def _to_nose(self, h: Home) -> None:
         if not self._as_planned(h):
@@ -224,12 +226,16 @@ class RidesHome:
         if h.waits is None:        # still on its way out: the rest of it
             pts = plan_ride.cut(out.points, h.held_m) if h.held_m else out.points[:1]
             if (planned or not h.held_m) and math.hypot(here.x - pts[-1].x, here.y - pts[-1].y) <= HELD_M:
-                rest = [pts[-1], *out.points[max(1, len(pts) - 1):]]
-                leg = plan_ride.Leg(out.to, rest, 0, out.road_end if out.road_end in rest[1:] else None)
-        elif plan_ride.drivable(base.net, here, out.to, [h.jet.pos]):
+                leg = plan_ride.Leg(out.to, [pts[-1], *out.points[max(1, len(pts) - 1):]], 0)
+        elif h.way.space.line(here, out.to, None):
             leg = plan_ride.Leg(out.to, [here, out.to], 0)
-        if leg is None:
-            leg = plan_ride.plan(base.net, here, [h.jet.pos], [h.jet.heading], stop_m=[h.stop_m])[0]
+        if leg is None or not await self.rides.still_clear(base, [h.jet], leg, h.way.space.clear, {h.jet.unit}):
+            leg = (await self.rides.route(h.airbase, base, [h.jet], here, {h.jet.unit}, away=False)).legs[0]
+            h.back, back_from = None, leg.to
+            try:                   # and from where it stops now, back
+                h.back = await asyncio.to_thread(drive.way, h.way.space, back_from, h.start[0])
+            except drive.NoWay:
+                h.back = reversed_leg(h.out)
         await self._drive(h, leg, f"{h.jet.unit} (to fetch its pilot)")
 
     async def _put(self, h: Home, at: Pos, heading: float) -> None:
@@ -238,7 +244,7 @@ class RidesHome:
         await self.e.mission_call("spawn_group", {"category": "ground", "country": COUNTRY_FOR_SIDE[h.side], "group": {
             "name": r.group, "task": "Ground Nothing",
             "units": [{"name": r.unit, "type": VEHICLE, "x": at.x, "y": at.y, "heading": heading, "skill": "Average", "playerCanDrive": False}],
-            "route": {"points": plan_ride.waypoints([at], self._speed())}}})
+            "route": {"points": drive.waypoints([at], self._speed())}}})
         r.spawned, r.pos = True, at
 
     def _speed(self) -> float:
@@ -246,8 +252,9 @@ class RidesHome:
 
     async def _drive(self, h: Home, leg: plan_ride.Leg, what: str) -> None:
         speed = self._speed()
-        route = {"group": h.ride.group, "points": plan_ride.waypoints(leg.points, speed, leg.road_end, leg.road_from)}
+        route = {"group": h.ride.group, "points": drive.waypoints(leg.points, speed)}
         await self.rides.retry("set_route", route)
+        await self.rides.draw_way(h.ride.key, h.side, [leg])
         nudge = asyncio.ensure_future(self._nudge(h, leg.points[0], route))
         try:
             await self.rides.drive_leg(h.ride, leg, what, speed)
@@ -315,6 +322,10 @@ class RidesHome:
         h.task = asyncio.ensure_future(self._home(h, h.task))
         self.e.background(self._menu(h.dcs_group))
 
+    async def _back_clear(self, h: Home) -> bool:
+        base = await self.rides.base_at(h.airbase, [h.jet])
+        return await self.rides.still_clear(base, [h.jet], h.back, h.way.space.clear, {h.jet.unit})
+
     async def _home(self, h: Home, fetching: asyncio.Task | None) -> None:
         r, over = h.ride, False
         rider = Rider(h.pid, h.ucid, 0, 0)
@@ -322,7 +333,7 @@ class RidesHome:
             if fetching is not None and not fetching.done():   # not there yet: it's there now
                 fetching.cancel()
                 await asyncio.gather(fetching, return_exceptions=True)
-            if not self._as_planned(h):
+            if not self._as_planned(h) or not await self._back_clear(h):
                 await self._plan(h)
             log.info("RIDE HOME player %s from %s, %.0f m", h.pid, h.jet.unit, h.back.length)
             await self._put(h, h.back.points[0], _heading(h.back.points))
@@ -390,6 +401,7 @@ class RidesHome:
     async def _tidy(self, h: Home) -> None:
         self.rides.rides.pop(h.ride.key, None)
         try:
+            await self.rides.draw_way(h.ride.key, h.side, [])
             await self.e.mission_call("despawn_group", {"group": h.ride.group})
         except (BridgeError, asyncio.TimeoutError):
             pass
