@@ -272,6 +272,7 @@ class Diverts:
         speed = flight_cruise_ms(self.st, f)
         for w in f.waypoints[f.next_wp:i + 1]:
             t += _d(here, w.pos) / (w.speed_ms or speed)
+            t = max(t, float(w.params.get("push", 0.0)) - self.st.clock)   # held at the rendezvous (campaign/push.py)
             here = w.pos
         return t
 
@@ -467,7 +468,7 @@ def armed(aircraft_type: str, f: Flight) -> bool:
 # ---------- what players see and hear ----------
 
 DIVERT_DRAW_ID = 6000       # its marks on the F10 map: this plus the flight's number (ghosts 3900 up, tests 4000 to 5300)
-OFFER_TEXT_S, INFO_TEXT_S, SHORT_TEXT_S = 45, 45, 12
+OFFER_TEXT_S, INFO_TEXT_S, SHORT_TEXT_S, PUSH_TEXT_S = 45, 45, 12, 25
 ASKING = [{"label": "Accept", "key": "divert:accept"}, {"label": "Decline", "key": "divert:decline"},
           {"label": "Say again", "key": "divert:again"}]
 ON_IT = [{"label": "Say again (where it is now)", "key": "divert:again"}, {"label": "Give it back", "key": "divert:back"}]
@@ -592,6 +593,10 @@ class Desk:
             await self.e.mission_call(op, data)
         except Exception as e:  # noqa: BLE001 - they've left, or DCS has stopped: the war goes on
             log.warning("DIVERT %s failed: %s", op, e)
+
+    async def push(self, f: Flight, text: str) -> None:
+        """About its package's push (campaign/push.py)."""
+        await self._say(f, f"{f.callsign}, {text}", SHORT_TEXT_S if len(text) < 20 else PUSH_TEXT_S)
 
     async def _say(self, f: Flight, text: str, seconds: int, log_it: bool = True) -> None:
         """On the group's screens for as long as it takes to read and write down, and in its pilots' traffic."""

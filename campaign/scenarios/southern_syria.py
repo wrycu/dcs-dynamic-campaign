@@ -16,6 +16,7 @@ import logging
 from campaign import airframes, base_mission
 from campaign.air_war import AirWar
 from campaign.diverts import Diverts
+from campaign.push import Pushes
 from campaign.ground_war import GroundWar, sides_from
 from campaign.intel import Intel
 from campaign.model import CampaignState, Side
@@ -128,7 +129,8 @@ class SouthernSyria(Scenario):
             except Exception as e:  # noqa: BLE001 - no mission now: the next one's stocked as it starts
                 log.info("%s's new base not stocked: %s", sq.name, e)
         self.basing.moved = lambda sq: engine.background(stock(sq))
-        return [ground, air, air.intel, planner, Diverts(engine.state, planner, ground, air), victory]
+        return [ground, air, air.intel, planner, Diverts(engine.state, planner, ground, air),
+                Pushes(engine.state, planner.base_pos), victory]
 
     async def setup(self, engine: Engine) -> None:
         for line in summary(self.sd, self.built).splitlines():

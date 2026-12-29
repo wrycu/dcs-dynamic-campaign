@@ -275,6 +275,14 @@ and come back to see them. Which part of the map it shows is chosen as a mission
 the fighting. Being in the room doesn't count as being in the war: nothing spawns for you, and fast time works.
 `python3 -m tools.room_preview ["Enfield 7"]` draws the whiteboard and the screen from the save to `build/room.png`, without DCS.
 
+### Packages push together
+
+A package of more than one flight meets at its rendezvous (RV) and leaves it together (`campaign/push.py`, backlog item 46; the
+rules are in the [planner](planner.md)'s section 3). The push time and the flight's height in the hold are on the kneeboard (package and route pages; the package page has the others' heights too), the time also on the war map and
+the whiteboard (`PUSH 14:35` at the RV), and in the flight's details. AI flights circle at the RV until theirs. Players hold as they like:
+OPS says "push" when it's time, and tells them when the package waits for somebody (them included), with the new time, or
+goes without them. The kneeboard keeps the first times. `tools/push_test.py` shows it in DCS: [testing](testing-in-dcs.md), last section.
+
 ### Diverts
 
 Something urgent can come up while a flight is in the air (`campaign/diverts.py`, backlog item 24). Once a minute the campaign looks for:

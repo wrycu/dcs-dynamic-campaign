@@ -18,6 +18,7 @@ from .air_bubble import AirBubble
 from .air_war import AirWar
 from .bubble import BubbleConfig, strength
 from .diverts import Diverts
+from .push import Pushes
 from .ground_war import MANEUVER, GroundWar, sides_from
 from .intel import Intel
 from .model import FlightState, GroundRole, Side, SpawnState
@@ -37,6 +38,7 @@ class War:
     intel: Intel
     victory: Victory
     diverts: Diverts
+    pushes: Pushes
 
     def step(self, dt: float) -> None:
         st = self.state
@@ -55,6 +57,7 @@ class War:
         self.intel.advance(t0, t1)
         self.planner.advance(t0, t1)
         self.diverts.advance(t0, t1)
+        self.pushes.advance(t0, t1)
         self.victory.advance(t0, t1)
 
 
@@ -77,7 +80,8 @@ def build(sd, built, seed: int = 1, notify=None, convoys: bool = True) -> War:
     bubble.on_waypoint = air.on_waypoint
     names = {s: v["name"] for s, v in sd.sides.items() if v.get("name")}
     victory = Victory(st, built.theater, sd.victory, side_names=names)
-    return War(st, ground, air, planner, bubble, spawner, intel, victory, Diverts(st, planner, ground, air))
+    return War(st, ground, air, planner, bubble, spawner, intel, victory, Diverts(st, planner, ground, air),
+               Pushes(st, planner.base_pos))
 
 
 def main() -> None:
@@ -106,7 +110,7 @@ def main() -> None:
     class Collect(logging.Handler):
         def emit(self, rec: logging.LogRecord) -> None:
             msg = rec.getMessage()
-            if msg.startswith(("AIR", "PLAN", "SUPPLY")):
+            if msg.startswith(("AIR", "PLAN", "SUPPLY", "PUSH")):
                 events.append(f"{stamp()}  {msg}")
 
     root = logging.getLogger("campaign")

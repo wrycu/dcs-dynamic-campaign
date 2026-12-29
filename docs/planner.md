@@ -113,6 +113,12 @@ here; "cautious" or "offensive" elsewhere), so the same planner can play other k
 - **A package** is one target and one time on target (TOT): the main flight, plus SEAD if its
   route or target is inside a known SAM envelope, plus an escort if enemy fighters can reach it.
   SEAD arrives 2 minutes before the TOT and an escort with the main flight.
+- **Hold and push (2026-12-28, `campaign/push.py`):** a package of more than one flight meets at the RV
+  5 minutes before its push (`HOLD_S`) and circles there, 1,000 ft apart in height. Each flight has its push time
+  (`params["push"]` of its RV waypoint), worked back from its time on target: SEAD 2 minutes ahead,
+  strike flights 2 minutes apart, the escort with the first. If a flight is late, all the push times and the TOT move back
+  together, up to 10 minutes in all (`WAIT_S`); one that would take longer is left behind. Nobody waits once the
+  first has pushed, nor for a flight that's lost, on its way home or diverted. A flight by itself, and a CAP, don't hold.
 - **Shared strike packages (2026-12-28):** strikes save up for a big package every few hours rather than
   small ones often: up to 3 strike flights of one squadron with one SEAD flight and one escort, two minutes
   apart over the target. The others attack the same target or ones within 25 km that no other SAM site

@@ -55,6 +55,7 @@ from .messages import Message, Messenger, Precedence, Station
 from .model import CampaignState, Flight, FlightState, GroundRole, GroundUnit, Pos, Side, SpawnState, Squadron, Theater
 from .persist import Autosave, SaveError, Snapshot, load
 from .protocol import Envelope, Hello, Src, as_list
+from .push import Pushes
 from .session import Session
 from .settings import Settings, SettingsError, load_settings
 from .wrecks import clear_of
@@ -248,6 +249,12 @@ class Engine:
             self.diverts.flown = lambda f: f.id in self.air.client and f.spawn is SpawnState.SPAWNED
             self.diverts.desk = Desk(self)
             self.diverts.reroute = self.reroute
+        # Packages holding at the rendezvous and pushing together (campaign/push.py, item 46).
+        self.pushes: Pushes | None = next((s for s in self.systems if s.name == "pushes"), None)
+        if self.pushes is not None:
+            self.pushes.flown = lambda f: f.id in self.air.client and f.spawn is SpawnState.SPAWNED
+            self.pushes.reroute, self.pushes.tod = self.reroute, self.messages.tod_now
+            self.pushes.say = Desk(self).push
         self.clock = WarClock()
         # DCS stopped under players: the next mission is built with their jets (interrupted).
         self.lost_jets = any(f.resume is not None for f in self.state.flights.values())
@@ -427,7 +434,7 @@ class Engine:
             await self.session.dressing.dress_flight(f)
 
     async def reroute(self, f: Flight) -> None:
-        """An AI flight in the air in DCS has new waypoints (campaign/diverts.py)."""
+        """An AI flight in the air in DCS has new waypoints (campaign/diverts.py), or its package pushes (campaign/push.py)."""
         self.prepare_flight(f)
         await self.air.reroute(f)
 

@@ -628,9 +628,11 @@ class Kneeboard:
             extra = ""
             if w is not None and w.action == "ORBIT":
                 extra = f"  {float(w.params.get('duration_s', 0)) / 60:.0f} min"
+            elif w is not None and "push" in w.params:
+                extra = f"  hold {feet(w.alt_m)} ft, PUSH {self.tod(float(w.params['push']))}"
             pg.line(f"{i:>2} {tag:<7}{bearing_nm(prev, p, self.c.magvar):>8}{alt:>8}{self.tod(t):>7}", 24,
                     bold=tag in ("TGT", "CAP"))
-            pg.line(f"   {self.ll(p)}{extra}", 21, FAINT, gap=2)
+            pg.line(f"   {self.ll(p)}{extra}", 21, RED if "PUSH" in extra else FAINT, gap=2)
             notes, country = self.remarks(p, country)
             if tag == "LAND":
                 notes = [n for n in notes if not n.startswith("over ")]   # it's the base
@@ -644,10 +646,12 @@ class Kneeboard:
         return pg.png()
 
     def times(self, f: Flight) -> dict[str, float]:
-        """The flight's IP, target (or station) and egress times, as the route page labels them."""
+        """The flight's IP, target (or station) and egress times, as the route page labels them; its push from the RV."""
         plan = self.pic._plan(f)[1:]
         out: dict[str, float] = {}
         for _, t, w in plan:
+            if w is not None and "push" in w.params:
+                out["PUSH"] = float(w.params["push"])
             if w is not None and w.action == "ORBIT":
                 return {"CAP": t, "OFF": t + float(w.params.get("duration_s", 0) or 0)}
         # An attack, or an escort's steerpoint at its target; the ones either side are IP and egress.
@@ -826,12 +830,18 @@ class Kneeboard:
                     pg.line(f"Expect runway {rw[0]}", 22, bold=True, gap=2)
                     pg.line(f"  {rw[1]}", 21, FAINT)
             ts = self.times(g)
-            when = [f"{k} {self.tod(ts[k])}" for k in ("IP", "TGT", "CAP", "OFF", "EGRESS") if k in ts]
+            when = [f"{k} {self.tod(ts[k])}" for k in ("PUSH", "IP", "TGT", "CAP", "OFF", "EGRESS") if k in ts]
             if when:
                 pg.line("  ".join(when), 24, RED if mine else INK, bold=True)
+            rv = next((w for w in g.waypoints if "push" in w.params), None)   # they're stacked in the hold
+            if rv is not None and mine:
+                pg.line(f"Hold at the RV at {feet(rv.alt_m)} ft until the push", 22, RED, bold=True, gap=2)
             own = self.pic.own_target(g, pkg)
-            if own is not None and own[1]:
-                pg.line(own[1], 21, FAINT)
+            about = [own[1]] if own is not None and own[1] else []
+            if rv is not None and not mine:
+                about.append(f"holds at {feet(rv.alt_m)} ft")
+            if about:
+                pg.line("; ".join(about), 21, FAINT)
             if mine:
                 tk = self.my_tanker(g)
                 if tk is not None:

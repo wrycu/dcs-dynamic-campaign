@@ -90,6 +90,9 @@ def fly(f: Flight, t0: float, t1: float, cruise: float = CRUISE_MS) -> str | Non
         if wp.action == "ORBIT":
             f.hold_until = t + float(wp.params.get("duration_s", ORBIT_DEFAULT_S))
             continue
+        if float(wp.params.get("push", 0.0)) > t:   # early at the rendezvous (campaign/push.py)
+            f.hold_until = float(wp.params["push"])
+            continue
         f.next_wp += 1
         if wp.action in ("LAND", "EXIT"):
             return wp.action

@@ -488,7 +488,10 @@ def live_picture(pic: Picture, spec: dict[str, Any], base: View, answer: str = "
     def times(plan: list[Any]) -> None:
         for i, (p, eta, w) in enumerate(plan[1:], 1):
             u, v = view(p.x, p.y)
-            label(f"{WP_WORD.get(w.action or '', f'WP{i}')} {hhmm(eta + pic.off)}", u, v + 0.025,
+            word = WP_WORD.get(w.action or '', f'WP{i}')
+            if "push" in w.params:
+                word, eta = "PUSH", max(eta, float(w.params["push"]))
+            label(f"{word} {hhmm(eta + pic.off)}", u, v + 0.025,
                   must=w.action not in (None, "LAND"))
 
     mine = next((f for f in pic.st.flights.values() if pic.me and seat_of(f, pic.me) is not None), None)

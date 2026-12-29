@@ -71,6 +71,7 @@ from .ground_war import MANEUVER, GroundWar
 from .model import (CampaignState, Flight, FlightState, GroundRole, GroundUnit, ObjectiveType, Package, Pos, Side, SpawnState,
                     Squadron, StartMode, Theater, Waypoint)
 from .payloads import air_to_air_score, loadouts
+from .push import HOLD_S
 
 log = logging.getLogger(__name__)
 
@@ -89,6 +90,7 @@ DEAD_PER_SLOT = 2            # DEAD packages against the front's air defence per
 DEAD_RADIUS_M = 3_000        # a DEAD flight attacks the site's units this close to it
 ESCORT_REACH_M = 250_000
 RV_BACK_M = 40_000          # the rendezvous: this far back from the IP along the way in, clear of the rings
+HOLD_APART_M = 1_000 * FT   # flights holding at the RV are this far apart in height
 RV_DEPTH_M = 5 * NM         # ... and at least this far behind the front, on our side (item 55)
 IP_DIRECTIONS = 8           # IPs tried round the target
 ROUTE_MAX = 0.03            # a flight's way to the RV (or the package's to the IP) exposed more than this: not flown
@@ -1046,14 +1048,23 @@ class Planner:
             tot = float(task.params["arrive_at"])
         elif task.mission != "CAP":                     # the opening: not on target before H-hour
             tot = max(tot, self.h_hour.get(side, tot))
+        hold = HOLD_S if ing is not None and len(flights) > 1 else 0.0   # at the RV, for the others (campaign/push.py)
+        tot += hold
         for i, f in enumerate(flights):
             early = 120 if f.mission == "SEAD" else -STRIKE_APART_S * i if 0 < i <= len(more) else 0
-            f.takeoff_time = tot - early - self._to_target(f, speed)
+            f.takeoff_time = tot - early - self._to_target(f, speed) - hold
         shift = max(0.0, self.state.clock + LEAD_S / 3 - min(f.takeoff_time for f in flights))
         if task.params.get("moving"):
             self._aim_moving(flights[0], task, tot)
+        stack: set[float] = set()      # the heights taken in the hold: they circle the same point
         for f in flights:
             f.takeoff_time += shift
+            if hold:
+                rv = next(w for w in f.waypoints if w.params.get("tag") == "RV")
+                while any(abs(rv.alt_m - a) < HOLD_APART_M - 1 for a in stack):
+                    rv.alt_m += HOLD_APART_M
+                stack.add(rv.alt_m)
+                rv.params["push"] = f.takeoff_time + self._to_rv(f, speed) + hold
             reserved[f.squadron_id] += f.aircraft
             sq = self.state.squadrons[f.squadron_id]
             tk = self.support.tanker_for(sq, self.way_out(sq, task.target, ing), f.takeoff_time)
@@ -1094,6 +1105,14 @@ class Planner:
         for w in f.waypoints:
             if w.action in ("CAS", "BOMB"):
                 w.pos = p
+
+    def _to_rv(self, f: Flight, speed: float) -> float:
+        way = [self.base_pos(self.state.squadrons[f.squadron_id])]
+        for w in f.waypoints:
+            way.append(w.pos)
+            if w.params.get("tag") == "RV":
+                break
+        return routing.length(way) / speed
 
     def _to_target(self, f: Flight, speed: float) -> float:
         sq = self.state.squadrons[f.squadron_id]

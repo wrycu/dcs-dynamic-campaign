@@ -10,6 +10,7 @@ flight's waypoints from ``next_wp`` on. Waypoint actions:
               with ``params.race_to`` ({x, y}), a racetrack from the point to that one; with
               ``params.escort_of`` (an AWACS's flight id, campaign/support.py), escort that AWACS
               for the duration instead (DCS's Escort task; the orbit if the AWACS isn't in DCS)
+- ``None`` with ``params.push`` (campaign/push.py): circle the point until the campaign sends it on at that time
 - ``CAS``     engage ground units within ``params.radius_m`` (default 9 km) of the point
 - ``SEAD``    engage air defences within ``params.radius_m`` (default 30 km) of the point, from 40 nm out
 - ``DEAD``    attack the air defence site at the point: its units within ``params.radius_m``
@@ -46,6 +47,7 @@ AIR_ENGAGE_M = 60_000      # fighters engage air targets this far from their rou
 CRUISE_MS = DEFAULT_CRUISE_KT * KT   # route speed for types without one in catalog.CRUISE_KT
 ORBIT_SPEED = 0.8          # orbits are flown at this fraction of the cruise speed
 ORBIT_DEFAULT_S = 1200
+HOLD_MAX_S = 1500          # a hold at the rendezvous ends by itself after this long, if the campaign never sends it on
 ESCORT_POS = {"x": -1500, "y": -600, "z": 1500}   # an AWACS's escort: behind, below and to the right of it
 ESCORT_ENGAGE_M = 55_000   # ...going for enemy aircraft this close to it (30 nm)
 # Waypoint actions that attack the ground, and their default zone radius in metres (BOMB: the point).
@@ -245,10 +247,11 @@ def _bomb_on_the_way_in(points: list[dict], aircraft_type: str = "") -> None:
         i += 1
 
 
-def _engage_on_the_way_in(points: list[dict], loadout: str, attack: tuple[str, str] | None = None) -> None:
+def _engage_on_the_way_in(points: list[dict], loadout: str, attack: tuple[str, str] | None = None, after: int = 0) -> None:
     """A SEAD or DEAD task (on the point over the site) moved to one put in where the route last comes within
     ``SEAD_FROM_M`` or ``DEAD_FROM_M`` of it; if the flight starts nearer, a little after its first point, as for bombs.
-    ``attack`` (its group and its site's): there the mission bridge makes the site itself its target."""
+    ``attack`` (its group and its site's): there the mission bridge makes the site itself its target.
+    ``after``: the point it holds at, which it doesn't attack from."""
     i = next((i for i, p in enumerate(points) if i and any(
         t["id"] == "EngageTargetsInZone" for t in (p.get("task") or {}).get("params", {}).get("tasks", []))), None)
     if i is None:
@@ -263,9 +266,12 @@ def _engage_on_the_way_in(points: list[dict], loadout: str, attack: tuple[str, s
     def away(p: dict) -> float:
         return math.hypot(p["x"] - site["x"], p["y"] - site["y"])
     j = next((j for j in range(i - 1, -1, -1) if away(points[j]) > r), None)   # the leg that comes within it
+    held = 0 < after < i and (j is None or j < after)   # within reach at the hold already: once it has left it
+    if held:
+        j = after
     a, b = points[j if j is not None else 0], points[j + 1 if j is not None else 1]
     d = math.hypot(b["x"] - a["x"], b["y"] - a["y"])
-    if j is None:
+    if j is None or held:
         k = min(0.5, BOMB_FROM_M / d) if d else 0.5
     else:
         lo, hi = 0.0, 1.0   # a is outside, b inside (or on) it
@@ -359,7 +365,8 @@ def build_flight_spawn(flight: Flight, aircraft_type: str, side: Side, *,
                        takeoff: Takeoff | None = None, uncontrolled: bool = False,
                        speed_ms: float | None = None, number: int | None = None,
                        orbit_left_s: float | None = None, tails: list[str] | None = None,
-                       radio_mhz: float | None = None, players: bool = False) -> FlightSpawn:
+                       radio_mhz: float | None = None, players: bool = False,
+                       now: float | None = None) -> FlightSpawn:
     """DCS spawn for ``flight``.
 
     AIR starts begin at the flight's last known position (``pos``/``alt_m``/``hdg``/``speed_ms``,
@@ -370,6 +377,7 @@ def build_flight_spawn(flight: Flight, aircraft_type: str, side: Side, *,
     already in (its next waypoint) to what's left of it. ``tails``, one per aircraft in order, are
     their board numbers instead (the airframes' tails, campaign/model.py ``Squadron.tail``).
     ``players``: a players' group, whose steerpoints are the flight's waypoints and no others.
+    ``now``: the campaign clock, for a hold at the rendezvous still to come; without it there's none.
     """
     speed_ms = speed_ms or cruise_ms(aircraft_type)
     if flight.aircraft < 1:
@@ -444,11 +452,17 @@ def build_flight_spawn(flight: Flight, aircraft_type: str, side: Side, *,
         if flight.start is StartMode.AIR and not points:   # it was to start at the station: start there
             points.append({"x": start.x, "y": start.y, "alt": alt, "alt_type": "BARO", "speed": spd,
                            "speed_locked": True, "type": "Turning Point", "action": "Turning Point"})
-    points += [_point(wp, speed_ms, orbit_left_s if i == 0 else None) for i, wp in enumerate(route)]
+    hold = next((w for w in route if now is not None and not players and float(w.params.get("push", 0.0)) > now), None)
+    hold_at = 0
+    if hold is not None:
+        hold_at = len(points) + next(i for i, w in enumerate(route) if w is hold)
+        route = [dataclasses.replace(w, action="ORBIT", params={"duration_s": HOLD_MAX_S}) if w is hold else w for w in route]
+    points += [_point(wp, speed_ms, orbit_left_s if i == 0 and hold is None else None) for i, wp in enumerate(route)]
     _bomb_on_the_way_in(points, aircraft_type)
     if flight.mission.upper() in ("SEAD", "DEAD") and not players:
         at = next((w.params.get("site") for w in route if w.action == "DEAD"), None)
-        _engage_on_the_way_in(points, flight.loadout, (gname, group_name(PREFIX_GROUND, str(at))) if at else None)
+        _engage_on_the_way_in(points, flight.loadout, (gname, group_name(PREFIX_GROUND, str(at))) if at else None,
+                              hold_at)
     first = points[0]
     if escort is not None:
         first.setdefault("task", {"id": "ComboTask", "params": {"tasks": []}})["params"]["tasks"].insert(

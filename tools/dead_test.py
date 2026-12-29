@@ -86,6 +86,9 @@ def main() -> None:
     shift = st.clock + args.minutes * 60 - dead.takeoff_time
     for f in flights:
         f.takeoff_time += shift
+        for w in f.waypoints:       # its hold at the rendezvous (campaign/push.py)
+            if "push" in w.params:
+                w.params["push"] += shift
     pkg.tot += shift
     snap.extra.setdefault("systems", {})["planner"] = planner.export()
     site = st.ground_units[pkg.target_id]

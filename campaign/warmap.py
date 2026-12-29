@@ -996,6 +996,8 @@ class Picture:
                                          "style": "solid2", "info": infos[f.id], "select": gid, "groups": [gid]})
                 for i, (p, eta, w) in enumerate(plan[1:], 1):
                     word = WP_WORD.get(w.action or "", f"WP{i}")
+                    if "push" in w.params:
+                        word, eta = "PUSH", max(eta, float(w.params["push"]))
                     self.objects.append({"kind": "text", **xy(Pos(p.x + 0.8 * NM, p.y + 0.8 * NM)), "color": WHITE,
                                          "size": 12, "groups": [gid],
                                          "text": f"{word} {hhmm(eta + self.off)} +{_hmm(eta - f.takeoff_time)}"})
@@ -1092,6 +1094,7 @@ class Picture:
             out.append((w.pos, t, w))
             if w.action in TIMED_ACTIONS:
                 t += float(w.params.get("duration_s", 0) or 0)
+            t = max(t, float(w.params.get("push", 0.0)))   # holds for its package (campaign/push.py)
             here = w.pos
         return out
 
@@ -1112,6 +1115,9 @@ class Picture:
             lines.append(part)
         if f.state is FlightState.PLANNED:
             lines.append(self.takeoff_text(f, sq))
+        push = next((float(w.params["push"]) for w in f.waypoints[f.next_wp:] if "push" in w.params), None)
+        if push is not None and f.state is not FlightState.EGRESS:
+            lines.append(f"Meets its package at the RV, pushes at {hhmm(push + self.off)}")
         else:
             alt = f", {f.alt_m / FT:,.0f} ft" if f.alt_m is not None else ""
             hdg = f", heading {self.mag(f.hdg)}" if f.hdg is not None else ""

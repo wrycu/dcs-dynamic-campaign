@@ -145,7 +145,7 @@ class AirSpawner:
                                   number=number, orbit_left_s=orbit_left,
                                   speed_ms=flight_cruise_ms(self.state, flight),
                                   tails=[sq.tail(n) for n in frames] or None,
-                                  radio_mhz=ai_radio(self.state, flight))
+                                  radio_mhz=ai_radio(self.state, flight), now=self.state.clock)
         await self.call(Op.SPAWN_GROUP, spec.data)
         for cmd in spec.after:   # e.g. a tanker's TACAN: an extra, the flight is in DCS without it
             try:
@@ -238,7 +238,8 @@ class AirSpawner:
             raise ValueError(f"{flight.id} isn't an AI flight in the air in DCS")
         sq = self.state.squadrons[flight.squadron_id]
         spec = build_flight_spawn(replace(flight, start=StartMode.AIR), sq.aircraft_type, sq.side, number=flight.number or None,
-                                  speed_ms=flight_cruise_ms(self.state, flight), radio_mhz=ai_radio(self.state, flight))
+                                  speed_ms=flight_cruise_ms(self.state, flight), radio_mhz=ai_radio(self.state, flight),
+                                  now=self.state.clock)
         await self.call(Op.SET_ROUTE, {"group": flight.dcs_group, "points": spec.data["group"]["route"]["points"]})
         self._notify(flight, "has a new route")
 
@@ -406,6 +407,8 @@ class AirSpawner:
         for j in range(f.next_wp, len(f.waypoints)):
             wp = f.waypoints[j]
             if math.dist((f.pos.x, f.pos.y), (wp.pos.x, wp.pos.y)) > self.cfg.wp_reached_m:
+                if float(wp.params.get("push", 0.0)) > now:
+                    break   # nor a hold: the way home from the rendezvous is near it
                 if wp.action in ATTACK_RADIUS_M or wp.action == "RECON":
                     break   # never skip an attack (or a look): a later point near the route doesn't mean it's done
                 continue
@@ -416,6 +419,8 @@ class AirSpawner:
                     f.next_wp, f.hold_until = j, now + float(wp.params.get("duration_s", ORBIT_DEFAULT_S))
                 elif now >= f.hold_until:
                     f.next_wp, f.hold_until = j + 1, None
+            elif float(wp.params.get("push", 0.0)) > now:   # holding at the rendezvous (campaign/push.py)
+                f.next_wp, f.hold_until = j, float(wp.params["push"])
             else:
                 f.next_wp, f.hold_until = j + 1, None
                 if wp.action == "EXIT":

@@ -11,7 +11,7 @@ gaps live in each area's "Not done yet" section ([air](air.md#not-done-yet),
 What's left, in short; the details are in each item below. Doubtful entries were checked against the
 code on that date. Update this list when an item is built, seen in DCS or added.
 
-**Next (2026-12-28):** the flight itself: diverts (24) are built; then packages that hold at the rendezvous and push together (46), the user's choice. After those, suggested: air defences that react as a network (23), squadron life (34).
+**Next (2026-12-28):** the flight itself: diverts (24) and packages that hold at the rendezvous and push together (46) are built. Suggested next: air defences that react as a network (23), squadron life (34).
 
 **Built, to be seen in DCS**
 - Crash recovery (18) and the Humvee ride from the briefing room (41): steps in [testing](testing-in-dcs.md) (put off by the user 2026-12-27).
@@ -19,6 +19,7 @@ code on that date. Update this list when an item is built, seen in DCS or added.
 - Airframes picked for the players' squadrons (2026-12-28, [server](server.md#players-squadrons)): steps in [testing](testing-in-dcs.md) (put off by the user 2026-12-28).
   Not for the new ones: loadout changes (their stations aren't in `data/stations.json`), pictures of the jets, cartridges.
 - Diverts (24): being asked, accepting, giving it back, and an AI flight in DCS turning onto its new route confirmed 2026-12-28. Left, low risk: the supply column, declining. `tools/divert_test.py`, steps in [testing](testing-in-dcs.md), last section.
+- Packages that hold at the RV and push together (46): `tools/push_test.py`, steps in [testing](testing-in-dcs.md), last section.
 - Campaign history, war news held back, pilot records (16); SEAD and DEAD in a real campaign session (51).
 - Depot yards in full, their stock destroyed, supply columns (44); ground crew at other bases, stores hit, the blow-up (64).
 - Recon and its BDA (28); the Viper's threat rings and front (58, needs the module); each campaign's own start (63).
@@ -27,7 +28,7 @@ code on that date. Update this list when an item is built, seen in DCS or added.
 
 **Left over from built items**
 - Planner: urgent recon (28);
-  road interdiction (44); holds at the RV, TARCAP/BARCAP (46); terrain masking, SHORAD and AAA in routes (45).
+  road interdiction (44); TARCAP/BARCAP (46); terrain masking, SHORAD and AAA in routes (45).
 - Weather: its effect on the war; climates for other maps (12).
 - Ground war (8): march order, smaller mixed groups, several roads, off-road at the end, MANPADS, delaying
   forces, real town outlines, a watchdog for stuck groups, a captured airbase changing sides during a mission,
@@ -47,6 +48,7 @@ code on that date. Update this list when an item is built, seen in DCS or added.
 - AI flights ([air](air.md#not-done-yet)): rules of engagement, an attack floor, parking choice, weapons kept over a respawn, fuel.
 
 **Not started**
+- Better SRS integration (66).
 - Knowledge and air defence: what each side detects (10; beliefs about struck targets are done, 28), networked air
   defence (23; abstract scrambles are done), SAM emission control, SAMs that move (25), targets in one of several places (65).
 - Players' say in the war: commander priorities (20), mission requests (21), editing the plan and
@@ -1318,8 +1320,9 @@ back to the RV; each flight's way between its base and the RV is its own, round 
 the squadron best for the job whose way there is clear and whose whole sortie is within twice its
 type's combat radius (catalog.COMBAT_RADIUS_NM; a closer, lesser squadron only when the best can't
 make it; the cheapest way first among equals). SEAD goes after the sites covering that way
-in or the target. Not yet: holds at the RV (the flights get there together only by their timing),
-TARCAP/BARCAP cover. The abstract air war counts an escort only when it's close by (`air_war.ENGAGE_M`).
+in or the target. **Holds and the push (2026-12-28, campaign/push.py):** they're there 5 minutes early, circle, and push at
+set times; the package waits up to 10 minutes for a late flight ([planner](planner.md), section 3). To be seen in DCS. Not yet:
+TARCAP/BARCAP cover; giving up a package that lost its SEAD before the push. The abstract air war counts an escort only when it's close by (`air_war.ENGAGE_M`).
 
 A package today is a main flight plus SEAD (if its route crosses a known SAM) and an escort (if
 red fighters can reach it), each flying its own straight route from its own base, timed only to
@@ -1993,6 +1996,23 @@ To find out:
   sensors?
 - **Hides:** can a launcher be hidden in DCS, under a bridge, in a building or under nets
   (statics)? Otherwise a site needs some cover so the search isn't trivial from altitude.
+
+## 66. Better SRS integration (asked for 2026-12-28)
+
+SRS (DCS-SimpleRadio Standalone) is the voice radio players run beside DCS: who hears whom depends on the frequency tuned in the jet. The
+campaign does nothing for it today, but the comms plan (62) already gives every flight, package and support track
+its own frequency, set as presets in the jets and listed on the kneeboard, which is what SRS players would tune.
+
+Ideas, to be chosen from with the user when it's started:
+- **Check first:** two players in SRS on the plan's presets hear each other, in each jet, with the right radio and modulation.
+- **Setup:** SRS in the README's instructions, for the server operator and for players (Windows first); the server's
+  address given to players when they join (SRS may be able to connect by itself: to be looked up).
+- **Server side:** whether the campaign can hand SRS its frequency plan (named channels, a lobby frequency for the briefing room).
+- **Who's on:** the briefing room or war map showing which players are connected to SRS and on what frequency, if SRS can export that.
+- **The campaign's messages spoken** on the right frequency through SRS (text-to-speech), such as a divert's call. Optional, the
+  text stays: AWACS voice calls were dropped by the user (2026-12), so ask before building any of this.
+
+SRS stays optional: nobody should need it to play. How SRS does each of these isn't looked up yet.
 
 ## Minor improvements
 

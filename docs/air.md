@@ -17,6 +17,9 @@ How a campaign `Flight` becomes a DCS group and back. The code is in `campaign/f
 
 - **Waypoint actions:**
   - `ORBIT`: circle the point for a set time.
+  - `params.push` on a waypoint without an action (the package's rendezvous, `campaign/push.py`): circle there until the
+    push time on the campaign clock. In DCS it's an orbit, and the campaign gives the flight the rest of its route (`set_route`)
+    as it pushes; without the campaign the orbit ends by itself after 25 minutes. A SEAD or DEAD flight's attack starts after it.
   - `CAS`: engage ground units in a zone.
   - `SEAD`: engage air defences in a zone.
   - `DEAD`: attack the air defence site at the point (its units within 3 km); group task Ground Attack.

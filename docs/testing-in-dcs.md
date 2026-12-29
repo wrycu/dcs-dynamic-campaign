@@ -2922,3 +2922,18 @@ menu; fixed.)
 5. Decline one, and leave one unanswered for 3 minutes: the menu goes, with a short text.
 
 In a real war: `DIVERT` lines in `build/logs/server.log` say who was asked and sent, and why.
+
+## Packages push together (item 46; to do)
+
+No sortie needed. Stop the campaign server; have any mission running in DCS as the host. Then `uv run python -m tools.push_test` (`--jet` as for the divert
+test). It loads its own mission on a war of its own; your campaign isn't touched. Pick blue once the second mission has loaded: you're put in a jet in the air.
+
+1. **F10 > Other > Push test > A package on time** (about 8 minutes). Two pairs of F-16s meet 15 nm to your left. **Look for** (F2, or fly over): both pairs
+   circling the same place, 2,000 ft apart; at the push the first leaves west with a clean turn, the second a minute later. You get the text "push".
+2. **One of them is late** (about 12 minutes). **Look for:** a text that the package waits, with a new time, long enough on screen to read; the first
+   pair still circling at the old time; then both leaving.
+
+The screen says OK or FAILED after each step; the log is `build/push_test.log`.
+
+In a real war, join a strike with SEAD: `PUSH` lines in `build/logs/server.log` say who pushed, waited or was left behind. **Look for:** the push time on the kneeboard;
+the AI flights circling at the RV when you get there; SEAD going first; no HARMs fired from the hold.
