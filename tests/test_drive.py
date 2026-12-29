@@ -2,7 +2,7 @@
 import math
 import unittest
 
-from campaign import drive
+from campaign import drive, ride
 from campaign.model import Pos
 from campaign.ride import Footprint, Leg, off_way
 
@@ -59,6 +59,24 @@ class DriveTests(unittest.TestCase):
         mark = drive.starts_from([], [JET.pos], [Pos(200, 50)])
         self.assertEqual(drive.plan(space, [JET], starts + mark).start, Pos(200, 50))    # the user's own comes first
 
+    def test_the_start_is_in_sight_of_its_building(self):
+        office = box(200, 215, 12, 12, "AIRFIELDS_BUILDING_2")
+        fence = box(200, 195, 60, 0.2, "fence")                     # along the front of it
+        for things, shut in (([office], False), ([office, fence], True)):
+            g = ground(APRON)
+            g.add_buildings(things)
+            p = drive.plan(drive.Space(g), [JET], drive.starts_from([{"type": office.type, "pos": {"x": 200, "y": 215}}], [JET.pos]))
+            self.assertEqual(p.beside, "AIRFIELDS_BUILDING_2")
+            off = office.distance(p.start)
+            self.assertLess(off, 45 if shut else 8)
+            self.assertFalse(shut and 140 < p.start.x < 260 and p.start.y < 195, "behind the fence")
+
+    def test_no_start_at_a_shed(self):
+        g = ground(APRON)
+        g.add_buildings([box(380, 205, 11, 3.5, "AIRFIELDS_BUILDING_24")])
+        p = drive.plan(drive.Space(g), [JET], drive.starts_from([{"type": "AIRFIELDS_BUILDING_24", "pos": {"x": 380, "y": 205}}], [JET.pos]))
+        self.assertEqual(p.beside, "the tarmac")
+
     def test_both_jets_and_the_stop_moves_for_a_cart(self):
         two = [JET, drive.Jet(Pos(50, 60), 0.0)]
         cart = box(66, 100, 1.5, 1.5, "cart")
@@ -87,6 +105,28 @@ class DriveTests(unittest.TestCase):
         space = drive.Space(ground(APRON))
         self.assertEqual(drive.faults(space, [Pos(100, 100), Pos(100, 202.5)]), [])
         self.assertEqual(drive.faults(space, [Pos(100, 100), Pos(100, 210)]), ["9 m off the tarmac and roads"])
+
+    def test_which_stands_a_proper_building_reaches(self):
+        g = ground(APRON, (0, 200, 400, 600))                       # two aprons, grass between
+        g.add_buildings([box(200, 215, 12, 12, "AIRFIELDS_BUILDING_2"), box(100, 615, 12, 12, "HANGAR_X")])
+        jets = [JET, drive.Jet(Pos(50, 500), 0.0)]
+        starts = drive.starts_from([{"type": "AIRFIELDS_BUILDING_2", "pos": {"x": 200, "y": 215}},
+                                    {"type": "HANGAR_X", "pos": {"x": 100, "y": 615}}], [JET.pos])
+        self.assertEqual(drive.reached(drive.Space(g), jets, starts), {0})
+        self.assertEqual(drive.reached(drive.Space(g), jets, drive.starts_from([], [JET.pos], [Pos(150, 550)])), {1})      # the user's mark
+        self.assertEqual(drive.reached(drive.Space(g), jets, []), set())
+
+    def test_buildings_pilots_come_out_of(self):
+        self.assertTrue(ride.proper_start("AIRFIELDS_BUILDING_2") and ride.proper_start("the mapped start"))
+        self.assertTrue(ride.proper_start("AIRFIELDS_BUILDING_20"))          # one the user picked out
+        self.assertFalse(any(map(ride.proper_start, ("AIRFIELDS_BUILDING_24", "OPEN_HANGAR_BIG", "the tarmac", ""))))
+        self.assertEqual([ride.building_tier(t) for t in ("AIRFIELDS_BUILDING_7", "KDP_tower", "AIRBASE_WAREHOUSE_01", "ukrytie_1", "SYRIA_CITY_HOUSE_05")],
+                         [0, 1, 2, None, None])
+
+    def test_out_of_a_shelters_mouth(self):
+        shelter = box(50, 100, 25, 12, "SHELTER")
+        self.assertGreater(ride.out_of_shelter(JET.pos, 0.0, [shelter]), 25)
+        self.assertEqual(ride.out_of_shelter(JET.pos, 0.0, []), ride.STOP_M)
 
     def test_not_along_the_runway(self):
         from campaign.taxinet import Edge, TaxiNet

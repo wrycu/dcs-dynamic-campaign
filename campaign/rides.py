@@ -207,6 +207,10 @@ def _dist(a: Pos, b: Pos) -> float:
     return math.hypot(a.x - b.x, a.y - b.y)
 
 
+START_WAIT_S = 60.0         # for DCS to say what's round all of a base's stands
+SERVED_PATH = Path("build/cache/ride_stands.json")   # which have a proper start: asked once for each
+SERVED_VERSION = 1          # one more when the way's planned otherwise
+START_REACH_M = 1500.0      # a building farther off than this isn't looked at for a stand
 WAY_DRAW_ID, WAY_DRAW_MAX = 8000, 80   # the Humvees' ways on it: this many lines each
 WAY_COLOUR, OFF_COLOUR = [1.0, 0.5, 0.0, 1.0], [0.7, 0.3, 0.9, 1.0]   # to the jets; and off, empty
 RIDE_DRAW_ID = 3700         # the saved starts' marks on the F10 map (ghosts use 3900 up)
@@ -231,6 +235,22 @@ def debug_of(airbase: str, base: BaseInfo, way: Route, jets: list[RideJet], spee
                      for leg in way.legs], "track": []}
 
 
+def load_served(path: Path) -> dict[str, dict[str, bool]]:
+    try:
+        d = json.loads(path.read_text())
+        return dict(d["bases"]) if d["version"] == SERVED_VERSION else {}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def save_served(path: Path, bases: dict[str, dict[str, bool]]) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"version": SERVED_VERSION, "bases": bases}))
+    except OSError as e:
+        log.warning("RIDE the stands with a start aren't kept: %s", e)
+
+
 def save_debug(r: Ride) -> None:
     """The ride's route and track so far to RIDE_DEBUG_PATH (tools/ride_check.py draws it)."""
     if r.debug is None:
@@ -252,6 +272,8 @@ class Rides:
         self.bases: dict[str, BaseInfo] = {}         # DCS airbase name -> taxiways and the start
         self.slot_of: dict[int, str] = {}            # player id -> their slot ("" spectators), from the Hooks
         self.theatre = ""
+        self.served: dict[str, dict[str, bool]] | None = None   # map/airbase -> its stands, and whether a ride has a proper start for them
+        self.served_path = SERVED_PATH
         self.ways: dict[str, tuple[int, int]] = {}  # drawn on the F10 map: a ride -> its first line's id, and how many
         self.dcs_dir: Path | None = None             # the DCS install (taxiway files); None: tools' default
         self.boxes: dict[str, list[float]] | None = None   # scenery models' sizes (campaign/model_boxes.py)
@@ -510,6 +532,52 @@ class Rides:
         """The ground round the jets."""
         await self._look(base, min(j.pos.x for j in jets) - AROUND_M, min(j.pos.y for j in jets) - AROUND_M,
                          max(j.pos.x for j in jets) + AROUND_M, max(j.pos.y for j in jets) + AROUND_M)
+
+    async def with_a_start(self, airbase: str, n: int, *lists: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], ...]:
+        """Lists of stands (as the parking query gives them) for a flight of ``n``, without those a ride has no clean way to from a
+        briefing or administrative building or a mapped start: some are fenced off from them all (King Abdullah II, 2026-12-29).
+        As they were if none has ``n`` left, or it can't be told."""
+        every = {int(s["term"]): Pos(float(s["pos"]["x"]), float(s["pos"]["y"])) for x in lists for s in x}
+        try:
+            good = await asyncio.wait_for(self._with_starts(airbase, every), START_WAIT_S)
+        except (BridgeError, asyncio.TimeoutError, OSError, ValueError, KeyError, TypeError) as e:
+            log.warning("RIDE which of %s's stands have a start isn't known: %s %s", airbase, type(e).__name__, e)
+            return lists
+        left = tuple([s for s in x if int(s["term"]) in good] for x in lists)
+        return left if any(len(x) >= n for x in left) else lists
+
+    async def _with_starts(self, airbase: str, stands: dict[int, Pos]) -> set[int]:
+        if not self.theatre:
+            info = await self.e.mission_call("query", {"what": "mission"})
+            self.theatre = str((info or {}).get("theatre") or "")
+        if self.served is None:
+            self.served = load_served(self.served_path)
+        marks = " ".join(f"{p.x:.0f},{p.y:.0f}" for p in self.starts.at(self.theatre, airbase))
+        known = self.served.setdefault(f"{self.theatre}/{airbase} {marks}".strip(), {})     # another mark: asked again
+        new = {t: p for t, p in stands.items() if str(t) not in known}
+        if new:
+            jets = [RideJet(1, f"stand {t}", None, "", p, 0.0) for t, p in new.items()]
+            base = await self.base_at(airbase, jets)
+            for j in jets:
+                j.heading = (plan_ride.parked_heading(base.net, j.pos) if base.net is not None else None) or 0.0
+            c = Pos(sum(j.pos.x for j in jets) / len(jets), sum(j.pos.y for j in jets) / len(jets))
+            starts = [s for s in await self._start_places(airbase, base, c) if (s.marked or plan_ride.proper_start(s.what))
+                      and any(_dist(s.pos, j.pos) <= START_REACH_M for j in jets)]
+            got: set[int] = set()
+            if starts:
+                at = [j.pos for j in jets] + [s.pos for s in starts]
+                await self._look(base, min(p.x for p in at) - NEAR_M, min(p.y for p in at) - NEAR_M,
+                                 max(p.x for p in at) + NEAR_M, max(p.y for p in at) + NEAR_M)
+
+                def reached() -> set[int]:
+                    to = [drive.Jet(j.pos, j.heading, plan_ride.out_of_shelter(
+                        j.pos, j.heading, [b for b in base.ground.buildings if _dist(b.pos, j.pos) < SHELTER_LOOK_M + 40])) for j in jets]
+                    return drive.reached(drive.Space(base.ground, (), drive.CLEARS[-1]), to, starts)
+                got = await asyncio.to_thread(reached)
+            known.update({str(t): k in got for k, t in enumerate(new)})
+            save_served(self.served_path, self.served)
+            log.info("RIDE %s: %d of %d stands have a ride from a proper building", airbase, sum(known.values()), len(known))
+        return {t for t in stands if known[str(t)]}
 
     async def route(self, airbase: str, base: BaseInfo, jets: list[RideJet], here: Pos | None = None, but: Iterable[str] = (),
                     away: bool = True) -> Route:

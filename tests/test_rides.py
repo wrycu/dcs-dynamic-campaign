@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from campaign import ride as plan_ride
-from campaign import dressing, rides
+from campaign import dressing, drive, rides
 from campaign.messages import MESSAGES_VERSION
 from campaign.model import FlightState, SpawnState
 from campaign.seats import FLY_OPEN_S
@@ -78,6 +78,7 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
         self.s.rides.dcs_dir = Path("/nonexistent")   # no taxiways: straight lines
         self.tmp = tempfile.TemporaryDirectory()
         self.s.rides.starts_path = Path(self.tmp.name) / "ride_starts.json"
+        self.s.rides.served_path = Path(self.tmp.name) / "ride_stands.json"
         # not over the last real ride's replay files in build/rides
         self.debug = mock.patch.multiple(rides, RIDE_DEBUG_PATH=Path(self.tmp.name) / "last_ride.json")
         self.debug.start()
@@ -328,6 +329,25 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
                 for k in range(11):
                     self.assertGreater(wall.distance(rides.Pos(a.x + (b.x - a.x) * k / 10, a.y + (b.y - a.y) * k / 10)), 1.5)
 
+    async def test_stands_with_a_proper_start_asked_once(self):
+        r = self.s.rides
+        r.theatre, r.served_path = "Syria", Path(self.tmp.name) / "stands.json"
+        spots = [{"term": t, "type": 104, "pos": {"x": 1000.0, "y": 40.0 * t}} for t in range(4)]
+        office = drive.Start(rides.Pos(1100.0, 0.0), "AIRFIELDS_BUILDING_2", 500.0)
+        with mock.patch.object(r, "_start_places", mock.AsyncMock(return_value=[office])), \
+                mock.patch.object(drive, "reached", return_value={1, 2}) as reached:
+            self.assertEqual(await r.with_a_start("Base", 2, spots[:1], spots), ([], spots[1:3]))
+            self.assertEqual(await r.with_a_start("Base", 3, spots), (spots,))       # too few of them: any
+            r.served = None                                                           # the server started again
+            self.assertEqual(await r.with_a_start("Base", 2, spots), (spots[1:3],))
+            self.assertEqual(reached.call_count, 1)
+            r.starts.add("Syria", "Base", rides.Pos(900.0, 0.0))                      # another start marked
+            await r.with_a_start("Base", 2, spots)
+            self.assertEqual(reached.call_count, 2)
+        with mock.patch.object(r, "_start_places", mock.AsyncMock(side_effect=rides.BridgeError("mission"))), \
+                self.assertLogs("campaign", "WARNING"):
+            self.assertEqual(await r.with_a_start("Elsewhere", 2, spots), (spots,))   # it can't be told
+
     async def test_the_way_is_on_the_f10_map_while_it_drives(self):
         await self.s.on_mission()
         await self.ride()
@@ -387,12 +407,6 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
         await self.settle()
         self.assertEqual(len(spawned_after), 1)
         self.assertGreaterEqual(spawned_after[0], 4)   # not while it was still settling
-
-    def test_beside(self):
-        office = {"type": "AIRFIELDS_BUILDING_7", "pos": {"x": 0.0, "y": 0.0}}
-        hangar = {"type": "HANGAR_TYPE_1", "pos": {"x": 0.0, "y": 140.0}}
-        self.assertTrue(rides.plan_ride.beside(rides.Pos(0.0, 30.0), office, [office, hangar]))
-        self.assertFalse(rides.plan_ride.beside(rides.Pos(0.0, 100.0), office, [office, hangar]))
 
     async def test_a_stuck_humvee_is_given_up_on_and_the_ride_goes_on(self):
         self.e.stuck = True

@@ -514,6 +514,9 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
     The ride starts at the base's **mapped start** nearest the jets that has a clean way (below); else by a building with one:
     a known briefing building, an administrative one (`ADMIN_MODELS` in campaign/ride.py), then any other but a shelter, the
     nearer the better but at least 300 m if it can; else somewhere on the tarmac.
+    It starts close to the building's wall, with no other wall, fence or building between. Sheds don't count.
+    A player flight is parked where such a building has a clean way to it, if there are enough such stands: some are fenced off from
+    them all. Worked out once per base (`build/cache/ride_stands.json`; delete it to have it done again).
     The planned way is on its side's F10 map while it drives: orange to the jets, purple once it's empty.
     `uv run python -m tools.ride_check` checks this without DCS, `tools.road_test` in it.
   - **Mapping where rides start:** on the F10 map, put a mark with the text `ride start` where the

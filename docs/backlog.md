@@ -27,8 +27,9 @@ flak at the front (8), a battle that reacts to the players (68). Suggested next:
   Not for the new ones: loadout changes (their stations aren't in `data/stations.json`), pictures of the jets, cartridges.
 - Diverts (24): being asked, accepting, giving it back, and an AI flight in DCS turning onto its new route confirmed 2026-12-28. Left, low risk: the supply column, declining. `tools/divert_test.py`, steps in [testing](testing-in-dcs.md), the section on diverts.
 - The debrief window in the briefing room (16, 70): `tools/debrief_test.py`. A battle that reacts (68) and flak at the front (8): `tools/battle_test.py`. Steps in [testing](testing-in-dcs.md), last two sections.
-- The Humvee's way on tarmac and roads only, round everything known (41, 70; 2026-12-29): `tools/road_test.py`, steps in [testing](testing-in-dcs.md). Once seen, the old
-  planner's functions left in `campaign/ride.py` (`plan`, `leave_road`, `WayOut` ...) can go. Moving traffic isn't avoided.
+- The Humvee's way on tarmac and roads only, round everything known (41, 70; 2026-12-29): `tools/road_test.py`, steps in [testing](testing-in-dcs.md). Seen and right in DCS (2026-12-29): the drive and its start. Left: `-back`, `-block`, and the ride in a real campaign.
+  Moving traffic isn't avoided.
+  Players' flights get stands a briefing or administrative building has a clean way to (`Rides.with_a_start`; 2026-12-29), if there are enough.
 - Packages that hold at the RV and push together (46): `tools/push_test.py`, steps in [testing](testing-in-dcs.md), the section on packages.
 - Campaign history, war news held back, pilot records (16); SEAD and DEAD in a real campaign session (51).
 - Depot yards in full, their stock destroyed, supply columns (44); ground crew at other bases, stores hit, the blow-up (64).

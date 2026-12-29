@@ -507,6 +507,8 @@ class Engine:
             spots = [s for s in dressing.offer(name, sq.id, spots) if s.get("term") not in skip]
         parked = [s for s in self.session.dressing.parked(name, sq.id) if s.get("term") not in skip] \
             if (anywhere or dressing is not None) and self.session is not None else []
+        if anywhere and not f.mid_air and getattr(self.settings.server, "ride_to_jet", False) and self.session is not None:
+            parked, spots = await self.session.rides.with_a_start(name, f.aircraft, parked, spots)   # some are fenced off from them all
         if len(parked) >= f.aircraft:   # from its squadron's parked aircraft, not the same ones every time
             spots = pick_together(parked, f.aircraft)
         elif len(spots) < f.aircraft:

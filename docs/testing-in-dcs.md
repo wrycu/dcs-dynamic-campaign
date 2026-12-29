@@ -2946,7 +2946,7 @@ The screen says OK or FAILED after each step; the log is `build/push_test.log`.
 In a real war, join a strike with SEAD: `PUSH` lines in `build/logs/server.log` say who pushed, waited or was left behind. **Look for:** the push time on the kneeboard;
 the AI flights circling at the RV when you get there; SEAD going first; no HARMs fired from the hold.
 
-## The Humvee's way (rewritten 2026-12-29, to be seen)
+## The Humvee's way (rewritten 2026-12-29; the drive out works)
 
 It drives on tarmac and roads only, round buildings, parked aircraft, crew kit and whatever else is there (`campaign/drive.py`). Stop the campaign server; have any mission running in DCS as the host. Then `uv run python -m tools.road_test` (`--jet` as for the other tests). Pick blue once its mission has loaded and stay a spectator: your view goes into the Humvee. Nobody's put in the jet, so it can go again from the chat: `-out`, `-back` (from the nose to the start), `-block` (a fuel truck is left in its way first).
 
@@ -2957,6 +2957,8 @@ Watch for: anything it drives through or touches; jerks or wandering on narrow r
 Without DCS: `uv run python -m tools.ride_check` plans a ride to every stand near each saved ride's jets, and checks each.
 
 First run (2026-12-29): it got there, but through a concrete wall (several times), two parked cars and a van, all on the tarmac: DCS's object search doesn't return them. It also left its line by up to 22 m on the first straight, and held it to 2.5 m where the points were closer together. Since then they're read from the terrain's scene file (`campaign/scene.py`), and DCS gets a point at least every 25 m. Laid over that run's track, the file's walls and cars are where the video shows them, to the second. The same stand now starts from another building, 263 m across the open apron. To be seen.
+
+Second run (2026-12-29, the user): the drive was right, but it started at the wall of a shed. That stand's compound at King Abdullah II is fenced off from the briefing buildings (about 3 km round by the taxiways). Now a ride starts close to its building with nothing built between them, sheds don't count, and the test takes a stand a briefing building has a clean way to Third run (2026-12-29): right, says the user. The campaign now picks players' stands that way too (`RIDE ... of ... stands have a ride from a proper building` in the log, once per base; kept in `build/cache/ride_stands.json`): to be seen in a real campaign.
 
 Tried first (2026-12-29): leaving the way to DCS, "On Road" between the start and the nose. It never moved: DCS has no road route between them, and the nearest road spot was 270 m from the jet.
 

@@ -141,6 +141,12 @@ class DressingTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(abs(terms[0] - terms[1]), 1, terms)    # side by side
             leads.add(terms[0])
         self.assertGreater(len(leads), 2)   # not the same jets every time
+        # Only some of them have a ride from a proper building.
+        async def two(airbase, n, *lists):
+            return tuple([s for s in x if s["term"] in (12, 13)] for x in lists)
+        with mock.patch.object(self.s.rides, "with_a_start", two):
+            t = await Engine.takeoff_for(self.e, self.f, take_dressing=False, anywhere=True)
+        self.assertEqual({term for term, _ in t.parking}, {12, 13})
         # Not enough parked (the first commit): free spots of the best kind.
         self.e.settings.server.squadron_statics = 1
         self.s.dressing.lines.clear()

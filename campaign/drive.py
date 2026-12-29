@@ -40,7 +40,10 @@ NEAR_COST, EDGE_COST = 1.8, 1.5
 LONGEST_M = 2000.0       # no longer a ride than this (2.5 min), but from a start the user marked
 LONGEST_MARKED_M = 4000.0
 SHORT_M = 300.0          # a shorter one is hardly a ride: only if there's nothing farther near enough
-BUILDING_M = 60.0        # a start is this near its building's middle
+BUILDING_M = 60.0        # a start is this near its building, in plain sight of it
+OFF_COST = 10.0          # and each metre off it is worth this many of driving
+HUT_M = 10.0             # a building narrower than this is a shed, not somewhere pilots come out of
+SEEN_M = 2.0             # smaller things than this don't hide a building
 MARK_M = 40.0            # and this near the user's mark, if that's off the tarmac
 JET_START_M = 60.0       # no start this near the jets
 OPEN_M = (250.0, 500.0)  # nothing to start beside: somewhere this far along
@@ -144,6 +147,7 @@ class Ground:
         self.buildings: list[Footprint] = []
         self._seen: set[tuple[str, int, int]] = set()
         self._marked: dict[float, tuple[set[Cell], set[Cell]]] = {}
+        self._sights: dict[Any, dict[Cell, float]] = {}
         for e in net.edges if net is not None else ():
             if e.runway:
                 self.runway.update(_band(e.points, RUNWAY_HALF_M, CELL))
@@ -185,6 +189,34 @@ class Ground:
             return True
         i, j = c   # between two of DCS's points: both of them
         return all((a, b) in self.wide for a in {i // 2, (i + 1) // 2} for b in {j // 2, (j + 1) // 2})
+
+    def in_sight(self, own: Footprint) -> dict[Cell, float]:
+        """The tarmac round a building with nothing built between them, and how far each bit is from its wall."""
+        key = (own.type, own.pos, len(self.buildings), len(self.wide))
+        if key in self._sights:
+            return self._sights[key]
+        reach = BUILDING_M + max(_d(own.pos, c) for c in own.corners)
+        hidden: set[tuple[int, int]] = set()       # metre by metre, what's in the way
+        for f in self.buildings:
+            r = _reach(f)
+            if f is own or not f.corners or max(r[1] - r[0], r[3] - r[2]) < SEEN_M \
+                    or r[0] > own.pos.x + reach or r[1] < own.pos.x - reach or r[2] > own.pos.y + reach or r[3] < own.pos.y - reach:
+                continue
+            hidden.update((i, j) for i in range(math.floor(r[0]) - 1, math.ceil(r[1]) + 2) for j in range(math.floor(r[2]) - 1, math.ceil(r[3]) + 2)
+                          if f.distance(Pos(i, j)) < 0.75)
+        out = {}
+        n, (i0, j0) = int(reach / CELL), cell(own.pos)
+        walls = list(zip(own.corners, own.corners[1:] + own.corners[:1]))
+        for c in ((i, j) for i in range(i0 - n, i0 + n + 1) for j in range(j0 - n, j0 + n + 1)):
+            p = at(c)
+            if not self.surface(c) or not 0 < (d := own.distance(p)) <= BUILDING_M:
+                continue
+            w = min((ride._seg_point(p, a, b) for a, b in walls), key=lambda q: _d(p, q))
+            m = math.ceil(d)      # to 2 m off: what's built onto its wall doesn't hide it
+            if not any((round(p.x + (w.x - p.x) * k / m), round(p.y + (w.y - p.y) * k / m)) in hidden for k in range(m - 1)):
+                out[c] = d
+        self._sights[key] = out
+        return out
 
     def marks(self, clear: float) -> tuple[set[Cell], set[Cell]]:
         if clear not in self._marked:
@@ -351,6 +383,17 @@ def _near_cells(space: Space, p: Pos, within: float) -> Iterable[tuple[Cell, flo
                 yield (i, j), d
 
 
+def _beside(space: Space, s: Start) -> Iterable[tuple[Cell, float]]:
+    """Where a ride could start by a building, and how far off its wall: with no other wall, fence or building between."""
+    own = next((f for f in space.ground.buildings if f.corners and f.type.lower() == s.what.lower() and _d(f.pos, s.pos) < 2.0), None)
+    if own is None:       # its size isn't known
+        yield from _near_cells(space, s.pos, BUILDING_M)
+        return
+    if min(_d(own.corners[0], own.corners[1]), _d(own.corners[1], own.corners[2])) < HUT_M and not ride.proper_start(s.what):
+        return
+    yield from ((c, d) for c, d in space.ground.in_sight(own).items() if space.cost(c))
+
+
 def _begin(space: Space, here: Pos) -> tuple[Cell, Pos]:
     """The cell to set off from, and the first point: ``here`` itself if it's all right."""
     if space.free(here):
@@ -405,8 +448,8 @@ def _start(space: Space, jets: list[Jet], starts: list[Start]) -> tuple[Pos, str
         for s in starts:
             if s.marked != marked:
                 continue
-            for c, d in _near_cells(space, s.pos, MARK_M if marked else BUILDING_M):
-                cost = s.cost + (20 if marked else 2) * d
+            for c, d in _near_cells(space, s.pos, MARK_M) if marked else _beside(space, s):
+                cost = s.cost + (20 if marked else OFF_COST) * d
                 if (c not in goals or cost < goals[c]) and (marked or all(_d(at(c), j.pos) >= JET_START_M for j in jets)):
                     goals[c], whose[c] = cost, s
         if marked and not goals:
@@ -421,6 +464,19 @@ def _start(space: Space, jets: list[Jet], starts: list[Start]) -> tuple[Pos, str
         raise NoWay("the jet's cut off from the rest of the tarmac and roads")
     c = min(there, key=lambda c: (not space.inner(c), abs(there[c] - sum(OPEN_M) / 2), c))
     return found(prev, c, at(c), "the tarmac")
+
+
+def reached(space: Space, jets: list[Jet], starts: Iterable[Start]) -> set[int]:
+    """Which of ``jets`` there's a clean way to from the user's marks or a building pilots come out of."""
+    near: dict[Cell, float] = {}
+    for s in starts:
+        if s.marked or ride.proper_start(s.what):
+            for c, _ in _near_cells(space, s.pos, MARK_M) if s.marked else _beside(space, s):
+                near[c] = 0.0
+    if not near:
+        return set()
+    dist, _, _ = space.search(near, {}, LONGEST_M)
+    return {n for n, jet in enumerate(jets) if any(c in dist for c in stops(space, jet))}
 
 
 def _away(space: Space, last: Leg) -> Leg | None:
