@@ -57,7 +57,7 @@ network (DCS can't send RPC to itself).
 Lua 5.1 (DCS).
 ]]
 
-local VERSION = 49
+local VERSION = 53
 
 local function log_info(msg) log.write("CAMPAIGN-CLIENT", log.INFO, msg) end
 local function log_error(msg) log.write("CAMPAIGN-CLIENT", log.ERROR, msg) end
@@ -694,13 +694,14 @@ end
 -- Version 40 (item 16): the debrief, a small window of its own. spec.debrief = { id, waiting, head = { ".." },
 -- targets = { { ask, answers = { ".." } } } } is the form for the player's first debrief to file ({}: none; no
 -- spec.debrief: the server has no debriefs); it comes with every map, shown or not. The window opens by itself
--- once per debrief, when the player is out of the jet, and from the button on the map's Debrief tab. What's chosen
+-- once per debrief, when the player is out of the jet (version 50: back in the briefing room, not on the way there), and from the button on the map's Debrief tab. What's chosen
 -- is kept here until it's filed, over refreshes (every 3 s) and the window shut.
--- o: spawn(children, w, h) -> window, kill(window), static, button (the widget tables), top (the title bar's height),
+-- o: spawn(children, w, h) -> window, kill(window), static, bar, pencil (the widget tables: text, a filled strip with its
+--    layer, a button without a face), ring (a pencil circle, or nil), top (the title bar's height),
 --    free() (out of the jet, nothing else on screen), send(text), event(text), json(table)
 local function new_debrief(o)
   local D = {}
-  local W, PAD, STATES = 420, 10, { "destroyed", "damaged", "working", "unknown" }   -- the answers, in order
+  local W, PAD, STATES = 380, 28, { "destroyed", "damaged", "working", "unknown" }   -- the answers, in order
   local form, id, marks = nil, nil, {}
   local win, built, offered = nil, nil, nil
 
@@ -721,30 +722,63 @@ local function new_debrief(o)
   local function refresh()
     for i, m in ipairs(marks) do
       for k, s in ipairs(STATES) do
-        win["btnDeb" .. i .. k]:setText(m.state == s and ("[" .. label(i, k) .. "]") or label(i, k))
+        local ring = win["ringDeb" .. i .. k]
+        if ring then ring:setVisible(m.state == s) end   -- circled in pencil; no picture: an X
+        win["btnDeb" .. i .. k]:setText((m.state == s and not ring and "X  " or "") .. label(i, k))
       end
     end
     local more = (tonumber(form.waiting) or 1) - 1
-    win.btnDebFile:setText("File debrief" .. (more > 0 and (" (" .. more .. " more after this)") or ""))
+    win.btnDebFile:setText("File" .. (more > 0 and (" (" .. more .. " more)") or ""))
     win.btnDebFile:setEnabled(true)
   end
 
   local function build()
     D.close()
-    local pw, y = W - 2 * PAD, PAD   -- from below the title bar (version 41: seen in DCS)
-    local bw = math.floor((pw - 3 * 6) / 4)
-    local head = type(form.head) == "table" and form.head or {}
-    local c = { txtDebHead = o.static(PAD, y, pw, 17 * #head + 4, table.concat(head, "\n"), 14, "0xf0f0f0ff") }
-    y = y + 17 * #head + 12
+    -- A clipboard (version 51): the window is the board, on it a sheet of paper under a steel clip, the answers
+    -- circled in pencil when clicked. y is from below the title bar, which is the board's top edge.
+    local x, pw, y = PAD, W - 2 * PAD, 40
+    local INK, FAINT = "0x2a251eff", "0x9fb4ccff"
+    local c, n = {}, 0
+    local function strip(sx, sy, w, h, color, z)
+      n = n + 1
+      c["barDeb" .. n] = o.bar(sx, sy, w, h, color, z)
+    end
+    local function write(name, text, size)   -- as many lines as it takes
+      local h = 0
+      for line in (text .. "\n"):gmatch("(.-)\n") do h = h + 17 * math.max(1, math.ceil(#line / 36)) end
+      c[name] = o.static(x, y, pw, h + 4, text, size, INK)
+      y = y + h + 4
+    end
+    write("txtDebHead", table.concat(type(form.head) == "table" and form.head or {}, "\n"), 14)
+    strip(x, y + 3, pw, 2, INK, 3)
+    y = y + 12
     for i in ipairs(marks) do
       local t = type(form.targets[i]) == "table" and form.targets[i] or {}
-      c["txtDeb" .. i] = o.static(PAD, y + 6, pw, 36, tostring(t.ask or ""), 14, "0xffe080ff")
-      for k = 1, #STATES do c["btnDeb" .. i .. k] = o.button(PAD + (k - 1) * (bw + 6), y + 54, bw, 32, label(i, k)) end
-      y = y + 107
+      write("txtDeb" .. i, tostring(t.ask or ""), 14)
+      for k = 1, #STATES do
+        c["btnDeb" .. i .. k] = o.pencil(x, y, pw, 25, label(i, k), "min")
+        c["ringDeb" .. i .. k] = o.ring(x, y - 3, math.min(pw, math.ceil(8.5 * #label(i, k)) + 30), 31, i + k)   -- nil without its picture
+        y = y + 26
+        strip(x, y - 1, pw, 1, FAINT, 3)
+      end
+      y = y + 12
     end
-    c.btnDebFile = o.button(PAD, y, pw - 106, 28, "File debrief")
-    c.btnDebLater = o.button(W - PAD - 100, y, 100, 28, "Later")
-    win = o.spawn(c, W, o.top + y + 28 + PAD)
+    for _, b in ipairs({ { "btnDebFile", x, pw - 96, "File" }, { "btnDebLater", x + pw - 88, 88, "Later" } }) do
+      strip(b[2], y, b[3], 28, "0xd8cdaeff", 3)
+      c[b[1]] = o.pencil(b[2], y, b[3], 28, b[4], "middle")
+    end
+    y = y + 28 + 14
+    local mid = math.floor(W / 2)
+    strip(17, 17, W - 30, y - 14, "0x3d2612ff", 0)      -- the sheet's shadow, the sheet
+    strip(14, 14, W - 28, y - 14, "0xf6f1e1ff", 1)
+    strip(mid - 72, 5, 144, 21, "0x6f757bff", 4)        -- the clip: its plate, lit from above, the lever, two rivets
+    strip(mid - 72, 5, 144, 17, "0xa9b0b6ff", 5)
+    strip(mid - 72, 5, 144, 3, "0xdfe4e8ff", 6)
+    strip(mid - 30, 0, 60, 11, "0x8b9298ff", 7)
+    strip(mid - 30, 0, 60, 2, "0xdfe4e8ff", 8)
+    strip(mid - 62, 12, 6, 6, "0x4c5257ff", 8)
+    strip(mid + 56, 12, 6, 6, "0x4c5257ff", 8)
+    win = o.spawn(c, W, o.top + y + 14)
     built = id
     for i, m in ipairs(marks) do
       for k, s in ipairs(STATES) do
@@ -2282,35 +2316,144 @@ end
 local darkroom   -- item 50's target photos (below)
 local debrief_failed, debrief_check, debrief_at = false, 0, nil
 
+-- Is this slot ("4", or "4_1" for a seat) the briefing room's (item 41)?
+HOME.room_s = 2.0
+function HOME.in_room(slot)
+  local ok, list = pcall(Sim.getAvailableSlots, "blue")
+  for _, s in pairs(ok and type(list) == "table" and list or {}) do
+    if type(s) == "table" and s.type == "VNAO_Ready_Room" and tostring(s.unitId) == slot:match("^[^_]+") then return true end
+  end
+  return false
+end
+
+-- Two pencil circles (tools/pencil_circles.py), as PNG files DCS can show: written to Saved Games/DCS/Temp once a session.
+HOME.CIRCLES = {
+  "iVBORw0KGgoAAAANSUhEUgAAAKAAAAAwCAYAAACWqXFuAAAFH0lEQVR42u2dK5DbSBCG//WZLBTdqiNDAxV0FSh60HTDQhOWwIQlMMey9ODShaaGooZDA4" ..
+  "cuDNieStefljyyLVuyu6tUXj3K1mo+9WOmp+fm9et/4AIAqIxjwbgm7dgHHQOASPvJH/eLLK8IrEq2oI4FOp7hqOjvJOeTOp73k/oOqGMa0GTAmQjQKNdE" ..
+  "dS5eOrDLC4KMAQsEmAUK6BhDx5qxMgCqjO9gaGoD6q5rrb8zxFEBmghWB/BEEgiy2gDJAsoyl7FD22mtFTs0l3U838saQEv3XHXs830n0tDoeTkYxPzZzg" ..
+  "XM5czAe9fReLHHv9INGgmySI0ajcbtkiEN3Ba6CUHtB4I1KNMPuq42XqBIWnOSUC5nYlrzQw4951kLWGZqqj5VKgC1MoCsyM3Q1zbGy5e1o4bSATQenIZO" ..
+  "awOGqTV8o3ih/nofpOwDa9fEApaDn1aBeVK5OXM3TKU0W622aDwk3rwro+z5authQajdjfbUMJ4DwJqgCwZMazIVDttxXZqaoGQzn5/5WrY4dwAbgo4jOf" ..
+  "3mJQfu5MGdtj6WX90CeBwjkBkTwCDgrZTq18GBfrscuGl1cTXKF0dPu00SwCDQrSg6i2O+SS6jKZCaIu2sSB6kLeNUAKwFOu1bZOjWcrMO3bzNdNaMII24" ..
+  "N4jHAJA1Hgi8tbffRYl2q3T32KNoxZMC+I5MbTz0jXCZjWSLp33FFsCnIW3/193d3/tqva8A7uXHnwE8Afgin25qL19+qu6yHDW/EiBjKYT7ANgA+CE/lg" ..
+  "BsAXwT9evgXSeIT/J5J9ubUgiHAtiI5ssq90lU7tbb4eplC2CjIKzlc3MsABsAHwHcisn9TzTfsz97FxUZP6nRFm0lDwKwAvBd9QF9kUDDxcWSjbDySrat" ..
+  "mOg/ZFH4hR9VZ+Sjd624FMiDClBWXRctBnRC6jFBF5cSc5z7BVcqPWwwgA19oUe6LhiQCd6qPM+9ANTZK60/U5eBsjamEgz2Aa1ZXy4uJdLbF7gYkAru4o" ..
+  "IDkmD3BjBS+ryLCwaOGXdqwkWhI5l2hdMuLj1zfmJX78liQCQDlRPm4oLCbKnQlx21GNCpmFSntJtil12yElZiX55g6VDcTwHwDX4PNG88QHHpge+rcNOb" ..
+  "HzgkGWErwDVqnC954qlLB3wRwNtdmVJD07HyoHIOrf+l6Xsu1x1wfAbwHi+dz5/GyAfMELYq0+FOtOKtj5RcdbDxWVh4wEu2VBozJT/nfT1ThYNajiXPE7" ..
+  "wac/tdLOEawIddCajHAhCqi2ZDdUga0Yy3Yq4dxMsztfcS4d6riUj/79PWx5wXrKdn5htt1fRMN8+Y/YhGnhccpE0fDm3XMSsj1DSTXs8V9sgZs5mQrqde" ..
+  "xjmU5oBRlKimIuBJ/RNepmN6mq425vs+jmHFTlUdiyswBUMznq1Iomu5P6pjxVO5TueoDxjonw5UhaklML2P8fgFK/n5p1NCN7UKqcEoxxvowUSjYKVryv" ..
+  "JilIHKH7eG9TnLS34zwZWSuKSsVZxcF9iOxvoZ6Qq1WtVThlf72pNyc5YTTeGOHZXw9Qw9XUyxMirjw6icP6fVh3gpCl66IRhrnOjSumlIjRYHEL2jLl0m" ..
+  "11qqgM14MBangVFxPtLqR32NV6Jld82jsVZxqul8ovPR8I/jnJf0Wl7IhJe2UIOw9uTlIawFBwNNS6gIwGQsBZbU7+hovzLuvzLcinQta8YtL3xiNDfa+s" ..
+  "DVMktNZyrUmMlXy3Tpg8GHD0eWX0z76URYspX8AAAAAElFTkSuQmCC",
+  "iVBORw0KGgoAAAANSUhEUgAAAKAAAAAwCAYAAACWqXFuAAAE6UlEQVR42u2dr3LbQBDG125J4dHMlBwNvKBivYL7CA4MdGhZ8ggxLatpoWigaOHRwqWBBb" ..
+  "mb2XxdyfprW9Z+M5okmli2pd/t7d3t7a7u7r6RyXQufbZb0CjX83WcXhvS3z6dy9eM4v/wdQx/G4BXBJMTULkEBglIHDx03wChBAlhzdcIAB6Lnyw+DwOA" ..
+  "8nwlrhvFT4ZzbACeHzAPoAWAA6GTIHl4kKyA5ZTzrEDqFPA0UL14fRSfmeHzapYyn4/QGGKCluEwAEeSB9C8Ah+D1WOAheGctCgVPOjYYAXjkYfrW3TlaJ" ..
+  "UjWEGtMTiwqNJab+AzV+J7yIMNwPawBbBqrqbbcYo/JQFjBRxWrN5Yqkb0QR00OgTcE9GBiMqae7ZRrGIljrMAubqgUbCDGxfgBrt0o6SvFmtAi3PofiYa" ..
+  "MHHDfZUNmuA+5qM8pYU8N4D5ZgRxg7QbydCd5NYbFwbZWJKNPIBlZYCxgsHW7AEMRFSIL+5rus4oHOqL8luuFEhpIX0NjOXYz+BUABbKlyThLDPAVhpsZw" ..
+  "dyAwM8OcI+jODfTg6gT+AVNfNp0t+Y1MybBhsPhDE/s8FWcQoAc+sJylQC+hVm5eY1/VWI3ky6S8/puZ4VwAK6Wm10VdlzvIrRtnzW2Vc8ENG+a082BoCe" ..
+  "iLaiq82tohzTVzBdpDbp2cvnnkE8CYBb0d0y+AXm0y3LIm5h9eW5DQN9AfRE9ATrlpl88+uW6yPuYKHg/hiE655m90XAdyCi74l4g2+5igm4UljGFyX444" ..
+  "M+3dx87fImu3TkZbHHBKCBZ8p6TTzciu75tY6RLgDukvV7I6LfCT7z80ya/hDRlwSfS7+XQ7pg6WTuE3xm9UxN2osZkI2YO+wMYHYuOV10b/fW1FLPwh/c" ..
+  "9gUw01uJC5pM1DIeMooIbtcVwLz8wmb5TFME5a5bBolWtqJhmkLrDnM8JhONvbV13fICNuI10YBAV66Lflp3WGYxmahHrEA2Yr3mAXPgYTAITdR9yTaIVb" ..
+  "NDHwDz6DcvqZhMbeHbCSP2OMQHPKRjVzebbTIBfE/0cTI6Dh0F54s8WVdsahisPgnL59qE6q87ZHu6T7//Mktoov9jBV6EmxbpPUTvcOyFXaJhmN7DagIR" ..
+  "PdB7VIxNTtPip1keRFj+W7J4P+g9IobGBJDEXo+8uHyb3sjmCWlx0c9bEQFNRPSXiH52DUwesiekEMGpeaBiKybXb/Fwa2akAdsxxtgVlzcmGYjXO7iQmR" ..
+  "I89Ib7Ic97zH3BEsRSHKZ5L6MVSkayaixDM0VmhI1oLZXYqmlWcR4ZZgtI4ZY1iVGZMjdMEKabTpXuy9Srew1i/0aoyWgR55yeDVOyXUR2zoUDF5QoZQne" ..
+  "SXz5c+UHlL4FWWq2SasCYMZZzP3Hwsqd3BicO0OqEyAWEH9Y0sfElNZtH/fffEPiT0zIXl2CO7S6sEpJWj5jD1lTCTa7xIVFFnsln7aHVHgEaYwjlG+4GK" ..
+  "1mUKrLAYxYfShC66aaJOU8A7icApRXCulg3kVWSjDEOTTO1YxrxTkFToKBjlMqCmn1PZqqDbVNgu6PNCCthJdTynhpWe9ZAY2bQt3JKiVNLm7ogh1A4eGc" ..
+  "BCIoVY+wglETkPheXLMRJypluLTSEldVimupteKw6lHVoyBM2zoc1HNnoY30rVqmCoOBcUL9A7OFzaCpZCvaAAAAAElFTkSuQmCC",
+}
+function HOME.circle(n)
+  n = n % #HOME.CIRCLES + 1
+  HOME.files = HOME.files or {}
+  if HOME.files[n] == nil then
+    local ok, path = pcall(function()
+      local at, bits, held, out = {}, 0, 0, {}
+      local set = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+      for i = 1, #set do at[set:sub(i, i)] = i - 1 end
+      for ch in HOME.CIRCLES[n]:gmatch("[%w+/]") do
+        bits, held = bits * 64 + at[ch], held + 6
+        if held >= 8 then
+          held = held - 8
+          out[#out + 1] = string.char(math.floor(bits / 2 ^ held))
+          bits = bits % 2 ^ held
+        end
+      end
+      lfs.mkdir(lfs.writedir() .. "Temp")
+      local file = lfs.writedir() .. "Temp\\campaign_circle" .. n .. ".png"
+      local f = assert(io.open(file, "wb"))
+      f:write(table.concat(out))
+      f:close()
+      return file
+    end)
+    if not ok then log_error("debrief: no pencil circle: " .. tostring(path)) end
+    HOME.files[n] = ok and path or false
+  end
+  return HOME.files[n] or nil
+end
+
 debrief = new_debrief({
-  static = static, button = button, top = HEADER,
+  static = function(...)
+    local s = static(...)
+    s.params.zindex = 9
+    return s
+  end,
+  bar = function(x, y, w, h, color, z)
+    local s = bar(x, y, w, h, color)
+    s.params.zindex = z
+    return s
+  end,
+  pencil = function(x, y, w, h, text, align)
+    local b = button(x, y, w, h, text)
+    b.params.zindex = 9
+    b.skin.states = { released = { [1] = { text = { color = "0x2a251eff", font = FONT, fontSize = 14, horzAlign = { type = align, offset = align == "min" and 14 or 0 } } } } }
+    return b
+  end,
+  -- Under the button's layer, so the button still gets the mouse.
+  ring = function(x, y, w, h, n)
+    local file = HOME.circle(n)
+    if not file then return nil end
+    local s = static(x, y, w, h)
+    s.params.zindex, s.params.visible = 8, false
+    s.skin = { params = { name = "staticSkin" }, states = { released = { [1] = { picture = { file = file, color = "0xffffffff",
+      resizeToFill = true, size = { horz = w, vert = h }, horzAlign = { type = "min" }, vertAlign = { type = "min" } } } } } }
+    return s
+  end,
+  top = HEADER,
   spawn = function(children, w, h)
-    local sw = screen_size()
-    local at = debrief_at or { math.floor((sw - w) / 2), 160 }
+    local sw, sh = screen_size()
+    local at = debrief_at or { sw - w - 24, sh - 24 }   -- its left and bottom edges: the bottom right
+    at = { at[1], math.max(0, at[2] - h) }
     return require("DialogLoader").spawnWidget("dialog", { type = "Window",
       params = { bounds = { x = at[1], y = at[2], w = w, h = h }, text = "Debrief", enabled = true, draggable = true,
                  hasCursor = true, modal = false, offscreen = false, overlay = false, buddy = false,
                  resizable = false, clipResizeCursor = false, lockFlow = false, layout = {}, zOrder = 100003 },
       skin = { params = { name = "windowSkin", headerHeight = HEADER },
-               states = { released = { [1] = { bkg = { center_center = "0x1b2633f2" } } } } },
+               skins = { header = { skinData = { states = { released = {
+                 [1] = { bkg = { center_center = "0x6e4a29ff" }, text = { color = "0xe8d3b0ff" } },
+                 [2] = { bkg = { center_center = "0x6e4a29ff" }, text = { color = "0xe8d3b0ff" } } } } } } },
+               states = { released = { [1] = { bkg = { center_center = "0x6e4a29ff" } } } } },
       children = children }, {}, "campaign_debrief")
   end,
   kill = function(win)   -- the next one opens where this one was dragged
-    pcall(function() debrief_at = { win:getBounds() } end)
+    pcall(function()
+      local x, y, _, h = win:getBounds()
+      debrief_at = { x, y + h }
+    end)
     win:kill()
   end,
-  -- Out of the jet and past the slot screen (the host's game is paused under it), no ride or photos on.
+  -- Out of the jet and past the slot screen (the host's game is paused under it), no ride or photos on; or in the
+  -- briefing room (version 50), once it's had a moment to come up.
   free = function()
     if os.clock() - debrief_check < 0.5 then return false end
     debrief_check = os.clock()
     if darkroom.active() then return false end
-    -- On the ride back there's time for it, once the view's in the seat (version 48), though the player may
-    -- still have the jet's slot (version 49).
-    if ride then return ride.home and now_s() - ride.started > 10 and not Sim.getPause() end
     local slot = tostring(net.get_player_info(net.get_my_player_id(), "slot") or "")
-    if slot ~= "" and slot ~= "0" then return false end
-    if ride_soon_until and os.clock() < ride_soon_until then return false end
-    return not Sim.getPause()
+    if ride or Sim.getPause() then HOME.room_at = nil; return false end
+    if slot ~= "" and slot ~= "0" then
+      if not HOME.in_room(slot) then HOME.room_at = nil; return false end
+      HOME.room_at = HOME.room_at or os.clock()
+      return os.clock() - HOME.room_at >= HOME.room_s
+    end
+    HOME.room_at = nil
+    return not (ride_soon_until and os.clock() < ride_soon_until)
   end,
   send = function(text) to_server("campaignClick", text) end,
   event = function(text) map_event("map", text) end,

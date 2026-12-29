@@ -297,13 +297,13 @@ A players' jet that lands is looked after until its player leaves it (`campaign/
   the jet's way), and comes up to the nose once the jet has stopped on its stand. Shut down for 8 s and the Humvee there: the player's put in its front
   seat. Not waiting for it: F10 > Other > Briefing room, `-room` in the chat, or picking spectators. It drives to where the field's rides start; then
   they're in the briefing room. `-room` on the way skips the rest. With client script 49 only their view rides: DCS removes a player's jet when they leave
-  its slot, so they keep the slot, and the jet its stand, till the briefing room (not when they pick spectators themselves). With client script 48 or later the debrief window opens during the ride; with an older
-  one, once they leave the room.
+  its slot, so they keep the slot, and the jet its stand, till the briefing room (not when they pick spectators themselves). The debrief
+  window opens once they're in the briefing room (client script 50).
 - When the player leaves the jet's slot, the squadron's own aircraft of that number stands on the same spot, being turned round by the same crew. AI jets are
   parked where they stopped too.
 
 Nothing of the campaign's parks on a stand that's been given out, or that a players' flight in the air left from. DCS's AI picks its own parking, so it may
-still take one. `tools/home_test.py` shows it from a 3 nm final.
+still take one. `tools/home_test.py --fly` shows it from a 3 nm final.
 
 ### Over a battle
 
@@ -336,7 +336,8 @@ debrief asks about. The jet's own waypoints and the kneeboard stay as they were:
 ### Debriefs
 
 When your sortie is over (you've landed, been shot down or left the jet), a PRIORITY message says your debrief is
-waiting. A small **Debrief** window (client script 40) opens by itself once you're out of the jet; "Later" shuts it, and
+waiting. A small **Debrief** window (client script 40; since 52 a clipboard at the bottom right, the answers circled in pencil) opens by itself once you're back in the briefing room (client script 50), not on the ride there, or
+once you're out of the jet if you're a spectator; "Later" shuts it, and
 the war map's Debrief tab (it counts what you have to file) opens it again. It asks about each target your flight was
 given. For vehicles, SAM sites, depots and industry: how much did you destroy (all,
 some, none)? For a runway: closed, damaged or open; for a bridge: down, damaged or standing. Or "can't tell". A flight

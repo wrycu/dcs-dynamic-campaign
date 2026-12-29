@@ -305,7 +305,7 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.gather(*e.tasks)
         self.assertIn("version 40", e.messages.entries[-1].text)   # they have no client script
         self.assertEqual(e.messages.entries[-1].ucid, "abc")
-        self.assertLess(e.warmap.viewers[3].sent, 0)               # the form goes out on the next tick
+        self.assertLess(e.warmap.viewers[3].sent, 1e9)             # the form has gone out, without a tick
 
 
 if __name__ == "__main__":

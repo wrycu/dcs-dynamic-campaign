@@ -26,7 +26,7 @@ flak at the front (8), a battle that reacts to the players (68). Suggested next:
 - Airframes picked for the players' squadrons (2026-12-28, [server](server.md#players-squadrons)): steps in [testing](testing-in-dcs.md) (put off by the user 2026-12-28).
   Not for the new ones: loadout changes (their stations aren't in `data/stations.json`), pictures of the jets, cartridges.
 - Diverts (24): being asked, accepting, giving it back, and an AI flight in DCS turning onto its new route confirmed 2026-12-28. Left, low risk: the supply column, declining. `tools/divert_test.py`, steps in [testing](testing-in-dcs.md), the section on diverts.
-- An ending on the ground (70): `tools/home_test.py`. A battle that reacts (68) and flak at the front (8): `tools/battle_test.py`. Steps in [testing](testing-in-dcs.md), last two sections.
+- The debrief window in the briefing room (16, 70): `tools/debrief_test.py`. A battle that reacts (68) and flak at the front (8): `tools/battle_test.py`. Steps in [testing](testing-in-dcs.md), last two sections.
 - Packages that hold at the RV and push together (46): `tools/push_test.py`, steps in [testing](testing-in-dcs.md), the section on packages.
 - Campaign history, war news held back, pilot records (16); SEAD and DEAD in a real campaign session (51).
 - Depot yards in full, their stock destroyed, supply columns (44); ground crew at other bases, stores hit, the blow-up (64).
@@ -614,7 +614,8 @@ support flights as real campaign flights, from real squadrons, that can be lost.
   frequencies, TACAN, times, weather. Delivered with the cartridge and in the overview UI.
 - **Debriefs: built and seen in DCS (2026-12-23)** (campaign/debrief.py; docs/server.md, "Debriefs"). As asked: the
   player says what state their targets are in; the campaign neither tells
-  nor guesses. In a small window of its own (client script 40). To see: `python3 -m tools.debrief_test`.
+  nor guesses. In a small window of its own (client script 40). It opens in the briefing room (client script 50, asked
+  2026-12-28; to be seen). To see: `uv run python -m tools.debrief_test`.
   **War news held back** (built 2026-12-24, DCS check to come): damage done in DCS to the enemy's (bridges, runways,
   sites, stores, parked aircraft) isn't news; a debrief or recon tells. The map shows an enemy bridge as
   believed ("bridge ?"). DCS doesn't always say whose hit it was, so this goes by whose the target is, AI strikes' too.
@@ -2069,13 +2070,13 @@ A jet that's hurt or short of fuel is on its own today. OPS would offer help, th
 
 ## 70. An ending on the ground (suggested 2026-12-28)
 
-**Built (2026-12-28):** `campaign/arrivals.py`, [server](server.md#home-again); landing, stand, taxi way and shutdown worked in DCS. To be seen: the crew
-that stays, and the Humvee back to the briefing room (`campaign/ride_home.py`). Left: DCS's AI may take a stand that's been
+**Built (2026-12-28):** `campaign/arrivals.py`, [server](server.md#home-again); all of it seen working in DCS, the Humvee back to
+the briefing room (`campaign/ride_home.py`) included. To be seen: the debrief window opening there (`tools/debrief_test.py`). Left: DCS's AI may take a stand that's been
 given out; taxiway names (DCS's file has none that we read).
 
 A flight just stops at shutdown. After landing: which stand to taxi to, given on the radio or marked; the ground crew there to meet the
 jet (the crews exist, 49 and 64), and the squadron's other jets coming and going. Coming back to the briefing room for the debrief was
-dropped by the user (41): this ends at the jet.
+dropped by the user (41), then asked for after all (2026-12-28).
 
 ## Minor improvements
 

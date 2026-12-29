@@ -335,9 +335,9 @@ class Engine:
             return
         if not any(self.warmap.has_debriefs(pid) for pid in pids):
             text += f" (it needs the campaign client script, version {DEBRIEF_VERSION})"
-        for pid in pids:   # their form comes with the map: on the next tick, not the next refresh
-            if (v := self.warmap.viewers.get(pid)) is not None:
-                v.sent = -math.inf
+        for pid in pids:   # their form comes with the map: now, not when a tick gets to it (2026-12-28: 38 s, DCS busy spawning)
+            if pid in self.warmap.viewers:
+                self.background(self.warmap._safe(self.warmap.send(pid, show=False, keep_view=True)))
         self.messages.post(Message(Precedence.PRIORITY, Station.OPS, text, players=pids))
 
     def target_name(self, f: Flight) -> str:

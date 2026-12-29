@@ -2601,17 +2601,25 @@ SAM test site ..." in dcs.log), and every weapon fired killed something. Nobody 
 
 ## The debrief (backlog item 16)
 
-Copy `lua/client/campaign_client.lua` (version 43) to `Saved Games/DCS/Scripts/Hooks` and restart DCS. Stop the usual
-server, have any mission running in DCS as the host, then:
+The window opens in the briefing room since client script 50 (asked 2026-12-28); before that, out of the jet or on the ride back. Nothing to fly: copy
+`lua/client/campaign_client.lua` to `Saved Games/DCS/Scripts/Hooks`, restart DCS, stop the usual server, have any mission running in DCS as the host, then:
 
 ```bash
-python3 -m tools.debrief_test          # --jet as for the damage test
+uv run python -m tools.debrief_test
 ```
 
-1. Pick blue: you're in the air near King Abdullah II. Leave the jet. The log: `DEBRIEF ... left: debrief waiting`.
-2. The Debrief window opens by itself. Does its text fit, and can you drag it? "Later" shuts it; the war map's
-   Debrief tab says `Debrief 1` and its button opens the window again, over the map.
-3. Choose an answer and file it: the window goes, your report is on the map's Debrief tab, Traffic has `BDA ... (pilot report, ...)`.
+1. Pick blue once its mission has loaded: you're put in the briefing room, back from two sorties (a BAI and a runway strike).
+2. **Look for:** the Debrief window opening by itself about 2 s after you're in. Does it sit well over the room, does the mouse work in it, can you drag it?
+   "Later" shuts it; the war map's (Ctrl+Shift+F8) Debrief tab opens it again.
+3. Choose an answer and file it: the second sortie's form follows; file that and the window goes. Do the whiteboard's clicks work again?
+4. F10 > Other > Debrief test > Two more debriefs: the same again.
+
+The screen says OK or FAILED; the log is `build/debrief_test.log` (`DEBRIEF` and `DAMAGE-TEST` lines).
+
+Seen (2026-12-28): the window opened in the room and both debriefs were filed, but it came 38 s late: the form waited for the server's tick, held up while
+DCS spawned the war at the mission's start. It's sent at once now; to be seen: the window about 2 s after you're in.
+Client script 53 (asked then; seen in DCS, only the File button's text was cut off, fixed since): a clipboard at the bottom right, the answer you pick circled in pencil (again: none); where you drag it is where the next one opens. **Look for:** its
+top edge (the title bar) as brown as the board, the clip over the paper, the circle round the answer you click (an X instead: its picture couldn't be written).
 
 ## War news held back (backlog item 16)
 
@@ -2938,9 +2946,9 @@ The screen says OK or FAILED after each step; the log is `build/push_test.log`.
 In a real war, join a strike with SEAD: `PUSH` lines in `build/logs/server.log` say who pushed, waited or was left behind. **Look for:** the push time on the kneeboard;
 the AI flights circling at the RV when you get there; SEAD going first; no HARMs fired from the hold.
 
-## Home again (item 70; to do)
+## Home again (item 70; works, 2026-12-28)
 
-No sortie needed. Stop the campaign server; have any mission running in DCS as the host. Then `uv run python -m tools.home_test` (`--jet` as for the divert
+No sortie needed. Stop the campaign server; have any mission running in DCS as the host. Then `uv run python -m tools.home_test --fly` (without `--fly` it's only the debrief in the briefing room, as `tools.debrief_test`; `--jet` as for the divert
 test). Pick blue once the second mission has loaded: you're 3 nm out on final, at 1,000 ft and 195 kt.
 
 First try (2026-12-28): the jet started facing 175°, not the field. The mission's jet kept `psi` from the template's, and a client starting
@@ -2953,8 +2961,8 @@ confirmed: **the field should be straight ahead**, about 307 magnetic with the w
 3. **Taxi in.** **Look for:** nobody and nothing where the wings go; the crewman beyond the stand; room to turn. (Into a shelter: the crew is outside.)
 4. **Shut down.** **Look for:** the crew chief's text; the crew that waited (fuel truck, bombs, lift) staying put; the marks gone; the Humvee
    waiting beside the stand as you taxi in, then coming up to the nose once you've stopped.
-5. **The ride**: about 8 s after shutdown, if the Humvee's there (`-room`: at once). **Look for:** your view in the Humvee's front seat; the debrief window after about
-   10 s (client script 49); one of the squadron's aircraft where you left yours, with the same crew; the briefing room at the end.
+5. **The ride**: about 8 s after shutdown, if the Humvee's there (`-room`: at once). **Look for:** your view in the Humvee's front seat; the debrief window once
+   you're in the briefing room (client script 50; this test's flight has no target, so nothing to debrief); one of the squadron's aircraft where you left yours, with the same crew; the briefing room at the end.
 6. **F10 > Other > Home test > An AI pair comes home.** **Look for:** the two staying where they stopped, after a short gap.
 
 The log is `build/home_test.log` (`HOME`, `RIDE HOME` and `DRESS` lines).
@@ -2971,10 +2979,12 @@ Fourth try (2026-12-28): `-room` 14 s after shutting down. The Humvee drove, but
 the stand, 116 m from the Humvee, which the client script took for being on it, so it never pressed F7; DCS then moved the view elsewhere. Client script
 49 waits for DCS to move the view (4 s at most), presses F7 as the rides out do, and does it again if DCS takes the view away. To be seen: the view.
 Also asked for: the jet should stay till the player's in the briefing room. With client script 49 they keep its slot and only their view rides. **Look
-for:** the view going from the cockpit to the Humvee's seat; your jet still on its stand as you drive off; the debrief window usable; at the end the
+for:** the view going from the cockpit to the Humvee's seat; your jet still on its stand as you drive off; at the end the
 briefing room, by way of a moment as a spectator. To be seen: all of it.
 Then asked for: the Humvee sent at landing, the player taken into it at shutdown, and a start 3 nm out (it was 10). **Look for:** the Humvee never in
 your way (`RIDE HOME` lines say where it waits). If you stray from the way GROUND gives, you could still meet it.
+
+Fifth try (2026-12-28, client script 49): all of it worked, by the user's word and the log.
 
 ## A battle that reacts, and flak at the front (items 68 and 8; to do)
 

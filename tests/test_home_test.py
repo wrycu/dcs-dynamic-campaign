@@ -23,6 +23,13 @@ class HomeTestTests(unittest.IsolatedAsyncioTestCase):
         self.t.end = RunwayEnd("36", Pos(0, 0), Pos(3000, 0), 0.0)
         await self.t.new_flight()
 
+    async def test_only_the_debrief_unless_told_to_fly(self):
+        for args, flies in ((["x"], False), (["x", "--fly", "--jet", "F-15ESE"], True)):
+            with mock.patch("sys.argv", args), mock.patch.object(ht, "serve") as fly, mock.patch.object(ht.debrief_test, "serve") as debrief:
+                ht.main()
+                self.assertNotIn("--fly", args)
+            self.assertEqual((fly.called, debrief.called), (flies, not flies))
+
     async def test_it_starts_on_final(self):
         at, alt, way = self.t.start()
         self.assertAlmostEqual(at.x, -ht.FINAL_NM * ht.NM, delta=1)

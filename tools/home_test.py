@@ -1,8 +1,10 @@
 """Test aid: the way home after landing (backlog item 70, campaign/arrivals.py), from a short final.
 
-    uv run python -m tools.home_test [--jet A-10C_2|F-16C_50|FA-18C_hornet|F-15ESE]
+    uv run python -m tools.home_test             only its end: the debrief window in the briefing room, nothing to fly
+                                                 (tools/debrief_test.py, which see)
+    uv run python -m tools.home_test --fly [--jet A-10C_2|F-16C_50|FA-18C_hornet|F-15ESE]
 
-As tools/divert_test.py: a server on a war of its own (build/saves/home_test.json; your campaign's isn't touched), so
+With --fly, as tools/divert_test.py: a server on a war of its own (build/saves/home_test.json; your campaign's isn't touched), so
 stop the usual one first and have any mission running in DCS as the host. Pick blue: you're put in a jet in the air,
 3 nm out on the final of its base's runway in use, the field straight ahead. Land, and do as you're told:
 GROUND gives you a stand and the way to it, the crew that'll fuel and arm it waves you in, shut down. The Humvee that set off when you
@@ -18,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +29,7 @@ from campaign.flight_spawn import assign_number, callsign_of
 from campaign.model import Flight, FlightState, Pos, Side, SpawnState, StartMode, Waypoint
 from campaign.planner import pick_loadout
 from campaign.taxi_brief import RunwayEnd, in_use
+from tools import debrief_test
 from tools.damage_test import FT, NM, DamageTest, dist, off, serve
 from tools.extract_theater import DCS_DIR
 
@@ -163,7 +167,11 @@ class HomeTest(DamageTest):
 
 
 def main() -> None:
-    serve(__doc__ or "", SAVE, "build/home_test.log", test=HomeTest)
+    if "--fly" in sys.argv[1:]:
+        sys.argv.remove("--fly")
+        serve(__doc__ or "", SAVE, "build/home_test.log", test=HomeTest)
+    else:
+        debrief_test.main()
 
 
 if __name__ == "__main__":
