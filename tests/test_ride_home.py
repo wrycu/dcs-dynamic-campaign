@@ -13,7 +13,13 @@ class RideHomeTests(tr.unittest.IsolatedAsyncioTestCase):
     """Uzi 4-1 shut down at (1000, 0), its player (1) in it; the room is slot 4."""
     tearDown = tr.RideTests.tearDown
     mission = tr.RideTests.mission
-    settle = tr.RideTests.settle
+
+    async def settle(self):
+        """The rides over, and each one's own task too: it lets go of the map after its ride is off the list."""
+        tasks = [h.task for h in self.homes.homes.values() if h.task is not None]
+        await tr.RideTests.settle(self)
+        tasks += [t for t in asyncio.all_tasks() if t.get_coro().__name__ in ("_home", "_fetch", "_gone")]
+        await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), 2)
 
     def setUp(self):
         tr.RideTests.setUp(self)
