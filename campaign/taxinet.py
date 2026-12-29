@@ -10,12 +10,14 @@ The format isn't documented; what this reads (decoded 2026-11-27 from Khalkhalah
 after a header (at byte 32 a 32-bit length and ``t5::rn5file``, then 4 bytes) and a list of segment
 type names (their count, then each as a 32-bit length and its characters: ``taxiway_15m``, ``taxiway_24m``, ``taxiway_34m``, ``runway_45m``...;
 then stand and junction names), each edge is a record of 32-bit ints
-``[?, edge id, type, node a, ?, node b, ?, 0, n]`` followed by ``n`` points of three float64s
-``(x, height, z)`` in DCS world coordinates (x north, z east), then more data this doesn't use.
+``[?, edge id, type, node a, a's port, node b, b's port, 0, n]`` followed by ``n`` points of three float64s
+``(x, height, z)`` in DCS world coordinates (x north, z east), then ``n - 3`` and more data this doesn't use. The points
+are a spline's, from node a to node b: the first and the last only shape its ends (they can lie hundreds of metres off), and the
+taxiway runs from the second to the last but one (found 2026-12-29: so read, the ends at every junction of the Syria, Caucasus and
+Persian Gulf maps meet within 12 m). Each edge at a junction has a port of its own there (0 to 3).
 An edge's type is its index in the file's own list: a ``runway_*`` type is a runway (``vpp``,
 ``vpp_60`` on the Caucasus and Persian Gulf maps; index 3 at
-Khalkhalah, but 2 at Prince Hassan, whose list starts ``taxiway_15m, taxiway_41m, runway_60m``). The polylines stop short of their junctions, so the network is joined by
-the node ids, and each node sits where its edges' nearest ends are. Records are found by
+Khalkhalah, but 2 at Prince Hassan, whose list starts ``taxiway_15m, taxiway_41m, runway_60m``). The network is joined by the node ids, and each node sits in the middle of its edges' ends there. Records are found by
 scanning for that shape, which is robust to the parts not understood.
 """
 from __future__ import annotations
@@ -26,6 +28,7 @@ import math
 import struct
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Callable
 
 from .model import Pos
 from .roads import simplify
@@ -38,6 +41,9 @@ def is_runway(type_name: str) -> bool:
     Gulf's ``vpp``, ``vpp_60`` (Russian ВПП, runway)."""
     t = type_name.lower()
     return t.startswith("runway") or t == "vpp" or t.startswith("vpp_")
+SHARP_DEG = 130.0          # a jet can't turn this far round where two taxiways meet...
+SHARP_COST_M = 5_000.0     # ...unless there's no other way
+Step = tuple[int, int]     # an edge (its id) and the node it's left at
 RUNWAY_PENALTY = 20.0      # a metre of runway counts as this many (vehicles keep off it)
 WORLD_M = 1.0e6            # coordinates beyond this aren't points
 HEIGHT_M = 1.0e4
@@ -66,13 +72,19 @@ class TaxiNet:
     edges: list[Edge]
     nodes: dict[int, Pos] = field(default_factory=dict)
     _adj: dict[int, list[Edge]] = field(default_factory=dict, repr=False)
+    _by_id: dict[int, Edge] = field(default_factory=dict, repr=False)
 
     def __post_init__(self) -> None:
         for e in self.edges:
+            self._by_id[e.id] = e
             self._adj.setdefault(e.a, []).append(e)
             self._adj.setdefault(e.b, []).append(e)
         if not self.nodes:
-            self.nodes = _node_positions(self.edges)
+            ends: dict[int, list[Pos]] = {}
+            for e in self.edges:
+                ends.setdefault(e.a, []).append(e.points[0])
+                ends.setdefault(e.b, []).append(e.points[-1])
+            self.nodes = {n: Pos(sum(p.x for p in v) / len(v), sum(p.y for p in v) / len(v)) for n, v in ends.items()}
 
     # ----- geometry -----
 
@@ -92,11 +104,7 @@ class TaxiNet:
 
     def oriented(self, e: Edge, start_node: int) -> list[Pos]:
         """The edge's points running away from ``start_node``."""
-        pts = e.points
-        n = self.nodes[start_node]
-        if _d(pts[-1], n) < _d(pts[0], n):
-            return list(reversed(pts))
-        return list(pts)
+        return list(e.points) if start_node == e.a else list(reversed(e.points))
 
     def nearest(self, p: Pos, keep_off_runway: bool = True, keep_out: bool = False) -> tuple[Edge, int, Pos, float]:
         """The nearest point on the network to ``p``: (edge, segment index, the point, distance).
@@ -142,60 +150,83 @@ class TaxiNet:
             if i0 == i1:
                 mid = []
             return simplify([start, p0, *mid, p1, goal], tolerance_m)
-        # Leaving the start's edge towards either of its nodes, arriving on the goal's edge from either.
-        out = {e0.a: self._piece(e0, i0, p0, e0.a), e0.b: self._piece(e0, i0, p0, e0.b)}
         into = {e1.a: self._piece(e1, i1, p1, e1.a), e1.b: self._piece(e1, i1, p1, e1.b)}
-        dist: dict[int, float] = {}
-        prev: dict[int, tuple[int, Edge] | None] = {}
-        heap: list[tuple[float, int]] = []
+        sharp = 0.0 if keep_out else SHARP_COST_M
+        dist, prev, out = self._spread(e0, i0, p0, cost, skip=e1, sharp=sharp)
+        best, best_c = None, math.inf
+        for (eid, n), c in dist.items():
+            if n in into:
+                c += _length(into[n]) * cost(e1) + (sharp if self._is_sharp(self._by_id[eid], n, e1) else 0.0)
+                if c < best_c:
+                    best, best_c = (eid, n), c
+        if best is None:
+            raise ValueError("no route on the taxiways")
+        # p0 to the node, and from it to p1
+        return simplify([start, *self._chain(best, prev, out), *into[best[1]], goal], tolerance_m)
+
+    def route_to_node(self, start: Pos, goals: dict[int, float], cross: dict[int, float] | None = None,
+                      tolerance_m: float = 2.0) -> tuple[list[Pos], int]:
+        """A jet's route from ``start`` along the taxiways to the cheapest of the nodes ``goals`` (each with what being there
+        costs, in metres of taxiing), and which. ``cross``: nodes that cost this much to go through (on a runway)."""
+        def cost(e: Edge) -> float:
+            return RUNWAY_PENALTY if e.runway else 1.0
+        e0, i0, p0, _ = self.nearest(start)
+        dist, prev, out = self._spread(e0, i0, p0, cost, cross=cross, sharp=SHARP_COST_M)
+        best = min((k for k in dist if k[1] in goals), key=lambda k: (dist[k] + goals[k[1]], k), default=None)
+        if best is None:
+            raise ValueError("no route on the taxiways")
+        return simplify([start, *self._chain(best, prev, out), self.nodes[best[1]]], tolerance_m), best[1]
+
+    def _is_sharp(self, e: Edge, n: int, to: Edge) -> bool:
+        """Going from edge ``e`` through node ``n`` onto ``to`` turns a jet round further than it can."""
+        a, b = self.oriented(e, n), self.oriented(to, n)
+        d = math.atan2(b[1].y - b[0].y, b[1].x - b[0].x) - math.atan2(a[0].y - a[1].y, a[0].x - a[1].x)
+        return abs((math.degrees(d) + 180) % 360 - 180) > SHARP_DEG
+
+    def _spread(self, e0: Edge, i0: int, p0: Pos, cost: Callable[[Edge], float], skip: Edge | None = None,
+                cross: dict[int, float] | None = None, sharp: float = 0.0) -> tuple[dict[Step, float], dict[Step, Step | None], dict[int, list[Pos]]]:
+        """Dijkstra from the point ``p0`` on edge ``e0`` (segment ``i0``), leaving it towards either of its nodes. Its steps are
+        an edge and the node it's left at, as what's a turn too sharp depends on the way in (``sharp``: what one costs): what each
+        costs, the step before it (None: straight from p0), and the pieces of ``e0`` (node to p0)."""
+        out = {e0.a: self._piece(e0, i0, p0, e0.a), e0.b: self._piece(e0, i0, p0, e0.b)}
+        dist: dict[Step, float] = {}
+        prev: dict[Step, Step | None] = {}
+        heap: list[tuple[float, Step]] = []
         for n, piece in out.items():
-            c = _length(piece) * cost(e0)
-            if c < dist.get(n, math.inf):
-                dist[n], prev[n] = c, None
-                heapq.heappush(heap, (c, n))
-        done: set[int] = set()
+            dist[e0.id, n], prev[e0.id, n] = _length(piece) * cost(e0), None
+            heapq.heappush(heap, (dist[e0.id, n], (e0.id, n)))
+        done: set[Step] = set()
         while heap:
-            c, n = heapq.heappop(heap)
-            if n in done:
+            c, k = heapq.heappop(heap)
+            if k in done:
                 continue
-            done.add(n)
+            done.add(k)
+            by, n = self._by_id[k[0]], k[1]
+            c += (cross or {}).get(n, 0.0)
             for e in self._adj.get(n, []):
-                if e is e0 or e is e1:
+                if e is e0 or e is skip or e is by:
                     continue
                 m = e.b if e.a == n else e.a
-                nc = c + e.length * cost(e)
-                if nc < dist.get(m, math.inf):
-                    dist[m], prev[m] = nc, (n, e)
-                    heapq.heappush(heap, (nc, m))
-        best_n, best_c = None, math.inf
-        for n, piece in into.items():
-            c = dist.get(n, math.inf) + _length(piece) * cost(e1)
-            if c < best_c:
-                best_n, best_c = n, c
-        if best_n is None:
-            raise ValueError("no route on the taxiways")
-        chain: list[Pos] = []
-        n = best_n
+                nc = c + e.length * cost(e) + (sharp if sharp and self._is_sharp(by, n, e) else 0.0)
+                if nc < dist.get((e.id, m), math.inf):
+                    dist[e.id, m], prev[e.id, m] = nc, k
+                    heapq.heappush(heap, (nc, (e.id, m)))
+        return dist, prev, out
+
+    def _chain(self, k: Step, prev: dict[Step, Step | None], out: dict[int, list[Pos]]) -> list[Pos]:
+        """The points of the way ``_spread`` found to the step ``k``."""
         legs: list[list[Pos]] = []
-        while prev.get(n) is not None:
-            m, e = prev[n]
-            legs.append(self.oriented(e, m))
-            n = m
-        first = list(reversed(out[n]))     # p0 -> node n
-        for leg in reversed(legs):
-            chain.extend(leg)
-        last = into[best_n]                # node -> p1
-        pts = [start, *first, *chain, *last, goal]
-        return simplify(pts, tolerance_m)
+        while (before := prev.get(k)) is not None:
+            legs.append(self.oriented(self._by_id[k[0]], before[1]))
+            k = before
+        return [*reversed(out[k[1]]), *(p for leg in reversed(legs) for p in leg)]
 
     def _piece(self, e: Edge, i: int, p: Pos, node: int) -> list[Pos]:
         """The part of edge ``e`` from point ``p`` (on segment ``i``) to its end at ``node``,
         listed from the node to p."""
-        pts = e.points
-        toward_end = _d(pts[-1], self.nodes[node]) < _d(pts[0], self.nodes[node])
-        if toward_end:
-            return list(reversed([p, *pts[i + 1:]]))
-        return [*pts[:i + 1], p]
+        if node == e.b:
+            return list(reversed([p, *e.points[i + 1:]]))
+        return [*e.points[:i + 1], p]
 
 
 def route_length(points: list[Pos]) -> float:
@@ -243,6 +274,9 @@ def parse(data: bytes) -> TaxiNet:
                 hdr = struct.unpack_from("<9i", data, o - 36)
                 _, eid, etype, a, _, b, _, zero, _ = hdr
                 if 0 <= eid < 100_000 and 0 <= etype < 64 and a >= 0 and b >= 0 and zero == 0 and eid not in edges:
+                    after = o + 24 * n
+                    if n > 3 and after + 4 <= size and struct.unpack_from("<i", data, after)[0] == n - 3:
+                        pts = pts[1:-1]     # a spline: its first and last points aren't on it
                     edges[eid] = Edge(eid, etype, a, b, [Pos(x, z) for x, _, z in pts],
                                       runway=is_runway(names[etype]) if etype < len(names) else None)
                     o += 24 * n
@@ -347,7 +381,7 @@ def _is_point(x: float, y: float, z: float) -> bool:
 
 
 def _node_positions(edges: list[Edge]) -> dict[int, Pos]:
-    """Each node where its edges' ends meet: start from the mean of all their ends, then keep, for
+    """For roads whose ends aren't known to be in order (campaign/roadnet.py): each node where its edges' ends meet: start from the mean of all their ends, then keep, for
     each edge, the end nearer the node, a few times over."""
     ends: dict[int, list[tuple[Pos, Pos]]] = {}
     for e in edges:

@@ -97,7 +97,6 @@ FT = 3.281
 # The client script's ride progress (``client_web``, stage "ride") worth telling the rider.
 RIDE_CHAT = [
     ("focus: mounted at the seat", "You're in the Humvee: look around as you like."),
-    ("native: in the seat", "You're in the Humvee: look around as you like."),
     ("focus: DCS doesn't keep", "You're in the Humvee (the script holds the camera there)."),
     ("focus: chase view", "Behind the Humvee: look around as you like."),
     ("native: the vehicle isn't", "Can't see the Humvee from your PC: placing the camera instead."),

@@ -98,6 +98,28 @@ class TaxiNetTest(unittest.TestCase):
         for n, (x, y) in {0: (0, 0), 1: (0, 1000), 2: (1000, 1000), 3: (1000, 0)}.items():
             self.assertLess(math.dist((self.net.nodes[n].x, self.net.nodes[n].y), (X0 + x, Y0 + y)), 15, n)
 
+    def test_a_splines_ends_are_not_on_the_taxiway(self) -> None:
+        # as DCS writes them: n - 3 after the points, the first and last hundreds of metres off, running from node a to node b
+        def spline(eid: int, a: int, b: int, pts: list[tuple[float, float]]) -> bytes:
+            return struct.pack("<9i", 0, eid, TAXI, a, 0, b, 1, 0, len(pts)) + b"".join(struct.pack("<ddd", x, 0.0, z) for x, z in pts) \
+                + struct.pack("<5i", len(pts) - 3, 7, 0, 3, 1) + b"\x00" * 13
+        head = rn5([])
+        net = taxinet.parse(head + spline(0, 0, 1, [p(0, -400), p(0, 0), p(0, 500), p(0, 1000), p(0, 1600)])
+                            + spline(1, 1, 2, [p(-700, 1000), p(0, 1000), p(500, 1000), p(1000, 1000), p(1500, 900)]))
+        self.assertEqual(net.edges[0].points, [P(0, 0), P(0, 500), P(0, 1000)])
+        self.assertEqual(net.nodes, {0: P(0, 0), 1: P(0, 1000), 2: P(1000, 1000)})
+        r = net.route(P(0, 0), P(1000, 1000))
+        self.assertAlmostEqual(taxinet.route_length(r), 2000)
+
+    def test_jets_go_round_rather_than_turn_back_on_themselves(self) -> None:
+        # From the west to a taxiway that leaves the junction (0) back to the south-west; or by the loop to its far end.
+        edges = [taxinet.Edge(0, 1, 9, 0, [P(0, -500), P(0, 0)]), taxinet.Edge(1, 1, 0, 1, [P(0, 0), P(-60, -400)]),
+                 taxinet.Edge(2, 1, 0, 2, [P(0, 0), P(0, 400)]),
+                 taxinet.Edge(3, 1, 2, 1, [P(0, 400), P(-300, 400), P(-500, 0), P(-300, -400), P(-60, -400)])]
+        net = taxinet.TaxiNet(edges)
+        self.assertGreater(taxinet.route_length(net.route(P(0, -400), P(-45, -300))), 1500)
+        self.assertLess(taxinet.route_length(net.route(P(0, -400), P(-45, -300), keep_out=True)), 750)   # the Humvee can
+
     def test_route_keeps_off_the_runway(self) -> None:
         # From near node 0 to near node 2: round the square (2,000 m), not along the runway (1,414 m).
         r = self.net.route(P(-20, 20), P(1020, 980))

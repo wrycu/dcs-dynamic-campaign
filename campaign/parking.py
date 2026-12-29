@@ -20,6 +20,7 @@ from .model import Pos
 
 SHELTER = 68                      # Term_Type of a hardened shelter
 FIGHTER_SPOTS = (68, 104, 72)     # Term_Types a fighter can use, best first
+NO_SPOT = 0                       # DCS doesn't start an aircraft at spot 0: ``parking = 0`` seems to read as none given
 MATCH_M = 10.0                    # a spot and a stand this close are the same place
 
 
@@ -81,10 +82,11 @@ def usable_spots(spots: list[dict[str, Any]], stands: list[Stand] | None, size: 
                  types: tuple[int, ...] = FIGHTER_SPOTS) -> list[dict[str, Any]]:
     """The ``parking`` query's spots (``{term, type, pos}``) of the given types the aircraft fits, in
     their order. With stand sizes and the aircraft's size, a spot must match a stand it fits;
-    without them, shelters are left out."""
+    without them, shelters are left out. Never spot 0 (2026-12-29, Ramat David: free by DCS's own word,
+    and it parked the jet, and its wingman of spot 15, 420 m off)."""
     out = []
     for s in spots:
-        if s.get("type") not in types:
+        if s.get("type") not in types or s.get("term") == NO_SPOT:
             continue
         if stands is None or size is None:
             if s.get("type") != SHELTER:

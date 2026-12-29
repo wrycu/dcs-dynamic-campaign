@@ -57,7 +57,7 @@ network (DCS can't send RPC to itself).
 Lua 5.1 (DCS).
 ]]
 
-local VERSION = 53
+local VERSION = 54
 
 local function log_info(msg) log.write("CAMPAIGN-CLIENT", log.INFO, msg) end
 local function log_error(msg) log.write("CAMPAIGN-CLIENT", log.ERROR, msg) end
@@ -1614,7 +1614,7 @@ end
 -- carried forward at the vehicle's speed and smoothed. Export coordinates: x north, y up, z east;
 -- the mission's x north, y east. What happened goes back as campaignWebEvent("ride", ...).
 -- spec = { unit = "P22 Humvee-1", view = "seat" | "chase", eye = { fwd, right, up } (metres),
---          native = false (don't ask for DCS's object camera: place the camera every frame),
+--          native = false (don't put DCS's own camera on it, by F7 and F4: place the camera every frame),
 --          look = true (placing it: keep the player's view direction; Run 29 third try: it drifted),
 --          chase = { back, up } (metres), report_s = 2 }
 local ride = nil
@@ -1759,36 +1759,11 @@ local function look_for_object()
   end
 end
 
--- ---- Version 20: DCS's own camera on the vehicle (LoCreateCameraRequest / LoForceCamera) ----
--- Run 29: placing the camera every frame works in F4 but fights DCS (no looking around, drift when
--- the script tried). Export.lua documents a camera request: "CameraObject" (RCtrl+F2, object
--- local camera) on an object id, optionally at a position. If this DCS has it, DCS itself follows
--- the vehicle and the player looks around as usual: first from outside (as F4 would), then inside
--- at the seat. Export.lua marks it "not enabled yet for general public release", so every step is
--- checked and reported, and without it the ride falls back to placing the camera (and tries to
--- switch to F4 itself).
-local OUTSIDE_S = 3.0    -- outside the vehicle this long before moving inside
-local SETTLE_S = 0.5     -- after a request, read the camera back this much later
+-- ---- DCS's own camera on the vehicle ----
+-- Version 20 asked for it with Export.lua's camera request (LoForceCamera, "CameraObject"); DCS took the request and
+-- never moved the view, on any ride, so version 54 has it out: F7 and F4 (version 22, below) are what works.
+local SETTLE_S = 0.5     -- after a key, read the camera back this much later
 local INSIDE_M = 3.0     -- the camera this close to the seat (each axis) is inside
-
-local function force_camera(name, id, pos)
-  local create, force = export_fn("LoCreateCameraRequest"), export_fn("LoForceCamera")
-  if not force then return false, "LoForceCamera n/a" end
-  create = create or function() return nil end
-  local ok, req = pcall(create)
-  -- Run 29 fourth try: LoCreateCameraRequest returned nil in DCS 2.9.32; build the request ourselves
-  -- (the fields Export.lua documents) and see whether LoForceCamera takes it.
-  if not ok or type(req) ~= "table" then
-    ride.request_note = "LoCreateCameraRequest gave " .. tostring(req) .. ", request built here"
-    req = { name = "CameraFree", id = 0, fov = -1.0, valid_pos = false,
-            pos = { x = v3(1, 0, 0), y = v3(0, 1, 0), z = v3(0, 0, 1), p = v3(0, 0, 0) } }
-  end
-  req.name, req.id, req.fov = name, id, -1.0
-  if pos then req.pos, req.valid_pos = pos, true else req.valid_pos = false end
-  local ok2, err = pcall(force, req)
-  if not ok2 then return false, "LoForceCamera: " .. tostring(err) end
-  return true
-end
 
 -- The camera relative to the vehicle: forward, up, right (metres), and the distance.
 local function cam_from_vehicle()
@@ -1876,7 +1851,7 @@ local function press_f4() return press("iCommandViewRear", "F4") end
 -- keeping DCS's view direction, which now belongs to the Humvee ("placing, mounted").
 local FOCUS_PRESSES = 40   -- F7 this many times at most (Run 47: with the base's units spawned while the
                            -- player waited, 8 presses never reached the Humvee)
-local FOCUS_M = 80         -- the camera this close to the Humvee after F7: it's watching it
+local FOCUS_M = 80         -- the camera this close to the Humvee, and looking at it: it's watching it
 local WATCH_S = 2.0        -- after putting the camera at the seat once, watch this long
 
 -- Version 26: F7 cycles friendly units only, newest first (DCS's "View friends mode" and "Objects
@@ -1934,6 +1909,15 @@ end
 -- Humvee, till DCS moves it to some other unit a few seconds later. So near alone isn't watching it:
 -- on the ride back F7 waits for that move, must have moved the camera itself, and is pressed again
 -- if DCS takes the view away just after.
+-- Version 54 (2026-12-29): the same on the ride out, whose Humvee started 169 m from the jet the view was on: that
+-- counted as the view being on it, and the player watched the jet all the way.
+function HOME.came(from)       -- the camera has moved since it was at ``from``, and is by the Humvee now
+  local _, _, _, d = cam_from_vehicle()
+  local p = cam_pos()
+  return d ~= nil and d <= HOME.near_m and p ~= nil and from ~= nil
+         and math.abs(p.x - from.x) + math.abs(p.y - from.y) + math.abs(p.z - from.z) > 1
+end
+
 local function focus_start(why)
   ride.focus = { stage = "f7", at = now_s(), presses = 1, total = 1, try = 0, still = 0, last = cam_pos() }
   ride_event("focus: " .. why .. "; " .. cycle_newest_friends() .. "; " .. press("iCommandViewGround", "F7"))
@@ -1977,12 +1961,8 @@ local function focus_frame()
   if f.stage == "f7" then
     local _, _, _, d = cam_from_vehicle()
     local on = target()
-    local there = (d and d <= FOCUS_M) or (on ~= nil and ride.obj ~= nil and tostring(on) == tostring(ride.obj))
-    if ride.home then
-      local p = cam_pos()
-      there = d and d <= HOME.near_m and p and f.last
-              and math.abs(p.x - f.last.x) + math.abs(p.y - f.last.y) + math.abs(p.z - f.last.z) > 1
-    end
+    local there = HOME.came(f.last)
+                  or (not ride.home and on ~= nil and ride.obj ~= nil and d and d <= FOCUS_M and tostring(on) == tostring(ride.obj))
     if there then
       f.stage, f.at = "f4", t
       ride_event(string.format("focus: watching the Humvee after %d F7%s (%.0f m); %s; %s", f.presses,
@@ -2060,96 +2040,21 @@ function HOME.start()
   focus_start(string.format("out of the jet %.1f s, %s", waited, jumped and "DCS moved the view" or "the view's still at the stand"))
 end
 
-local function native_start()
-  if ride.home and ride.view == "seat" then return HOME.start() end
-  local ok, err = force_camera("CameraObject", ride.obj, nil)
-  if not ok then
-    ride.want_native = false
-    focus_start("native: " .. err)
-    return
-  end
-  ride.native = { stage = "outside", at = now_s(), next_report = now_s() + SETTLE_S }
-  ride_event("native: asked for DCS's object camera on the vehicle" .. (ride.request_note and (" (" .. ride.request_note .. ")") or ""))
-end
-
-local function native_frame()
-  local n, t = ride.native, now_s()
-  if n.stage == "outside" then
-    if t >= n.next_report then
-      n.next_report = math.huge
-      local f, u, r, d = cam_from_vehicle()
-      ride_event("native, outside: " .. rel_text())
-      if d and d <= 200 then ride_event("native: the view came to the vehicle") end
-      if not d or d > 200 then   -- LoForceCamera took the request but the view didn't come
-        ride.native, ride.want_native = nil, false
-        focus_start("native: the view didn't go to the vehicle")
-        return
-      end
-    end
-    if t >= n.at + OUTSIDE_S and ride.view == "chase" then   -- chase: DCS's camera stays outside
-      n.stage, n.next_report = "outside only", t + ride.report_s
-      ride_event("native: staying outside (chase view)")
-    elseif t >= n.at + OUTSIDE_S then
-      local e = ride.eye   -- the object's own axes: x forward, y up, z right
-      local ok, err = force_camera("CameraObject", ride.obj, { x = v3(1, 0, 0), y = v3(0, 1, 0), z = v3(0, 0, 1),
-                                                               p = v3(e[1], e[3], e[2]) })
-      n.stage, n.at, n.how = "inside, local", t, "vehicle axes"
-      ride_event(ok and "native: asked for the seat (position in the vehicle's axes)" or ("native: seat failed: " .. err))
-    end
-  elseif n.stage == "inside, local" or n.stage == "inside, world" then
-    if t < n.at + SETTLE_S then return end
-    if at_seat() then
-      n.stage, n.next_report, n.seated = "inside", t + ride.report_s, t
-      ride_event("native: in the seat (" .. n.how .. "): " .. rel_text())
-    elseif n.stage == "inside, local" then
-      local x, y, z, h = vehicle_now()
-      ride_event("native: not at the seat with the vehicle's axes: " .. rel_text() .. "; trying the world position")
-      if x then
-        local look = ride.look_on
-        ride.look_on = false
-        local cam = camera_for(x, y, z, h)
-        ride.look_on = look
-        force_camera("CameraObject", ride.obj, cam)
-      end
-      n.stage, n.at, n.how = "inside, world", t, "world position"
-    else
-      n.stage = "outside only"
-      ride_event("native: not at the seat with the world position either: " .. rel_text()
-                 .. "; staying outside (DCS's camera, look around as usual)")
-      force_camera("CameraObject", ride.obj, nil)
-      n.next_report = t + ride.report_s
-    end
-  elseif t >= n.next_report then
-    n.next_report = t + ride.report_s
-    local f, u, r, d = cam_from_vehicle()
-    if n.stage == "inside" and f and not at_seat() and not n.left then
-      n.left = true   -- moved off the seat: the vehicle drove on without it, or the player moved it
-      ride_event("native: the camera left the seat: " .. rel_text())
-    end
-    if d and d > 200 and not n.away then
-      n.away = true
-      ride_event("native: the view is elsewhere now (" .. rel_text() .. ")")
-    end
-    ride_event("native, " .. n.stage .. ": " .. rel_text())
-  end
-end
-
 -- Every frame while riding: DCS's own camera if it has one for us, else the script places it.
 local function ride_tick()
   if not ride then return end
-  if ride.want_native and not ride.native then
+  if ride.want_native and not ride.focus then
     look_for_object()
-    if ride.obj then
-      native_start()
+    if ride.obj and ride.home and ride.view == "seat" then
+      HOME.start()
+    elseif ride.obj then
+      ride.want_native = false
+      focus_start("the ride out")
     elseif now_s() - ride.started > 3 then
       ride.want_native = false
       ride_event("native: the vehicle isn't in this PC's world objects; placing the camera instead; " .. press_f4())
     end
     if ride.want_native then return end
-  end
-  if ride.native then
-    native_frame()
-    return
   end
   if ride.focus and ride.focus.stage ~= "placing" then
     focus_frame()
@@ -2252,9 +2157,9 @@ function RPC.method.campaignRide(sender_id, spec)
     cam = ride.cam_at
           and string.format("x %.0f y %.0f z %.0f", c.p.x, c.p.y, c.p.z) or ("unreadable: " .. tostring(c))
   end
-  ride_event(string.format("started, %s view; Export %s; object export %s, ownship export %s; camera request %s; camera was %s",
+  ride_event(string.format("started, %s view; Export %s; object export %s, ownship export %s; camera was %s",
     ride.view, type(Export), allowed("LoIsObjectExportAllowed"), allowed("LoIsOwnshipExportAllowed"),
-    (export_fn("LoForceCamera") and export_fn("LoCreateCameraRequest")) and "available" or "n/a", cam))
+    cam))
   log_info("ride started: " .. ride.unit)
 end
 

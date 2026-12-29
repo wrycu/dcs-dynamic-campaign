@@ -21,6 +21,7 @@ flak at the front (8), a battle that reacts to the players (68). Suggested next:
 - Between flights: squadron life (34). On the radio: SRS (66), perhaps with the JTAC's voice.
 
 **Built, to be seen in DCS**
+- GROUND's way out to the runway, as text (66; 2026-12-29): steps in [testing](testing-in-dcs.md), last section.
 - Crash recovery (18) and the Humvee ride from the briefing room (41): steps in [testing](testing-in-dcs.md) (put off by the user 2026-12-27).
 - Shares of the sorties, shared strike packages and air goals (2026-12-28, [planner](planner.md)): steps in [testing](testing-in-dcs.md).
 - Airframes picked for the players' squadrons (2026-12-28, [server](server.md#players-squadrons)): steps in [testing](testing-in-dcs.md) (put off by the user 2026-12-28).
@@ -61,7 +62,7 @@ flak at the front (8), a battle that reacts to the players (68). Suggested next:
 
 **Not started**
 - A JTAC for CAS (67), help when things go wrong (69).
-- Better SRS integration (66).
+- Better SRS integration (66): started, voice still to do.
 - Knowledge and air defence: what each side detects (10; beliefs about struck targets are done, 28), networked air
   defence (23; abstract scrambles are done), SAM emission control, SAMs that move (25), targets in one of several places (65).
 - Players' say in the war: commander priorities (20), mission requests (21), editing the plan and
@@ -2036,7 +2037,14 @@ Ideas, to be chosen from with the user when it's started:
   text stays: AWACS voice calls were dropped by the user (2026-12), so ask before building any of this. The JTAC (67) would gain
   most from it. Worth asking again about AWACS picture calls then too: an escort or a CAP is quiet without them.
 
-SRS stays optional: nobody should need it to play. How SRS does each of these isn't looked up yet.
+SRS stays optional: nobody should need it to play.
+
+**Started (2026-12-29): GROUND talks a flight out to the runway,** by voice in the end, and players can answer. In order:
+1. The routes: the ends at the runways, taxiway pieces read right, crossing runways told apart (`campaign/taxinet.py`, `taxi_brief.py`). Built.
+2. GROUND as text and an F10 menu (`campaign/departures.py`, [server](server.md#out-to-the-runway)). Built, to be seen in DCS: [testing](testing-in-dcs.md), last section.
+3. The SRS client and listener of the user's Burble (`../dcs-burble`, GPL-3 as this is), copied in: its Vosk with a short word list, about 40 ms a call.
+4. A radio module: stations, their frequencies, a queue for each. GROUND on the airfield's tower frequency.
+5. Speaking (Piper, live: the directions are never the same twice), listening, then the way home (70) on the radio too.
 
 ## 67. A JTAC for CAS (suggested 2026-12-28)
 

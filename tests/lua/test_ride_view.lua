@@ -7,13 +7,14 @@ local stop = assert(src:find("function RPC.method.campaignRideStop(", 1, true))
 local b = assert(src:find("\nend\n", stop, true)) + 5
 
 -- jump: DCS moves the view this long after the ride starts (nil: never); home: the ride back.
-local function run(jump, home, in_jet)
+-- near: the camera's on something else at first, this far from the Humvee (metres along x).
+local function run(jump, home, in_jet, near)
   local now, events, watched, mounted, f7 = 0, {}, nil, nil, 0
   local car = { UnitName = "Ride home-1", Name = "Hummer", Heading = 0, Pitch = 0, Bank = 0, Position = { x = 0, y = 700, z = 0 } }
   local hornet = { UnitName = "Colt", Name = "FA-18C", Heading = 0, Pitch = 0, Bank = 0, Position = { x = 13657, y = 760, z = -16413 } }
   local objs = { [16896001] = car, [7] = hornet }
   local ax = { x = { x = 1, y = 0, z = 0 }, y = { x = 0, y = 1, z = 0 }, z = { x = 0, y = 0, z = 1 } }
-  local off = { x = 7, y = 54, z = -102 }          -- the camera from what it's on (at first the empty stand)
+  local off = { x = near or 7, y = near and 22 or 54, z = near and 0 or -102 }          -- the camera from what it's on (at first the empty stand)
   local function camera()
     local o = watched and watched.Position or { x = 0, y = 700, z = 0 }
     return { x = ax.x, y = ax.y, z = ax.z, p = { x = o.x + off.x, y = o.y + off.y, z = o.z + off.z } }
@@ -56,4 +57,10 @@ end
 -- Still in the jet's slot: nothing to wait for, so the view goes at once; F1 if the ride's called off.
 local ok, events, f7 = run(nil, true, true)
 assert(ok and f7 == 1 and events:find("from the cockpit", 1, true), events)
+-- The ride out: the view's on a jet beside the Humvee's start, and DCS's object camera does nothing (2026-12-29, 169 m).
+for _, near in ipairs({ -169, 60, 25 }) do
+  ok, events, f7 = run(nil, false, false, near)
+  assert(ok, "not in the seat, the view on something " .. near .. " m off:\n" .. events)
+  assert(f7 <= 3, f7 .. " F7s")
+end
 print("ride view ok")

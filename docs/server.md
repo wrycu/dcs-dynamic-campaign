@@ -283,6 +283,19 @@ the whiteboard (`PUSH 14:35` at the RV), and in the flight's details. AI flights
 OPS says "push" when it's time, and tells them when the package waits for somebody (them included), with the new time, or
 goes without them. The kneeboard keeps the first times. `tools/push_test.py` shows it in DCS: [testing](testing-in-dcs.md), last section.
 
+### Out to the runway
+
+GROUND talks a players' jet from its stand to the runway (`campaign/departures.py`, backlog item 66), as text for its group. On its stand:
+F10 > Other > Ground.
+
+- **Ready to taxi**: the runway in use, the wind, the next few turns along DCS's own taxiways, the runways to cross, and to hold short. If nobody in the
+  flight asks, GROUND calls them 10 minutes before take-off, but not in their first 2 minutes in the jet.
+- On the way it gives the next turns as the jet gets to them, and the way from there if it goes astray. **Say again** gives what's left of the way.
+- At the hold: the runway is theirs when it's clear, how far to backtrack if they have to, and the take-off time.
+
+The runway is the one on the kneeboard's taxi page. A jet joins it where a taxiway meets it, as near its end as is worth the taxiing; with less than
+7,900 ft ahead from there it backtracks. DCS's files don't have the taxiways' letters. DCS's own tower and its AI know nothing of this.
+
 ### Home again
 
 A players' jet that lands is looked after until its player leaves it (`campaign/arrivals.py`, backlog item 70):

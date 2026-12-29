@@ -21,14 +21,14 @@ commit (campaign/session.py).
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from PIL import Image, ImageDraw
 
 from .kneeboard import FAINT, H, INK, MARGIN, W, Page, font, wind_from, wind_text, wrap
 from .model import Pos
-from .taxinet import TaxiNet
+from .taxinet import TaxiNet, simplify
 
 PAD_M = 120.0                # the taxi's view: this much around what's drawn
 MIN_SPAN_M = 900.0
@@ -40,7 +40,17 @@ HOLD_BAR_M = 30.0            # the hold short bar, each side
 FT = 0.3048
 KT = 0.514444
 CALM_KT = 2.0
-HOLD_M = 75.0                # the hold short point: where the route first comes this close to the runway's centreline
+HOLD_M = 75.0                # the hold short point: this far from the runway's centreline
+TURN_BACK_M, CLOSE_M = 10.0, 35.0   # a route alongside nearer than that; and at least this far, or there's no holding short
+PIECE_M = 50.0               # a runway's pieces: shorter than this don't say which way they lie
+ONE_LINE_M, ONE_LINE_DEG, GAP_M = 20.0, 4.0, 300.0   # pieces of one runway: this near its line, with gaps up to this
+ENTRY_M = 25.0               # a taxiway's node this near the centreline is on the runway
+AT_END_M = 150.0             # onto the runway this near its end: that's its end
+ENOUGH_M = 2_400.0           # runway enough to take off from where a taxiway meets it, without backtracking (7,900 ft)
+BACK_COST = 3.0              # a metre short of the runway's end is worth this many of taxiing
+CROSS_COST_M = 600.0         # and crossing a runway this many
+STEP_M, OFF_AGAIN_M = 5.0, 60.0
+ALONG_M = 200.0              # on a runway longer than this isn't just crossing it
 GROUND, WHITE = (226, 232, 214), (255, 255, 255)
 TAXI, RWY, RWY_USE = (175, 175, 180), (150, 150, 158), (55, 55, 68)
 ROUTE, ROUTE_LEAD = (235, 150, 25), (215, 100, 0)
@@ -66,32 +76,68 @@ def _d(a: Pos, b: Pos) -> float:
 
 
 def runways(net: TaxiNet) -> list[tuple[Pos, Pos]]:
-    """The network's runways, each as its two ends: the runway edges joined at shared nodes, and
-    of each group the two points furthest apart."""
-    edges = [e for e in net.edges if e.runway and e.points]
-    groups: list[list] = []
-    for e in edges:
-        hit = [g for g in groups if any(x.a in (e.a, e.b) or x.b in (e.a, e.b) for x in g)]
-        merged = [e] + [x for g in hit for x in g]
-        groups = [g for g in groups if g not in hit] + [merged]
-    out = []
-    for g in groups:
-        pts = [p for e in g for p in e.points]
-        a = max(pts, key=lambda p: _d(p, pts[0]))
-        b = max(pts, key=lambda p: _d(p, a))
-        if _d(a, b) > 300:   # not a stub
-            out.append((a, b))
-    return out
+    """The network's runways, each as its two ends. A runway is in pieces, with other runways' where they cross, so the
+    pieces on one line are one runway (by where they are: where two cross, they share nodes, and one's own pieces may not)."""
+    lines: list[tuple[Pos, Pos]] = []
+    short = []
+    for e in sorted((e for e in net.edges if e.runway and len(e.points) > 1), key=lambda e: -e.length):
+        a, b = e.points[0], e.points[-1]
+        if e.length < PIECE_M:
+            short.append((a, b))    # too short to tell which way it lies
+            continue
+        lines.append((a, b))
+    joined = True
+    while joined:                   # until no two are on one line
+        joined = False
+        for i in range(len(lines)):
+            for j in range(i + 1, len(lines)):
+                if _one_line(lines[i], lines[j]):
+                    lines[i] = _span([*lines[i], *lines.pop(j)])
+                    joined = True
+                    break
+            if joined:
+                break
+    for i, line in enumerate(lines):
+        near = [p for s in short for p in s if _seg_dist(p, *line) <= PIECE_M and _aside(p, line) <= ONE_LINE_M]
+        lines[i] = _span([*line, *near])
+    return [ln for ln in lines if _d(*ln) > 300]   # not a stub
+
+
+def _aside(p: Pos, line: tuple[Pos, Pos]) -> float:
+    """How far ``p`` is from the line, however far along it."""
+    a, b = line
+    return abs((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / (_d(a, b) or 1.0)
+
+
+def _one_line(s: tuple[Pos, Pos], t: tuple[Pos, Pos]) -> bool:
+    if _d(*s) < _d(*t):
+        s, t = t, s
+    turn = math.degrees(math.atan2(s[1].y - s[0].y, s[1].x - s[0].x) - math.atan2(t[1].y - t[0].y, t[1].x - t[0].x)) % 180
+    return min(turn, 180 - turn) <= ONE_LINE_DEG and max(_aside(p, s) for p in t) <= ONE_LINE_M \
+        and min(min(_seg_dist(p, *s) for p in t), min(_seg_dist(p, *t) for p in s)) <= GAP_M
+
+
+def _span(pts: list[Pos]) -> tuple[Pos, Pos]:
+    """The two furthest apart."""
+    a = max(pts, key=lambda p: _d(p, pts[0]))
+    return a, max(pts, key=lambda p: _d(p, a))
 
 
 def ends(net: TaxiNet, magvar: float) -> list[RunwayEnd]:
-    """Every runway end a take-off can start from, named by its magnetic direction."""
+    """Every runway end a take-off can start from, two for each of ``runways``, named by its magnetic direction; parallel ones
+    "11L" and "11R" ("11C" between them)."""
     out = []
     for a, b in runways(net):
         for t, f in ((a, b), (b, a)):
             true = math.degrees(math.atan2(f.y - t.y, f.x - t.x)) % 360
             mag = (true - magvar) % 360
             out.append(RunwayEnd(f"{round(mag / 10) % 36 or 36:02d}", t, f, mag))
+    for name in {e.name for e in out}:
+        same = [e for e in out if e.name == name]
+        letters = {2: "LR", 3: "LCR"}.get(len(same), "")
+        ux, uy = same[0].true_dir
+        for e, letter in zip(sorted(same, key=lambda e: e.threshold.y * ux - e.threshold.x * uy), letters):   # from the left
+            e.name += letter
     return out
 
 
@@ -126,14 +172,105 @@ def _seg_dist(p: Pos, a: Pos, b: Pos) -> float:
 
 
 def hold_short(route: list[Pos], rw: RunwayEnd) -> Pos | None:
-    """Where the route first comes within HOLD_M of the runway's centreline (walked in 5 m steps)."""
-    for a, b in zip(route, route[1:]):
+    """Where the route, coming to the runway at its last point, is last HOLD_M from the runway's centreline (walked
+    back in 5 m steps). A taxiway alongside may never be that far: then where the route turns in from it. None: it starts
+    nearer than that."""
+    best, far = None, 0.0
+    for b, a in zip(route[::-1], route[-2::-1]):
         n = max(1, int(_d(a, b) // 5))
         for i in range(n + 1):
-            p = Pos(a.x + (b.x - a.x) * i / n, a.y + (b.y - a.y) * i / n)
-            if _seg_dist(p, rw.threshold, rw.far) <= HOLD_M:
+            p = Pos(b.x + (a.x - b.x) * i / n, b.y + (a.y - b.y) * i / n)
+            d = _seg_dist(p, rw.threshold, rw.far)
+            if d >= HOLD_M:
                 return p
-    return None
+            if d > far + 1.0:
+                best, far = p, d
+            elif d < far - TURN_BACK_M:   # it's coming nearer again: that was as far as it gets
+                return best if far >= CLOSE_M else None
+    return best if far >= CLOSE_M else None
+
+
+@dataclass
+class Crossing:
+    """A runway on the way out."""
+    name: str                            # "09/27"
+    pos: Pos                             # where the way comes onto it
+    along: bool = False                  # it's taxied along, not just crossed
+
+
+@dataclass
+class Way:
+    """A jet's taxi from its spot to where it takes off from."""
+    route: list[Pos]
+    entry: Pos                           # where it comes onto the runway
+    hold: Pos | None                     # short of the runway
+    back_m: float = 0.0                  # to backtrack along the runway to its end, 0: no need
+    left_m: float = 0.0                  # runway ahead of the entry, if it takes off from there
+    crosses: list[Crossing] = field(default_factory=list)   # the other runways on the way (or this one, to its other side), in order
+
+
+def _steps(route: list[Pos]) -> list[Pos]:
+    """The route's points, at most STEP_M apart."""
+    out = route[:1]
+    for a, b in zip(route, route[1:]):
+        n = max(1, math.ceil(_d(a, b) / STEP_M))
+        out += [Pos(a.x + (b.x - a.x) * i / n, a.y + (b.y - a.y) * i / n) for i in range(1, n + 1)]
+    return out
+
+
+def _on(steps: list[Pos], line: tuple[Pos, Pos]) -> list[tuple[int, int]]:
+    """The stretches of the route on a runway: the first and last step of each. Off it for less than OFF_AGAIN_M doesn't count."""
+    out: list[tuple[int, int]] = []
+    for i, p in enumerate(steps):
+        if _seg_dist(p, *line) > ENTRY_M:
+            continue
+        if out and route_length(steps[out[-1][1]:i + 1]) <= OFF_AGAIN_M:
+            out[-1] = (out[-1][0], i)
+        else:
+            out.append((i, i))
+    return out
+
+
+def _side(p: Pos, line: tuple[Pos, Pos]) -> bool:
+    a, b = line
+    return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) > 0
+
+
+def crossings(steps: list[Pos], net: TaxiNet, magvar: float) -> list[Crossing]:
+    """The runways the way (``_steps``, as far as its own runway) goes over, in order. One it starts on isn't crossed."""
+    found = []
+    names = [e.name for e in ends(net, magvar)]
+    for k, line in enumerate(runways(net)):
+        for i, j in _on(steps, line):
+            if i == 0 or j == len(steps) - 1:
+                continue
+            along = route_length(steps[i:j + 1]) > ALONG_M
+            if along or _side(steps[i - 1], line) != _side(steps[j + 1], line):
+                found.append((i, Crossing("/".join(sorted(names[2 * k:2 * k + 2])), steps[i], along)))
+    return [c for _, c in sorted(found, key=lambda x: x[0])]
+
+
+def way_out(net: TaxiNet, start: Pos, rw: RunwayEnd, magvar: float) -> Way:
+    """The taxi from ``start`` to take off from ``rw``: onto the runway where a taxiway meets it, as near its end as is worth
+    the taxiing, across as few runways as can be. ValueError: no taxiway gets there."""
+    length = _d(rw.threshold, rw.far)
+    taxi = {n for e in net.edges if not e.runway for n in (e.a, e.b)}
+    lines = runways(net)
+    on = {n for n in taxi if any(_seg_dist(net.nodes[n], *ln) <= ENTRY_M for ln in lines)}
+    goals = {n: BACK_COST * _d(net.nodes[n], rw.threshold) for n in on if _seg_dist(net.nodes[n], rw.threshold, rw.far) <= ENTRY_M}
+    route, _ = net.route_to_node(start, goals, cross={n: CROSS_COST_M for n in on})
+    steps = _steps(route)
+    i, _ = _on(steps, (rw.threshold, rw.far))[-1]
+    entry, way = steps[i], simplify(steps[:i + 1], 1.0)     # the rest is on the runway already
+    crosses = crossings(steps[:i + 1], net, magvar)
+    hold = hold_short(way, rw)
+    ux, uy = rw.true_dir
+    short = (entry.x - rw.threshold.x) * ux + (entry.y - rw.threshold.y) * uy     # of the runway's end
+    onto = Pos(rw.threshold.x + ux * short, rw.threshold.y + uy * short)          # its centreline there
+    if short > AT_END_M and length - short >= ENOUGH_M:
+        return Way([*way, onto], entry, hold, left_m=length - short, crosses=crosses)
+    return Way([*way, onto, rw.threshold] if short > 0 else [*way, rw.threshold], entry, hold,
+               back_m=short if short > AT_END_M else 0.0, crosses=crosses)
 
 
 @dataclass
@@ -143,9 +280,10 @@ class Plan:
     spots: list[Pos]                     # by seat (index 0 = seat 1, the lead)
     runway: RunwayEnd | None
     wind: str
-    routes: list[list[Pos]]              # each jet's, to the threshold
+    routes: list[list[Pos]]              # each jet's, to where it takes off from
     hold: Pos | None                     # on the lead's route
     takeoff: str = ""                    # "01:30"
+    ways: list[Way | None] = field(default_factory=list)   # by seat; None: no taxiway there
 
 
 def plan(net: TaxiNet, airbase: str, spots: list[Pos], weather: dict[str, Any] | None, magvar: float,
@@ -154,16 +292,15 @@ def plan(net: TaxiNet, airbase: str, spots: list[Pos], weather: dict[str, Any] |
         raise ValueError("no spots")
     mid = Pos(sum(p.x for p in spots) / len(spots), sum(p.y for p in spots) / len(spots))
     rw = in_use(net, weather, magvar, near=mid)
-    routes: list[list[Pos]] = []
-    hold = None
+    ways: list[Way | None] = []
     if rw is not None:
         for p in spots:
             try:
-                routes.append(net.route(p, rw[0].threshold))
+                ways.append(way_out(net, p, rw[0], magvar))
             except ValueError:
-                routes.append([])
-        hold = hold_short(routes[0], rw[0]) if routes and routes[0] else None
-    return Plan(airbase, spots, rw[0] if rw else None, rw[1] if rw else "", routes, hold, takeoff)
+                ways.append(None)
+    return Plan(airbase, spots, rw[0] if rw else None, rw[1] if rw else "", [w.route if w else [] for w in ways],
+                ways[0].hold if ways and ways[0] else None, takeoff, ways)
 
 
 def route_length(route: list[Pos], until: Pos | None = None) -> float:
@@ -256,6 +393,18 @@ def _scale_bar(d: ImageDraw.ImageDraw, x0: float, y0: float, m: float, options: 
     d.text((x0 + px + 8, y0 - 15), f"{bar_ft:,} ft", fill=INK, font=font(16, True))
 
 
+def remarks(w: Way | None) -> str:
+    """What's unusual about a taxi: "Cross RWY 09/27.  Backtrack 1,300 ft"."""
+    if w is None:
+        return ""
+    out = [f"{'Along' if c.along else 'Cross'} RWY {c.name}" for c in w.crosses]
+    if w.back_m:
+        out.append(f"Backtrack {round(w.back_m / FT, -2):,.0f} ft")
+    elif w.left_m:
+        out.append(f"{round(w.left_m / FT, -2):,.0f} ft of runway from there")
+    return ".  ".join(out)
+
+
 def page(net: TaxiNet, pl: Plan, seats: list[str]) -> bytes:
     """The kneeboard's taxi page (campaign/kneeboard.py's style): the runway in use, take-off, wind
     and the lead's taxi; the whole taxi on the airfield, each jet numbered by seat; and under it who's
@@ -271,6 +420,8 @@ def page(net: TaxiNet, pl: Plan, seats: list[str]) -> bytes:
         first.append(f"taxi {route_length(pl.routes[0], pl.hold) / FT:,.0f} ft" + (" to hold short" if pl.hold else ""))
     if first:
         pg.line(",  ".join(first), size=22)
+    if pl.ways and (extra := remarks(pl.ways[0])):
+        pg.line(extra, size=22)
     pg.line(pl.wind.capitalize() if pl.wind else "Wind unknown", size=22, color=FAINT)
 
     pts = list(pl.spots) + [p for r in pl.routes for p in r] + ([rw.threshold] if rw else [])

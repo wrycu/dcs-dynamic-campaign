@@ -119,9 +119,10 @@ def length(way: list[Pos]) -> float:
     return sum(_d(a, b) for a, b in zip(way, way[1:]))
 
 
-def directions(way: list[Pos], heading: float | None) -> tuple[str, float]:
+def directions(way: list[Pos], heading: float | None, to: str = "the stand", last: str = " into the stand") -> tuple[str, float]:
     """The way in words, for a jet at its start facing ``heading`` (degrees true), as far as the next TURNS turns: "left,
-    right after 1,200 ft, left after 600 ft into the stand"; and how much of the way is left after them (0: all told)."""
+    right after 1,200 ft, left after 600 ft into the stand"; and how much of the way is left after them (0: all told). ``to``: what's
+    at its end; ``last``: what a turn just before that is."""
     if len(way) < 2:
         return "", 0.0
     found, total = turns(way)
@@ -141,13 +142,13 @@ def directions(way: list[Pos], heading: float | None) -> tuple[str, float]:
     for d, t in found:
         gap = d - at
         side = "right" if t > 0 else "left"
-        into = not left and total - d <= LAST_M
-        parts.append((f"{side} after {feet(gap)}" if gap >= 50 else f"then {side}") + (" into the stand" if into else ""))
+        into = bool(last) and not left and total - d <= LAST_M
+        parts.append((f"{side} after {feet(gap)}" if gap >= 50 else f"then {side}") + (last if into else ""))
         at = d
     if left:
         parts.append("more when you're there")
     elif not into:
-        parts.append(f"{'ahead' if not parts else 'then'} {feet(total - at)} to the stand")
+        parts.append(f"{'ahead' if not parts else 'then'} {feet(total - at)} to {to}")
     return ", ".join(parts), left
 
 

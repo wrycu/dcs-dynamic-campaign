@@ -3013,3 +3013,23 @@ As above, with `uv run python -m tools.battle_test`: you're 10 nm from a town of
    Is 12,000 ft (what the kneeboard says) really clear of them?
 
 The log is `build/battle_test.log` (`REACT` and `WAR` lines). In a real war, watch that columns hit from the air drive on after scattering.
+
+## Out to the runway (item 66; to do)
+
+In a real campaign, commit a flight and get in its jet.
+
+1. F10 > Other > Ground > **Ready to taxi**. **Look for:** the runway the kneeboard's taxi page has; a first turn that's right from where the jet faces.
+2. Taxi as told. **Look for:** each next turn told before you're at it; distances that fit; no way across grass or round a hairpin.
+3. **Say again** halfway, then take a wrong turn. **Look for:** what's left of the way; then a new way from there.
+4. At the hold short point. **Look for:** the runway given once, about 250 ft short of its centreline (is that before the painted line?); a backtrack where there is one.
+5. Another time, don't ask. **Look for:** GROUND calling 10 minutes before take-off.
+6. Coming home: the way to the stand, and the Humvee's drives. Both read the taxiways afresh since 2026-12-29 (below), so watch them once more.
+
+The log has `GROUND` lines. **Changed underneath (2026-12-29):** each taxiway piece in DCS's file starts and ends with a point that isn't on the taxiway, and
+we had drawn through them: routes doubled back at junctions. Crossing runways (Hatzor, Ramat David) were read as one that isn't there. Checked
+against every airfield of the three maps installed, not yet in DCS.
+
+**First try (2026-12-29, Ramat David, A-10C):** not reached. The Humvee drove, but the view stayed on the player's own jet: it was 169 m from
+where the Humvee started, which the client script took for DCS's object camera having come to it, so it never pressed F7 and F4. And DCS parked the flight 420 m from its stands (0 and 15), though it had
+called both free: it doesn't seem to take spot 0. Now (client script 54, to be installed again) that camera request, which had never worked, is gone: F7 and F4 at once, and the view must have moved, and to within 30 m; and no aircraft gets
+spot 0. **Look for:** the seat within a second or two of Fly; `is on its stand` in the server's log.

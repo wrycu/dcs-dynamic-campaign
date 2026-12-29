@@ -63,6 +63,61 @@ class TaxiBriefTests(unittest.TestCase):
         self.assertEqual(sorted(e.name for e in taxi_brief.ends(self.net, 5)), ["04", "22"])
 
 
+class WayOutTests(unittest.TestCase):
+    """Onto the runway where a taxiway meets it, over what's in the way."""
+
+    @staticmethod
+    def net(*edges, runway=(((0, 0), (0, 3000)),)):
+        """Taxiways and runways as lines of points (x north, y east), joined where they share an end."""
+        nodes: dict[tuple, int] = {}
+        out = []
+        for i, (line, rwy) in enumerate([(e, False) for e in edges] + [(r, True) for r in runway]):
+            a, b = (nodes.setdefault(line[k], len(nodes)) for k in (0, -1))
+            out.append(taxinet.Edge(i, 0, a, b, [Pos(*p) for p in line], runway=rwy))
+        return taxinet.TaxiNet(out)
+
+    def way(self, net, start, name="09"):
+        rw = next(e for e in taxi_brief.ends(net, 0.0) if e.name == name)
+        return taxi_brief.way_out(net, Pos(*start), rw, 0.0)
+
+    def test_in_at_the_end(self):
+        w = self.way(self.net(((200, 1000), (200, 0), (0, 0))), (200, 900))
+        self.assertEqual((w.back_m, w.left_m, w.crosses), (0.0, 0.0, []))
+        self.assertAlmostEqual(w.hold.x, 75, delta=5)
+        self.assertEqual(w.route[-1], Pos(0, 0))
+        self.assertEqual(taxi_brief.remarks(w), "")
+
+    def test_backtracks_from_the_only_way_in(self):
+        rw = (((0, 0), (0, 1000)), ((0, 1000), (0, 3000)))
+        w = self.way(self.net(((300, 1000), (0, 1000)), runway=rw), (300, 1000))
+        self.assertAlmostEqual(w.back_m, 1000, delta=1)
+        self.assertEqual(taxi_brief.remarks(w), "Backtrack 3,300 ft")
+        self.assertEqual(w.route[-1], Pos(0, 0))
+        self.assertAlmostEqual(w.hold.x, 75, delta=5)
+
+    def test_no_backtrack_with_runway_enough(self):
+        rw = (((0, 0), (0, 500)), ((0, 500), (0, 3000)))
+        w = self.way(self.net(((300, 500), (0, 500)), runway=rw), (300, 500))
+        self.assertEqual((w.back_m, round(w.left_m)), (0.0, 2500))
+        self.assertAlmostEqual(w.route[-1].y, 500, delta=1)
+
+    def test_crosses_another_runway_on_the_way(self):
+        rw = (((0, 0), (0, 3000)), ((-1000, -200), (200, -200)), ((200, -200), (1000, -200)))
+        w = self.way(self.net(((200, -600), (200, -200)), ((200, -200), (200, 0), (0, 0)), runway=rw), (200, -600))
+        self.assertEqual([(c.name, c.along) for c in w.crosses], [("18/36", False)])
+        self.assertEqual(taxi_brief.remarks(w), "Cross RWY 18/36")
+
+    def test_crossing_runways_are_two(self):
+        # each in two pieces that meet in the middle (Hatzor, Ramat David: read as one, from corner to corner)
+        net = self.net(runway=(((0, 0), (0, 1500)), ((0, 1500), (0, 3000)), ((-1200, 1500), (0, 1500)), ((0, 1500), (1200, 1500))))
+        self.assertEqual(sorted(e.name for e in taxi_brief.ends(net, 0.0)), ["09", "18", "27", "36"])
+
+    def test_parallel_runways(self):
+        net = self.net(runway=(((0, 0), (0, 3000)), ((800, 0), (800, 3000))))
+        names = {(e.name, e.threshold.x) for e in taxi_brief.ends(net, 0.0)}
+        self.assertEqual(names, {("09R", 0), ("09L", 800), ("27L", 0), ("27R", 800)})
+
+
 class SessionTaxiTests(unittest.IsolatedAsyncioTestCase):
     """The session mission carries a taxi picture per seat, as mission resources."""
     setUp, settle, commit = SessionTests.setUp, SessionTests.settle, SessionTests.commit
