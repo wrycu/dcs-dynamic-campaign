@@ -70,8 +70,8 @@ flak at the front (8), a battle that reacts to the players (68). Suggested next:
 - Server (18): scheduled restarts, admin commands, recovery when a player's own DCS crashes.
 - SAM sites on the map's own revetments.
 
-**Dropped:** AWACS calls (36), Discord notifications, live kneeboard updates (39, by the user 2026-12-27); for the briefing room (41, by the user 2026-12-27): coming back to it after a sortie
-with the debrief, the strike's effect and the news, background sound, walking to the jet (the Humvee does it), and looking for why its map
+**Dropped:** AWACS calls (36), Discord notifications, live kneeboard updates (39, by the user 2026-12-27); for the briefing room (41, by the user 2026-12-27): news and the strike's effect on coming back
+to it after a sortie (the ride back itself was asked for 2026-12-28 and is built, 70), background sound, walking to the jet (the Humvee does it), and looking for why its map
 once froze (test it if it's seen again).
 
 ## 1. Scenarios
@@ -2069,7 +2069,8 @@ A jet that's hurt or short of fuel is on its own today. OPS would offer help, th
 
 ## 70. An ending on the ground (suggested 2026-12-28)
 
-**Built (2026-12-28), to be seen in DCS:** `campaign/arrivals.py`, [server](server.md#home-again). Left: DCS's AI may take a stand that's been
+**Built (2026-12-28):** `campaign/arrivals.py`, [server](server.md#home-again); landing, stand, taxi way and shutdown worked in DCS. To be seen: the crew
+that stays, and the Humvee back to the briefing room (`campaign/ride_home.py`). Left: DCS's AI may take a stand that's been
 given out; taxiway names (DCS's file has none that we read).
 
 A flight just stops at shutdown. After landing: which stand to taxi to, given on the radio or marked; the ground crew there to meet the

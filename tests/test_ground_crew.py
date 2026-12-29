@@ -160,5 +160,20 @@ class ShelterTests(unittest.TestCase):
         self.assertEqual([p.type for p in placed], ["Cone01"])
 
 
+class ArrivalTests(unittest.TestCase):
+    def test_fuel_and_weapons_wait_clear_of_an_a10s_wings(self):
+        import random
+        span = 17.5
+        for seed in range(40):
+            items = gc.layout(gc.SETS["arrival"], Pos(0.0, 0.0), 0.0, random.Random(seed), out_m=(span - gc.HORNET_SPAN) / 2)
+            kinds = {i.type for i in items}
+            self.assertTrue(kinds & {"M978 HEMTT Tanker", "r11_volvo"})
+            self.assertTrue(kinds & set(gc.LIFTS))
+            for i in items:
+                for c, r in i.circles:
+                    if c.x > -15:       # but the one waving it in, beyond the stand
+                        self.assertGreater(abs(c.y) - r, span / 2 + 1.5, i.type)
+
+
 if __name__ == "__main__":
     unittest.main()

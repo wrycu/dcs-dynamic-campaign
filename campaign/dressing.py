@@ -104,6 +104,7 @@ SWEEP = tuple((f, gc.HORNET_SPAN / 2 + 0.8) for f in (2.0, 6.0, 10.0, 14.0, 18.0
 NIGHT = (6.5, 18.5)       # hours of day: the night variants outside these
 NM = 1852.0
 KEPT_M = 20.0             # a jet shut down this close to a spot was on it
+HANDOVER_TICKS = 12       # its crew waits this long for the squadron's own aircraft to stand there instead
 KEPT_MORE = 4             # this many jets come home beyond the cap are parked where they stopped
 PARKED_OUT_M = 10 * NM    # a base's parked aircraft go once every player is this much beyond parked_nm
 RETRY_S = 300.0           # a line DCS couldn't give parking for is tried again after this (campaign clock)
@@ -119,6 +120,7 @@ class Crew:
     ride: bool = False            # a committed flight's jet (the ride's): its crew goes when the ride's done with it
     home: bool = False            # round a player's jet back from its sortie: goes when the jet moves or is gone
     group: str | None = None      # that jet's DCS group
+    gone: int = 0                 # that jet out of DCS this many ticks: its player's left it
 
 
 @dataclass
@@ -493,12 +495,24 @@ class Dressing:
         spot.heading = heading
         self.outlines[key] = self.jet_outline(line.type, spot.pos, heading)
         spot.crew = key
+        self.take_over(key, spot)
         await self.recrew(line, spot)
         a = sq.airframe(airframe) if airframe is not None else None
         log.info("DRESS %s %s: %s, at %s (spot %d)%s", sq.name, sq.tail(airframe) if airframe is not None else "?",
                  self.state_text(a), f"stand {spot.name or '?'}" + (" (a shelter)" if spot.type == SHELTER else ""),
                  spot.term, f", {spot.crew_set} crew" if spot.crew_set else "")
         return True
+
+    def take_over(self, key: str, spot: Spot) -> None:
+        """The crew already round the jet its player has just left there: it carries on with the aircraft in its place."""
+        old = next((k for k, c in self.crews.items() if c.home and c.gone and _d(c.pos, spot.pos) <= KEPT_M), None)
+        if old is None:
+            return
+        c = self.crews.pop(old)
+        c.home, c.unit, c.group, c.pos = False, None, None, spot.pos
+        self.crews[key] = c
+        self.outlines[key].extend(self.outlines.pop(old, [])[2:])
+        spot.crew_set = "fuelling"
 
     def parked_aircraft(self, line: Line, spot: Spot, group: str, unit: str, heading: float,
                         tail: str | None) -> dict[str, Any]:
@@ -653,8 +667,8 @@ class Dressing:
         return plan_ride.footprints((o for o in as_list((res or {}).get("found")) if isinstance(o, dict)), self.boxes)
 
     async def dress(self, key: str, kind: str, pos: Pos, heading: float, why: str, country: Any,
-                    flight_id: str | None = None, unit: str | None = None, ride: bool = False) -> None:
-        """A crew set round the jet at ``pos``: picked and laid out the same way each time for ``key``."""
+                    flight_id: str | None = None, unit: str | None = None, ride: bool = False, out_m: float = 0.0) -> None:
+        """A crew set round the jet at ``pos``: picked and laid out the same way each time for ``key``. ``out_m``: ground_crew.layout."""
         await self.undress(key)
         if not getattr(self.e.settings.server, "ground_crew", False):
             return
@@ -664,7 +678,7 @@ class Dressing:
         crew = gc.pick(rng, why, shelter=shelter is not None)
         taken = [p for k, ps in self.outlines.items() if k != key for p in ps] + self.outlines.get(key, [])[:2]
         items = gc.layout(crew, pos, heading, rng, night=self.night, taken=taken, buildings=buildings, shelter=shelter,
-                          taxiways=self.taxiways(pos))
+                          taxiways=self.taxiways(pos), out_m=0.0 if shelter else out_m)
         names = []
         for k, it in enumerate(items, 1):
             if wreck_at(self.st, it.type, it.pos):
@@ -740,6 +754,16 @@ class Dressing:
                 continue
             p, h = Pos(float(u["pos"]["x"]), float(u["pos"]["y"])), math.radians(float(u.get("hdg") or 0.0))
             key = f"crew_{fid}_home_{seat}"
+            waited = f"crew_{fid}_arrival_{seat}"
+            if key in self.crews or (waited in self.crews and self.crews[waited].home):   # told twice
+                continue
+            if waited in self.crews and _d(self.crews[waited].pos, p) <= KEPT_M:   # the crew that waited for it is the one
+                c = self.crews[waited]
+                c.unit, c.home, c.group, c.pos = name, True, group, p
+                log.info("DRESS %s is in: the crew that waited has it", name)
+                continue
+            await self.undress(waited)     # it stopped somewhere else
+            self.outlines.pop(waited, None)
             sq = self.st.squadrons[f.squadron_id]
             self.outlines[key] = self.jet_outline(sq.aircraft_type, p, h)
             await self.dress(key, sq.aircraft_type, p, h, "fuelling", COUNTRY_FOR_SIDE[sq.side])
@@ -758,6 +782,9 @@ class Dressing:
                 continue
             u = next((u for u in as_list((res or {}).get("units")) if isinstance(u, dict) and u.get("name") == c.unit), None)
             p = u.get("pos") if u else None
+            c.gone = 0 if u else c.gone + 1
+            if u is None and c.gone <= HANDOVER_TICKS:
+                continue
             if not isinstance(p, dict) or math.hypot(float(p["x"]) - c.pos.x, float(p["y"]) - c.pos.y) > MOVED_M:
                 log.info("DRESS %s has gone or moved: its crew goes", c.unit)
                 await self.undress(key)

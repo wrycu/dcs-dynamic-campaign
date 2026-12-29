@@ -57,7 +57,7 @@ network (DCS can't send RPC to itself).
 Lua 5.1 (DCS).
 ]]
 
-local VERSION = 47
+local VERSION = 49
 
 local function log_info(msg) log.write("CAMPAIGN-CLIENT", log.INFO, msg) end
 local function log_error(msg) log.write("CAMPAIGN-CLIENT", log.ERROR, msg) end
@@ -84,6 +84,8 @@ end
 -- slot, DCS logs spawnLocalPlayer but the player is not put in the jet.
 local close_war_map   -- the war map's own close (below): Fly closes it
 local stop_ride      -- P22's ride to the jet (below): getting in ends it
+-- The ride back's own numbers and functions, in one table: this script is near Lua's 200 locals.
+local HOME = { wait_s = 4.0, jumped_m = 300, near_m = 30, again = 3, again_s = 20 }
 local restore_cycle  -- F7's cycling back to normal (below), if a ride stops while it's reversed
 local clear_strip    -- item 52's ride strip (below): gone in the jet
 local function enter()
@@ -1706,6 +1708,7 @@ stop_ride = function(why)
   ride_event(string.format("stopped (%s) after %.0f s, %s: %d frames, %d tries, camera held %d, moved by DCS %d, set failed %d",
     why, now_s() - r.started, r.state, r.frames, r.tries, r.held, r.moved, r.failed))
   log_info("ride stopped: " .. why)
+  if r.in_jet and why ~= "entered" and HOME.cockpit then pcall(HOME.cockpit) end
 end
 
 local ride_frame   -- placing the camera ourselves (below)
@@ -1854,6 +1857,8 @@ local function cycle_normal()
 end
 
 restore_cycle = cycle_normal
+-- F1, if a ride back stops with its player still in the jet.
+HOME.cockpit = function() ride_event(press("iCommandViewCockpit", "F1")) end
 
 -- Version 27 (Run 66): once the player has watched a unit picked on the F10 map (or come back to
 -- spectators from a jet), F7 stops moving the camera: every press leaves it where it was (or, Run 65,
@@ -1891,6 +1896,10 @@ local function cam_pos()
   return nil
 end
 
+-- Version 49 (home test, 2026-12-28): getting out of a jet leaves the camera at its stand, near the
+-- Humvee, till DCS moves it to some other unit a few seconds later. So near alone isn't watching it:
+-- on the ride back F7 waits for that move, must have moved the camera itself, and is pressed again
+-- if DCS takes the view away just after.
 local function focus_start(why)
   ride.focus = { stage = "f7", at = now_s(), presses = 1, total = 1, try = 0, still = 0, last = cam_pos() }
   ride_event("focus: " .. why .. "; " .. cycle_newest_friends() .. "; " .. press("iCommandViewGround", "F7"))
@@ -1919,13 +1928,28 @@ local function seat_cam()
                                        z + f.z * e[1] + u.z * e[3] + r.z * e[2]) }
 end
 
+-- The ride back: DCS moved the view off the Humvee just after F7 found it. F7 again, a few times.
+function HOME.taken_away()
+  local _, _, _, d = cam_from_vehicle()
+  if not (ride.home and d and d > 200 and (ride.again or 0) < HOME.again) then return false end
+  ride.again = (ride.again or 0) + 1
+  focus_start("DCS took the view away (" .. rel_text() .. "): once more")
+  return true
+end
+
 local function focus_frame()
   local f, t = ride.focus, now_s()
   if t < f.at + SETTLE_S then return end
   if f.stage == "f7" then
     local _, _, _, d = cam_from_vehicle()
     local on = target()
-    if (d and d <= FOCUS_M) or (on ~= nil and ride.obj ~= nil and tostring(on) == tostring(ride.obj)) then
+    local there = (d and d <= FOCUS_M) or (on ~= nil and ride.obj ~= nil and tostring(on) == tostring(ride.obj))
+    if ride.home then
+      local p = cam_pos()
+      there = d and d <= HOME.near_m and p and f.last
+              and math.abs(p.x - f.last.x) + math.abs(p.y - f.last.y) + math.abs(p.z - f.last.z) > 1
+    end
+    if there then
       f.stage, f.at = "f4", t
       ride_event(string.format("focus: watching the Humvee after %d F7%s (%.0f m); %s; %s", f.presses,
                                f.try > 0 and (" after " .. F7_RESETS[f.try][2]) or "", d or -1, cycle_normal(), press_f4()))
@@ -1951,6 +1975,7 @@ local function focus_frame()
       end
     end
   elseif f.stage == "f4" then
+    if HOME.taken_away() then return end
     ride_event("focus: F4 on the Humvee: " .. rel_text())
     if ride.view == "chase" then   -- DCS's own camera on the Humvee: leave it to DCS
       f.stage, f.next_report = "dcs", t + ride.report_s
@@ -1966,6 +1991,7 @@ local function focus_frame()
     if t < f.next_check + SETTLE_S then return end
     f.next_check = t
     ride_event(string.format("focus: %.1f s after placing it once: %s", t - f.placed, rel_text()))
+    if HOME.taken_away() then return end
     if not at_seat() then
       f.stage = "placing"
       ride.look_on, ride.look_raw = ride.want_look, true
@@ -1982,12 +2008,26 @@ local function focus_frame()
     if d and d > 200 and not f.away then
       f.away = true
       ride_event("focus: the view is elsewhere now (" .. rel_text() .. ")")
+      if t - f.placed < HOME.again_s and HOME.taken_away() then return end
     end
     ride_event("focus, DCS's camera: " .. rel_text())
   end
 end
 
+-- The ride back: F7 once DCS has moved the camera from the jet's stand (or hasn't, in a while).
+function HOME.start()
+  local p, a = cam_pos(), ride.cam_at
+  local jumped = p and a and math.sqrt((p.x - a.x) ^ 2 + (p.z - a.z) ^ 2) > HOME.jumped_m
+  if jumped and not ride.jumped_at then ride.jumped_at = now_s() end
+  local waited = now_s() - ride.started
+  if waited < (ride.in_jet and SETTLE_S or HOME.wait_s) and not (ride.jumped_at and now_s() - ride.jumped_at >= SETTLE_S) then return end
+  ride.want_native = false
+  if ride.in_jet then return focus_start("from the cockpit") end
+  focus_start(string.format("out of the jet %.1f s, %s", waited, jumped and "DCS moved the view" or "the view's still at the stand"))
+end
+
 local function native_start()
+  if ride.home and ride.view == "seat" then return HOME.start() end
   local ok, err = force_camera("CameraObject", ride.obj, nil)
   if not ok then
     ride.want_native = false
@@ -2161,6 +2201,8 @@ function RPC.method.campaignRide(sender_id, spec)
   end
   ride = { unit = tostring(spec.unit or ""), view = spec.view == "chase" and "chase" or "seat",
            eye = nums(spec.eye, { 0.2, 0.45, 1.55 }), look_on = spec.look == true and spec.native == false,
+           home = spec.home == true,   -- version 48: back from the jet to the briefing room
+           in_jet = spec.in_jet == true,   -- version 49: only the view rides, its player keeps the jet's slot
            want_look = spec.look ~= false, want_native = spec.native ~= false, chase = nums(spec.chase, { 12, 5 }),
            report_s = tonumber(spec.report_s) or 2, started = now_s(), next_find = 0, next_report = now_s() + 1,
            found = false,   -- not looked yet: the first look is always reported
@@ -2172,7 +2214,8 @@ function RPC.method.campaignRide(sender_id, spec)
   local get_fn = export_fn("LoGetCameraPosition")
   if get_fn then
     local ok, c = pcall(get_fn)
-    cam = ok and type(c) == "table" and type(c.p) == "table"
+    ride.cam_at = ok and type(c) == "table" and type(c.p) == "table" and { x = c.p.x, y = c.p.y, z = c.p.z } or nil
+    cam = ride.cam_at
           and string.format("x %.0f y %.0f z %.0f", c.p.x, c.p.y, c.p.z) or ("unreadable: " .. tostring(c))
   end
   ride_event(string.format("started, %s view; Export %s; object export %s, ownship export %s; camera request %s; camera was %s",
@@ -2260,9 +2303,13 @@ debrief = new_debrief({
   free = function()
     if os.clock() - debrief_check < 0.5 then return false end
     debrief_check = os.clock()
+    if darkroom.active() then return false end
+    -- On the ride back there's time for it, once the view's in the seat (version 48), though the player may
+    -- still have the jet's slot (version 49).
+    if ride then return ride.home and now_s() - ride.started > 10 and not Sim.getPause() end
     local slot = tostring(net.get_player_info(net.get_my_player_id(), "slot") or "")
     if slot ~= "" and slot ~= "0" then return false end
-    if ride or darkroom.active() or (ride_soon_until and os.clock() < ride_soon_until) then return false end
+    if ride_soon_until and os.clock() < ride_soon_until then return false end
     return not Sim.getPause()
   end,
   send = function(text) to_server("campaignClick", text) end,

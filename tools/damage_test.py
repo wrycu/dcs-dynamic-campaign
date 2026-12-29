@@ -35,7 +35,7 @@ from campaign.planner import pick_loadout
 from campaign.protocol import as_list
 from campaign.seats import FLY_OPEN_S, seat_of
 from campaign.server import DEFAULT_CONFIG, Engine, load_scenario
-from campaign.session import air_start
+from campaign.session import AIR_START_MS, air_start
 from campaign.settings import load_settings
 from campaign.spawner import strength
 from campaign.wrecks import leaves_wreck
@@ -80,6 +80,7 @@ def immortal(spawn: dict[str, Any], invisible: bool = True) -> None:
 
 class DamageTest:
     """The players in the air near what's tested, and a menu of steps. tools/sam_test.py is another of these."""
+    START_MS = AIR_START_MS
     TITLE, MENU = "Damage test", MENU
 
     def __init__(self, engine: Engine, jet: str) -> None:
@@ -153,7 +154,7 @@ class DamageTest:
                 e.background(self.run(str(data["key"])))
 
         def place(group: dict[str, Any], base: Pos) -> None:
-            air_start(group, *self.start())
+            air_start(group, *self.start(), self.START_MS)
 
         s.catch_up, e.mission_connected, e.on_event, s.place_air_start = with_jets, then_menu, event, place
         e.refresh_first, e.not_ours = leave_it, replace

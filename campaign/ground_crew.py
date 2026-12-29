@@ -156,18 +156,26 @@ SETS: dict[str, CrewSet] = {s.name: s for s in (
         Item(("Cone01",), 7.0, -7.5), Item(("Cone01",), 7.0, 7.5))),
     # Waiting for a jet still taxiing in (campaign/arrivals.py): wide of its wings on both sides. It comes in from
     # the taxiway, ahead of the spot, so whoever waves it in stands beyond, facing out.
+    # It's the crew that turns the jet round, and stays when the jet's in (Dressing.crew_home): fuel on one side, weapons on the other.
     CrewSet("arrival", (
         Item(("Soldier M4",), -17.0, 0.0),
-        Item(("Soldier M4",), 1.0, 12.5, turn=-90),
-        Item(GPU, -4.0, -13.0),
-        Item(("FireExtinguisher02",), 2.0, -12.0),
-        Item(("Ladder",), -5.5, 12.5, turn=-90),
-        Item(("Toolbox01", "Toolbox02"), -3.0, 13.5, chance=0.6),
+        Item(("M978 HEMTT Tanker", "r11_volvo"), -1.0, 13.5),
+        Item(("Soldier M4",), -8.0, 12.0, turn=-60),
+        Item(LIFTS, 0.0, -13.0, turn=90),
+        Item(("m117_cargo",), -4.5, -13.0),
+        Item(("ammo_cargo",), -7.0, -12.5, chance=0.7),
+        Item(("Soldier M4",), 3.0, -12.0, turn=90),
+        Item(GPU, -11.0, -13.0),
+        Item(("FireExtinguisher02",), 5.5, -12.0),
         Item(("NF-2_LightOff01",), -13.0, 10.0, turn=-30, chance=0.4, night="NF-2_LightOn"))),
     CrewSet("shelter arrival", (     # out at its mouth, on either side of the way in; the power cart waits inside
         Item(("Soldier M4",), 25.0, 13.5, outside=True),
         Item(("Soldier M4",), 25.0, -13.5, chance=0.6, outside=True),
         Item(("FireExtinguisher02",), 23.0, -13.0, outside=True),
+        Item(("M978 HEMTT Tanker", "r11_volvo"), 28.0, 17.0, outside=True, either="truck"),
+        Item(("M978 HEMTT Tanker", "r11_volvo"), 28.0, -17.0, outside=True, either="truck"),
+        Item(("m117_cargo",), -10.5, 5.0),
+        Item(("ammo_cargo",), -10.5, -4.5, chance=0.7),
         Item(GPU, 0.0, -9.5)), shelter=True),
     CrewSet("shelter", (
         Item(GPU, 2.5, -7.9),
@@ -313,12 +321,13 @@ def pick(rng: random.Random, why: str = "any", shelter: bool = False) -> CrewSet
 def layout(crew: CrewSet, pos: Pos, heading: float, rng: random.Random, *, length: float = HORNET_LENGTH,
            span: float = HORNET_SPAN, night: bool = False, mirror: bool | None = None,
            taken: list[Placed] | None = None, buildings: Sequence[Any] = (),
-           shelter: Any = None, taxiways: Sequence[tuple[Pos, Pos]] = ()) -> list[Placed]:
+           shelter: Any = None, taxiways: Sequence[tuple[Pos, Pos]] = (), out_m: float = 0.0) -> list[Placed]:
     """The set's items round a jet at ``pos`` (its centre) facing ``heading`` (radians from north).
     ``taken``: what's there already (jets, other sets' items); an item that would touch any of it
     is left out, and what's placed is added to it. ``buildings``: footprints (campaign/ride.py)
     items keep clear of; ``shelter``: the one the jet is in, which items stay inside; ``taxiways``:
-    segments aircraft taxi along (taxinet ``through``), which items keep TAXIWAY_CLEAR_M off."""
+    segments aircraft taxi along (taxinet ``through``), which items keep TAXIWAY_CLEAR_M off;
+    ``out_m``: those beside the jet stand this much further out (one still to come in, wider than a Hornet)."""
     taken = taken if taken is not None else []
     flip = rng.random() < 0.5 if mirror is None else mirror
     fx, fy = math.cos(heading), math.sin(heading)          # forward (x north, y east)
@@ -332,7 +341,8 @@ def layout(crew: CrewSet, pos: Pos, heading: float, rng: random.Random, *, lengt
             continue
         kind = it.night if night and it.night else rng.choice(it.types)
         f = it.fwd * length / HORNET_LENGTH + rng.uniform(-JITTER_M, JITTER_M)
-        r = it.right * span / HORNET_SPAN * (-1 if flip else 1) + rng.uniform(-JITTER_M, JITTER_M)
+        right = it.right * span / HORNET_SPAN + (math.copysign(out_m, it.right) if it.right else 0.0)
+        r = right * (-1 if flip else 1) + rng.uniform(-JITTER_M, JITTER_M)
         turn = (-it.turn if flip else it.turn) + rng.uniform(-JITTER_DEG, JITTER_DEG)
         p = Pos(pos.x + fx * f + rx * r, pos.y + fy * f + ry * r)
         h = (heading + math.radians(turn)) % (2 * math.pi)

@@ -27,7 +27,7 @@ class HomeTestTests(unittest.IsolatedAsyncioTestCase):
         at, alt, way = self.t.start()
         self.assertAlmostEqual(at.x, -ht.FINAL_NM * ht.NM, delta=1)
         self.assertAlmostEqual(math.cos(way), 1.0)
-        self.assertGreater(alt, 900)
+        self.assertGreater(alt, 300)
 
     async def test_the_whole_way_home(self):
         t, f = self.t, self.t.flight
@@ -38,11 +38,14 @@ class HomeTestTests(unittest.IsolatedAsyncioTestCase):
 
         def land(): homes.jets[a.unit] = a
         def stand(): a.spot = SimpleNamespace(name="HS03", term=3, pos=Pos(5, 0))
-        def down(): a.phase = "down"
+        def down():
+            a.phase = "down"
         def leave():
+            t.s.room.inside.add(1)
             homes.jets.clear()
             t.s.dressing.lines[t.squadron.id] = SimpleNamespace(spots=[SimpleNamespace(static="x", airframe=1)])
-        todo = [land, stand, down, leave]
+        def ride(): t.s.homes.homes[a.unit] = SimpleNamespace(pid=1)
+        todo = [land, stand, down, ride, leave]      # the ride's sent for a tick after the shutdown
 
         t.flight.hdg = math.degrees(t.start()[2])
 
@@ -52,7 +55,8 @@ class HomeTestTests(unittest.IsolatedAsyncioTestCase):
         with mock.patch("tools.damage_test.asyncio.sleep", sleep):
             await asyncio.wait_for(t.run("home"), 5)
         self.assertNotIn(False, [ok for ok, _ in self.said], self.said)
-        self.assertEqual([ok for ok, _ in self.said].count(True), 2)
+        self.assertEqual([ok for ok, _ in self.said].count(True), 3)
+        self.assertTrue(t.e.settings.server.briefing_room)
         self.assertIs(f.state, FlightState.ENROUTE)
 
     async def test_a_pair_comes_home(self):

@@ -54,6 +54,7 @@ from .damage import Damage
 from .depots import Depots
 from .darkroom import Darkroom
 from .arrivals import Arrivals
+from .ride_home import RidesHome
 from .dressing import Dressing
 from .warmap import Picture
 from .wrecks import Wrecks
@@ -227,6 +228,8 @@ class Session:
         self.wrecks = Wrecks(engine)                   # vehicles destroyed, their wrecks in later missions (item 15)
         self.darkroom = Darkroom(engine, self)          # target photos for the kneeboard (item 50)
         self.room = BriefingRoom(engine)                # the 3D briefing room (item 41)
+        self.homes = RidesHome(engine, self.rides, self.room)   # from the jet back to it (item 70)
+        self.rides.home = self.arrivals.homes = self.room.homes = self.homes
 
     @property
     def st(self):
@@ -680,6 +683,7 @@ class Session:
         except Exception as e:  # noqa: BLE001 - stand-ins and rides are extras: Fly still works without them
             log.warning("RIDE setup failed: %s", e)
         self.arrivals.on_mission()
+        self.homes.on_mission()
         try:
             await self.dressing.on_mission()
         except Exception as e:  # noqa: BLE001 - dressing is an extra too
@@ -756,6 +760,7 @@ class Session:
         self.rides.on_event(data)   # F10 marks mapping where rides start
         self.dressing.on_event(data)   # a parked aircraft destroyed
         self.arrivals.on_event(data)   # a players' jet landed, shut down
+        self.homes.on_event(data)      # its player asks for the ride back
         self.works.on_event(data)      # a base's works hit: its stores
         self.camps.on_event(data)      # a formation's camp hit: its supply
         self.depots.on_event(data)     # a depot's yard hit: its stock
@@ -781,6 +786,7 @@ class Session:
             self.loaded_file = str(data["file"]).replace("/", "\\").rsplit("\\", 1)[-1]
             return
         self.rides.on_player(data, self.committed())
+        self.homes.on_player(data)
         if data.get("kind") == "client_hello" and isinstance(data.get("player_id"), int):
             self.e.background(self.tell_back(data["player_id"]))
         if data.get("kind") != "player_slot" or not data.get("ucid") or not data.get("slot"):
@@ -816,7 +822,8 @@ class Session:
                 f.committed, f.slots, f.client_group = False, {}, None
         self.rides.tick()
         await self.room.tick()
-        await self.arrivals.tick()     # before the dressing: the crew that waited goes, the fuelling crew comes
+        await self.arrivals.tick()     # before the dressing, which takes over the crew that waited
+        await self.homes.tick()
         await self.dressing.tick()
         await self.works.tick()
         await self.camps.tick()

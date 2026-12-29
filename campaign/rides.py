@@ -155,6 +155,7 @@ class Ride:
     key: str = ""                          # in Rides.rides: the flight id, or for an element's Humvee ride_for's
     seats: frozenset[int] | None = None    # the seats whose jets it stops at; None: all the flight's
     label: str = ""                        # in the chat: "Colt 4's ride"
+    pos: Pos | None = None                 # where the Humvee was last
 
     def __post_init__(self) -> None:
         self.key = self.key or self.flight_id
@@ -525,6 +526,7 @@ class Rides:
         self.told: set[tuple[str, str]] = set()      # (flight id, ucid): told when their ride comes
         self.held: dict[int, str] = {}               # player id -> the flight whose ride keeps their map shut
         self.waiting: dict[str, str] = {}            # ucid -> why they aren't boarded yet (logged on change)
+        self.home: Any = None                        # the rides back (campaign/ride_home.py): set by the Session
 
     @property
     def st(self):
@@ -556,8 +558,10 @@ class Rides:
         counts instead. Not before: in Run 70 the player's slot was a jet DCS never put them in (no
         module), and from the moment the ride let go nobody counted, and the bubbles emptied DCS."""
         wm = self.e.warmap
+        back = [{"name": f"WAITING {h.ride.group}", "waiting": True, "pos": {"x": h.ride.pos.x, "y": h.ride.pos.y}}
+                for h in (self.home.homes.values() if self.home is not None else ()) if h.boarded and h.ride.pos]   # on their way back
         if wm is None or not self.jets:
-            return []
+            return back
         online = {ucid: pid for pid, ucid in wm.ucids.items() if ucid}
         out = []
         for fid, jets in self.jets.items():
@@ -571,7 +575,7 @@ class Rides:
                 if pid is None or j is None or j.unit in seen:
                     continue
                 out.append({"name": f"WAITING {j.unit}", "waiting": True, "pos": {"x": j.pos.x, "y": j.pos.y}})
-        return out
+        return out + back
 
     def inject(self, data: dict[str, Any]) -> dict[str, Any]:
         """Telemetry with the waiting players (waiting_players) appended to ``players``."""
@@ -704,6 +708,10 @@ class Rides:
 
     async def start_for(self, f: Flight, base: BaseInfo, jets: list[RideJet]) -> tuple[Pos, str, list[Pos] | None, bool]:
         """Where the flight's ride starts, and what it's beside: see find_start."""
+        return await self.start_at(self.airbase(f), base, jets)
+
+    async def start_at(self, airbase: str, base: BaseInfo, jets: list[RideJet]) -> tuple[Pos, str, list[Pos] | None, bool]:
+        """``start_for`` at an airbase by name."""
         if self.boxes is None:
             self.boxes = model_boxes.load(model_boxes.path_for(self.theatre)) if self.theatre else {}
             log.info("RIDE %d scenery model sizes for %s", len(self.boxes), self.theatre or "?")
@@ -711,7 +719,7 @@ class Rides:
             c = Pos(sum(j.pos.x for j in jets) / len(jets), sum(j.pos.y for j in jets) / len(jets))
             grid = await fetch_paving(self.e.mission_call, base.net, c, boxes=self.boxes)
             base.paving = [grid] if grid is not None else []
-        mapped = self.starts.at(self.theatre, self.airbase(f))
+        mapped = self.starts.at(self.theatre, airbase)
         p, what, note, way, road = await find_start(self.road_call(base), base.net, [j.pos for j in jets], mapped,
                                                     self.boxes, base.paving)
         log.info("RIDE start %s", note)
@@ -945,6 +953,8 @@ class Rides:
             detail = str(data.get("detail") or "")
             log.info("RIDE player %s: %s", pid, detail)
             text = ride_chat(detail)
+            if text and self.home is not None and self.home.riding(pid):
+                text = text.replace("put in your jet", "taken to the briefing room")
             if text and any(pid in r.riders and not r.riders[pid].dropped for r in self.rides.values()):
                 self.e.background(self.reply(pid, text, Precedence.FLASH, Station.CREW))
         elif kind == "player_slot":
@@ -1041,6 +1051,9 @@ class Rides:
                 continue
             pid, slot = p["id"], str(p.get("slot") or "")
             self.slot_of[pid] = slot
+            if self.home is not None and self.home.riding(pid):
+                self._wait(ucid, "on the ride back from their last flight")
+                continue
             if slot not in ("", "0"):   # a jet, or the briefing room (its seats are "4_1"): Fly takes them from there
                 self._wait(ucid, f"in a jet or the briefing room (slot {slot})")
                 continue
@@ -1285,6 +1298,16 @@ class Rides:
             log.info("RIDE %s is in a shelter (%s): stopping %.0f m ahead of it", j.unit, shelter, m)
         return m
 
+    async def scenery_round(self, j: RideJet) -> list[plan_ride.Footprint]:
+        """The buildings round a jet's stand."""
+        try:
+            res = await self.e.mission_call("query", {"what": "footprints", "center": {"x": j.pos.x, "y": j.pos.y},
+                                                      "radius": SHELTER_LOOK_M + 60.0, "scenery_only": True})
+        except (BridgeError, asyncio.TimeoutError) as e:
+            log.warning("RIDE footprints round %s failed: %s", j.unit, e)
+            return []
+        return plan_ride.footprints((o for o in as_list((res or {}).get("found")) if isinstance(o, dict)), self.boxes)
+
     async def retry(self, op: str, data: dict[str, Any], tries: int = 4) -> Any:
         """A mission command that must get through: DCS can be slow while it spawns a player's jet
         (Run 30: a timeout there left the Humvee parked)."""
@@ -1304,6 +1327,7 @@ class Rides:
         if not isinstance(g, dict) or not g.get("exists") or not as_list(g.get("units")):
             return None
         u = as_list(g["units"])[0]
+        r.pos = Pos(float(u["pos"]["x"]), float(u["pos"]["y"]))
         for rider in list(r.riders.values()):
             if not rider.dropped and rider.viewing:
                 await self.rpc(rider.pid, "campaignRidePos", {"x": u["pos"]["x"], "y": u["pos"]["y"],

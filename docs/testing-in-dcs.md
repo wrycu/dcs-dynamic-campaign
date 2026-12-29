@@ -2941,7 +2941,7 @@ the AI flights circling at the RV when you get there; SEAD going first; no HARMs
 ## Home again (item 70; to do)
 
 No sortie needed. Stop the campaign server; have any mission running in DCS as the host. Then `uv run python -m tools.home_test` (`--jet` as for the divert
-test). Pick blue once the second mission has loaded: you're 10 nm out on final.
+test). Pick blue once the second mission has loaded: you're 3 nm out on final, at 1,000 ft and 195 kt.
 
 First try (2026-12-28): the jet started facing 175°, not the field. The mission's jet kept `psi` from the template's, and a client starting
 in the air flies that, not `heading`. Fixed in `tools/miz/patch_mission.lua` (it also put jets back after a DCS crash facing the wrong way); to be
@@ -2951,11 +2951,30 @@ confirmed: **the field should be straight ahead**, about 307 magnetic with the w
 2. **Leave the runway.** **Look for:** the way in words, a few turns at a time, and the line on the F10 map agreeing with it. Take a wrong turn once: a new
    way after about 20 s.
 3. **Taxi in.** **Look for:** nobody and nothing where the wings go; the crewman beyond the stand; room to turn. (Into a shelter: the crew is outside.)
-4. **Shut down.** **Look for:** the crew chief's text; the waiting crew gone and a fuelling crew round the jet; the marks gone.
-5. **Leave the jet, look from outside.** **Look for:** one of the squadron's aircraft on the same spot, not two.
+4. **Shut down.** **Look for:** the crew chief's text; the crew that waited (fuel truck, bombs, lift) staying put; the marks gone; the Humvee
+   waiting beside the stand as you taxi in, then coming up to the nose once you've stopped.
+5. **The ride**: about 8 s after shutdown, if the Humvee's there (`-room`: at once). **Look for:** your view in the Humvee's front seat; the debrief window after about
+   10 s (client script 49); one of the squadron's aircraft where you left yours, with the same crew; the briefing room at the end.
 6. **F10 > Other > Home test > An AI pair comes home.** **Look for:** the two staying where they stopped, after a short gap.
 
-The log is `build/home_test.log` (`HOME` and `DRESS` lines).
+The log is `build/home_test.log` (`HOME`, `RIDE HOME` and `DRESS` lines).
+
+Second try (2026-12-28): the start, the stand, the way and the shutdown worked (5 m from the stand's middle; "another way" given once). The
+user: the crew that waits should be the refuelling and arming crew, not swapped at shutdown; and where's the ride back? Both built since; steps 4 and 5
+are new.
+
+Third try (2026-12-28): facing the field (309 true, wanted 312), landed, parked 0 m from the stand's middle, and the crew that waited stayed. The Humvee
+was put down but never moved: most likely it got its route in the same moment (the rides out wait 16 s first). It now waits 3 s, and gets the route
+again if it hasn't set off (`its route again` in the log). The test's own FAILED came from looking a moment too early. To be seen: the Humvee, the ride.
+
+Fourth try (2026-12-28): `-room` 14 s after shutting down. The Humvee drove, but the view went to a Hornet 21 km off. Out of the jet the camera was still at
+the stand, 116 m from the Humvee, which the client script took for being on it, so it never pressed F7; DCS then moved the view elsewhere. Client script
+49 waits for DCS to move the view (4 s at most), presses F7 as the rides out do, and does it again if DCS takes the view away. To be seen: the view.
+Also asked for: the jet should stay till the player's in the briefing room. With client script 49 they keep its slot and only their view rides. **Look
+for:** the view going from the cockpit to the Humvee's seat; your jet still on its stand as you drive off; the debrief window usable; at the end the
+briefing room, by way of a moment as a spectator. To be seen: all of it.
+Then asked for: the Humvee sent at landing, the player taken into it at shutdown, and a start 3 nm out (it was 10). **Look for:** the Humvee never in
+your way (`RIDE HOME` lines say where it waits). If you stray from the way GROUND gives, you could still meet it.
 
 ## A battle that reacts, and flak at the front (items 68 and 8; to do)
 

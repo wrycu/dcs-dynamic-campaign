@@ -4,8 +4,9 @@
 
 As tools/divert_test.py: a server on a war of its own (build/saves/home_test.json; your campaign's isn't touched), so
 stop the usual one first and have any mission running in DCS as the host. Pick blue: you're put in a jet in the air,
-10 nm out on the final of its base's runway in use, the field straight ahead. Land, and do as you're told:
-GROUND gives you a stand and the way to it, the crew waves you in, shut down, and leave the jet.
+3 nm out on the final of its base's runway in use, the field straight ahead. Land, and do as you're told:
+GROUND gives you a stand and the way to it, the crew that'll fuel and arm it waves you in, shut down. The Humvee that set off when you
+landed takes you to the briefing room (F10 > Other > Briefing room, or -room, not to wait for it).
 
 F10 > Other > Home test > An AI pair comes home: two of your squadron land after you (start it once you're down, or parked): each is
 parked where it stopped.
@@ -31,19 +32,31 @@ from tools.extract_theater import DCS_DIR
 log = logging.getLogger("campaign")
 
 SAVE = Path("build/saves/home_test.json")
-FINAL_NM, START_FT = 10, 3_000          # above the field: a 3 degree slope
+FINAL_NM, START_FT = 3, 1_000          # above the field: a 3 degree slope
 PAIR_NM = 15
-LANDING_S, TAXI_S = 900, 1500
+LANDING_S, TAXI_S, RIDE_S = 900, 1500, 900
 WATCH_S = 2.0
 
 
 class HomeTest(DamageTest):
     TITLE = "Home test"
+    START_MS = 100.0     # 195 kt: slow enough for the gear and a landing from there, in any of them
     MENU = [("ht_pair", "An AI pair comes home")]
     end: RunwayEnd | None = None
 
     def steps(self) -> dict[str, Any]:
         return {"ht_pair": self.pair}
+
+    def wrap(self) -> None:
+        """The briefing room's in the mission, for the ride back, but nobody's put in it or driven out first."""
+        super().wrap()
+        self.e.settings.server.briefing_room = True
+
+        async def not_first(pid: int) -> None:
+            log.info("DAMAGE-TEST player %s goes straight to the jet, not the briefing room", pid)
+        self.s.room.joined = not_first
+        homes = self.s.homes
+        homes.can = lambda pid: homes.room.slot is not None and homes.room.has_script(pid)
 
     def field(self) -> str:
         return self.e.dcs_airbase(self.squadron.base_id)
@@ -100,11 +113,17 @@ class HomeTest(DamageTest):
         if not await self.until(lambda: a.phase == "down", TAXI_S):
             return self.say("never shut down", ok=False)
         d = dist(a.pos, a.spot.pos)
-        self.say(f"shut down {d:.0f} m from the stand's middle. Leave the jet when the fuelling crew has come", d < 25)
-        if not await self.until(lambda: a.unit not in homes.jets, TAXI_S):
+        self.say(f"shut down {d:.0f} m from the stand's middle. The crew that waited should be at work, and a Humvee on its way", d < 25)
+        if not await self.until(lambda: a.unit in self.s.homes.homes, 20):   # it's sent for at the next tick
+            self.say("no ride back: it needs the client script and the briefing room in the mission (see the log)", ok=False)
+        pid = next((h.pid for u, h in self.s.homes.homes.items() if u == a.unit), None)
+        if not await self.until(lambda: a.unit not in homes.jets, TAXI_S + RIDE_S):   # DCS has it till the ride's over
             return
+        if pid is not None:
+            back = await self.until(lambda: pid in self.s.room.inside, RIDE_S)
+            self.say("you're back in the briefing room" if back else "the ride never got to the briefing room", back)
         await self.until(lambda: self.parked(a.frame), 60)
-        self.say("the squadron's own aircraft stands where you left yours: look with F2 or from another jet", self.parked(a.frame))
+        self.say("the squadron's own aircraft stands where you left yours, with the same crew", self.parked(a.frame))
 
     def parked(self, n: int | None) -> bool:
         line = self.s.dressing.lines.get(self.squadron.id)

@@ -2,6 +2,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from campaign.dressing import HANDOVER_TICKS
 from campaign import rides
 from campaign.model import FlightState, Pos, SpawnState
 from campaign.parking import Size, Stand
@@ -504,8 +505,11 @@ class CrewTests(DressingTests):
         await self.s.dressing.tick()
         self.assertTrue(self.crew("crew_bai2_home_1"))
         self.assertTrue(self.s.dressing.crews["crew_bai2_home_1"].home)
-        self.e.groups = {"Uzi 4 BAI": []}          # the player left: the jet's gone
+        self.e.groups = {"Uzi 4 BAI": []}          # the player left: the jet's gone, and nothing's put in its place
         await self.s.dressing.tick()
+        self.assertIn("crew_bai2_home_1", self.s.dressing.crews)
+        for _ in range(HANDOVER_TICKS):
+            await self.s.dressing.tick()
         self.assertNotIn("crew_bai2_home_1", self.s.dressing.crews)
 
     async def test_only_the_jets_leaving_keep_a_way_out(self):

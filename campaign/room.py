@@ -1109,6 +1109,7 @@ class BriefingRoom:
         self.sent_live: dict[int, float] = {}
         self.answers: dict[int, tuple[str, float]] = {}   # player -> their last click's answer, and until when
         self.waiting: set[int] = set()      # joined blue before the mission's slots were known
+        self.homes: Any = None              # the rides back from the jets (campaign/ride_home.py): set by the Session
         self.busy = False
         self.warned = False
         self.measured = False               # the ground under it, this mission
@@ -1380,7 +1381,10 @@ class BriefingRoom:
         except (BridgeError, asyncio.TimeoutError) as e:
             log.warning("ROOM can't list the players: %s", e)
         if slot not in ("", "0"):
-            await wm.reply(pid, "Leave your jet first")
+            if self.homes is not None and self.homes.ask(pid):   # home, on its stand: the ride back
+                return
+            home = self.homes is not None and self.homes.landed(pid)
+            await wm.reply(pid, "Park and shut down first: the Humvee takes you from there" if home else "Leave your jet first")
             return
         await self.send(pid)   # what the screen loads with
         try:

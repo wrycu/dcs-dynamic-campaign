@@ -288,15 +288,22 @@ goes without them. The kneeboard keeps the first times. `tools/push_test.py` sho
 A players' jet that lands is looked after until its player leaves it (`campaign/arrivals.py`, backlog item 70):
 
 - Once it's slow, GROUND gives it a stand: the one it left from if that's free, else one near its flight or its squadron. It's marked on the
-  F10 map for its group, and a ground crew comes out to it, clear of the wings, one of them beyond the stand to wave the jet in.
+  F10 map for its group, and its ground crew comes out to it, clear of the wings: a fuel truck on one side, bombs and a lift on the other, and one of them beyond the stand to wave the jet in.
 - Off the runway, GROUND gives the way there along DCS's own taxiways, the next few turns at a time, and draws it on the F10 map (the whole
   side sees the line: DCS can't draw one for a group). Taken another way, the jet gets the way from there.
-- Shut down, the crew chief takes it: how long its turnaround or repair will be, and the fuelling crew comes. Nothing about how the sortie went.
-- When the player leaves the jet, the squadron's own aircraft of that number stands on the same spot, being turned round. AI jets are
+- Shut down, the crew chief takes it: how long its turnaround or repair will be. The crew that waited is the one that works on it. Nothing about how the sortie went.
+- **The ride back** (`campaign/ride_home.py`; `ride_to_jet` on, the briefing room in the mission, the client script): a Humvee sets off when the
+  jet has landed and got its stand. It waits beside the stand, off the jet's way in (if the jet could meet it on the way there, it stops short, clear of
+  the jet's way), and comes up to the nose once the jet has stopped on its stand. Shut down for 8 s and the Humvee there: the player's put in its front
+  seat. Not waiting for it: F10 > Other > Briefing room, `-room` in the chat, or picking spectators. It drives to where the field's rides start; then
+  they're in the briefing room. `-room` on the way skips the rest. With client script 49 only their view rides: DCS removes a player's jet when they leave
+  its slot, so they keep the slot, and the jet its stand, till the briefing room (not when they pick spectators themselves). With client script 48 or later the debrief window opens during the ride; with an older
+  one, once they leave the room.
+- When the player leaves the jet's slot, the squadron's own aircraft of that number stands on the same spot, being turned round by the same crew. AI jets are
   parked where they stopped too.
 
 Nothing of the campaign's parks on a stand that's been given out, or that a players' flight in the air left from. DCS's AI picks its own parking, so it may
-still take one. `tools/home_test.py` shows it from a 10 nm final.
+still take one. `tools/home_test.py` shows it from a 3 nm final.
 
 ### Over a battle
 

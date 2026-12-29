@@ -676,6 +676,65 @@ def cut(points: list[Pos], m: float) -> list[Pos]:
     return out
 
 
+# ---------- meeting a jet that's still taxiing in (campaign/ride_home.py) ----------
+
+WAIT_OUT_M = (0.0, 8.0, 16.0)          # the waiting place: this much further out than the stop by the nose,
+WAIT_SIDE_M = (24.0, 29.0, 34.0, 40.0)   # and this far to a side of the way in
+WAY_IN_M = 20.0          # nothing waits this close to the jet's way in (its wings, and room to swing)
+WAIT_JET_M = 14.0        # nor to a parked jet's middle
+WAIT_CLEAR_M = 3.0       # nor to a building
+
+
+def off_way(p: Pos, points: list[Pos]) -> float:
+    """How far ``p`` is from a way."""
+    def one(a: Pos, b: Pos) -> float:
+        dx, dy = b.x - a.x, b.y - a.y
+        t = max(0.0, min(1.0, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy or 1.0)))
+        return math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy)
+    return min((one(a, b) for a, b in zip(points, points[1:])), default=math.inf)
+
+
+def meets(points: list[Pos], speed_ms: float, jet_way: list[Pos], jet_ms: float, late_s: float,
+          gap: float = WAY_IN_M) -> bool:
+    """Whether a jet that sets off now along ``jet_way``, at any speed up to ``jet_ms``, could come across a Humvee that sets
+    off ``late_s`` from now along ``points``."""
+    total, m, step = route_length(points), 0.0, 10.0
+    while True:
+        t = late_s + m / speed_ms
+        if off_way(cut(points, max(m, 0.1))[-1], cut(jet_way, max(jet_ms * t, 0.1))) < gap:
+            return True
+        if m >= total:
+            return False
+        m = min(total, m + step)
+
+
+def clear_until(points: list[Pos], jet_way: list[Pos], gap: float = WAY_IN_M) -> float:
+    """How far along ``points`` (metres) a Humvee can go before it's near the jet's way at all."""
+    total, m, step = route_length(points), 0.0, 10.0
+    while m < total and off_way(cut(points, m + step)[-1], jet_way) >= gap:
+        m += step
+    return min(m, total)
+
+
+def wait_spot(net: TaxiNet | None, stand: Pos, heading: float, stop_m: float, jet_way: list[Pos], jets: Iterable[Pos],
+              obstacles: list["Footprint"], start: Pos) -> Pos | None:
+    """Where a Humvee waits for a jet to come in to ``stand``: to a side of its way in, a short clear drive from the stop by its
+    nose, on paving; the side ``start`` is on if it can."""
+    jets = list(jets)
+    ahead, side = (math.cos(heading), math.sin(heading)), (-math.sin(heading), math.cos(heading))
+    stop = _along(stand, ahead, stop_m)
+    near = 1.0 if (start.x - stand.x) * side[0] + (start.y - stand.y) * side[1] >= 0 else -1.0
+    for s in (near, -near):
+        for y in WAIT_SIDE_M:
+            for x in WAIT_OUT_M:
+                p = _along(_along(stop, ahead, x), side, s * y)
+                if (off_way(p, jet_way) >= WAY_IN_M and all(_d(p, j) >= WAIT_JET_M for j in jets)
+                        and clearance(p, obstacles) >= WAIT_CLEAR_M and (net is None or is_paved(net, p))
+                        and drivable(net, p, stop, [*jets, stand])):
+                    return p
+    return None
+
+
 SMOOTH_M = 3.0           # the route is smoothed this much
 MIN_GAP_M = 12.0         # waypoints closer than this to the last one are dropped (keeping the end)
 

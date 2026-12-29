@@ -2,6 +2,7 @@
 import math
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 from campaign import arrivals as ar
 from campaign.air import _Live
@@ -152,16 +153,42 @@ class HomeTests(unittest.IsolatedAsyncioTestCase):
         self.at(2800, -500)
         await self.s.tick()
         self.at(1002, 1, spd=0)
+        waiting = list(self.s.dressing.crews["crew_bai2_arrival_1"].names)
+        self.e.calls.clear()
         self.e.groups = {"Uzi 4 BAI": [("Uzi 4-1", 1002.0, 1.0)]}
         self.event("engine_shutdown", x=1002.0, y=1.0)
         await self.s.tick()
         self.assertTrue(self.texts()[-1].startswith("CREW CHIEF: Uzi 4-1, we have the jet. Fuel, weapons and checks"))
         self.assertIn(ar.MARK_ID, [i for d in self.mission("undraw") for i in d["ids"]])
-        self.assertNotIn("crew_bai2_arrival_1", self.s.dressing.crews)
-        self.assertIn("crew_bai2_home_1", self.s.dressing.crews)
+        # The crew that waited has it: nobody comes, nobody goes.
+        self.assertEqual(self.s.dressing.crews["crew_bai2_arrival_1"].names, waiting)
+        self.assertNotIn("crew_bai2_home_1", self.s.dressing.crews)
+        gone = {d["name"] for d in self.mission("remove_static")}
+        self.assertFalse(gone & set(waiting))
+        self.assertFalse([d for d in self.mission("spawn_static") if "crew_bai2" in d["static"]["name"]])
         n = len(self.texts())
         await self.s.tick()
         self.assertEqual(len(self.texts()), n)
+
+    async def test_its_ride_is_sent_at_landing_and_told_when_its_parked(self):
+        homes = self.s.arrivals.homes = mock.Mock()
+        homes.ready.return_value = True
+        await self.land()
+        homes.send.assert_not_called()                 # no stand yet
+        self.at(2800, -500)
+        await self.s.arrivals.tick()
+        (unit, _, _, _, pos, _, base, _, way, parked), _ = homes.send.call_args
+        self.assertEqual((unit, pos, base, way[-1]), ("Uzi 4-1", Pos(1000.0, 0.0), "Base", Pos(1000.0, 0.0)))
+        self.assertNotIn(pos, parked)
+        for x, spd, n in ((1010, 0, 0), (1003, 4, 0), (1003, 0, 0), (1003, 0, 1), (1003, 0, 1)):   # short of it, rolling, stopped: once
+            self.at(x, 0, spd=spd)
+            await self.s.arrivals.tick()
+            self.assertEqual(homes.stopped.call_count, n, (x, spd))
+        homes.ready.assert_not_called()
+        self.event("engine_shutdown", x=1003.0, y=0.0)
+        await self.s.arrivals.tick()
+        homes.ready.assert_called_once()
+        self.assertIn("as soon as it's here", self.texts()[-1])
 
     async def test_a_hurt_jet_goes_to_repair(self):
         await self.land()
@@ -177,6 +204,8 @@ class HomeTests(unittest.IsolatedAsyncioTestCase):
         self.at(2800, -500)
         await self.s.tick()
         self.at(1002, 1, spd=0)
+        waiting = list(self.s.dressing.crews["crew_bai2_arrival_1"].names)
+        self.e.groups = {"Uzi 4 BAI": [("Uzi 4-1", 1002.0, 1.0)]}
         self.event("engine_shutdown", x=1002.0, y=1.0)
         await self.s.tick()
         # The whole flight is home, its players still in their jets: not parked a second time.
@@ -185,11 +214,13 @@ class HomeTests(unittest.IsolatedAsyncioTestCase):
         await self.s.tick()
         line = self.s.dressing.lines["blue_sq"]
         self.assertNotIn(self.frame, [s.airframe for s in line.spots if s.static])
-        self.e.players = []                            # the player leaves it
+        self.e.players, self.e.groups = [], {}         # the player leaves it
         for _ in range(ar.GONE_TICKS):
             await self.s.tick()
         spot = next(s for s in line.spots if s.airframe == self.frame)
         self.assertEqual((spot.term, spot.crew_set), (31, "fuelling"))
+        self.assertEqual(self.s.dressing.crews[spot.crew].names, waiting)      # the same crew, still at it
+        self.assertFalse({d["name"] for d in self.mission("remove_static")} & set(waiting))
         self.assertIs(self.sq.airframe(self.frame).state, AirframeState.TURNING)
         self.assertEqual(self.s.arrivals.jets, {})
         # It flies again: its spot's anyone's.
