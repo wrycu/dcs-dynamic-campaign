@@ -138,9 +138,45 @@ class DriveTests(unittest.TestCase):
 
     def test_dcs_gets_a_point_often(self):
         pts = [Pos(p["x"], p["y"]) for p in drive.waypoints([Pos(0, 0), Pos(140, 0), Pos(140, 10)], 10.0)]
-        self.assertEqual((pts[0], pts[-2], pts[-1], len(pts)), (Pos(0, 0), Pos(140, 0), Pos(140, 10), 8))
+        self.assertEqual((pts[0], pts[-1]), (Pos(0, 0), Pos(140, 10)))
+        self.assertIn(Pos(140, 0), pts)
         self.assertLessEqual(max(math.dist((a.x, a.y), (b.x, b.y)) for a, b in zip(pts, pts[1:])), drive.PIN_M)
         self.assertEqual(len(drive.waypoints([Pos(0, 0)], 10.0)), 1)
+
+    def test_slow_round_the_corners(self):
+        def told(*pts, speed=14.0):
+            return [(w["x"], w["y"], w["speed"]) for w in drive.waypoints([Pos(*p) for p in pts], speed)]
+        self.assertEqual({v for *_, v in told((0, 0), (200, 0), (400, 10))}, {14.0})      # hardly a bend
+        way = told((0, 0), (100, 0), (100, 100))                                    # Ramat David's junction, 2026-12-29
+        at = {(x, y): v for x, y, v in way}
+        self.assertLess(at[(100, 0)], 6)
+        self.assertEqual(at[(0, 0)], 14.0)
+        self.assertTrue(all(v < 9 for x, y, v in way if math.dist((x, y), (100, 0)) < 20))
+        two = told((0, 0), (100, 0), (106, 6), (106, 100))                          # in two bends: one corner
+        self.assertLess(max(v for x, y, v in two if (x, y) in ((100, 0), (106, 6))), 6)
+        self.assertGreater(min(v for *_, v in told((0, 0), (100, 0), (200, 100))), 6)     # half of it isn't as slow
+
+    def test_back_to_its_line(self):
+        line = [Pos(0, 0), Pos(100, 0), Pos(100, 100)]
+        self.assertEqual(drive.rejoin(Pos(50, 8), line), [Pos(50, 8), Pos(60, 0), Pos(100, 0), Pos(100, 100)])
+        self.assertEqual(drive.rejoin(Pos(97, -9), line), [Pos(97, -9), Pos(100, 7), Pos(100, 100)])
+        self.assertEqual(drive.rejoin(Pos(104, 98), line), [Pos(104, 98), Pos(100, 100)])
+
+    def test_turning_round_clear_of_the_jet(self):
+        """2026-12-29: from the stop by the nose the way on was behind it, and it turned through the jet."""
+        space = drive.Space(ground(APRON), [drive.jet_outline(JET.pos, JET.heading)])
+        stop = Pos(JET.pos.x + 15, JET.pos.y)
+        on = [stop, Pos(stop.x + 5, stop.y - 40), Pos(stop.x + 5, stop.y - 80)]
+        self.assertEqual(drive.turn_round(space, stop, -math.pi / 2, on), on)      # ahead of it already
+        got = drive.turn_round(space, stop, math.pi / 2, on)
+        self.assertEqual((got[0], got[-1]), (stop, on[-1]))
+        self.assertEqual(drive.faults(space, got), [])
+        self.assertGreater(min(math.hypot(p.x - JET.pos.x, p.y - JET.pos.y) for p in got), 12)
+        first = math.atan2(got[1].y - stop.y, got[1].x - stop.x)
+        self.assertLess(abs(first - math.pi / 2), math.radians(15))                # sets off the way it faces
+        walls = [drive.Footprint(Pos(stop.x, stop.y + 7), radius=4.0, type="wall")]
+        self.assertIsNone(drive.turn_round(drive.Space(ground(APRON), [drive.jet_outline(JET.pos, JET.heading), *walls]),
+                                           stop, math.pi / 2, on))
 
     def test_waiting_for_a_jet(self):
         space = drive.Space(ground(APRON))

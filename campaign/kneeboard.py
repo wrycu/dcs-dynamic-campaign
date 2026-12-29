@@ -266,13 +266,14 @@ def wind_text(w: dict[str, Any] | None, magvar: float) -> str:
 
 
 def runway_ends(rw: dict[str, Any], magvar: float) -> list[tuple[str, float]]:
-    """A runway's two ends: (name, magnetic heading). From its name's numbers ("13-31", "04L"),
+    """A runway's two ends: (name, magnetic heading). From what's painted on it, if that's known
+    (taxi_brief.name_runways), or its name's numbers ("13-31", "04L"),
     which are magnetic; else from DCS's course (radians, the negative of the true heading)."""
     def other(tok: str) -> str:
         n = int(tok[:2].rstrip("LRC") if tok[:2].isdigit() else tok[0])
         side = {"L": "R", "R": "L", "C": "C"}.get(tok[-1], "")
         return f"{(n + 17) % 36 + 1:02d}{side}"
-    toks = re.findall(r"\d{1,2}[LRC]?", str(rw.get("name") or ""))
+    toks = re.findall(r"\d{1,2}[LRC]?", str(rw.get("painted") or rw.get("name") or ""))
     toks = [f"{int(t.rstrip('LRC')):02d}{t[len(t.rstrip('LRC')):]}" for t in toks]
     if len(toks) == 1:
         toks.append(other(toks[0]))

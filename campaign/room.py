@@ -72,7 +72,7 @@ MATE_DOTS, MATE_EACH = 120, 40   # for the package's other flights: together, an
 WATER_CELLS = 3              # less water than this across (km) is a speck
 CHAR_W = 0.6                 # a letter's width, of its height (NARROW in the room's Lua)
 CHARS, LINES = 62, 22        # what fits on the whiteboard, under its tabs
-TABS = ("news", "packages", "details", "weather")   # the first is open to start with
+TABS = ("news", "packages", "details", "weather", "utility")   # the first is open to start with
 SUBS = {"overview": "OVERVIEW", "yours": "YOUR FLIGHT", "loadout": "LOADOUT"}   # the details tab's own, on the second line
 
 GROUND = {"tank", "ifv", "apc", "artillery", "truck", "hq"}
@@ -606,6 +606,10 @@ class Board:
     weather: list[str] = field(default_factory=list)
     sub: str = "overview"        # on the details tab
     menu: tuple[str, str, int] | None = None   # on its loadout tab: the station whose stores are listed, their kind, the page
+    speeds: list[int] = field(default_factory=lambda: [1])   # the utility tab: what the war can run at, what it does, and
+    speed: int = 1                                           # why it can't go faster now
+    held: str = ""
+    god_toggle: bool = False     # the player may switch god view
 
 
 def objective(pic: Picture, pkg: Any) -> str:
@@ -673,7 +677,7 @@ def details_flight(pic: Picture, board: Board, pick: Any, mine: Any) -> Any:
 
 def board_tabs(tab: str, unread: int) -> list[dict[str, str]]:
     """The whiteboard's tabs: ``t`` their words, and what clicking one asks for (``k``, not for the one that's open)."""
-    return [{"t": name.upper() + (f" ({unread} new)" if name == "news" and unread and name != tab else ""),
+    return [{"t": name.upper() + (f" ({unread})" if name == "news" and unread and name != tab else ""),
              **({"k": f"tab:{name}", "h": f"Show the {name}"} if name != tab else {})} for name in TABS]
 
 
@@ -706,7 +710,8 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", bo
     status = spec["status"][:len(spec["status"]) - bool(pic.weather) - bool(pic.forecast)]   # the weather has its own tab
     clock = next(s for s in status if s.startswith("Day "))
     # The first line is over the tabs: the clock, to the second, which shows that the screen's alive.
-    out.append(clock.replace(now, f"{now}:{int(pic.st.clock + pic.off) % 60:02d}", 1))
+    out.append(clock.replace(now, f"{now}:{int(pic.st.clock + pic.off) % 60:02d}", 1)
+               + (f"   WAR {board.speed}x" if board.speed > 1 else ""))
     if board.tab == "details":
         out.append("")          # its own tabs are there
     for s in status:
@@ -716,6 +721,8 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", bo
     if board.tab == "weather":
         for ln in board.weather or ["Not known yet"]:
             add(ln.strip(), " " if ln.startswith(" ") else "")
+    elif board.tab == "utility":
+        _utility(pic, board, add)
     elif board.tab == "news":
         add("THE WAR")
         for ln in spec["tabs"]["war"]:
@@ -775,6 +782,33 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", bo
         buttons.append({"n": LINES, "k": act["key"], "h": act["label"], "c": 3} if act["ok"] and act["key"]
                        else {"n": LINES, "c": 4})
     return out, buttons
+
+
+def _utility(pic: Picture, board: Board, add: Any) -> None:
+    """How fast the war runs, for everyone, and the player's own god view."""
+    add("WAR SPEED (for everyone)")
+    if len(board.speeds) == 1:
+        add("Fast time is off on this server", " ")
+    for n in board.speeds if len(board.speeds) > 1 else ():
+        words = f"{n}x" + (" (real time)" if n == 1 else "")
+        if n == board.speed:
+            add(f"  {words}, now", "", None, OWN)
+        elif n > 1 and board.held:
+            add(f"  {words}", "", None, GREY)
+        else:
+            add(f"> {words}", "", {"ok": True, "key": f"speed:{n}", "label": f"Run the war at {words}, for everyone"})
+    if board.held and len(board.speeds) > 1:
+        add(f"Real time for now: {board.held}", " ")
+    elif len(board.speeds) > 1:
+        add("With a seat in a flight, it's back to real time by itself when Fly opens (20 min before take-off)", " ")
+    add("")
+    add("GOD VIEW (only for you)")
+    add(("On: the map shows the truth" if pic.god else "Off: the map shows what we believe"), " ")
+    if board.god_toggle:
+        words = "Turn it off" if pic.god else "Turn it on"
+        add(f"> {words}", "", {"ok": True, "key": "god:switch", "label": words})
+    else:
+        add("It can't be switched on this server", " ")
 
 
 def _flight_target(pic: Picture, f: Any) -> str:
@@ -1230,6 +1264,8 @@ class BriefingRoom:
                     self.open[pid] = own.package_id
                 log.info("ROOM player %s: %s %s", pid, what, gid)
                 self.e.background(self.e.warmap._safe(self.send(pid)))
+            elif pid in self.inside and what in ("speed", "god") and self.e.warmap is not None:
+                self.e.background(self.e.warmap._safe(self.utility(pid, data, what, gid)))
             elif pid in self.inside and what in ("zoom", "pan", "pick"):
                 self.e.background(self.look(pid, what, gid))
         elif kind == "chat_command" and str(data.get("text") or "").lower().split()[:1] == ["room"]:
@@ -1254,6 +1290,19 @@ class BriefingRoom:
             self.sub[pid] = "yours"          # who's in it, and Commit
         if pid in self.inside and self.has_script(pid):
             await wm._safe(self.send(pid))   # now, not at the next tick
+
+    async def utility(self, pid: int, data: dict[str, Any], what: str, arg: str) -> None:
+        """The utility tab: the war's speed (every board shows it) or the player's own god view, as the war map's buttons."""
+        wm = self.e.warmap
+        if data.get("ucid"):
+            wm.ucids[pid] = str(data["ucid"])
+            if data.get("name"):
+                wm.pilots[str(data["ucid"])] = str(data["name"])
+        log.info("ROOM player %s: %s %s", pid, what, arg)
+        await (wm._speed(pid, arg, show=False) if what == "speed" else wm._god(pid, show=False))
+        for p in sorted(self.inside) if what == "speed" else [pid]:
+            if p in self.inside and self.has_script(p):
+                await wm._safe(self.send(p))
 
     async def rearm(self, pid: int, what: str, arg: str) -> None:
         """On the loadout tab: a station clicked (what fits there), a kind of store, the next page, or a store to load
@@ -1361,6 +1410,8 @@ class BriefingRoom:
                     and not f.mid_air and f.spawn is not SpawnState.SPAWNED and self.e.state.clock >= f.takeoff_time - FLY_OPEN_S \
                     and rides.can_ride(pid):
                 log.info("ROOM player %s: Fly is open for %s, so the ride instead", pid, f.callsign)
+                await self.e.warmap.reply(pid, f"Fly is open for {f.callsign}: your Humvee is on its way. "
+                                               "Getting the airfield ready can take up to a minute.")
                 return
         await self.enter(pid)
 
@@ -1506,11 +1557,14 @@ class BriefingRoom:
         tab = self.tab.get(pid, TABS[0])
         if tab == "news" and pid in self.inside:
             self.read[pid] = wm.news_total
+        tc = wm.time_control
         unread = min(wm.news_total - self.read.get(pid, 0), len(wm.news))
         out["live"] = live_picture(pic, spec, self.view, self.answered(pid), self.slots, self.names,
                                    self.zoom, self.center, self.picked.get(pid),
                                    Board(tab, self.open.get(pid, ""), unread, self.weather(pic) if tab == "weather" else [],
-                                         self.sub.get(pid, "overview"), self.menu.get(pid)))
+                                         self.sub.get(pid, "overview"), self.menu.get(pid),
+                                         *((tc.speeds(), tc.speed, tc.speed_block()) if tc is not None else ([1], 1, "")),
+                                         god_toggle=wm.god_toggle))
         return out
 
     async def send(self, pid: int) -> None:

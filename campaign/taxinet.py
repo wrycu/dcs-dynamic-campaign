@@ -25,6 +25,7 @@ from __future__ import annotations
 import heapq
 import json
 import math
+import re
 import struct
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -43,6 +44,12 @@ def is_runway(type_name: str) -> bool:
     return t.startswith("runway") or t == "vpp" or t.startswith("vpp_")
 SHARP_DEG = 130.0          # a jet can't turn this far round where two taxiways meet...
 SHARP_COST_M = 5_000.0     # ...unless there's no other way
+LOOK_M = 50.0              # at a junction, which way a taxiway goes: as far along it as this
+ON_WAY_M = 3.0             # a taxiway this near the way for that far is the way
+POCKET_M = 400.0           # taxiways that go nowhere but to stands, less than this of them in all: nobody takes that for the way out
+PLAIN_DEG = 20.0           # the way's plain if every other one bends off this much more than it does
+KEEP_DEG = 40.0            # less of a bend than this is keeping to a side, not turning
+SAME_M = 60.0              # choices to the same side this near each other are one
 Step = tuple[int, int]     # an edge (its id) and the node it's left at
 RUNWAY_PENALTY = 20.0      # a metre of runway counts as this many (vehicles keep off it)
 WORLD_M = 1.0e6            # coordinates beyond this aren't points
@@ -73,6 +80,7 @@ class TaxiNet:
     nodes: dict[int, Pos] = field(default_factory=dict)
     _adj: dict[int, list[Edge]] = field(default_factory=dict, repr=False)
     _by_id: dict[int, Edge] = field(default_factory=dict, repr=False)
+    names: list[tuple[Pos, str]] = field(default_factory=list)      # the runway ends', as painted: "27", "13R"
 
     def __post_init__(self) -> None:
         for e in self.edges:
@@ -176,6 +184,95 @@ class TaxiNet:
         if best is None:
             raise ValueError("no route on the taxiways")
         return simplify([start, *self._chain(best, prev, out), self.nodes[best[1]]], tolerance_m), best[1]
+
+    def choices(self, way: list[Pos], pockets: bool = True, passed_m: float = 0.0) -> list[tuple[float, float]]:
+        """Where a jet on the way could go wrong: how far along it, and the turn to take there (degrees, right positive). Only
+        where taxiways meet, and not where the way is plainly the one that goes on: a bend with nowhere else to go is none.
+        ``pockets``: count the ways that lead to a few stands and nothing else. Not the junctions in the first ``passed_m``."""
+        at = [0.0]
+        for a, b in zip(way, way[1:]):
+            at.append(at[-1] + _d(a, b))
+
+        def along(m: float) -> Pos:
+            i = next((i for i in range(1, len(at)) if at[i] >= m), len(at) - 1)
+            t = max(0.0, min(1.0, (m - at[i - 1]) / ((at[i] - at[i - 1]) or 1.0)))
+            return Pos(way[i - 1].x + (way[i].x - way[i - 1].x) * t, way[i - 1].y + (way[i].y - way[i - 1].y) * t)
+
+        def off(p: Pos) -> float:
+            return min(_d(p, _project(p, a, b)) for a, b in zip(way, way[1:]))
+
+        def bearing(a: Pos, b: Pos) -> float:
+            return math.degrees(math.atan2(b.y - a.y, b.x - a.x))
+
+        def turn(a: float, b: float) -> float:
+            return (b - a + 180) % 360 - 180
+        found: list[tuple[float, float]] = []
+        for n, p in self.nodes.items():
+            if len(self._adj.get(n, ())) < 3 or len(way) < 2 or off(p) > ON_WAY_M:
+                continue
+            m = min((at[i] + _d(a, q), _d(p, q)) for i, (a, b) in enumerate(zip(way, way[1:])) for q in (_project(p, a, b),)
+                    if _d(p, q) <= ON_WAY_M)[0]
+            if m < passed_m or at[-1] - m < 5.0:
+                continue
+            here = along(m)
+            into = bearing(along(max(0.0, m - 15.0)), here) if m > 1.0 else bearing(here, along(m + 5.0))
+            mine = turn(into, bearing(here, along(min(at[-1], m + LOOK_M))))
+            others = []
+            for e in self._adj[n]:
+                line = self._on(e, n, LOOK_M)
+                if all(off(q) <= ON_WAY_M for q in line) or (not pockets and self._pocket(e, n)):
+                    continue
+                t = turn(into, bearing(p, line[-1]))
+                if abs(t) <= SHARP_DEG:
+                    others.append(t)
+            if others and abs(mine) + PLAIN_DEG > min(abs(t) for t in others):
+                near = min(others, key=lambda t: abs(t - mine))
+                found.append((m, mine if abs(mine) >= KEEP_DEG else math.copysign(max(abs(mine), 1.0), mine - near)))
+        out: list[tuple[float, float]] = []
+        for m, t in sorted(found):
+            if out and m - out[-1][0] <= SAME_M and t * out[-1][1] > 0:
+                out[-1] = (out[-1][0], max(out[-1][1], t, key=abs))
+            else:
+                out.append((m, t))
+        return out
+
+    def _on(self, e: Edge, n: int, m: float) -> list[Pos]:
+        """The taxiway from the node ``n`` along ``e`` for ``m`` metres, straight on where it meets others: a point every few."""
+        out, left = [], m
+        while True:
+            pts = self.oriented(e, n)
+            for a, b in zip(pts, pts[1:]):
+                d = _d(a, b)
+                steps = max(1, math.ceil(min(d, left) / 5.0))
+                out += [Pos(a.x + (b.x - a.x) * k * min(d, left) / steps / (d or 1.0), a.y + (b.y - a.y) * k * min(d, left) / steps / (d or 1.0))
+                        for k in range(1, steps + 1)]
+                left -= d
+                if left <= 0:
+                    return out
+            n = e.b if e.a == n else e.a
+            came = math.atan2(pts[-1].y - pts[-2].y, pts[-1].x - pts[-2].x)
+
+            def bend(o: Edge, n: int = n, came: float = came) -> float:
+                q = self.oriented(o, n)
+                return abs((math.atan2(q[1].y - q[0].y, q[1].x - q[0].x) - came + math.pi) % (2 * math.pi) - math.pi)
+            on = [o for o in self._adj[n] if o is not e and len(o.points) > 1]
+            if not on:
+                return out
+            e = min(on, key=bend)
+
+    def _pocket(self, e: Edge, n: int) -> bool:
+        """The taxiway ``e`` from the node ``n`` leads to a few stands and nowhere else."""
+        seen, todo, total = {e.id}, [(e, e.b if e.a == n else e.a)], 0.0
+        while todo:
+            by, m = todo.pop()
+            total += by.length
+            if by.runway or m == n or total > POCKET_M:
+                return False
+            for o in self._adj[m]:
+                if o.id not in seen:
+                    seen.add(o.id)
+                    todo.append((o, o.b if o.a == m else o.a))
+        return True
 
     def _is_sharp(self, e: Edge, n: int, to: Edge) -> bool:
         """Going from edge ``e`` through node ``n`` onto ``to`` turns a jet round further than it can."""
@@ -284,7 +381,27 @@ def parse(data: bytes) -> TaxiNet:
         o += 1
     if not edges:
         raise ValueError("no taxiway edges found")
-    return TaxiNet([edges[k] for k in sorted(edges)])
+    return TaxiNet([edges[k] for k in sorted(edges)], names=_painted(data))
+
+
+# A named point (a runway's end, a stand): its place, NAME_AT bytes on its name's length, and the name. A runway's may have
+# its number in the file first: "1#27".
+NAME_AT = 160
+NAMED = re.compile(rb"[\x02-\x06]\x00\x00\x00(?:\d#)?([0-3]\d[LRC]?)")
+
+
+def _painted(data: bytes) -> list[tuple[Pos, str]]:
+    """Every point with a name like a runway's. The stands' are among them: only those at a runway's end count
+    (campaign/taxi_brief.py)."""
+    out = []
+    for m in NAMED.finditer(data):
+        o = m.start() - NAME_AT
+        if o < 0 or data[m.start()] != m.end() - m.start() - 4:
+            continue
+        x, y, z = struct.unpack_from("<ddd", data, o)
+        if _is_point(x, y, z):
+            out.append((Pos(x, z), m[1].decode()))
+    return out
 
 
 def taxiways_file(dcs_dir: Path, theatre: str, airbase: str) -> Path:

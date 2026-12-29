@@ -249,6 +249,10 @@ class RideHomeTests(tr.unittest.IsolatedAsyncioTestCase):
             self.ready()
             await self.put_down()
             self.assertLess(self.e.car[1], -300)
+            for _ in range(200):          # stuck till it's been told again
+                if len(self.mission("set_route")) >= 2:
+                    break
+                await asyncio.sleep(0.01)
             self.e.stuck = False
             await self.there()
         self.assertLess(math.hypot(self.e.car[0] - 1000, self.e.car[1]), 40)

@@ -20,6 +20,9 @@ flak at the front (8), a battle that reacts to the players (68). Suggested next:
 - The way home: help when a jet is hurt or short of fuel (69), CSAR (30). (An ending on the ground is built, 70.)
 - Between flights: squadron life (34). On the radio: SRS (66), perhaps with the JTAC's voice.
 
+**Asked for, not started**
+- SEAD flights list the site's radars, not its launchers (71).
+
 **Built, to be seen in DCS**
 - GROUND's way out to the runway, as text (66; 2026-12-29): steps in [testing](testing-in-dcs.md), last section.
 - Crash recovery (18) and the Humvee ride from the briefing room (41): steps in [testing](testing-in-dcs.md) (put off by the user 2026-12-27).
@@ -2088,6 +2091,17 @@ given out; taxiway names (DCS's file has none that we read).
 A flight just stops at shutdown. After landing: which stand to taxi to, given on the radio or marked; the ground crew there to meet the
 jet (the crews exist, 49 and 64), and the squadron's other jets coming and going. Coming back to the briefing room for the debrief was
 dropped by the user (41), then asked for after all (2026-12-28).
+
+## 71. SEAD flights list the radars (asked for 2026-12-29)
+
+A SEAD flight's target should list the site's radars, not its launchers: the radars are what it's there to shoot at. Not started.
+
+- **Where:** the briefing room's Your flight tab says "A few launchers" for SEAD and DEAD alike (`_site` in campaign/room.py). Check the other
+  places a SEAD flight reads its target: the war map's site details (`site_state` in campaign/warmap.py) and the kneeboard's target
+  page, which has the radars first and then the launchers (campaign/kneeboard.py).
+- **What's there to use:** `SAM_RADARS` (campaign/combat.py) has the radar types. As with the launchers, only what the side believes, roughly;
+  god view has the truth. "Radar active" / "Radar down" stays.
+- **To decide:** which radars to name (search, track), and whether DEAD, whose target is the whole site, lists both.
 
 ## Minor improvements
 

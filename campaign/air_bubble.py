@@ -121,6 +121,7 @@ class AirBubble:
         self.base_pos = base_pos
         self.takeoff_for = takeoff_for
         self.observers: list[Observer] = []
+        self.fast = False   # the war runs faster than DCS (Engine.speed): what's due off doesn't taxi there
         self.last_t: float | None = None
         self.spawned_at: dict[str, float] = {}    # flight id -> campaign clock it entered DCS
         self.pinned_until: dict[str, float] = {}
@@ -217,6 +218,10 @@ class AirBubble:
             if f.id in self.air.client:
                 continue   # players are flying it: it stays in DCS
             live = self.air.live.get(f.id)
+            if self.fast and f.spawn is SpawnState.SPAWNED and f.state is FlightState.TAXI:
+                if now >= f.takeoff_time:
+                    plan.aggregate.append(f.id)
+                continue
             if (f.spawn is SpawnState.SPAWNED and f.state is FlightState.TAXI and live is not None
                     and live.started_at is None and now >= f.takeoff_time - cfg.air_start_lead):
                 plan.start.append(f.id)
@@ -355,5 +360,8 @@ class AirBubble:
                 log.warning("%s: crew round the held flight failed: %s", f.id, e)
 
     async def _aggregate(self, f: Flight) -> None:
+        taxiing = f.state is FlightState.TAXI
         await self.air.aggregate(f)
+        if taxiing and f.state is FlightState.TAXI and f.spawn is SpawnState.AGGREGATED:   # fast time: off without DCS
+            f.state, f.alt_m, f.speed_ms = FlightState.ENROUTE, f.waypoints[f.next_wp].alt_m, None
         self.spawned_at.pop(f.id, None)

@@ -488,6 +488,47 @@ class FastTimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(e.speed, 1)
         self.assertIn("SERVER: War at real time: players are at their jets", await self.said())
 
+    async def test_a_committed_flight_can_be_skipped_to(self):
+        """2026-12-29: committed 45 min early, its player waiting in the room held the war at 1x."""
+        import datetime as dt
+        from campaign.rides import Rides
+        from campaign.seats import FLY_OPEN_S
+        from campaign.server import FLY_RELOAD_S
+        e = self.make()
+        await self.connect(e)
+        f = e.state.flights["blucas"]
+        f.player_seats, f.committed = {1: "me"}, True
+        f.takeoff_time = e.state.clock + 2700
+        opens = f.takeoff_time - FLY_OPEN_S
+        rides = Rides(e)
+        a = e.state.ground_units["armor1"].pos
+        rides.waiting_players = lambda seen=(): [{"name": "WAITING Uzi 3-1", "waiting": True, "pos": {"x": a.x, "y": a.y},
+                                                  "early": e.state.clock < opens}]
+        loads_ = []
+
+        async def catch_up(when):
+            loads_.append(when)
+
+        async def nothing(*_):
+            pass
+        e.session = mock.Mock(rides=rides, waiting=lambda: [f], rebuild_block=lambda: "", catch_up=catch_up, tick=nothing,
+                              push_rules=nothing, building=False)
+        e.calendar = lambda t=None: dt.datetime(2024, 6, 1, 8)
+        await self.report(e, 100, players=())
+        self.assertEqual(len(e.air_bubble.observers), 1)              # the war round their base, at 1x
+        self.assertEqual(e.set_speed(16), "War at 16x")
+        t = 100
+        while e.speed > 1 and t < 400:
+            t += 3
+            await self.report(e, t, players=())
+            self.assertEqual(len(e.air_bubble.observers) > 0, False)  # not in fast time
+        self.assertTrue(opens - FLY_RELOAD_S <= e.state.clock < opens, e.state.clock - opens)
+        await self.report(e, t + 3, players=())
+        await self.report(e, t + 6, players=())
+        await self.said()
+        self.assertEqual(len(loads_), 1)                              # once, at the campaign's time
+        self.assertIn("Fly opens in a moment", e.set_speed(16))
+
     async def test_it_stops_for_the_players_flight(self):
         from campaign.seats import FLY_OPEN_S
         e = await self.fast(16)

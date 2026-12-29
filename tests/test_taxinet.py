@@ -78,6 +78,12 @@ class TaxiNetTest(unittest.TestCase):
     def setUp(self) -> None:
         self.net = taxinet.parse(rn5(SQUARE))
 
+    def test_painted_names(self):
+        def point(x, y, name):
+            return struct.pack("<ddd", x, 40.0, y) + b"\x00" * 136 + struct.pack("<i", len(name)) + name + b"\x00" * 9
+        data = rn5(SQUARE) + point(*p(7, 7), b"04") + point(*p(993, 993), b"1#23R") + point(*p(1, 1), b"1x")
+        self.assertEqual(taxinet.parse(data).names, [(P(7, 7), "04"), (P(993, 993), "23R")])
+
     def test_runways_by_the_files_type_names(self) -> None:
         self.assertEqual(taxinet.type_names(rn5(SQUARE)), [t.decode() for t in TYPES])
         self.assertEqual([e.runway for e in self.net.edges], [False] * 4 + [True])

@@ -21,7 +21,7 @@ commit (campaign/session.py).
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from PIL import Image, ImageDraw
@@ -41,9 +41,12 @@ FT = 0.3048
 KT = 0.514444
 CALM_KT = 2.0
 HOLD_M = 75.0                # the hold short point: this far from the runway's centreline
+LINE_UP_M = 300.0         # a taxiway in line with the runway, this far off its end at most, counts as its centreline
+NAME_M, NAME_OFF_DEG = 60.0, 35.0   # a painted name is this near the runway's end, and this near its direction
 TURN_BACK_M, CLOSE_M = 10.0, 35.0   # a route alongside nearer than that; and at least this far, or there's no holding short
 PIECE_M = 50.0               # a runway's pieces: shorter than this don't say which way they lie
 ONE_LINE_M, ONE_LINE_DEG, GAP_M = 20.0, 4.0, 300.0   # pieces of one runway: this near its line, with gaps up to this
+ON_LINE_M, NEXT_M = 2.0, 15.0        # a taxiway this near the centreline is on it; and the next piece starts this near
 ENTRY_M = 25.0               # a taxiway's node this near the centreline is on the runway
 AT_END_M = 150.0             # onto the runway this near its end: that's its end
 ENOUGH_M = 2_400.0           # runway enough to take off from where a taxiway meets it, without backtracking (7,900 ft)
@@ -76,7 +79,34 @@ def _d(a: Pos, b: Pos) -> float:
 
 
 def runways(net: TaxiNet) -> list[tuple[Pos, Pos]]:
-    """The network's runways, each as its two ends. A runway is in pieces, with other runways' where they cross, so the
+    """The network's runways, each as its two ends, as far as its centreline goes: DCS's file can have a runway's first few
+    hundred metres as a taxiway straight on along it (Muwaffaq Salti's 26, seen in DCS 2026-12-29)."""
+    return [_whole(net, ln) for ln in _marked(net)]
+
+
+def _whole(net: TaxiNet, line: tuple[Pos, Pos]) -> tuple[Pos, Pos]:
+    a, b = line
+    n = _d(a, b)
+    ux, uy = (b.x - a.x) / n, (b.y - a.y) / n
+    on = []                         # the pieces of taxiway on its line: from, to, in metres from a
+    for e in net.edges:
+        if e.runway:
+            continue
+        for p, q in zip(e.points, e.points[1:]):
+            if _aside(p, line) <= ON_LINE_M and _aside(q, line) <= ON_LINE_M:
+                on.append(sorted((r.x - a.x) * ux + (r.y - a.y) * uy for r in (p, q)))
+    lo, hi = 0.0, n
+    for s, t in sorted(on):
+        if s <= hi + NEXT_M:
+            hi = max(hi, t)
+    for s, t in sorted(on, key=lambda x: -x[1]):
+        if t >= lo - NEXT_M:
+            lo = min(lo, s)
+    return Pos(a.x + ux * lo, a.y + uy * lo) if lo < 0 else a, Pos(a.x + ux * hi, a.y + uy * hi) if hi > n else b
+
+
+def _marked(net: TaxiNet) -> list[tuple[Pos, Pos]]:
+    """The runways as DCS's file marks them. A runway is in pieces, with other runways' where they cross, so the
     pieces on one line are one runway (by where they are: where two cross, they share nodes, and one's own pieces may not)."""
     lines: list[tuple[Pos, Pos]] = []
     short = []
@@ -124,14 +154,15 @@ def _span(pts: list[Pos]) -> tuple[Pos, Pos]:
 
 
 def ends(net: TaxiNet, magvar: float) -> list[RunwayEnd]:
-    """Every runway end a take-off can start from, two for each of ``runways``, named by its magnetic direction; parallel ones
-    "11L" and "11R" ("11C" between them)."""
+    """Every runway end a take-off can start from, two for each of ``runways``, named as it's painted (DCS's taxiway file has
+    that: Ramat David's 27 lies 264 magnetic), else by its magnetic direction; parallel ones of one name "11L" and "11R"
+    ("11C" between them)."""
     out = []
-    for a, b in runways(net):
-        for t, f in ((a, b), (b, a)):
+    for (a, b), (at_a, at_b) in zip(runways(net), _marked(net)):
+        for t, f, sign in ((a, b, at_a), (b, a, at_b)):      # the file has its name where it has the runway's end
             true = math.degrees(math.atan2(f.y - t.y, f.x - t.x)) % 360
             mag = (true - magvar) % 360
-            out.append(RunwayEnd(f"{round(mag / 10) % 36 or 36:02d}", t, f, mag))
+            out.append(RunwayEnd(painted(net, sign, mag) or f"{round(mag / 10) % 36 or 36:02d}", t, f, mag))
     for name in {e.name for e in out}:
         same = [e for e in out if e.name == name]
         letters = {2: "LR", 3: "LCR"}.get(len(same), "")
@@ -139,6 +170,28 @@ def ends(net: TaxiNet, magvar: float) -> list[RunwayEnd]:
         for e, letter in zip(sorted(same, key=lambda e: e.threshold.y * ux - e.threshold.x * uy), letters):   # from the left
             e.name += letter
     return out
+
+
+def painted(net: TaxiNet, end: Pos, mag: float) -> str | None:
+    """The name of the runway end there, if the file has one that fits its direction (Tbilisi Military's are the wrong way round)."""
+    near = sorted((_d(p, end), n) for p, n in net.names if _d(p, end) <= NAME_M)
+    return next((n for _, n in near if abs((int(n[:2]) * 10 - mag + 180) % 360 - 180) <= NAME_OFF_DEG), None)
+
+
+def name_runways(net: TaxiNet, airbase: dict[str, Any], magvar: float) -> None:
+    """DCS's own list of an airbase's runways, each told what's painted on it (``painted``: "09-27"): the names there aren't
+    always right (Ramat David's 09-27 is "11")."""
+    all_ends = ends(net, magvar)
+    for rw in airbase.get("runways") or []:
+        p, course = rw.get("pos"), rw.get("course")
+        if not isinstance(p, dict) or not isinstance(course, (int, float)):
+            continue
+        at, true = Pos(float(p["x"]), float(p["y"])), -math.degrees(course)
+        for e in all_ends:
+            ux, uy = e.true_dir
+            if abs((math.degrees(math.atan2(uy, ux)) - true + 180) % 360 - 180) <= 5 and _seg_dist(at, e.threshold, e.far) <= ONE_LINE_M:
+                other = next(o for o in all_ends if o.threshold == e.far and o.far == e.threshold)
+                rw["painted"] = f"{e.name}-{other.name}"
 
 
 def in_use(net: TaxiNet, weather: dict[str, Any] | None, magvar: float, near: Pos | None = None) -> tuple[RunwayEnd, str] | None:
@@ -173,8 +226,19 @@ def _seg_dist(p: Pos, a: Pos, b: Pos) -> float:
 
 def hold_short(route: list[Pos], rw: RunwayEnd) -> Pos | None:
     """Where the route, coming to the runway at its last point, is last HOLD_M from the runway's centreline (walked
-    back in 5 m steps). A taxiway alongside may never be that far: then where the route turns in from it. None: it starts
-    nearer than that."""
+    back in 5 m steps). Off the runway's end, on the piece that lines up with it, that's still its centreline: the line to hold at
+    is before the turn onto it (Ramat David's 27, 2026-12-29). A taxiway alongside may never be that far: then where the
+    route turns in from it. None: it starts nearer than that."""
+    line, length, (ux, uy) = (rw.threshold, rw.far), _d(rw.threshold, rw.far), rw.true_dir
+    for b, a in zip(route[::-1], route[-2::-1]):
+        n = max(1, int(_d(a, b) // 5))
+        pts = [Pos(b.x + (a.x - b.x) * i / n, b.y + (a.y - b.y) * i / n) for i in range(n + 1)]
+        beyond = [max(-m, m - length) for p in pts for m in [(p.x - rw.threshold.x) * ux + (p.y - rw.threshold.y) * uy]]
+        got = next((i for i, p in enumerate(pts) if _aside(p, line) >= HOLD_M or beyond[i] > LINE_UP_M), None)
+        if got is not None:
+            if _aside(pts[got], line) >= HOLD_M:
+                return pts[got]
+            break
     best, far = None, 0.0
     for b, a in zip(route[::-1], route[-2::-1]):
         n = max(1, int(_d(a, b) // 5))
@@ -250,19 +314,43 @@ def crossings(steps: list[Pos], net: TaxiNet, magvar: float) -> list[Crossing]:
     return [c for _, c in sorted(found, key=lambda x: x[0])]
 
 
+def _with_ways_on(net: TaxiNet) -> TaxiNet:
+    """The network with a junction where a taxiway comes onto a runway's centreline and goes on along it, and that last part of
+    it as runway: a way out can end there (Muwaffaq Salti's 26: its next junction is 800 ft up the runway)."""
+    lines = runways(net)
+
+    def on(p: Pos, q: Pos) -> bool:
+        return any(_aside(p, ln) <= ON_LINE_M and _aside(q, ln) <= ON_LINE_M and _seg_dist(p, *ln) <= ON_LINE_M
+                   and _seg_dist(q, *ln) <= ON_LINE_M for ln in lines)
+    out, node, eid = [], max(net.nodes, default=0) + 1, max((e.id for e in net.edges), default=0) + 1
+    for e in net.edges:
+        flags = [] if e.runway else [on(p, q) for p, q in zip(e.points, e.points[1:])]
+        if not any(flags) or sum(_d(p, q) for (p, q), f in zip(zip(e.points, e.points[1:]), flags) if f) < NEXT_M:
+            out.append(e)
+            continue
+        cuts = [0, *(i for i in range(1, len(flags)) if flags[i] != flags[i - 1]), len(flags)]
+        a = e.a
+        for i, j in zip(cuts, cuts[1:]):
+            b = e.b if j == len(flags) else node
+            out.append(replace(e, id=eid, a=a, b=b, points=e.points[i:j + 1], runway=flags[i]))
+            a, node, eid = b, node + 1, eid + 1
+    return TaxiNet(out, names=net.names) if len(out) > len(net.edges) or any(x is not y for x, y in zip(out, net.edges)) else net
+
+
 def way_out(net: TaxiNet, start: Pos, rw: RunwayEnd, magvar: float) -> Way:
     """The taxi from ``start`` to take off from ``rw``: onto the runway where a taxiway meets it, as near its end as is worth
     the taxiing, across as few runways as can be. ValueError: no taxiway gets there."""
     length = _d(rw.threshold, rw.far)
+    marked, net = net, _with_ways_on(net)
     taxi = {n for e in net.edges if not e.runway for n in (e.a, e.b)}
-    lines = runways(net)
+    lines = runways(marked)
     on = {n for n in taxi if any(_seg_dist(net.nodes[n], *ln) <= ENTRY_M for ln in lines)}
     goals = {n: BACK_COST * _d(net.nodes[n], rw.threshold) for n in on if _seg_dist(net.nodes[n], rw.threshold, rw.far) <= ENTRY_M}
     route, _ = net.route_to_node(start, goals, cross={n: CROSS_COST_M for n in on})
     steps = _steps(route)
     i, _ = _on(steps, (rw.threshold, rw.far))[-1]
     entry, way = steps[i], simplify(steps[:i + 1], 1.0)     # the rest is on the runway already
-    crosses = crossings(steps[:i + 1], net, magvar)
+    crosses = crossings(steps[:i + 1], marked, magvar)
     hold = hold_short(way, rw)
     ux, uy = rw.true_dir
     short = (entry.x - rw.threshold.x) * ux + (entry.y - rw.threshold.y) * uy     # of the runway's end

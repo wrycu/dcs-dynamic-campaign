@@ -310,19 +310,22 @@ class Dressing:
 
     async def near(self) -> None:
         """Every squadron's line at its airfield while a player is within ``parked_nm`` of it, its
-        aircraft gone once they're all ``PARKED_OUT_M`` further off (see the module docstring)."""
+        aircraft gone once they're all ``PARKED_OUT_M`` further off (see the module docstring). One line put out at a
+        time, the nearest first: each takes seconds, and the war waits for it (2026-12-29: 46 s for seven)."""
         reach = float(getattr(self.e.settings.server, "parked_nm", 0) or 0) * NM
         if self.cap <= 0 or reach <= 0:
             return
         players = self.players_near()
         crew_at = self.ride_bases()
         crew_reach = float(getattr(self.e.settings.server, "crew_nm", 0) or 0) * NM
-        for sq in list(self.st.squadrons.values()):
+        at = []
+        for sq in self.st.squadrons.values():
             airbase = self.e.dcs_airbase(sq.base_id) if hasattr(self.e, "dcs_airbase") else sq.base_id
             pos = self.e.airbase_pos(airbase) if hasattr(self.e, "airbase_pos") else None
-            if pos is None:
-                continue   # off the map, or not a DCS airbase
-            d = nearest(pos, players)
+            if pos is not None:   # else off the map, or not a DCS airbase
+                at.append((nearest(pos, players), sq, airbase))
+        busy = False
+        for d, sq, airbase in sorted(at, key=lambda x: x[0]):
             line = self.lines.get(sq.id)
             if line is not None and line.airbase != airbase:
                 continue   # the players' line, elsewhere (it moved base): leave it
@@ -333,9 +336,11 @@ class Dressing:
                     line.crew = False
             if d <= reach:
                 if line is None:
-                    if sq.on_base() and self.retry_at.get(sq.id, -math.inf) <= self.st.clock:
+                    if not busy and sq.on_base() and self.retry_at.get(sq.id, -math.inf) <= self.st.clock:
+                        busy = True
                         await self.add_line(sq.id, airbase, None, 0.0, crew=airbase in crew_at or d <= crew_reach)
-                elif not line.active:
+                elif not line.active and not busy:
+                    busy = True
                     await self.wake(line)
             elif (line is not None and line.active and d > reach + PARKED_OUT_M
                   and airbase not in crew_at):   # the players' jets are there: they'll be back

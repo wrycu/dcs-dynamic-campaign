@@ -59,7 +59,7 @@ CONNECTORS = struct.pack("<5I", 3, 329, 2, 330, 12) + b"Bounding Box"
 BOARD_AT = (0.2174, 1.684, 4.402)
 BOARD_LINES, BOARD_TOP, BOARD_LINE = 22, 0.545 - 0.136, 0.043
 # Its tabs, over the lines but the first (CAMPAIGN_ROOM_TAB in campaign_room_pool.lua): how many, the first one's middle, and to the next.
-TABS, TAB_AT, TAB_STEP = 4, (-0.471, 0.452), 0.31
+TABS, TAB_AT, TAB_STEP = 5, (-0.496, 0.452), 0.248
 SUBS, SUB_AT, SUB_STEP = 3, (-0.501, 0.380), 0.25   # the details tab's own (CAMPAIGN_ROOM_SUB)
 STATIONS, STATION_V, STATION_STEP = 15, 0.035, 0.082   # the loadout's row (CAMPAIGN_ROOM_STATIONS), about the middle
 CLOCK_V = 0.512   # the first line, the clock, over the tabs

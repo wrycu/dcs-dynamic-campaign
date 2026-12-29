@@ -825,6 +825,8 @@ class Session:
                 self.rides.done_with(f)
                 f.committed, f.slots, f.client_group = False, {}, None
         self.rides.tick()
+        # Before the extras: they can take long, and it's waited for (2026-12-29: a minute with nothing said).
+        await self.rides.auto_board(self.committed(), lambda f: f.takeoff_time - FLY_OPEN_S, self.tod)
         await self.room.tick()
         await self.arrivals.tick()     # before the dressing, which takes over the crew that waited
         await self.departures.tick()
@@ -835,7 +837,6 @@ class Session:
         await self.depots.tick()
         await self.damage.tick()
         await self.wrecks.tick()
-        await self.rides.auto_board(self.committed(), lambda f: f.takeoff_time - FLY_OPEN_S, self.tod)
         await self.push_rules()
 
     async def _reply(self, player_id: int, key: str, text: str) -> None:

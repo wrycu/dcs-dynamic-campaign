@@ -34,7 +34,7 @@ from .ground_crew import HORNET_SPAN
 from .model import MINOR_DAMAGE, REPAIR_S_PER_DAMAGE, TURNAROUND_S, FlightState, Pos, Side, SpawnState
 from .seats import seat_name
 from .taxi_brief import runways
-from .taxinet import TaxiNet, simplify
+from .taxinet import KEEP_DEG, TaxiNet, simplify
 
 if TYPE_CHECKING:
     from .dressing import Dressing, Spot
@@ -54,6 +54,8 @@ TURN_DEG = 40.0           # a bend sharper than this is a turn to tell
 WIGGLE_M, BEND_M = 12.0, 60.0
 AHEAD_M = 40.0            # the way a jet sets off: this far along
 ABOUT_DEG = 130.0         # the way starts behind the jet
+ONTO_M = 8.0              # further than this from the taxiways, a jet has to turn on to one
+PASSED_M = 15.0           # on its way, a junction this near is one it's in already
 TURNS = 4                 # this many told at a time
 LAST_M = 90.0             # a turn this near the end is the one into the stand
 MARK_ID, LINE_ID = 6200, 6600   # marks and lines on the F10 map: these plus the jet's place
@@ -119,13 +121,18 @@ def length(way: list[Pos]) -> float:
     return sum(_d(a, b) for a, b in zip(way, way[1:]))
 
 
-def directions(way: list[Pos], heading: float | None, to: str = "the stand", last: str = " into the stand") -> tuple[str, float]:
+def directions(way: list[Pos], heading: float | None, to: str = "the stand", last: str = " into the stand",
+               net: TaxiNet | None = None, pockets: bool = True) -> tuple[str, float]:
     """The way in words, for a jet at its start facing ``heading`` (degrees true), as far as the next TURNS turns: "left,
     right after 1,200 ft, left after 600 ft into the stand"; and how much of the way is left after them (0: all told). ``to``: what's
-    at its end; ``last``: what a turn just before that is."""
+    at its end; ``last``: what a turn just before that is. With the taxiways (``net``) only the places it could go wrong are told
+    (TaxiNet.choices, ``pockets``), not every bend (2026-12-29: five turns told where there was one fork)."""
     if len(way) < 2:
         return "", 0.0
-    found, total = turns(way)
+    if net is not None:
+        found, total = net.choices(way, pockets, PASSED_M if heading is None else 0.0), length(way)
+    else:
+        found, total = turns(way)
     left = 0.0
     if len(found) > TURNS:
         found = found[:TURNS]
@@ -135,20 +142,23 @@ def directions(way: list[Pos], heading: float | None, to: str = "the stand", las
     parts = []
     if abs(first) >= ABOUT_DEG:
         parts.append("it's behind you, turn round")
-    elif abs(first) >= TURN_DEG:
-        parts.append("right" if first > 0 else "left")
+    elif abs(first) >= TURN_DEG and (net is None or net.nearest(way[0])[3] > ONTO_M):
+        parts.append(("right" if first > 0 else "left") + (" onto the taxiway" if net is not None else ""))
     at = 0.0
     into = False
     for d, t in found:
         gap = d - at
         side = "right" if t > 0 else "left"
+        if net is not None and abs(t) < KEEP_DEG:
+            side = f"keep {side}"
         into = bool(last) and not left and total - d <= LAST_M
-        parts.append((f"{side} after {feet(gap)}" if gap >= 50 else f"then {side}") + (last if into else ""))
+        parts.append((f"{side} after {feet(gap)}" if gap >= 50 else f"then {side}" if parts else side) + (last if into else ""))
         at = d
     if left:
         parts.append("more when you're there")
     elif not into:
-        parts.append(f"{'ahead' if not parts else 'then'} {feet(total - at)} to {to}")
+        ahead_ = "follow the taxiway" if net is not None else "ahead"
+        parts.append(f"{ahead_ if not parts else 'then'} {feet(total - at)} to {to}")
     return ", ".join(parts), left
 
 
@@ -370,7 +380,7 @@ class Arrivals:
         if a.way and _off(a.pos, a.way) <= ASTRAY_M:
             rest = rest_of(a.way, a.pos)
             if a.told_to and length(rest) <= a.told_to:   # round the last turn it was told of
-                words, a.told_to = directions(rest, None)   # it's in that turn now
+                words, a.told_to = directions(rest, None, net=await self._net(a))   # it's in that turn now
                 await self._say(a, f"{words}.", WAY_TEXT_S)
             return
         if t - a.way_at < AGAIN_S:
@@ -383,7 +393,7 @@ class Arrivals:
         except ValueError:
             return
         again, a.way, a.way_at = bool(a.way), way, t
-        words, a.told_to = directions(way, hdg)
+        words, a.told_to = directions(way, hdg, net=net)
         log.info("HOME %s: %s: %s", a.unit, "another way" if again else "the way", words)
         await self._say(a, f"{'from there' if again else 'taxi'} to {f'stand {a.spot.name}' if a.spot.name else 'your stand'}: {words}.",
                         WAY_TEXT_S)

@@ -11,7 +11,8 @@ where tarmac and roads are, and the ride never leaves them: if there's no way on
   start at, so a building there's no clean way from is never the start.
 - ``faults`` checks the points as they're sent against the outlines themselves, not the grid.
 
-DCS's driver keeps within about 2.5 m of "Off Road" lines if it's given points often enough (``waypoints``).
+DCS's driver keeps within about 2.5 m of "Off Road" lines if it's given points often enough and slow enough round the corners
+(``waypoints``); one that strays is told its way again (``rejoin``).
 Pure planning; campaign/rides.py asks DCS and drives.
 """
 from __future__ import annotations
@@ -54,6 +55,17 @@ SIDE_M = (0.0, 5.0, -5.0, 10.0, -10.0, 15.0, -15.0)    # and to a side, if somet
 JET_HALF_L, JET_HALF_W = 9.5, 8.5                      # a fighter's outline
 SHED_M = 8.0              # a building this big can have a taxiway into it
 PIN_M = 25.0              # DCS is given a point at least this often: on a 140 m straight it went its own way, by 22 m (2026-12-29)
+CORNER_M = 10.0           # a corner is what it turns within this far to each side...
+CORNER_DEG = 20.0         # ...if that's as much as this
+CORNER_MS2 = 2.0          # it takes one at this much sideways: 90 degrees at 18 km/h, 45 at 25 (2026-12-29: 90 at 36 km/h went 15 m wide,
+                          # through a wall; 56 at 30 km/h stayed within 2 m)
+SLOWEST_MS = 3.5
+BRAKE_MS2 = 1.2           # and slows down for it at this
+CLOSE_PIN_M = 8.0         # with points this often while it does
+REJOIN_M = 10.0           # off its line, it comes back to it this far on
+TURN_M = (9.0, 12.0, 7.5)   # it turns round in circles of this radius, the first there's room for
+TURN_DEG = 50.0           # a way that sets off this far from where it's facing needs one
+TURN_STEP_DEG = 15.0
 HUGE_M = 400.0           # a "building" this big is ground
 Cell = tuple[int, int]
 
@@ -570,11 +582,98 @@ def hits(space: Space, points: list[Pos], things: Iterable[Footprint]) -> list[F
 
 
 def waypoints(points: list[Pos], speed_ms: float) -> list[dict[str, Any]]:
-    """DCS's route points: these, and more between them (PIN_M)."""
-    points = [Pos(a.x + (b.x - a.x) * k / n, a.y + (b.y - a.y) * k / n) for a, b in zip(points, points[1:])
-              for n in [max(1, math.ceil(_d(a, b) / PIN_M))] for k in range(n)] + points[-1:]
-    return [{"x": round(p.x, 1), "y": round(p.y, 1), "action": "Off Road", "type": "Turning Point", "speed": speed_ms,
-             "speed_locked": True, "ETA": 0, "ETA_locked": False, "formation_template": ""} for p in points]
+    """DCS's route points: these, and more between them (PIN_M), slower into the corners."""
+    slow = corners(points)
+
+    def limit(m: float) -> float:
+        """How fast it may be this far along."""
+        return min([speed_ms, *(max(min(v, speed_ms), math.sqrt(v * v + 2 * BRAKE_MS2 * max(0.0, abs(m - at) - CORNER_M))) for at, v in slow)])
+    out: list[tuple[float, Pos]] = []
+    m = 0.0
+    for a, b in zip(points, points[1:]):
+        d = _d(a, b)
+        n = max(1, math.ceil(d / (CLOSE_PIN_M if min(limit(m + d * k / 8) for k in range(9)) < 0.95 * speed_ms else PIN_M)))
+        out += [(m + d * k / n, Pos(a.x + (b.x - a.x) * k / n, a.y + (b.y - a.y) * k / n)) for k in range(n)]
+        m += d
+    out += [(m, p) for p in points[-1:]]
+    # the lower of its own and the next one's: whichever side of a point DCS goes by its speed on
+    speeds = [min(limit(x), limit(y)) for (x, _), (y, _) in zip(out, [*out[1:], *out[-1:]])]
+    return [{"x": round(p.x, 1), "y": round(p.y, 1), "action": "Off Road", "type": "Turning Point", "speed": round(v, 1),
+             "speed_locked": True, "ETA": 0, "ETA_locked": False, "formation_template": ""} for (_, p), v in zip(out, speeds)]
+
+
+def corners(points: list[Pos]) -> list[tuple[float, float]]:
+    """How far along a way its corners are, and the speed for each (m/s). Bends close together are one corner."""
+    m, bends = 0.0, []
+    pts = [p for i, p in enumerate(points) if i == 0 or _d(p, points[i - 1]) > 0.1]
+    for a, b, c in zip(pts, pts[1:], pts[2:]):
+        m += _d(a, b)
+        turn = math.atan2(c.y - b.y, c.x - b.x) - math.atan2(b.y - a.y, b.x - a.x)
+        bends.append((m, (turn + math.pi) % (2 * math.pi) - math.pi))
+    out = []
+    for at_m, own in bends:
+        turn = max(abs(sum(t for x, t in bends if abs(x - at_m) <= CORNER_M)), abs(own))
+        if turn >= math.radians(CORNER_DEG):
+            out.append((at_m, max(SLOWEST_MS, math.sqrt(CORNER_MS2 * 2 * CORNER_M / turn))))
+    return out
+
+
+def rejoin(here: Pos, points: list[Pos]) -> list[Pos]:
+    """From off a way, back to it and on along it."""
+    best = min(range(len(points) - 1), key=lambda i: _d(here, ride._seg_point(here, points[i], points[i + 1])))
+    p, on = ride._seg_point(here, points[best], points[best + 1]), REJOIN_M
+    for i in range(best + 1, len(points)):
+        d = _d(p, points[i])
+        if d > on:
+            q = Pos(p.x + (points[i].x - p.x) * on / d, p.y + (points[i].y - p.y) * on / d)
+            return [here, q, *points[i:]]
+        p, on = points[i], on - d
+    return [here, points[-1]]
+
+
+def _off(a: float, b: float) -> float:
+    """The angle between two headings (radians, 0 to pi)."""
+    return abs((a - b + math.pi) % (2 * math.pi) - math.pi)
+
+
+def turn_round(space: Space, here: Pos, heading: float, points: list[Pos]) -> list[Pos] | None:
+    """A way for a Humvee at ``here`` facing ``heading`` (radians): as it is if that sets off more or less ahead, else with a turn
+    on to it clear of everything. None if there's no room for one: left to itself, DCS's driver makes it anywhere, through a jet
+    too (2026-12-29)."""
+    marks: list[tuple[float, Pos, float, int]] = []   # along the way: how far, where, which way it goes there, the next point
+    m = 0.0
+    for i, (a, b) in enumerate(zip(points, points[1:])):
+        d = _d(a, b)
+        marks += [(m + k, Pos(a.x + (b.x - a.x) * k / d, a.y + (b.y - a.y) * k / d), math.atan2(b.y - a.y, b.x - a.x), i + 1)
+                  for k in range(0, math.ceil(d), 3)] if d > 0.1 else []
+        m += d
+    ahead = next((p for at_m, p, _, _ in marks if at_m >= 8.0 and _d(here, p) > 4.0), points[-1])
+    limit = math.radians(TURN_DEG)
+    if _off(math.atan2(ahead.y - here.y, ahead.x - here.x), heading) <= limit:
+        return points
+    step = math.radians(TURN_STEP_DEG)
+    for radius in TURN_M:
+        best: tuple[float, list[Pos]] | None = None
+        for side in (1, -1):
+            c = Pos(here.x - side * math.sin(heading) * radius, here.y + side * math.cos(heading) * radius)
+            arc = [here]
+            for k in range(1, round(math.radians(300) / step) + 1):
+                h = heading + side * step * k
+                arc.append(Pos(c.x + side * math.sin(h) * radius, c.y - side * math.cos(h) * radius))
+                if faults(space, arc[-2:]):
+                    break
+                for at_m, p, way_h, nxt in marks:
+                    if at_m > 60.0 or (d := _d(arc[-1], p)) < 4.0:
+                        continue
+                    to = math.atan2(p.y - arc[-1].y, p.x - arc[-1].x)
+                    if _off(to, h) > step or _off(way_h, to) > limit:
+                        continue
+                    cost = k * step * radius + d - at_m
+                    if (best is None or cost < best[0]) and not faults(space, [arc[-1], p]):
+                        best = cost, [*arc, p, *points[nxt:]]
+        if best is not None:
+            return best[1]
+    return None
 
 
 def wait_spot(space: Space, stand: Pos, heading: float, stop_m: float, jet_way: list[Pos], others: Iterable[Pos],

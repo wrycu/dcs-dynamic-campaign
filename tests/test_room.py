@@ -181,12 +181,12 @@ class ScreenTests(unittest.TestCase):
         pic, spec = picture(w)
         pic.news = [f"08:{i:02d} Something that takes some words to tell happened near East Town, number {i}" for i in range(30)]
         live = live_picture(pic, spec, self.view, board=room.Board(unread=3))
-        self.assertEqual((live["tab"], [t["t"] for t in live["tabs"]]), (2, ["NEWS (3 new)", "PACKAGES", "DETAILS", "WEATHER"]))
-        self.assertEqual([t.get("k") for t in live["tabs"]], ["tab:news", None, "tab:details", "tab:weather"])
+        self.assertEqual((live["tab"], [t["t"] for t in live["tabs"]]), (2, ["NEWS (3)", "PACKAGES", "DETAILS", "WEATHER", "UTILITY"]))
+        self.assertEqual([t.get("k") for t in live["tabs"]], ["tab:news", None, "tab:details", "tab:weather", "tab:utility"])
         self.assertTrue(any(t.startswith("+ ") for t in live["text"]))
         self.assertFalse({"THE WAR", "LATEST"} & set(live["text"]))
         news = live_picture(pic, spec, self.view, board=room.Board("news", unread=3))
-        self.assertEqual((news["tab"], [t["t"] for t in news["tabs"]]), (1, ["NEWS", "PACKAGES", "DETAILS", "WEATHER"]))
+        self.assertEqual((news["tab"], [t["t"] for t in news["tabs"]]), (1, ["NEWS", "PACKAGES", "DETAILS", "WEATHER", "UTILITY"]))
         self.assertEqual(news["buttons"], [])
         self.assertIn("THE WAR", news["text"])
         self.assertIn("number 29", " ".join(news["text"][news["text"].index("LATEST") + 1:][:2]))   # the latest first
@@ -807,7 +807,7 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         self.r.menu[7] = ("2", "", 0)
         await self.r.look(7, "pick", "uzi")        # another flight clicked: nothing of the last one's listed
         self.assertNotIn(7, self.r.menu)
-        click["key"] = "room:speed:8"
+        click["key"] = "room:nonsense:8"
         self.r.on_player(click)
         self.assertEqual(self.e.tasks, [])     # only the board's own buttons
 
@@ -884,8 +884,61 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         await tabs()
         self.assertEqual((await tabs("tab:packages"))[:2], (2, "NEWS"))
         wm.add_news("another")
-        self.assertEqual((await tabs())[:2], (2, "NEWS (1 new)"))
+        self.assertEqual((await tabs())[:2], (2, "NEWS (1)"))
         self.assertEqual((await tabs("tab:nonsense"))[0], 2)
+
+    async def test_the_utility_tab(self):
+        """2026-12-29: no way to speed the war up from the room, with a flight 45 minutes off."""
+        class Time:   # the Engine's side
+            speed, why = 1, ""
+
+            def speeds(self):
+                return [1, 2, 4, 8, 16]
+
+            def speed_block(self):
+                return self.why
+
+            def set_speed(self, n, who=""):
+                if self.why and n > 1:
+                    return f"The war stays at real time: {self.why}"
+                self.speed = n
+                return f"War at {n}x ({who})"
+        wm = self.e.warmap
+        tc = Time()
+        wm.time_control, wm.god_toggle, wm.session = tc, True, self.e.session
+        self.e.session.room = self.r
+        self.hello(room.ROOM_VERSION)
+        for pid in (7, 8):
+            wm.viewers[pid] = wm.viewers[7]
+            self.r.on_player({"kind": "player_slot", "player_id": pid, "slot": "44"})
+        async def click(key):
+            self.r.on_player({"kind": "client_click", "player_id": 7, "ucid": "abc", "name": "Tex", "key": f"room:{key}"})
+            while self.e.tasks:
+                t, self.e.tasks = self.e.tasks, []
+                await asyncio.gather(*t)
+            return self.r.message(7)["live"]
+        keys = lambda live: [b["k"] for b in live["buttons"] if "k" in b]
+        live = await click("tab:utility")
+        self.assertEqual((live["tab"], keys(live)), (5, ["speed:2", "speed:4", "speed:8", "speed:16", "god:switch"]))
+        n = len(self.e.rpcs())
+        live = await click("speed:16")
+        self.assertEqual((tc.speed, len(self.e.rpcs()) - n), (16, 2))      # on everyone's board at once
+        self.assertRegex(live["text"][0], r"^Day .*   WAR 16x$")
+        self.assertIn("War at 16x (Tex)", live["text"])
+        self.assertIn("speed:1", keys(live))
+        live = await click("god:switch")
+        self.assertTrue(wm.god_for(7))
+        self.assertFalse(wm.god_for_ucid("another"))
+        self.assertIn("> Turn it off", live["text"])
+        maps = [d["args"][0] for _, op, d in self.e.calls if op == "client_rpc" and d["method"] == "campaignMap"]
+        self.assertTrue(maps and not any(m.get("show") for m in maps))     # the war map doesn't open over the room
+        tc.speed, tc.why, wm.god_toggle = 1, "Fly is open for Uzi", False
+        live = self.r.message(7)["live"]
+        self.assertEqual(keys(live), [])
+        self.assertIn(" Real time for now: Fly is open for Uzi", live["text"])
+        self.assertLessEqual(len(live["text"]), room.LINES)
+        live = await click("speed:nonsense")
+        self.assertEqual(tc.speed, 1)
 
     async def test_the_weather_tab(self):
         import datetime as dt
@@ -1174,7 +1227,7 @@ class EndToEndTests(unittest.TestCase):
         self.assertRegex(text, r"CLICK 22 room:commit:f:uzi \| Commit UZI")   # clicked, and at the client script's end
         self.assertRegex(text, r"CLICK \d+ room:leave:f:uzi")
         self.assertRegex(text, r"CLICK 623 room:tab:news")
-        self.assertRegex(text, r"CLICK 628 room:sub:yours \| Show your flight")
+        self.assertRegex(text, r"CLICK 629 room:sub:yours \| Show your flight")
         self.assertRegex(text, r"TEXT \S+ \S+ \S+ CenterCenter YOUR FLIGHT\n")
         self.assertRegex(text, r"TEXT \S+ \S+ \S+ CenterCenter DETAILS\n")
         self.assertIn("UZI - CAP - F/A-18C  > Leave", text)

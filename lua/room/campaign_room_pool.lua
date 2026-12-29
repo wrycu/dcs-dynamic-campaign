@@ -20,9 +20,9 @@ CAMPAIGN_ROOM_POOL = {
 CAMPAIGN_ROOM_LABELS = 60
 CAMPAIGN_ROOM_RINGS = 60
 CAMPAIGN_ROOM_LINES = 22
-CAMPAIGN_ROOM_TABS = 4        -- the whiteboard's, over its lines: their size and the first one's middle (m, from the board's);
+CAMPAIGN_ROOM_TABS = 5        -- the whiteboard's, over its lines: their size and the first one's middle (m, from the board's);
                               -- clock: the first line's height, over them
-CAMPAIGN_ROOM_TAB = { w = 0.30, h = 0.066, u = -0.471, v = 0.452, step = 0.31, clock = 0.512 }   -- TAB_AT in tools/room_install.py is the same
+CAMPAIGN_ROOM_TAB = { w = 0.242, h = 0.066, u = -0.496, v = 0.452, step = 0.248, clock = 0.512 }   -- TAB_AT in tools/room_install.py is the same
 CAMPAIGN_ROOM_SUBS = 3        -- the details tab's own tabs, where its second line would be; SUB_AT in room_install.py is the same
 CAMPAIGN_ROOM_SUB = { w = 0.24, h = 0.046, u = -0.501, v = 0.380, step = 0.25 }
 -- The loadout tab's row of stations, as DCS's rearm window: how many at most, one's size and the step to the next, the

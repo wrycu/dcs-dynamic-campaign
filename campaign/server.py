@@ -159,6 +159,8 @@ def load_scenario(name: str) -> Scenario:
 
 
 FAST_STEP_S = 300.0   # the most campaign time one tick moves in fast time (64x: about 3 s of DCS's)
+FLY_RELOAD_S = 120.0  # fast time stops this long before Fly opens for a committed flight, for the mission to load at that time
+FLY_SLACK_S = 60.0    # not for less than this: its pilots' clocks are near enough
 TIME_SLACK_S = 15 * 60   # a mission whose clock is further than this from the campaign's is reloaded at the campaign's
 
 
@@ -286,6 +288,8 @@ class Engine:
         # has run ahead of DCS's since this mission run started (the next session mission starts that
         # much later, catching DCS's sun up: session.mission_now).
         self.speed = 1
+        self.early = 0                    # observers whose Fly isn't open yet (on_telemetry)
+        self.reloaded: set[str] = set()   # flights the mission was loaded again for (reload_for_fly)
         self.ahead_s = float((snap.extra if snap else {}).get("ahead_s") or 0.0)
         # The last mission loaded to catch DCS's clock up to the campaign's, if it's this run's.
         self.caught_up = False
@@ -738,6 +742,11 @@ class Engine:
         data = self.ghosts.inject(data)   # the bubbles see ghosts as players; status doesn't
         if self.session is not None:      # and players waiting for their ride, at their jets (item 48)
             data = self.session.rides.inject(data)
+            early = [p for p in as_list(data.get("players")) if isinstance(p, dict) and p.get("early")]
+            if self.speed > 1 and early:      # nothing round them in DCS: it couldn't keep up
+                data = {**data, "players": [p for p in as_list(data.get("players")) if p not in early]}
+                early = []
+            self.early = len(early)
         self.ground.on_telemetry(data)
         for f in self.air.on_telemetry(data):
             self.exits[f.id] = f
@@ -788,6 +797,8 @@ class Engine:
                 raw = 0.0
             if self.speed > 1 and (why := self.speed_block()):
                 self.set_speed(1, why=why)
+            self.air_bubble.fast = self.speed > 1
+            self.reload_for_fly()
             dt = min(raw * self.speed, max(raw, FAST_STEP_S))   # after a stall, not half an hour at once
             self.ahead_s += dt - raw
             if dt > 0:
@@ -823,21 +834,38 @@ class Engine:
 
     def speed_block(self) -> str:
         """Why the war can't run fast now ("" if it can). Only while nothing of the war is in DCS: no
-        observer for the bubbles (a player in a unit, one waiting at their jet, a ghost), so every
-        flight and formation is the engine's; and never past Fly opening for a flight with players in
-        it, so the war stops for them ("skip to my flight")."""
+        observer for the bubbles (a player in a unit, on the ride, a ghost) but players whose Fly isn't
+        open yet, so every flight and formation is the engine's; and never past Fly opening for a flight
+        with players in it, so the war stops for them ("skip to my flight"): a bit before, if it's
+        committed (reload_for_fly)."""
         if self.over:
             return "the war is over"
         if len(self.speeds()) == 1:
             return "fast time is off on this server"
-        if self.air_bubble.observers:
+        if len(self.air_bubble.observers) > self.early:
             name = next((str(p["name"]) for p in self.players if p.get("name")), "")
             return f"{name} is in DCS" if name else "players are at their jets"
         for f in sorted(self.state.flights.values(), key=lambda f: f.takeoff_time):
             if (f.state is FlightState.PLANNED and any(f.player_seats.values())
-                    and self.state.clock >= f.takeoff_time - FLY_OPEN_S):
-                return f"Fly is open for {f.callsign}"
+                    and self.state.clock >= f.takeoff_time - FLY_OPEN_S - (FLY_RELOAD_S if f.committed else 0)):
+                opened = self.state.clock >= f.takeoff_time - FLY_OPEN_S
+                return f"Fly {'is open' if opened else 'opens in a moment'} for {f.callsign}"
         return ""
+
+    def reload_for_fly(self) -> None:
+        """Fast time ran the campaign ahead of the mission a committed flight's jets are in, so the clocks in them (and
+        the sun) are behind their kneeboards': just before Fly opens for it, the mission's loaded again at the campaign's
+        time. Once for each flight, and not with anyone in a jet or on the ride."""
+        if self.speed > 1 or self.ahead_s <= FLY_SLACK_S or self.session is None or self.over or self.calendar() is None:
+            return
+        f = next((f for f in self.session.waiting() if not f.mid_air and any(f.player_seats.values()) and f.id not in self.reloaded
+                  and self.state.clock >= f.takeoff_time - FLY_OPEN_S - FLY_RELOAD_S), None)
+        if f is None or self.session.rebuild_block() or any(r.riders for r in self.session.rides.rides.values()):
+            return
+        self.reloaded.add(f.id)
+        log.info("TIME DCS's clock is %.0f min behind the campaign's: loading the mission again for %s",
+                 self.ahead_s / 60, f.callsign)
+        self.background(self.session.catch_up(self.calendar()))
 
     def set_speed(self, n: int, who: str = "", why: str = "") -> str:
         """The war at ``n`` times real time (a war map button), or back to 1 (``why``). The reply."""

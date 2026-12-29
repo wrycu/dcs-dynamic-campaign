@@ -112,7 +112,8 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
         self.fail("the ride didn't finish")
 
     async def test_the_stands_are_free_before_the_player_goes_in(self):
-        """2026-12-26: DCS parked the jet a mile from its stand. Busy stands: the ground crews go too."""
+        """2026-12-26: DCS parked the jet a mile from its stand. 2026-12-29: it does whenever a crew's cart is
+        by the stand, though it calls the stand free: the flight's crews go first."""
         await self.s.on_mission()
         r = self.s.rides
         for j, term in zip(r.jets["bai2"], (47, 76)):
@@ -130,14 +131,91 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
         self.e.session = self.s
         with mock.patch.object(self.e, "mission_call", call), mock.patch.object(self.s.dressing, "undress", undress):
             self.assertEqual(await r.busy_stands(self.f, r.jets["bai2"]), [47])
-            await r.clear_stands(self.f)
+            await r.getting_in(self.f, 1)
             self.assertEqual(gone, ["c1"])
+            await r.clear_stands(self.f)
             self.assertEqual(await r.busy_stands(self.f, r.jets["bai2"]), [])
+
+    async def test_players_board_before_the_extras(self):
+        """2026-12-29: a minute as a spectator with nothing said, while every base near got its parked aircraft."""
+        done = []
+        with mock.patch.object(self.s.rides, "auto_board", mock.AsyncMock(side_effect=lambda *a: done.append("board"))), \
+                mock.patch.object(self.s.dressing, "tick", mock.AsyncMock(side_effect=lambda: done.append("dress"))):
+            await self.s.tick()
+        self.assertEqual(done, ["board", "dress"])
+
+    async def test_parked_aircraft_come_a_squadron_at_a_time(self):
+        import copy
+        d, sqs = self.s.dressing, self.w.state.squadrons
+        first = next(iter(sqs.values()))
+        sqs["far"] = copy.deepcopy(first)
+        sqs["far"].id, sqs["far"].base_id = "far", "Far"
+        for k in [k for k in sqs if k not in ("far", first.id)]:
+            del sqs[k]
+        from campaign.model import Pos
+        self.e.airbase_pos = lambda n: Pos(0, 5000) if n == "Far" else Pos(0, 0)
+        self.e.dcs_airbase = lambda b: b
+        self.e.settings.server.parked_nm, self.e.settings.server.parked_aircraft = 20, 4
+        d.lines, added = {}, []
+        async def add(sq_id, *a, **k):
+            added.append(sq_id)
+            d.lines[sq_id] = mock.Mock(airbase=sqs[sq_id].base_id, active=True, crew=False)
+        with mock.patch.object(d, "add_line", add), mock.patch.object(d, "players_near", lambda: [mock.Mock()]), \
+                mock.patch.object(type(d), "cap", 4), mock.patch("campaign.dressing.nearest", lambda p, _: p.y):
+            await d.near()
+            self.assertEqual(added, [first.id])          # the nearest
+            await d.near()
+            self.assertEqual(added, [first.id, "far"])
+
+    async def test_off_its_line_it_is_told_the_way_again(self):
+        from campaign.model import Pos
+        from campaign.ride import Leg
+        r = rides.Ride("bai2", "Ride test", key="k", label="The ride", boarding=False)
+        at = iter([Pos(0, 0), Pos(50, 12), Pos(60, 3), Pos(100, 0)])
+        async def send_pos(_):
+            p = next(at)
+            return {"pos": {"x": p.x, "y": p.y}}
+        told = []
+        async def retry(op, data, **_):
+            told.append(data["points"])
+        with mock.patch.object(self.s.rides, "send_pos", send_pos), mock.patch.object(self.s.rides, "retry", retry), \
+                mock.patch.object(rides, "STRAY_S", 0.0):
+            self.assertTrue(await self.s.rides.drive_leg(r, Leg(Pos(100, 0), [Pos(0, 0), Pos(100, 0)], None), "away", 10.0))
+        self.assertEqual([(w[0]["x"], w[0]["y"], w[-1]["x"], w[-1]["y"]) for w in told], [(50, 12, 100, 0)])
+
+    async def test_it_is_not_told_over_and_over(self):
+        """2026-12-29: told every 4 s, it crept round through the player's jet."""
+        from campaign.model import Pos
+        from campaign.ride import Leg
+        r = rides.Ride("bai2", "Ride test", key="k", label="The ride", boarding=False)
+        at = iter([Pos(x, 12) for x in range(0, 60, 2)] + [Pos(100, 0)])
+        async def send_pos(_):
+            p = next(at)
+            return {"pos": {"x": p.x, "y": p.y}}
+        for again, n in ((12.0, 1), (0.0, rides.STRAY_TIMES)):
+            at = iter([Pos(x, 12) for x in range(0, 60, 2)] + [Pos(100, 0)])
+            with mock.patch.object(self.s.rides, "send_pos", send_pos), mock.patch.object(self.s.rides, "retry", mock.AsyncMock()) as told, \
+                    mock.patch.object(rides, "STRAY_S", 0.0), mock.patch.object(rides, "STRAY_AGAIN_S", again), \
+                    mock.patch.object(rides, "POS_S", 0.0):
+                self.assertTrue(await self.s.rides.drive_leg(r, Leg(Pos(100, 0), [Pos(0, 0), Pos(100, 0)], None), "away", 10.0))
+            self.assertEqual(told.await_count, n)
+
+    async def test_taken_away_before_it_hits_a_jet_with_someone_in_it(self):
+        from campaign.model import Pos
+        from campaign.ride import Leg
+        await self.s.on_mission()
+        jet = self.s.rides.jets["bai2"][0]
+        r = rides.Ride("bai2", "Ride test", key="k", label="The ride", boarding=False)
+        leg = Leg(Pos(jet.pos.x + 100, jet.pos.y), [Pos(jet.pos.x + 15, jet.pos.y), Pos(jet.pos.x + 100, jet.pos.y)], None)
+        async def send_pos(_):
+            return {"pos": {"x": jet.pos.x + 11, "y": jet.pos.y}}
+        with mock.patch.object(self.s.rides, "send_pos", send_pos):
+            self.assertFalse(await self.s.rides.drive_leg(r, leg, "away", 10.0, None, [jet]))
 
     async def test_a_jet_parked_elsewhere_is_reported(self):
         await self.s.on_mission()
         jet, plain = self.s.rides.jets["bai2"][0], self.e.mission_call
-        for off, said in ((2.0, 0), (1815.0, 1)):
+        for off, said in ((2.0, 0), (26.0, 1), (1815.0, 1)):
             async def call(op, data, off=off):
                 if op == "query" and data.get("what") == "group":
                     return {"units": [{"name": jet.unit, "pos": {"x": jet.pos.x + off, "y": jet.pos.y}}]}
@@ -482,7 +560,7 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.s.rides.waiting_players(), [])          # not connected
         self.e.warmap.ucids[1] = "abc"
         self.assertEqual(self.s.rides.waiting_players(),
-                         [{"name": "WAITING Uzi 4-1", "waiting": True, "pos": {"x": 1000.0, "y": 0.0}}])
+                         [{"name": "WAITING Uzi 4-1", "waiting": True, "pos": {"x": 1000.0, "y": 0.0}, "early": True}])
         data = self.s.rides.inject({"players": [{"name": "someone", "pos": {"x": 5.0, "y": 5.0}}], "groups": []})
         self.assertEqual([p["name"] for p in data["players"]], ["someone", "WAITING Uzi 4-1"])
         # Run 70: in its slot, the flight in DCS, but not (yet) in its jet's telemetry: still counted,

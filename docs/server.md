@@ -240,7 +240,7 @@ player's PC**; a player without it can't join a mission that has the room. So fa
    flight's Fly is open: then the ride comes). If that fails, the map opens after 20 s. Back in spectators, `-room` or the "Briefing room"
    slot takes you in again. You sit in the middle of the front row, facing
    the screen: it's the room's pilot seat.
-4. The whiteboard has the campaign's day and time at the top and four tabs to click, each player's own. **News**, open to start with: the war so far, and what's happened since the
+4. The whiteboard has the campaign's day and time at the top and five tabs to click, each player's own. **News**, open to start with: the war so far, and what's happened since the
    server started, the latest first; while it's shut its tab counts what's new. **Packages**: those with flights to join, each with what it's for; click one to
    see its flights (the AI's too) and all their routes on the map. **Details**: click a flight, on the board or on the map, and this tab opens
    with three tabs of its own: **Overview** (what the package is for, when the flight departs, the package's flights with who's in each,
@@ -251,7 +251,8 @@ player's PC**; a player without it can't join a mission that has the room. So fa
    or Empty; stores DCS doesn't allow with what's on the other stations are left out, and counted. "> Planned loadout" puts
    it back. It goes into the session mission and the kneeboard; a flight the AI ends up flying carries the planned one. The button to commit or fly is at the bottom centre, with the time to take-off; its route is the main one on the map. The Packages tab takes you back.
    Opened by hand it shows the package that's open, else your own flight, else it asks you to select a package. **Weather**: now (the campaign's, as the next mission is built with), the runways in use where
-   you'd take off, and the next 12 hours.
+   you'd take off, and the next 12 hours. **Utility**: the war's speed, for everyone ([fast time](#fast-time)), and your own god view, if the
+   server lets you switch it (`god_view_toggle`).
    Grey flights are the AI's and ones your DCS doesn't have the module for (a package is grey if that goes for all its players' flights): you can look
    at them, not join.
    Yellow lines on the whiteboard can be clicked. Join, Commit (its lead), Fly once it's open, and Leave do what
@@ -395,16 +396,17 @@ has them from the next sortie on.
 
 ### Fast time
 
-A row of time buttons on the war map, above the map modes (client script version 32): **1x, 2x,
+On the briefing room's **Utility** tab, and as a row of buttons on the war map, above the map modes (client script version 32): **1x, 2x,
 4x, 8x, 16x** (up to `[server] max_speed`; 1 hides them). Anyone on the map can press one; it's
 one war, so it's announced to everyone ("War at 8x (Tim)") and every map refreshes. The panel's
 clock line shows `WAR 8x`, and the take-off and Fly countdowns run that much faster.
 - **Only while nothing of the war is in DCS:** no bubble observer, i.e. no player in a unit, none
-  waiting at a jet for the ride, no ghost. Then every flight and formation is the engine's, so
+  on the ride, no ghost. Players whose Fly isn't open yet don't count, committed or not: the war round their base leaves DCS meanwhile. Then every flight and formation is the engine's, so
   nothing in DCS has to keep up. Otherwise the faster buttons are greyed out and the panel says
   why ("Real time: Tim is in DCS").
 - **Back to 1x by itself** when someone gets into DCS, or when Fly opens (20 min before take-off)
-  for a flight with players seated in it, joined or committed: "skip to my flight". Announced
+  for a flight with players seated in it: "skip to my flight". For a committed one it's 2 min earlier, and the mission is loaded again at
+  the campaign's time, so the clocks in its jets are right. Announced
   ("War at real time: Fly is open for Ford 8").
 - **DCS's own clock stays at 1x**, so its sun falls behind. The engine counts how far the war ran
   ahead (`ahead_s`, saved with the campaign) and the next session mission (Commit) starts that much
@@ -590,7 +592,7 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
 | `darkroom_fov` | `80` | The darkroom camera's field of view across the screen, in degrees, for drawing on the photos (Run 77: 80 after DCS's zoom reset). |
 | `briefing_room` | `true` in `config/campaign.toml` (`false` without that file) | A 3D briefing room in every mission: see [the briefing room](#the-briefing-room). Every player needs the mod. |
 | `god_view` | `false` | The war map and kneeboards show the enemy's struck targets as they are, not as blue believes them (item 28). With `god_view_toggle`, where each player starts. |
-| `god_view_toggle` | `false` | A God view button on the war map (client script 34) switches god view for each player. |
+| `god_view_toggle` | `false` | A God view button on the war map (client script 34) and on the briefing room's Utility tab switches god view for each player. |
 
 ### Players' squadrons
 

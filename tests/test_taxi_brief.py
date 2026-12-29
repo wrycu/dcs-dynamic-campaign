@@ -1,11 +1,12 @@
 import io
+import math
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from PIL import Image
 
-from campaign import taxi_brief, taxinet
+from campaign import kneeboard, taxi_brief, taxinet
 from campaign.model import Pos
 from campaign.rides import BaseInfo
 from tests.test_session import SessionTests
@@ -111,6 +112,68 @@ class WayOutTests(unittest.TestCase):
         # each in two pieces that meet in the middle (Hatzor, Ramat David: read as one, from corner to corner)
         net = self.net(runway=(((0, 0), (0, 1500)), ((0, 1500), (0, 3000)), ((-1200, 1500), (0, 1500)), ((0, 1500), (1200, 1500))))
         self.assertEqual(sorted(e.name for e in taxi_brief.ends(net, 0.0)), ["09", "18", "27", "36"])
+
+    def test_holds_before_the_turn_onto_the_centreline(self):
+        # Ramat David's 27 (2026-12-29): the taxiway comes in line with the runway 190 m short of its end
+        w = self.way(self.net(((600, -190), (0, -190), (0, 0))), (590, -190))
+        self.assertAlmostEqual(w.hold.x, 75, delta=5)
+        self.assertEqual(round(w.hold.y), -190)
+
+    def test_the_runways_first_stretch_marked_as_a_taxiway(self):
+        """Muwaffaq Salti's 26 (2026-12-29): 250 m of the runway are a taxiway in DCS's file, 4 m short of the rest of it. The jet
+        stood at the painted line, and was told 900 ft to the hold."""
+        end = ((0, -4), (0, -250), (30, -310), (95, -330), (400, -330))                      # onto it at its real end
+        mid = ((400, -330), (400, 100), (60, 100), (0, 0))                                   # and further up
+        net = self.net(end, mid)
+        net.names = [(Pos(0, 1), "10")]
+        line, = taxi_brief.runways(net)
+        self.assertEqual(sorted(round(p.y) for p in line), [-250, 3000])
+        self.assertEqual(sorted(e.name for e in taxi_brief.ends(net, 0.0)), ["10", "27"])    # its name's where the file has its end
+        w = self.way(net, (390, -330), "10")
+        self.assertAlmostEqual(w.entry.y, -250, delta=30)
+        self.assertEqual(w.back_m, 0.0)
+        self.assertAlmostEqual(w.hold.x, 75, delta=5)
+        self.assertAlmostEqual(w.hold.y, -324, delta=5)
+
+    def test_crosses_a_runway_on_the_stretch_marked_as_a_taxiway(self):
+        rw = (((0, 0), (0, 3000)), ((0, -600), (2000, -600)))
+        net = self.net(((-200, -900), (-200, -300), (0, 0)), ((-4, -600), (-500, -600)), runway=rw)
+        w = self.way(net, (-200, -890))
+        self.assertEqual([c.name for c in w.crosses], ["18/36"])
+
+    def test_named_as_painted(self):
+        net = self.net()
+        net.names = [(Pos(0, 1), "10"), (Pos(0, 2999), "28"), (Pos(300, 500), "14")]         # the last is a stand
+        self.assertEqual(sorted(e.name for e in taxi_brief.ends(net, 0.0)), ["10", "28"])
+        rw = {"name": "11", "pos": {"x": 0.0, "y": 1500.0}, "course": -math.pi / 2}
+        taxi_brief.name_runways(net, {"runways": [rw]}, 0.0)
+        self.assertEqual(kneeboard.runway_ends(rw, 0.0), [("10", 100.0), ("28", 280.0)])
+        net.names = [(Pos(0, 1), "28"), (Pos(0, 2999), "10")]                                # the wrong way round
+        self.assertEqual(sorted(e.name for e in taxi_brief.ends(net, 0.0)), ["09", "27"])
+
+    def test_only_told_where_it_could_go_wrong(self):
+        """2026-12-29, King Hussein: five turns told, of a taxiway that bends, with one fork on it."""
+        from campaign.arrivals import directions
+        bend = ((0, -900), (0, -600), (200, -600), (200, -300))            # right... and right again: nowhere else to go
+        on = ((200, -300), (190, -200), (0, 0))                             # the fork: this one,
+        other = ((200, -300), (225, -200), (900, 0))                        # or this
+        stand = ((0, -600), (-60, -600))                                    # a stand beside the first bend
+        net = self.net(bend[:2], bend[1:], on, other, stand)
+        way = [Pos(*p) for p in (*bend, *on[1:])]
+        got = net.choices(way, pockets=False)
+        self.assertEqual([(round(m), t > 0) for m, t in got], [(800, True)])
+        words, left = directions(way, 90.0, "the hold", "", net, pockets=False)
+        self.assertEqual((words, left), ("keep right after 2,600 ft, then 1,200 ft to the hold", 0.0))
+        self.assertEqual(directions(way, 0.0, "the hold", "", net, pockets=False)[0], words)      # its lead-in's all there is
+        self.assertEqual(directions(way[:4], 90.0, "the hold", "", net, pockets=False)[0], "follow the taxiway 2,600 ft to the hold")
+        net = self.net(bend[:2], bend[1:], on, other, ((0, -600), (-900, -600)))                  # not a stand: a taxiway
+        self.assertEqual(len(net.choices(way, pockets=False)), 2)
+
+    def test_straight_past_the_turnings(self):
+        net = self.net(((200, 0), (200, 500)), ((200, 500), (200, 1500)), ((200, 500), (900, 500)), ((200, 500), (0, 500)))
+        self.assertEqual(net.choices([Pos(200, 0), Pos(200, 1500)]), [])
+        ((m, t),) = net.choices([Pos(200, 0), Pos(200, 500), Pos(900, 500)])
+        self.assertEqual((round(m), round(t)), (500, -90))
 
     def test_parallel_runways(self):
         net = self.net(runway=(((0, 0), (0, 3000)), ((800, 0), (800, 3000))))

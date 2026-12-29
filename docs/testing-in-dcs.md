@@ -3021,7 +3021,7 @@ In a real campaign, commit a flight and get in its jet.
 1. F10 > Other > Ground > **Ready to taxi**. **Look for:** the runway the kneeboard's taxi page has; a first turn that's right from where the jet faces.
 2. Taxi as told. **Look for:** each next turn told before you're at it; distances that fit; no way across grass or round a hairpin.
 3. **Say again** halfway, then take a wrong turn. **Look for:** what's left of the way; then a new way from there.
-4. At the hold short point. **Look for:** the runway given once, about 250 ft short of its centreline (is that before the painted line?); a backtrack where there is one.
+4. At the hold short point. **Look for:** the runway given once, just before the painted line; a backtrack where there is one.
 5. Another time, don't ask. **Look for:** GROUND calling 10 minutes before take-off.
 6. Coming home: the way to the stand, and the Humvee's drives. Both read the taxiways afresh since 2026-12-29 (below), so watch them once more.
 
@@ -3030,6 +3030,39 @@ we had drawn through them: routes doubled back at junctions. Crossing runways (H
 against every airfield of the three maps installed, not yet in DCS.
 
 **First try (2026-12-29, Ramat David, A-10C):** not reached. The Humvee drove, but the view stayed on the player's own jet: it was 169 m from
-where the Humvee started, which the client script took for DCS's object camera having come to it, so it never pressed F7 and F4. And DCS parked the flight 420 m from its stands (0 and 15), though it had
-called both free: it doesn't seem to take spot 0. Now (client script 54, to be installed again) that camera request, which had never worked, is gone: F7 and F4 at once, and the view must have moved, and to within 30 m; and no aircraft gets
-spot 0. **Look for:** the seat within a second or two of Fly; `is on its stand` in the server's log.
+where the Humvee started, which the client script took for DCS's object camera having come to it, so it never pressed F7 and F4. And DCS parked the flight 420 m from its stands, though it had
+called both free. Client script 54, installed since: F7 and F4 at once, without the camera request that had never worked.
+
+**Second try (2026-12-29, Ramat David, A-10C):** the view worked. The rest didn't, and is changed (server only, to be seen in DCS):
+
+- **The wrong stand again,** 53 m off. The recordings: five jets of five with two or more pieces of the ground crew's kit by their stand were put elsewhere, the one
+  with a single piece wasn't. (Not proven: on 2026-12-26 a wingman with one piece was put a mile off too, but its lead had three.) So the kit goes just before the player gets in, and is back once the jets are there. **Look for:** `is on its stand` in the log.
+- **The Humvee went through a wall and a hangar.** Its way was clean, but it took a 90 degree junction at 36 km/h, ran 15 m wide and never got back. Now it slows
+  for corners (18 km/h for that one), and is told its way again when it's 5 m off it. **Look for:** `off its line` in the log, and how it looks at the junctions.
+- **"RWY 26" is painted 27.** The names now come from DCS's taxiway file, not from today's magnetic heading; DCS's own script calls that runway "11". The
+  board and the flight page have them too.
+- **The hold short point** was on the piece in line with the runway, past the painted line. It's now before the turn onto it.
+
+**Third try (2026-12-29):** not flown: the flight was 45 minutes off, and the room had no way to speed the war up. It has now, on the whiteboard's
+**Utility** tab (run `tools.room_install` again and restart DCS). **Look for:** five tabs that fit and can be clicked; `WAR 16x` by the clock and the clock running
+that fast; back to real time by itself when Fly opens for the flight you've joined; god view on and off changing the map.
+
+**Fast time, first try (2026-12-29):** the tab worked, but 16x fell back at once ("players are at their jets"): the player had committed 45 minutes early, and
+waiting for the ride counted as being there. It doesn't now until Fly opens. **Look for:** 16x holding after Commit; `WAR 16x` till 2 min before
+Fly opens; then the mission loading again by itself, with the clock in the jet as on the kneeboard.
+
+**Fourth try (2026-12-29, King Hussein, A-10C):** fast time held, the ride was clean, the jet was on its stand (first time with the crew's kit
+taken away before getting in) and its clock right. Then the Humvee, going on to the wingman, had to turn round, and being told its way again every 4 s it crept
+through the player's jet. It pushed the jet, which counted as taxiing, so the crew left. Now it turns in a circle planned clear of everything, is told its way
+again 3 times a leg at most, and is taken away if it comes within 12 m of a jet with someone in it. **Look for:** it turning away from the nose and
+driving off; the fuel truck and cart staying till you taxi; no `too near` in the log.
+
+**The taxi itself, first try (2026-12-29, King Hussein, RWY 31):** the runway and the way were right, but five turns were told for one fork: every bend
+counted. Now only the places a jet could go wrong are told: there it's "keep left after 2,000 ft, then 1.5 nm to the hold". Home from the runway the same.
+**Look for:** nothing told where there's nowhere else to go, and nothing missing where there is.
+
+**The taxi itself, second try (2026-12-29, Muwaffaq Salti, RWY 26, F/A-18C):** worked well, the user said, but at the painted hold line GROUND still had
+900 ft to go, and the way went over the end of 13/31 without a word. DCS's file has a runway's first few hundred metres as a taxiway along its
+centreline at about half of all runway ends (up to 925 m, Beirut). That's runway now: for the hold, crossings, where a way comes onto it, the length
+and the taxi page. The hold comes out 4 m from where the jet stood. **Look for:** the runway given at the painted line; "Cross runway 13/31" from the
+same stands. Before the ride it waited a minute as a spectator with nothing said: the ride now comes before the parked aircraft, and the player's told.

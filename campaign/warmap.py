@@ -1467,8 +1467,9 @@ class WarMap:
             return self.god_view
         return self.gods.get(ucid, self.god_view)
 
-    async def _god(self, player_id: int) -> None:
-        """The god view button: this player's map switches between the truth and the side's beliefs."""
+    async def _god(self, player_id: int, show: bool = True) -> None:
+        """The god view button: this player's map switches between the truth and the side's beliefs.
+        ``show``: as _join's."""
         if not self.god_toggle:
             await self.result(player_id, "*", "God view can't be switched on this server", ok=False,
                               station=msg.Station.SERVER)
@@ -1476,9 +1477,10 @@ class WarMap:
         on = not self.god_for(player_id)
         self.gods[self.god_key(player_id)] = on
         log.info("MAP player %s: god view %s", player_id, "on" if on else "off")
-        await self.result(player_id, "*", "God view on: the map shows the truth" if on else
-                          "God view off: the map shows what we believe", ok=True, station=msg.Station.SERVER)
-        await self.send(player_id, show=True, keep_view=True)
+        text = "God view on: the map shows the truth" if on else "God view off: the map shows what we believe"
+        self._on_board(player_id, text)
+        await self.result(player_id, "*", text, ok=True, station=msg.Station.SERVER)
+        await self.send(player_id, show=show, keep_view=True)
 
     def flyable(self, player_id: int | None) -> set[str] | None:
         """The unit types a player's DCS can fly, from their client script's hello (None: not known)."""
@@ -1716,14 +1718,15 @@ class WarMap:
         else:
             await self.reply(player_id, text, msg.Precedence.IMMEDIATE if ok else msg.Precedence.FLASH)
 
-    async def _speed(self, player_id: int, n: str) -> None:
-        """A time button: the war at that speed (Engine.set_speed announces it to everyone)."""
+    async def _speed(self, player_id: int, n: str, show: bool = True) -> None:
+        """A time button: the war at that speed (Engine.set_speed announces it to everyone). ``show``: as _join's."""
         if self.time_control is None or not n.isdigit():
             return
         text = self.time_control.set_speed(int(n), who=self.pilots.get(self.ucids.get(player_id, ""), ""))
+        self._on_board(player_id, text)
         if not text.startswith(("War at", "War back")):
             await self.result(player_id, "*", text, ok=False, station=msg.Station.SERVER)
-        await self.send(player_id, show=True, keep_view=True)
+        await self.send(player_id, show=show, keep_view=True)
 
     async def _safe(self, coro: Awaitable[Any]) -> None:
         try:

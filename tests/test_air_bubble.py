@@ -114,6 +114,22 @@ class AirBubbleTests(unittest.IsolatedAsyncioTestCase):
         self.players((1000, 0), t=60)
         self.assertEqual((await self.bubble.tick()).start, [])   # once
 
+    async def test_in_fast_time_what_is_due_off_goes_without_dcs(self):
+        f = self.add(route_flight(start=StartMode.RAMP_HOT, takeoff_time=100))
+        self.players((1000, 0), t=0)
+        await self.bubble.tick()
+        self.assertEqual((f.spawn, f.state), (SpawnState.SPAWNED, FlightState.TAXI))
+        self.bubble.fast = True
+        self.bubble.observe({"players": []})
+        self.state.clock = 50
+        self.assertEqual((await self.bubble.tick()).aggregate, [])      # parked till it's due
+        self.state.clock = 110
+        self.assertEqual((await self.bubble.tick()).aggregate, ["f1"])
+        self.assertEqual((f.spawn, f.state, f.alt_m, self.sq.aircraft_ready), (SpawnState.AGGREGATED, FlightState.ENROUTE, 6000, 6))
+        here = f.pos
+        self.bubble.advance(60)
+        self.assertNotEqual(f.pos, here)                                # on its way
+
     async def test_not_held_when_nobody_is_at_its_base(self):
         f = self.add(route_flight(start=StartMode.RAMP_HOT, takeoff_time=300))
         self.players((0, 20 * NM), t=0)   # within air_spawn, not at the base

@@ -64,7 +64,8 @@ class HomeTests(unittest.IsolatedAsyncioTestCase):
             u["parking"] = term
         # The runway along y = -500, an exit from its middle to a taxiway at y = 60 along the stands.
         self.net = TaxiNet([Edge(1, 3, 1, 2, way((0, -500), (3000, -500))), Edge(2, 1, 2, 3, way((3000, -500), (3000, 60))),
-                            Edge(3, 1, 3, 4, way((3000, 60), (900, 60)))])
+                            Edge(3, 1, 3, 4, way((3000, 60), (900, 60))),
+                            Edge(4, 1, 3, 5, way((3000, 60), (4500, 60)))])        # the other way, where it turns
 
     async def fly(self):
         """In the air, both jets, its stands empty behind it."""

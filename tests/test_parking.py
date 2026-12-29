@@ -46,10 +46,6 @@ class ParkingTests(unittest.TestCase):
     def test_unmatched_spot_is_not_used(self):
         self.assertEqual(usable_spots([spot(9, 104, 150)], [OPEN], HORNET), [])
 
-    def test_never_spot_0(self):    # DCS parks the flight somewhere else (Ramat David, 2026-12-29)
-        self.assertEqual(usable_spots([spot(0, 104, 200)], [OPEN], HORNET), [])
-        self.assertEqual(usable_spots([spot(0, 104, 200)], None, None), [])
-
     def test_without_sizes_no_shelters(self):
         self.assertEqual([s["term"] for s in usable_spots(SPOTS, None, HORNET)], [3, 4])
         self.assertEqual([s["term"] for s in usable_spots(SPOTS, [OPEN], None)], [3, 4])

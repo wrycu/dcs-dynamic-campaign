@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterable
 
 from . import ride as plan_ride
-from . import drive, model_boxes, roadnet, scene, taxinet
+from . import drive, model_boxes, roadnet, scene, taxi_brief, taxinet
 from .bridge import BridgeError
 from .catalog import COUNTRY_FOR_SIDE
 from .messages import STRIP, Message, Precedence, Station
@@ -77,10 +77,15 @@ NEWEST_GAP_S = 2.0         # then this long after: F7 cycles newest first, and i
                            # garrison spawned in the same second, so F7 walked its soldiers, never the Humvee
 PARK_S = 1.5               # parked this long at a jet before its rider goes in
 CLEAR_POLL_S = 0.5         # before a player's put in, DCS is asked this often whether the flight's stands are free,
-CLEAR_WAIT_S = 3.0         # for this long after their stand-ins go, and again after the crews round them do
+CLEAR_WAIT_S = 3.0         # for this long after their stand-ins and crews go
 SPOT_WAIT_S = 30.0         # the player's jet looked for this long after that,
-SPOT_FAR_M = 30.0          # and this far from its stand, DCS parked it somewhere else
+SPOT_FAR_M = 12.0          # and this far from its stand (the next one can be 26 m off), DCS parked it somewhere else
 ENTER_S = 0.5              # in the slot this long before the client script enters the cockpit
+STRAY_M = 5.0              # the Humvee this far off its line is told the way again from where it is,
+STRAY_S = 4.0              # not sooner than this into a leg,
+STRAY_AGAIN_S = 12.0       # nor this soon after the last time (each time it starts over: every 4 s it only crept, 2026-12-29),
+STRAY_TIMES = 3            # nor more often than this on a leg
+JET_M = 12.0               # the Humvee this near the middle of a jet with someone in it is taken away at once
 POS_S = 0.25               # the Humvee's position to the riders' client scripts this often
 STUCK_S = 20.0             # not moving this long: tell the riders
 STUCK_GIVE_UP_S = 60.0     # not moving this long: on to the next stop anyway
@@ -160,6 +165,7 @@ class Ride:
     seats: frozenset[int] | None = None    # the seats whose jets it stops at; None: all the flight's
     label: str = ""                        # in the chat: "Colt 4's ride"
     pos: Pos | None = None                 # where the Humvee was last
+    hdg: float | None = None               # and the way it faced (radians)
 
     def __post_init__(self) -> None:
         self.key = self.key or self.flight_id
@@ -315,7 +321,8 @@ class Rides:
         before they get in (asked for after Run 45). A player counts while they're connected with a
         seat in a flight whose jets are in this mission and that hasn't taken off, until their own
         jet is in the mission's telemetry (``seen``: the players' unit names there), which then
-        counts instead. Not before: in Run 70 the player's slot was a jet DCS never put them in (no
+        counts instead. ``early``: Fly isn't open yet, so they don't hold the war at real time (Engine.speed_block).
+        Not before: in Run 70 the player's slot was a jet DCS never put them in (no
         module), and from the moment the ride let go nobody counted, and the bubbles emptied DCS."""
         wm = self.e.warmap
         back = [{"name": f"WAITING {h.ride.group}", "waiting": True, "pos": {"x": h.ride.pos.x, "y": h.ride.pos.y}}
@@ -334,7 +341,8 @@ class Rides:
                 j = by_seat.get(seat)
                 if pid is None or j is None or j.unit in seen:
                     continue
-                out.append({"name": f"WAITING {j.unit}", "waiting": True, "pos": {"x": j.pos.x, "y": j.pos.y}})
+                out.append({"name": f"WAITING {j.unit}", "waiting": True, "pos": {"x": j.pos.x, "y": j.pos.y},
+                            "early": not f.mid_air and self.st.clock < f.takeoff_time - FLY_OPEN_S})
         return out + back
 
     def inject(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -417,8 +425,14 @@ class Rides:
 
     async def base_at(self, name: str, jets: list[RideJet] | None = None) -> BaseInfo:
         """``base`` for an airbase by name."""
-        if name in self.bases:
-            return self.bases[name]
+        base = self.bases.get(name) or await self._read_base(name, jets)
+        ab = (getattr(self.e, "airbases", None) or {}).get(name)       # new with every mission
+        if ab is not None and base.net is not None and not ab.get("named"):
+            ab["named"] = True
+            taxi_brief.name_runways(base.net, ab, float(getattr(getattr(self.e, "scenario", None), "magvar", 0.0) or 0.0))
+        return base
+
+    async def _read_base(self, name: str, jets: list[RideJet] | None) -> BaseInfo:
         net = near = None
         if name and self.theatre:
             if self.dcs_dir is None:
@@ -788,7 +802,13 @@ class Rides:
 
     async def getting_in(self, f: Flight, seat: int) -> None:
         """A player is about to be in seat ``seat``: its stand-in goes, and, if the flight isn't in
-        DCS yet, the AI seats' too (they spawn with the first player)."""
+        DCS yet, the AI seats' too (they spawn with the first player). So does the crew's kit round the
+        flight: DCS parks a player's jet somewhere else if there's a cart beside its stand, though it
+        calls the stand free (2026-12-29: 2 or more things there, five jets of five elsewhere). The crew's
+        back once the jets are in (``check_spot``)."""
+        dressing = getattr(getattr(self.e, "session", None), "dressing", None)
+        for k in [k for k, c in dressing.crews.items() if c.flight_id == f.id] if dressing is not None else []:
+            await dressing.undress(k)
         jets = self.jets.get(f.id, [])
         first = f.spawn is not SpawnState.SPAWNED
         await self.take_down([j for j in jets if j.seat == seat or (first and j.slot is None)])
@@ -805,33 +825,26 @@ class Rides:
 
     async def clear_stands(self, f: Flight) -> None:
         """The flight's stands free in DCS before its first player goes in: DCS parks the jets somewhere
-        else if they aren't (2026-12-26: a mile from where the Humvee stopped). Its stand-ins have gone just
-        now: wait for DCS to notice, and if it still says no, the ground crews there go too."""
+        else if they aren't (2026-12-26: a mile from where the Humvee stopped). Its stand-ins and crews have
+        gone just now (``getting_in``): wait for DCS to notice."""
         jets = [j for j in self.jets.get(f.id, []) if j.term is not None]
         if not jets or f.spawn is SpawnState.SPAWNED:
             return
         loop = asyncio.get_running_loop()
-        for crews in (False, True):
-            if crews:
-                dressing = getattr(getattr(self.e, "session", None), "dressing", None)
-                keys = [k for k, c in dressing.crews.items() if c.flight_id == f.id] if dressing is not None else []
-                log.warning("RIDE %s: DCS says stands %s aren't free: clearing %d ground crews", f.callsign, busy, len(keys))
-                for k in keys:
-                    await dressing.undress(k)
-            until = loop.time() + CLEAR_WAIT_S
-            while True:
-                busy = await self.busy_stands(f, jets)
-                if not busy:
-                    log.info("RIDE %s: stands %s %s", f.callsign, [j.term for j in jets],
-                             "free" if busy is not None else "not known to be free")
-                    return
-                if loop.time() >= until:
-                    break
-                await asyncio.sleep(CLEAR_POLL_S)
+        until = loop.time() + CLEAR_WAIT_S
+        while True:
+            busy = await self.busy_stands(f, jets)
+            if not busy:
+                log.info("RIDE %s: stands %s %s", f.callsign, [j.term for j in jets],
+                         "free" if busy is not None else "not known to be free")
+                return
+            if loop.time() >= until:
+                break
+            await asyncio.sleep(CLEAR_POLL_S)
         log.warning("RIDE %s: stands %s still aren't free: DCS may park its jets elsewhere", f.callsign, busy)
 
     async def check_spot(self, f: Flight, seat: int, pid: int) -> None:
-        """Where DCS put the player's jet, against its stand: logged, and the player told if it's elsewhere."""
+        """Where DCS put the player's jet, against its stand: logged, and the player told if it's elsewhere. Then its crew's back."""
         jet = next((j for j in self.jets.get(f.id, []) if j.seat == seat), None)
         if jet is None or not f.client_group:
             return
@@ -856,6 +869,9 @@ class Rides:
                             at.x, at.y, far, jet.term, jet.pos.x, jet.pos.y)
                 await self.reply(pid, f"DCS parked {jet.unit} {far / 1852:.1f} nm from its stand: the taxi page starts "
                                       "from the wrong place", Precedence.FLASH, Station.OPS)
+            dressing = getattr(getattr(self.e, "session", None), "dressing", None)
+            if dressing is not None and f.dcs_group and f.spawn is SpawnState.SPAWNED:
+                await dressing.dress_flight(f)
             return
 
     def done_with(self, f: Flight) -> None:
@@ -1176,6 +1192,7 @@ class Rides:
         stop_no, todo = 0, list(legs)
         while todo:
             leg = todo.pop(0)
+            space = way.space
             if not await self.still_clear(base, jets, leg, way.space.clear):
                 if leg.jet is None:
                     break      # everyone's out: it needn't go anywhere
@@ -1187,6 +1204,7 @@ class Rides:
                 names = [self.stop_name(r, f, j) for j in order]
                 await self.draw_way(r.key, side, todo)
                 leg = todo.pop(0)
+                space = way.space
             what = jets[leg.jet].unit if leg.jet is not None else "away"
             if leg.jet is not None:
                 after = names[stop_no + 1] if stop_no + 1 < len(names) else None
@@ -1195,8 +1213,14 @@ class Rides:
                 stop_no += 1
             else:
                 await self.announce(r, f"{r.label}: all pilots dropped off; the Humvee heads off.")
+            if stop_no + (leg.jet is None) > 1 and r.pos is not None and r.hdg is not None:   # from a jet: it may face the wrong way
+                turned = await asyncio.to_thread(drive.turn_round, space, r.pos, r.hdg, leg.points)
+                if turned is None:
+                    log.info("RIDE %s has no room to turn round for %s: it goes no farther", r.group, what)
+                    break
+                leg = plan_ride.Leg(leg.to, turned, leg.jet)
             await self.retry("set_route", {"group": r.group, "points": drive.waypoints(leg.points, speed)})
-            if not await self.drive_leg(r, leg, what, speed):
+            if not await self.drive_leg(r, leg, what, speed, space, [j for j in jets if j.seat in {x.seat for x in r.riders.values() if x.dropped}]):
                 break
             if leg.jet is not None:
                 await self.at_jet(r, f, jets[leg.jet])
@@ -1247,6 +1271,7 @@ class Rides:
             return None
         u = as_list(g["units"])[0]
         r.pos = Pos(float(u["pos"]["x"]), float(u["pos"]["y"]))
+        r.hdg = math.radians(float(u["hdg"])) if isinstance(u.get("hdg"), (int, float)) else None
         for rider in list(r.riders.values()):
             if not rider.dropped and rider.viewing:
                 await self.rpc(rider.pid, "campaignRidePos", {"x": u["pos"]["x"], "y": u["pos"]["y"],
@@ -1254,15 +1279,17 @@ class Rides:
                                                               "spd": u.get("spd")})
         return u
 
-    async def drive_leg(self, r: Ride, leg: plan_ride.Leg, what: str, speed: float) -> bool:
-        """Until the Humvee is at the end of the leg (or stuck for good, or far too long). False if
-        it's gone."""
+    async def drive_leg(self, r: Ride, leg: plan_ride.Leg, what: str, speed: float, space: drive.Space | None = None,
+                        taken: Iterable[RideJet] = ()) -> bool:
+        """Until the Humvee is at the end of the leg (or stuck for good, or far too long). False if it mustn't go on: too near one
+        of the jets ``taken`` (someone's in them). ``space``: to turn round in, if it has to get back to its line."""
         loop = asyncio.get_running_loop()
         began = last_move = warned = loop.time()
         tracked = began - TRACK_S
         limit = LEG_SLACK * leg.length / max(speed, 0.5) + LEG_SLACK_S
         halted_m = halted_near(leg.length)
         last: Pos | None = None
+        told, times = began - STRAY_AGAIN_S + STRAY_S, 0
         while True:
             u = await self.send_pos(r)
             if u == {}:
@@ -1278,6 +1305,20 @@ class Rides:
                 tracked = now
                 r.debug["track"].append([what, round(now - began, 1), round(here.x, 1), round(here.y, 1)])
             to_go = _dist(here, leg.to)
+            off = plan_ride.off_way(here, leg.points) if len(leg.points) > 1 else 0.0
+            if near := [j.unit for j in taken if _dist(here, j.pos) < JET_M]:
+                log.warning("RIDE %s is too near %s at x %.0f y %.0f: taken away", r.group, near[0], here.x, here.y)
+                save_debug(r)
+                return False
+            if off > STRAY_M and to_go > ARRIVE_M and now - told >= STRAY_AGAIN_S and times < STRAY_TIMES:
+                told, times = now, times + 1
+                back = drive.rejoin(here, leg.points)
+                if space is not None and r.hdg is not None:
+                    back = await asyncio.to_thread(drive.turn_round, space, here, r.hdg, back)
+                log.info("RIDE %s is %.0f m off its line at x %.0f y %.0f: %s", r.group, off, here.x, here.y,
+                         "back to it" if back else "no room to turn back to it")
+                if back:
+                    await self.retry("set_route", {"group": r.group, "points": drive.waypoints(back, speed)})
             if to_go <= ARRIVE_M or (to_go <= halted_m and now - last_move >= HALTED_S):
                 log.info("RIDE %s at %s: %.0f m from the stop%s after %.0f s", r.group, what, to_go,
                          "" if to_go <= ARRIVE_M else f" (halted {now - last_move:.0f} s)", now - began)

@@ -5,7 +5,7 @@ The way home (campaign/arrivals.py) the other way round, for each player's jet o
 1. **Ready to taxi**: its player asks (F10 > Other > Ground); GROUND gives the runway in use, the wind, the way there along DCS's own
    taxiways, the runways to cross, and to hold short. Nobody asks: GROUND calls them ``LATE_CALL_S`` before take-off, not sooner
    than ``SETTLE_S`` after they got in.
-2. **On the way**: the next few turns at a time, as the jet gets to them; astray, the way from there.
+2. **On the way**: only where it could go wrong (TaxiNet.choices), a few at a time as the jet gets to them; astray, the way from there.
 3. **At the hold**: the runway's theirs when it's clear, with the backtrack if there's one, and the take-off time.
 
 The runway and the way are the kneeboard's taxi page's (campaign/taxi_brief.py). ``request`` is what a player can ask, whichever way they
@@ -190,7 +190,7 @@ class Departures:
     async def _clear(self, d: Departure) -> None:
         """The clearance, from where it is."""
         d.way_at = self.e.model_t or 0.0
-        words, d.told_to = directions(d.way, d.hdg, "the hold", "")
+        words, d.told_to = directions(d.way, d.hdg, "the hold", "", await self._net(d), pockets=False)
         cross = [c for c in d.out.crosses if _off(c.pos, d.way) <= CLEAR_M]      # those still ahead
         over = "".join(f" {'Taxi along' if c.along else 'Cross'} runway {c.name}." for c in cross)
         log.info("GROUND %s: runway %s: %s", d.unit, d.runway.name, words)
@@ -204,7 +204,7 @@ class Departures:
                 d.phase = "hold"
                 await self._say(d, self._at_hold(d), SHORT_TEXT_S)
             elif d.told_to and length(rest) <= d.told_to:   # round the last turn it was told of
-                words, d.told_to = directions(rest, None, "the hold", "")
+                words, d.told_to = directions(rest, None, "the hold", "", await self._net(d), pockets=False)
                 await self._say(d, f"{words}.", WAY_TEXT_S)
             return
         if (self.e.model_t or 0.0) - d.way_at < AGAIN_S:
