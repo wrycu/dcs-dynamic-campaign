@@ -1,0 +1,260 @@
+"""Players' jets home again (campaign/arrivals.py, backlog item 70)."""
+import math
+import unittest
+from types import SimpleNamespace
+
+from campaign import arrivals as ar
+from campaign.air import _Live
+from campaign.bubble import Observer
+from campaign.model import AirframeState, FlightState, Pos, SpawnState
+from campaign.rides import BaseInfo
+from campaign.taxinet import Edge, TaxiNet
+from tests import test_dressing as td
+
+
+def way(*pts):
+    return [Pos(float(x), float(y)) for x, y in pts]
+
+
+class WordsTests(unittest.TestCase):
+    def test_turns_with_their_distances(self):
+        w = way((0, 0), (300, 0), (300, 600), (900, 600), (900, 640))    # north, right, left, right into the stand
+        self.assertEqual(ar.directions(w, 0.0), ("right after 1,000 ft, left after 2,000 ft, right after 2,000 ft into the stand", 0.0))
+
+    def test_a_curve_of_short_pieces_is_one_turn(self):
+        bend = [(200 + 60 * math.sin(a), 60 - 60 * math.cos(a)) for a in (i * math.pi / 16 for i in range(9))]
+        w = way((0, 0), *bend, (260, 500))
+        self.assertEqual(len(ar.turns(w)[0]), 1)
+        self.assertIn("right after", ar.directions(w, 0.0)[0])
+
+    def test_a_wiggle_isnt_told(self):
+        w = way((0, 0), (300, 0), (330, 11), (900, 11))
+        self.assertEqual(ar.directions(w, 0.0)[0], "ahead 3,000 ft to the stand")
+
+    def test_the_first_turn_is_from_the_way_the_jet_faces(self):
+        w = way((0, 0), (900, 0))
+        self.assertTrue(ar.directions(w, 90.0)[0].startswith("left, then"))
+        self.assertTrue(ar.directions(w, 180.0)[0].startswith("it's behind you, turn round"))
+
+    def test_only_the_next_few_turns(self):
+        pts, x, y = [(0, 0)], 0, 0
+        for i in range(8):
+            x, y = (x + 300, y) if i % 2 == 0 else (x, y + 300)
+            pts.append((x, y))
+        text, left = ar.directions(way(*pts), 0.0)
+        self.assertEqual(text.count("after"), ar.TURNS)
+        self.assertTrue(text.endswith("more when you're there"))
+        self.assertAlmostEqual(left, 8 * 300 - ar.TURNS * 300, delta=20)
+
+
+class HomeTests(unittest.IsolatedAsyncioTestCase):
+    """Uzi 4-1 home at "Base": its squadron parked in a row, a runway to the west, a taxiway between."""
+    tearDown = td.DressingTests.tearDown
+    mission = td.DressingTests.mission
+    parked = td.DressingTests.parked
+
+    def setUp(self):
+        td.DressingTests.setUp(self)
+        self.e.settings.server.ground_crew = True
+        self.e.airbase_pos = lambda name: Pos(1000.0, 0.0)
+        self.e.model_t = 100.0
+        self.e.air_bubble = SimpleNamespace(observers=[Observer(Pos(1000.0, 0.0))])
+        for u, term in zip(self.e.client_groups[0]["units"], (31, 32)):
+            u["parking"] = term
+        # The runway along y = -500, an exit from its middle to a taxiway at y = 60 along the stands.
+        self.net = TaxiNet([Edge(1, 3, 1, 2, way((0, -500), (3000, -500))), Edge(2, 1, 2, 3, way((3000, -500), (3000, 60))),
+                            Edge(3, 1, 3, 4, way((3000, 60), (900, 60)))])
+
+    async def fly(self):
+        """In the air, both jets, its stands empty behind it."""
+        await self.s.on_mission()
+        f = self.f
+        f.airframes = self.sq.take(2)
+        f.state, f.spawn, f.dcs_group = FlightState.EGRESS, SpawnState.SPAWNED, "Uzi 4 BAI"
+        names = ["Uzi 4-1", "Uzi 4-2"]
+        self.e.air._name_client(f, "Uzi 4 BAI", names)
+        self.e.air.client.add(f.id)
+        self.e.air.live[f.id] = _Live(names=names, spawned_at=0.0, started_at=None, dead=set(), landed=set(), shutdown=set(),
+                                      took_off=True, frames=list(f.airframes))
+        self.s.rides.done_with(f)
+        self.s.rides.bases["Base"] = BaseInfo(self.net)
+        self.frame = f.airframes[0]
+        self.e.calls.clear()
+
+    def at(self, x, y, spd=8.0, hdg=0.0, name="Uzi 4-1"):
+        self.e.players = [{"name": name, "pos": {"x": x, "y": y}, "spd": spd, "hdg": hdg, "player": "Viper"}]
+
+    def event(self, kind, name="Uzi 4-1", x=1500.0, y=-500.0, **more):
+        d = {"kind": kind, "unit": {"name": name, "group": "Uzi 4 BAI", "player": "Viper", "pos": {"x": x, "y": y}}, **more}
+        self.s.on_event(d)
+        self.e.air.on_event(d)
+
+    def texts(self):
+        return [d["text"] for d in self.mission("message") if d["audience"] == "group:Uzi 4 BAI"]
+
+    async def land(self):
+        await self.fly()
+        self.event("land", place="Base")
+        self.at(2000, -500, spd=60)
+        await self.s.tick()
+
+    async def test_nothing_is_said_while_it_rolls_fast(self):
+        await self.land()
+        self.assertEqual(self.texts(), [])
+
+    async def test_it_gets_the_stand_it_left_and_its_crew(self):
+        await self.land()
+        self.at(2800, -500)
+        await self.s.tick()
+        a = self.s.arrivals.jets["Uzi 4-1"]
+        self.assertEqual(a.spot.term, 31)
+        (text,) = self.texts()
+        self.assertIn("where you left from", text)
+        self.assertIn("Clear the runway", text)
+        mark = next(d for d in self.mission("draw") if d["shape"] == "mark")
+        self.assertEqual((mark["pos"], mark["audience"]), ({"x": 1000.0, "y": 0.0}, "group:Uzi 4 BAI"))
+        crew = [d["static"] for d in self.mission("spawn_static") if d["static"]["name"].startswith("st:crew_bai2_arrival_1#")]
+        self.assertIn("Soldier M4", [c["type"] for c in crew])
+        for c in crew:   # nobody where the wings go
+            self.assertGreater(math.hypot(c["x"] - 1000, c["y"]), 8.0, c)
+
+    async def test_the_way_once_off_the_runway(self):
+        await self.land()
+        self.at(2990, -500)
+        await self.s.tick()
+        await self.s.tick()
+        self.assertEqual(len(self.texts()), 1)        # still on it
+        self.at(3000, -300, hdg=90.0)
+        await self.s.tick()
+        self.assertEqual(len(self.texts()), 2)
+        self.assertIn("right after 1,200 ft", self.texts()[1])
+        lines = [i for d in self.mission("draw_batch") for i in d["items"]]
+        self.assertTrue(lines)
+        self.assertEqual({i["audience"] for i in lines}, {"coalition:blue"})
+        await self.s.tick()
+        self.assertEqual(len(self.texts()), 2)        # once
+
+    async def test_another_way_when_it_strays(self):
+        await self.land()
+        self.at(2990, -500)
+        await self.s.tick()
+        self.at(3000, -300, hdg=90.0)
+        await self.s.tick()
+        self.at(3200, 60)
+        await self.s.tick()
+        self.assertEqual(len(self.texts()), 2)        # not again so soon
+        self.e.model_t += 60
+        await self.s.tick()
+        self.assertIn("from there to your stand", self.texts()[-1])
+
+    async def test_down_the_crew_takes_it_and_the_marks_go(self):
+        await self.land()
+        self.at(2800, -500)
+        await self.s.tick()
+        self.at(1002, 1, spd=0)
+        self.e.groups = {"Uzi 4 BAI": [("Uzi 4-1", 1002.0, 1.0)]}
+        self.event("engine_shutdown", x=1002.0, y=1.0)
+        await self.s.tick()
+        self.assertTrue(self.texts()[-1].startswith("CREW CHIEF: Uzi 4-1, we have the jet. Fuel, weapons and checks"))
+        self.assertIn(ar.MARK_ID, [i for d in self.mission("undraw") for i in d["ids"]])
+        self.assertNotIn("crew_bai2_arrival_1", self.s.dressing.crews)
+        self.assertIn("crew_bai2_home_1", self.s.dressing.crews)
+        n = len(self.texts())
+        await self.s.tick()
+        self.assertEqual(len(self.texts()), n)
+
+    async def test_a_hurt_jet_goes_to_repair(self):
+        await self.land()
+        self.at(1002, 1, spd=0)
+        await self.s.tick()
+        self.sq.hurt(self.frame, 0.25)
+        self.event("engine_shutdown", x=1002.0, y=1.0)
+        await self.s.tick()
+        self.assertIn("is hurt: about 14 hours to repair it", self.texts()[-1])
+
+    async def test_its_aircraft_stays_where_it_stopped(self):
+        await self.land()
+        self.at(2800, -500)
+        await self.s.tick()
+        self.at(1002, 1, spd=0)
+        self.event("engine_shutdown", x=1002.0, y=1.0)
+        await self.s.tick()
+        # The whole flight is home, its players still in their jets: not parked a second time.
+        self.sq.home(self.f.airframes, self.w.state.clock)
+        self.f.state = FlightState.LANDED
+        await self.s.tick()
+        line = self.s.dressing.lines["blue_sq"]
+        self.assertNotIn(self.frame, [s.airframe for s in line.spots if s.static])
+        self.e.players = []                            # the player leaves it
+        for _ in range(ar.GONE_TICKS):
+            await self.s.tick()
+        spot = next(s for s in line.spots if s.airframe == self.frame)
+        self.assertEqual((spot.term, spot.crew_set), (31, "fuelling"))
+        self.assertIs(self.sq.airframe(self.frame).state, AirframeState.TURNING)
+        self.assertEqual(self.s.arrivals.jets, {})
+        # It flies again: its spot's anyone's.
+        a = self.sq.airframe(self.frame)
+        a.state, a.stand = AirframeState.FLYING, None
+        await self.s.dressing.tick()
+        self.assertEqual(self.s.dressing.kept, {})
+
+    async def test_the_last_player_gone_its_there_next_time(self):
+        await self.land()
+        self.at(1002, 1, spd=0)
+        await self.s.tick()
+        self.event("engine_shutdown", x=1002.0, y=1.0)
+        self.sq.home(self.f.airframes, self.w.state.clock)
+        self.f.state = FlightState.LANDED
+        self.e.players, self.e.air_bubble.observers = [], []
+        for _ in range(ar.GONE_TICKS):
+            await self.s.tick()
+        self.assertEqual(self.parked(), [])            # nobody near: the line's put away
+        self.assertEqual(self.sq.airframe(self.frame).stand, ("Base", 31))
+
+    async def test_the_stand_of_a_flight_still_flying_is_kept_free(self):
+        await self.fly()
+        self.assertEqual(self.s.arrivals.held("Base"), {31, 32})
+        self.assertEqual(self.s.arrivals.given("Base"), set())
+        self.f.spawn = SpawnState.AGGREGATED
+        self.assertEqual(self.s.arrivals.held("Base"), set())
+
+    async def test_a_taken_stand_means_another_near_its_squadron(self):
+        self.e.spots += [td.spot(60, 5000.0, 0.0)]
+        await self.fly()
+        self.e.spots = [s for s in self.e.spots if s["term"] in (18, 60)]
+        self.event("land", place="Base")
+        self.at(5200, -500)                            # nearest to 60, its squadron by 18
+        await self.s.tick()
+        self.assertEqual(self.s.arrivals.jets["Uzi 4-1"].spot.term, 18)
+        self.assertNotIn("where you left from", self.texts()[0])
+
+    async def test_a_touch_and_go_gives_it_up(self):
+        await self.land()
+        self.at(2800, -500)
+        await self.s.tick()
+        self.event("takeoff")
+        self.assertEqual(self.s.arrivals.jets, {})
+        self.assertEqual(self.s.arrivals.given("Base"), set())
+
+    async def test_an_ai_flights_landing_isnt_ours(self):
+        await self.fly()
+        self.s.on_event({"kind": "land", "place": "Base", "unit": {"name": "fl:cap1#1", "pos": {"x": 0, "y": 0}}})
+        self.assertEqual(self.s.arrivals.jets, {})
+
+    async def test_an_ai_jet_stays_where_it_stopped(self):
+        await self.s.on_mission()
+        ai = self.w.flight("cap1", "blue_sq", FlightState.LANDED, takeoff=self.w.state.clock)
+        ai.airframes = self.sq.take(2)
+        n = ai.airframes[0]
+        self.e.air.live["cap1"] = _Live(names=["fl:cap1#1", "fl:cap1#2"], spawned_at=0.0, started_at=None, dead=set(),
+                                        landed={"fl:cap1#1", "fl:cap1#2"}, shutdown=set(), took_off=True, frames=list(ai.airframes))
+        self.s.on_event({"kind": "engine_shutdown", "unit": {"name": "fl:cap1#1", "pos": {"x": 1000.0 + 30 * 8, "y": 104.0}}})
+        await self.s.dressing.tick()                   # it stopped on spot 18
+        self.assertEqual(self.s.dressing.kept, {("blue_sq", n): ("Base", 18)})
+        self.sq.home(ai.airframes, self.w.state.clock)
+        await self.s.dressing.tick()
+        self.assertEqual(next(s.term for s in self.s.dressing.lines["blue_sq"].spots if s.airframe == n), 18)
+
+
+if __name__ == "__main__":
+    unittest.main()

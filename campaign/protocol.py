@@ -47,6 +47,7 @@ class Op:
     SET_ROUTE = "set_route"
     SET_TASK = "set_task"
     SET_COMMAND = "set_command"
+    SET_OPTION = "set_option"
     DRAW = "draw"
     UNDRAW = "undraw"
     SMOKE = "smoke"
@@ -70,6 +71,7 @@ class EventKind:
     UNIT_REMOVED = "unit_removed"    # removed by DCS because its player left it (not a kill)
     KILL = "kill"                    # kill credit (S_EVENT_KILL)
     HIT = "hit"                      # throttled; statics and scenery only
+    STRUCK = "struck"                # a ground unit hit by an aircraft (throttled per group)
     SHOT = "shot"                    # a ground unit fired a missile at an aircraft (throttled per unit)
     IMPACT = "impact"                # an aircraft's bomb landed by an airfield
     SCENERY_DESTROYED = "scenery_destroyed"

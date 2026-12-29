@@ -283,6 +283,27 @@ the whiteboard (`PUSH 14:35` at the RV), and in the flight's details. AI flights
 OPS says "push" when it's time, and tells them when the package waits for somebody (them included), with the new time, or
 goes without them. The kneeboard keeps the first times. `tools/push_test.py` shows it in DCS: [testing](testing-in-dcs.md), last section.
 
+### Home again
+
+A players' jet that lands is looked after until its player leaves it (`campaign/arrivals.py`, backlog item 70):
+
+- Once it's slow, GROUND gives it a stand: the one it left from if that's free, else one near its flight or its squadron. It's marked on the
+  F10 map for its group, and a ground crew comes out to it, clear of the wings, one of them beyond the stand to wave the jet in.
+- Off the runway, GROUND gives the way there along DCS's own taxiways, the next few turns at a time, and draws it on the F10 map (the whole
+  side sees the line: DCS can't draw one for a group). Taken another way, the jet gets the way from there.
+- Shut down, the crew chief takes it: how long its turnaround or repair will be, and the fuelling crew comes. Nothing about how the sortie went.
+- When the player leaves the jet, the squadron's own aircraft of that number stands on the same spot, being turned round. AI jets are
+  parked where they stopped too.
+
+Nothing of the campaign's parks on a stand that's been given out, or that a players' flight in the air left from. DCS's AI picks its own parking, so it may
+still take one. `tools/home_test.py` shows it from a 10 nm final.
+
+### Over a battle
+
+Our troops talk to players' flights within 10 nm of a battle they're in (`campaign/reactions.py`, backlog item 68; the rules are in
+[ground war](ground-war.md)): where the enemy is from them, that they saw an attack go in, that the enemy has stopped or is turning back, that they're losing.
+Hit them and they say so at once. They never say what an attack destroyed. `tools/battle_test.py` stages one.
+
 ### Diverts
 
 Something urgent can come up while a flight is in the air (`campaign/diverts.py`, backlog item 24). Once a minute the campaign looks for:

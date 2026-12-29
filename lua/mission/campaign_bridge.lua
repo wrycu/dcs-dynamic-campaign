@@ -30,6 +30,7 @@ local defaults = {
   retain = 2000,             -- sent messages kept for replay after a reconnect
   max_lines = 200,           -- inbound lines handled per pump
   max_bytes = 256 * 1024,    -- outbound bytes written per pump
+  struck_throttle = 5.0,     -- seconds between reports of the same ground group hit from the air
   hit_throttle = 1.0,        -- seconds between forwarded hits on the same target
   shot_throttle = 10.0,      -- seconds between forwarded shots by the same ground unit
 }
@@ -244,6 +245,7 @@ local B = {
   spawned = {},     -- campaign group name -> true
   dead = {},        -- unit/static/scenery name -> true (dedupe DEAD / UNIT_LOST / CRASH)
   suppressed = {},  -- group name -> true while being despawned (ignore its loss events)
+  struck_last = {}, -- group name -> model time of its last "struck"
   hit_last = {},    -- target name -> model time of last forwarded hit
   shot_last = {},   -- ground unit name -> model time of its last forwarded shot (item 28)
   left = {},        -- unit name -> model time a player left it (slot change / disconnect)
@@ -555,6 +557,20 @@ local event_map = {
   end,
   [E.S_EVENT_HIT] = function(e)
     local t = describe(e.target)
+    if t and t.category == "unit" and t.group then   -- a ground formation hit from the air: it reacts (backlog item 68)
+      local ground, air = false, false
+      pcall(function() ground = e.target:getDesc().category == Unit.Category.GROUND_UNIT end)
+      pcall(function()
+        local c = e.initiator:getDesc().category
+        air = c == Unit.Category.AIRPLANE or c == Unit.Category.HELICOPTER
+      end)
+      local last = B.struck_last[t.group]
+      if ground and air and not (last and now() - last < cfg.struck_throttle) then
+        B.struck_last[t.group] = now()
+        emit("struck", { target = t, shooter = describe(e.initiator) })
+      end
+      return
+    end
     if not t or not t.name or (t.category ~= "static" and t.category ~= "scenery") then return end
     local last = B.hit_last[t.name]
     if last and now() - last < cfg.hit_throttle then return end
@@ -985,6 +1001,11 @@ function commands.set_command(d)
     cmd.params.unitId = u:getID()
   end
   controller_of(d.group):setCommand(cmd)
+end
+
+-- An AI option of a group (AI.Option.<Air|Ground>.id): how it takes fire, its alarm state.
+function commands.set_option(d)
+  controller_of(d.group):setOption(d.id, d.value)
 end
 
 function commands.set_task(d)

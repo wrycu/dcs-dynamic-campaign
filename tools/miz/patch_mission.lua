@@ -247,7 +247,7 @@ if pc then
   g.groupId, u.unitId = gmax + 1, umax + 1
   g.name, u.name = pc.name, pc.name .. "-1"
   g.x, g.y, u.x, u.y = pc.x, pc.y, pc.x, pc.y
-  u.alt, u.speed, u.heading, u.skill = 0, 0, 0, "Client"
+  u.alt, u.speed, u.heading, u.psi, u.skill = 0, 0, 0, 0, "Client"
   u.parking, u.parking_id = nil, nil
   g.uncontrolled, g.lateActivation = false, nil
   g.route = { points = { [1] = {
@@ -302,6 +302,7 @@ for gi, cg in ipairs(params.client_groups or {}) do
     end
     u.unitId, u.name, u.skill = umax + i, spec.name, spec.skill
     u.x, u.y, u.alt, u.speed, u.heading = spec.x or cg.x, spec.y or cg.y, spec.alt or 0, spec.speed or 0, spec.heading or 0
+    u.psi = -u.heading   -- as the Mission Editor writes it; a client starting in the air flies this, not heading
     if spec.alt then u.alt_type = "BARO" end   -- an air start (test aid: [server] air_start)
     u.parking, u.parking_id = spec.parking, nil
     if spec.payload then u.payload = spec.payload end

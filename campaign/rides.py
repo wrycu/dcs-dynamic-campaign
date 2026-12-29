@@ -649,10 +649,13 @@ class Rides:
     async def base(self, f: Flight, jets: list[RideJet] | None = None) -> BaseInfo:
         """The flight's airbase's taxiways: DCS's file for the network at the airbase (or its
         ``jets``), whatever it's named (taxinet.find)."""
-        name = self.airbase(f)
+        return await self.base_at(self.airbase(f), jets)
+
+    async def base_at(self, name: str, jets: list[RideJet] | None = None) -> BaseInfo:
+        """``base`` for an airbase by name."""
         if name in self.bases:
             return self.bases[name]
-        net = None
+        net = near = None
         if name and self.theatre:
             if self.dcs_dir is None:
                 from tools.extract_theater import DCS_DIR

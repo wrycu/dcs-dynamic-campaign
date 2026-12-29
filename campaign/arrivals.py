@@ -1,0 +1,427 @@
+"""Home again: from the landing roll to the jet left on its stand (backlog item 70).
+
+A players' jet that lands at one of the airfields is looked after to the end, each by itself:
+
+1. **Slow enough to listen** (``SLOW_MS``): GROUND gives it a stand. The one it left from if that's free
+   (its ground crew knows it), else the free one its type fits nearest its flight's others, or its squadron's parked
+   aircraft. The stand is marked on the F10 map for its group, and its ground crew comes out: a crewman
+   beyond it, waving the jet in, the rest beside it, clear of the wings (ground_crew.py "arrival").
+2. **Off the runway**: the way there, the next few turns (``TURNS``) at a time as it gets to them, along DCS's own taxiways (taxinet.py), and drawn on the F10 map
+   (for its side: DCS can't draw a line for one group). Somewhere else than the way it was given: the way from there.
+3. **Shut down**: the crew's word about what's next for the jet (its turnaround, or repairs), the fuelling crew round it
+   wherever it stands (Dressing.crew_home), and the marks go.
+4. **The player leaves it**: DCS takes the jet away, and the squadron's own aircraft of that number is parked on the
+   same spot in its place (Dressing.kept), turning round as it does.
+
+While the player is still in the jet, its airframe isn't parked anywhere else (``sitting``), and nothing else of the
+campaign's takes a stand it has given out, or the one a flight still flying left from (``held``). DCS's own AI parks where it likes.
+
+How the sortie went is never said here: players judge that themselves (item 57).
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import math
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from . import ride as plan_ride
+from .bridge import BridgeError
+from .catalog import COUNTRY_FOR_SIDE
+from .model import MINOR_DAMAGE, REPAIR_S_PER_DAMAGE, TURNAROUND_S, FlightState, Pos, SpawnState
+from .seats import seat_name
+from .taxi_brief import runways
+from .taxinet import TaxiNet, simplify
+
+if TYPE_CHECKING:
+    from .dressing import Dressing, Spot
+    from .server import Engine
+
+log = logging.getLogger("campaign")
+
+SLOW_MS = 18.0            # 35 kt: rolling out, a hand free for the map
+CLEAR_M = 45.0            # this far from every runway's centre line: off it
+AT_FIELD_M = 6000.0       # a landing without a place's name: at an airfield this close
+ON_STAND_M = 20.0         # a jet this close to a spot is on it
+ASTRAY_M = 70.0           # this far from the way it was given: the way from here instead
+AGAIN_S = 20.0            # at least this long between two ways (DCS's clock)
+GONE_TICKS = 3            # its player out of the telemetry this many times: they've left it
+TURN_DEG = 40.0           # a bend sharper than this is a turn to tell
+WIGGLE_M, BEND_M = 12.0, 60.0
+AHEAD_M = 40.0            # the way a jet sets off: this far along
+ABOUT_DEG = 130.0         # the way starts behind the jet
+TURNS = 4                 # this many told at a time
+LAST_M = 90.0             # a turn this near the end is the one into the stand
+MARK_ID, LINE_ID = 6200, 6600   # marks and lines on the F10 map: these plus the jet's place
+LINE_MAX = 30             # lines for one jet's way, at most
+PLACES = 40
+STAND_TEXT_S, WAY_TEXT_S, CREW_TEXT_S = 25, 40, 25
+FT, NM = 0.3048, 1852.0
+COLOR = [1.0, 0.75, 0.1, 0.9]
+POINTS = ("north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west")
+
+
+def _d(a: Pos, b: Pos) -> float:
+    return math.hypot(a.x - b.x, a.y - b.y)
+
+
+def _brg(a: Pos, b: Pos) -> float:
+    return math.degrees(math.atan2(b.y - a.y, b.x - a.x)) % 360
+
+
+def _turn(a: float, b: float) -> float:
+    """From heading ``a`` to ``b``: -180 to 180, right positive."""
+    return (b - a + 180) % 360 - 180
+
+
+def _off(p: Pos, way: list[Pos]) -> float:
+    """How far ``p`` is from the way."""
+    def one(a: Pos, b: Pos) -> float:
+        dx, dy = b.x - a.x, b.y - a.y
+        t = max(0.0, min(1.0, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy or 1.0)))
+        return math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy)
+    return min((one(a, b) for a, b in zip(way, way[1:])), default=math.inf)
+
+
+def feet(m: float) -> str:
+    """A distance on the ground: "400 ft", "1.2 nm"."""
+    return f"{m / NM:.1f} nm" if m >= 0.95 * NM else f"{max(100, round(m / FT / 100) * 100):,} ft"
+
+
+def turns(way: list[Pos]) -> tuple[list[tuple[float, float]], float]:
+    """The way's turns, (how far along it, degrees: right positive), and its length. DCS's taxiways bend in many short
+    pieces and wiggle: wiggles under WIGGLE_M go first, then bends the same way within BEND_M of each other are one."""
+    pts = simplify(way, WIGGLE_M)
+    bends: list[list[tuple[float, float]]] = []
+    at = 0.0
+    for a, b, c in zip(pts, pts[1:], pts[2:]):
+        at += _d(a, b)
+        t = _turn(_brg(a, b), _brg(b, c))
+        if bends and at - bends[-1][-1][0] <= BEND_M and t * bends[-1][-1][1] > 0:
+            bends[-1].append((at, t))
+        else:
+            bends.append([(at, t)])
+    found = [(sum(x * abs(t) for x, t in b) / (sum(abs(t) for _, t in b) or 1.0), sum(t for _, t in b)) for b in bends]
+    return [(x, t) for x, t in found if abs(t) >= TURN_DEG], length(pts)
+
+
+def rest_of(way: list[Pos], p: Pos) -> list[Pos]:
+    """The way from ``p`` on, from the point of it nearest."""
+    i = min(range(len(way) - 1), key=lambda i: _off(p, way[i:i + 2]))
+    return [p, *way[i + 1:]]
+
+
+def length(way: list[Pos]) -> float:
+    return sum(_d(a, b) for a, b in zip(way, way[1:]))
+
+
+def directions(way: list[Pos], heading: float | None) -> tuple[str, float]:
+    """The way in words, for a jet at its start facing ``heading`` (degrees true), as far as the next TURNS turns: "left,
+    right after 1,200 ft, left after 600 ft into the stand"; and how much of the way is left after them (0: all told)."""
+    if len(way) < 2:
+        return "", 0.0
+    found, total = turns(way)
+    left = 0.0
+    if len(found) > TURNS:
+        found = found[:TURNS]
+        left = total - found[-1][0]
+    ahead = next((p for p in way[1:] if _d(way[0], p) >= AHEAD_M), way[-1])
+    first = _turn(heading, _brg(way[0], ahead)) if heading is not None else 0.0
+    parts = []
+    if abs(first) >= ABOUT_DEG:
+        parts.append("it's behind you, turn round")
+    elif abs(first) >= TURN_DEG:
+        parts.append("right" if first > 0 else "left")
+    at = 0.0
+    into = False
+    for d, t in found:
+        gap = d - at
+        side = "right" if t > 0 else "left"
+        into = not left and total - d <= LAST_M
+        parts.append((f"{side} after {feet(gap)}" if gap >= 50 else f"then {side}") + (" into the stand" if into else ""))
+        at = d
+    if left:
+        parts.append("more when you're there")
+    elif not into:
+        parts.append(f"{'ahead' if not parts else 'then'} {feet(total - at)} to the stand")
+    return ", ".join(parts), left
+
+
+@dataclass
+class Arrival:
+    """One players' jet, from its landing till its player has left it."""
+    unit: str                         # its name in DCS ("Uzi 4-1"), which is what it's called
+    group: str
+    flight_id: str
+    seat: int
+    squadron_id: str
+    type: str
+    airbase: str
+    frame: int | None = None          # its airframe
+    phase: str = "landed"             # "landed", "taxi" (it has its stand), "down" (shut down)
+    spot: Spot | None = None
+    heading: float = 0.0              # of an aircraft parked there (radians)
+    way: list[Pos] = field(default_factory=list)
+    way_at: float = -math.inf         # when it was given (DCS's clock)
+    told_to: float = 0.0              # told as far as this much of the way being left
+    pos: Pos | None = None
+    missing: int = 0
+    place: int = 0                    # its marks' ids
+    drawn: int = 0                    # lines on the map
+    marked: bool = False
+    said_down: bool = False
+
+    @property
+    def key(self) -> str:
+        return f"crew_{self.flight_id}_arrival_{self.seat}"
+
+
+class Arrivals:
+    """Owned by the Dressing's Session; ticks just before the Dressing."""
+
+    def __init__(self, engine: Engine, dressing: Dressing) -> None:
+        self.e, self.dressing = engine, dressing
+        self.jets: dict[str, Arrival] = {}                 # unit -> it
+        self.starts: dict[str, tuple[str, str, int]] = {}  # unit -> (its flight, airbase, the spot it left from)
+
+    @property
+    def st(self):
+        return self.e.state
+
+    # ---------- what the rest asks ----------
+
+    def sitting(self, sq_id: str) -> set[int]:
+        """The squadron's airframes whose players are home but still in them: there already, not to be parked again."""
+        return {a.frame for a in self.jets.values() if a.squadron_id == sq_id and a.frame is not None}
+
+    def given(self, airbase: str) -> set[int]:
+        """The stands given out there."""
+        return {a.spot.term for a in self.jets.values() if a.spot is not None and a.airbase == airbase}
+
+    def held(self, airbase: str) -> set[int]:
+        """The stands not to park anything on: given out, or left by a players' flight that's still flying."""
+        out = self.given(airbase)
+        for unit, (fid, at, term) in self.starts.items():
+            f = self.st.flights.get(fid)
+            if at == airbase and unit not in self.jets and f is not None and f.spawn is SpawnState.SPAWNED:
+                out.add(term)
+        return out
+
+    # ---------- inputs ----------
+
+    def on_mission(self) -> None:
+        """A new mission: nobody in it has landed; where its players' jets are parked."""
+        self.jets = {}
+        rides = self.dressing.rides
+        self.starts = {}
+        for fid, jets in rides.jets.items():
+            f = self.st.flights.get(fid)
+            for j in jets:
+                if f is not None and j.term is not None:
+                    self.starts[j.unit] = (fid, rides.airbase(f), int(j.term))
+
+    def on_event(self, data: dict[str, Any]) -> None:
+        kind, unit = data.get("kind"), data.get("unit") or {}
+        name = str(unit.get("name") or "")
+        if kind == "land":
+            self._landed(name, unit, data.get("place"))
+            return
+        a = self.jets.get(name)
+        if a is None:
+            return
+        if kind == "engine_shutdown":
+            a.phase = "down"
+        elif kind in ("takeoff", "unit_killed"):   # a touch and go; or it's a wreck
+            self._drop(a)
+
+    def _landed(self, name: str, unit: dict[str, Any], place: Any) -> None:
+        who = self.e.air.ident(name)
+        f = self.st.flights.get(who[0]) if who else None
+        if f is None or not who[1] or f.id not in self.e.air.client or name in self.jets or not unit.get("player"):
+            return
+        p = unit.get("pos")
+        airbase = self._airbase(place, Pos(float(p["x"]), float(p["y"])) if isinstance(p, dict) else None)
+        if airbase is None:
+            log.info("HOME %s landed, but not at an airfield", name)
+            return
+        live = self.e.air.live.get(f.id)
+        used = {a.place for a in self.jets.values()}
+        sq = self.st.squadrons[f.squadron_id]
+        self.jets[name] = Arrival(name, str(unit.get("group") or f.client_group or f.dcs_group), f.id, who[1], sq.id,
+                                  sq.aircraft_type, airbase, self.e.air._frame(live, name) if live is not None else None,
+                                  place=next((i for i in range(PLACES) if i not in used), 0))
+        log.info("HOME %s landed at %s", name, airbase)
+
+    def _airbase(self, place: Any, pos: Pos | None) -> str | None:
+        fields = {n: Pos(float(ab["pos"]["x"]), float(ab["pos"]["y"])) for n, ab in (self.e.airbases or {}).items()
+                  if not ab.get("category") and isinstance(ab.get("pos"), dict)}
+        if place in fields:
+            return str(place)
+        near = min(fields, key=lambda n: _d(fields[n], pos), default=None) if pos is not None else None
+        return near if near is not None and _d(fields[near], pos) <= AT_FIELD_M else None
+
+    # ---------- the tick ----------
+
+    async def tick(self) -> None:
+        now = {str(p.get("name")): p for p in self.e.players if isinstance(p, dict) and isinstance(p.get("pos"), dict)}
+        for a in list(self.jets.values()):
+            p = now.get(a.unit)
+            if p is None:
+                a.missing += 1
+                if a.missing >= GONE_TICKS:
+                    await self._left(a)
+                continue
+            a.missing, a.pos = 0, Pos(float(p["pos"]["x"]), float(p["pos"]["y"]))
+            hdg = float(p["hdg"]) if isinstance(p.get("hdg"), (int, float)) else None
+            if a.phase == "landed" and float(p.get("spd") or 0.0) <= SLOW_MS:
+                await self._give(a)
+            elif a.phase == "taxi":
+                await self._guide(a, hdg)
+            elif a.phase == "down" and not a.said_down:
+                await self._down(a)
+
+    async def _net(self, a: Arrival) -> TaxiNet | None:
+        return (await self.dressing.rides.base_at(a.airbase)).net
+
+    async def _give(self, a: Arrival) -> None:
+        """Its stand, told and marked, and the crew out to it."""
+        a.phase = "taxi"
+        a.spot = await self._stand(a)
+        if a.spot is None:
+            log.info("HOME no stand free for %s at %s", a.unit, a.airbase)
+            await self._say(a, "no stand to give you: park where there's room.", STAND_TEXT_S)
+            return
+        s = a.spot
+        h = plan_ride.parked_heading(await self._net(a), s.pos)
+        a.heading = h if h is not None else 0.0
+        where = f"{feet(_d(a.pos, s.pos))} {POINTS[round(_brg(a.pos, s.pos) / 45) % 8]} of you"
+        mine = self.starts.get(a.unit)
+        back = ", where you left from" if mine is not None and mine[1:] == (a.airbase, s.term) else ""
+        log.info("HOME %s: stand %s (spot %d) at %s", a.unit, s.name or "?", s.term, a.airbase)
+        await self._say(a, f"welcome back. {f'Stand {s.name}' if s.name else 'Your stand'}{back}: {where}, marked on the F10 map.\n"
+                           "Clear the runway when you can.", STAND_TEXT_S)
+        a.marked = True
+        await self._call("draw", {"id": MARK_ID + a.place, "audience": f"group:{a.group}", "shape": "mark", "read_only": True,
+                                  "pos": {"x": s.pos.x, "y": s.pos.y}, "text": f"{a.unit}: stand {s.name or ''}".rstrip()})
+        d, sq = self.dressing, self.st.squadrons[a.squadron_id]
+        d.outlines[a.key] = d.jet_outline(a.type, s.pos, a.heading, taxis=True)
+        await d.dress(a.key, a.type, s.pos, a.heading, "arrival", COUNTRY_FOR_SIDE[sq.side])
+
+    async def _stand(self, a: Arrival) -> Spot | None:
+        """The one it left from, else the free one nearest its flight's others, its squadron's aircraft, or itself."""
+        d = self.dressing
+        jets = [j.pos for js in d.rides.jets.values() for j in js]
+        mine = self.starts.get(a.unit)
+        own = mine[2] if mine is not None and mine[1] == a.airbase else None
+        try:
+            spots = await d.spots_for(a.airbase, a.type, jets, (self.held(a.airbase) | set(d.reserved(a.airbase))) - {own})
+        except (BridgeError, asyncio.TimeoutError, KeyError, TypeError, ValueError) as e:
+            log.warning("HOME no parking known at %s: %s", a.airbase, e)
+            return None
+        spots = [s for s in spots if s.term != own or own not in self.given(a.airbase)]
+        if not spots:
+            return None
+        if (left := next((s for s in spots if s.term == own), None)) is not None:
+            return left
+        near = [b.spot.pos for b in self.jets.values() if b is not a and b.flight_id == a.flight_id and b.airbase == a.airbase and b.spot]
+        line = d.lines.get(a.squadron_id)
+        if not near and line is not None and line.airbase == a.airbase:
+            near = [s.pos for s in line.spots if s.static and not s.wreck]
+        c = Pos(sum(p.x for p in near) / len(near), sum(p.y for p in near) / len(near)) if near else a.pos
+        return min(spots, key=lambda s: _d(s.pos, c))
+
+    async def _guide(self, a: Arrival, hdg: float | None) -> None:
+        """Off the runway: the way to its stand; again if it's gone another way."""
+        if a.spot is None or _d(a.pos, a.spot.pos) <= ON_STAND_M:
+            return
+        t = self.e.model_t or 0.0
+        if a.way and _off(a.pos, a.way) <= ASTRAY_M:
+            rest = rest_of(a.way, a.pos)
+            if a.told_to and length(rest) <= a.told_to:   # round the last turn it was told of
+                words, a.told_to = directions(rest, None)   # it's in that turn now
+                await self._say(a, f"{words}.", WAY_TEXT_S)
+            return
+        if t - a.way_at < AGAIN_S:
+            return
+        net = await self._net(a)
+        if net is None or not net.edges or any(_off(a.pos, [p, q]) < CLEAR_M for p, q in runways(net)):
+            return
+        try:
+            way = net.route(a.pos, a.spot.pos)
+        except ValueError:
+            return
+        again, a.way, a.way_at = bool(a.way), way, t
+        words, a.told_to = directions(way, hdg)
+        log.info("HOME %s: %s: %s", a.unit, "another way" if again else "the way", words)
+        await self._say(a, f"{'from there' if again else 'taxi'} to {f'stand {a.spot.name}' if a.spot.name else 'your stand'}: {words}.",
+                        WAY_TEXT_S)
+        await self._draw(a)
+
+    async def _down(self, a: Arrival) -> None:
+        """Shut down: the crew has it from here."""
+        a.said_down = True
+        await self._clear(a)
+        sq = self.st.squadrons.get(a.squadron_id)
+        frame = sq.airframe(a.frame) if sq is not None and a.frame is not None else None
+        if not self._at_home(a) or frame is None:
+            text = "we have the jet. Welcome back."
+        elif frame.damage >= MINOR_DAMAGE:
+            h = (TURNAROUND_S + frame.damage * REPAIR_S_PER_DAMAGE) / 3600
+            text = f"we have the jet. {sq.tail(frame.n)} is hurt: about {f'{h / 24:.0f} days' if h >= 36 else f'{h:.0f} hours'} to repair it. Welcome back."
+        else:
+            text = f"we have the jet. Fuel, weapons and checks: {sq.tail(frame.n)} flies again in {TURNAROUND_S / 3600:.0f} hours. Welcome back."
+        await self._say(a, text, CREW_TEXT_S, who="CREW CHIEF")
+
+    async def _left(self, a: Arrival) -> None:
+        """Its player is out of it, and DCS has taken it away: the squadron's aircraft stands there instead."""
+        self.jets.pop(a.unit, None)
+        self.starts.pop(a.unit, None)
+        await self._clear(a)
+        f = self.st.flights.get(a.flight_id)
+        if a.pos is None or a.frame is None or not self._at_home(a) or f is None or f.state is FlightState.LOST:
+            return
+        await self.dressing.keep(a.squadron_id, a.frame, a.airbase, a.pos)
+
+    def _at_home(self, a: Arrival) -> bool:
+        sq = self.st.squadrons.get(a.squadron_id)
+        return sq is not None and self.e.dcs_airbase(sq.base_id) == a.airbase
+
+    # ---------- to DCS ----------
+
+    async def _call(self, op: str, data: dict[str, Any]) -> None:
+        try:
+            await self.e.mission_call(op, data)
+        except (BridgeError, asyncio.TimeoutError) as e:   # they've left, or DCS has stopped
+            log.warning("HOME %s failed: %s", op, e)
+
+    async def _say(self, a: Arrival, text: str, seconds: int, who: str = "GROUND") -> None:
+        await self._call("message", {"audience": f"group:{a.group}", "text": f"{who}: {a.unit}, {text}", "duration": seconds})
+
+    async def _draw(self, a: Arrival) -> None:
+        """The way on the F10 map: thinned until it's few enough lines."""
+        tol, pts = 4.0, a.way
+        while len(pts) - 1 > LINE_MAX:
+            pts, tol = simplify(a.way, tol), tol * 2
+        side = self.st.squadrons[a.squadron_id].side.name.lower()
+        ids = LINE_ID + a.place * LINE_MAX
+        n, was = len(pts) - 1, a.drawn
+        a.drawn = n
+        await self._call("draw_batch", {"items": [
+            {"id": ids + i, "audience": f"coalition:{side}", "shape": "line", "from": {"x": p.x, "y": p.y}, "to": {"x": q.x, "y": q.y},
+             "color": COLOR} for i, (p, q) in enumerate(zip(pts, pts[1:]))]})
+        if was > n:
+            await self._call("undraw", {"ids": [ids + i for i in range(n, was)]})
+
+    async def _clear(self, a: Arrival) -> None:
+        """Its marks off the map, and the crew that waited for it off the stand."""
+        ids = [LINE_ID + a.place * LINE_MAX + i for i in range(a.drawn)] + ([MARK_ID + a.place] if a.marked else [])
+        a.drawn, a.marked = 0, False
+        if ids:
+            await self._call("undraw", {"ids": ids})
+        await self.dressing.undress(a.key)
+        self.dressing.outlines.pop(a.key, None)
+
+    def _drop(self, a: Arrival) -> None:
+        self.jets.pop(a.unit, None)
+        self.e.background(self._clear(a))

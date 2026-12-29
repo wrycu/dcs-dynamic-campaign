@@ -17,7 +17,7 @@ mission = {
                                             ["action"] = "From Parking Area" } } },
       ["units"] = { [1] = {
         ["unitId"] = 1, ["name"] = "Player-1", ["type"] = "FA-18C_hornet", ["skill"] = "Client",
-        ["x"] = 0, ["y"] = 0, ["callsign"] = { [1] = 1, [2] = 1, [3] = 1, ["name"] = "Enfield11" },
+        ["x"] = 0, ["y"] = 0, ["heading"] = 3.0454, ["psi"] = -3.0454, ["callsign"] = { [1] = 1, [2] = 1, [3] = 1, ["name"] = "Enfield11" },
         ["datalinks"] = { ["Link16"] = {
           ["network"] = { ["donors"] = { [1] = { ["missionUnitId"] = 1 } },
                           ["teamMembers"] = { [1] = { ["missionUnitId"] = 1 } } },
@@ -101,13 +101,16 @@ local f = assert(loadfile(arg[1])); f()
 for _, c in pairs(mission.coalition.blue.country) do for _, g in pairs((c.plane or {}).group or {}) do
   local p = g.route.points[1]
   print("P", p.type, p.action, p.x, p.y, p.alt, p.speed, tostring(p.airdromeId), #g.route.points)
-  for _, u in ipairs(g.units) do print("U", u.x, u.y, u.alt, u.speed, tostring(u.parking)) end
+  for _, u in ipairs(g.units) do print("U", u.x, u.y, u.alt, u.speed, tostring(u.parking), u.heading, u.psi) end
 end end
 """)
             out = subprocess.run(["luajit", str(check), str(t / "mission")], capture_output=True, text=True, check=True)
             rows = [line.split("\t") for line in out.stdout.strip().splitlines()]
             self.assertEqual(rows[0], ["P", "Turning Point", "Turning Point", "50000", "20000", "1829", "150", "nil", "2"])
-            (_, x1, y1, a1, s1, p1), (_, x2, y2, a2, s2, p2) = rows[1:]
+            (_, x1, y1, a1, s1, p1, h1, psi1), (_, x2, y2, a2, s2, p2, _, psi2) = rows[1:]
+            self.assertAlmostEqual(float(h1), math.pi / 2, places=4)
+            for psi in (psi1, psi2):     # a client in the air flies psi: not the template jet's (home test, 2026-12-28)
+                self.assertAlmostEqual(float(psi), -math.pi / 2, places=4)
             self.assertEqual((x1, y1, a1, s1, p1), ("50000", "20000", "1829", "150", "nil"))
             self.assertEqual((a2, s2, p2), ("1829", "150", "nil"))
             self.assertLess(float(y2), 20_000)   # heading east: the wingman behind (west), and to the right (south)

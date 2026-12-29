@@ -93,6 +93,7 @@ Each event's `data.kind` is one of the following. Unit and object descriptors lo
 | `birth` | `unit`, `place` |
 | `takeoff` / `land` | `unit`, `place` (airbase name); `land` also `health` (life against full life, 0 to 1) |
 | `engine_shutdown` | `unit` |
+| `struck` | `target`, `shooter` (a ground unit hit by an aircraft; at most every 5 s per group) |
 | `unit_killed` | `unit` (also with `heading`, radians, where DCS still knows it). DEAD, UNIT_LOST and CRASH merged, once per unit life (player slots reuse unit names). Not sent for despawns or `remove_static`. |
 | `unit_removed` | `unit`, `reason` (`player_left`). DCS deletes an aircraft when its player changes slot or disconnects, and fires loss events for it. The bridge reports this instead of `unit_killed`/`pilot_dead`, unless the pilot had ejected. Whether the airframe is lost is campaign policy. |
 | `kill` | `killer`, `victim`, `weapon`: kill credit. It may arrive before or after the matching `unit_killed`. |
@@ -156,6 +157,7 @@ From Python: `await bridge.call("mission", "despawn_group", {"group": "gu:2f9a"}
 | `remove_static` | `name` | `{removed}` |
 | `set_route` | `group`, `points` (DCS route points) | – |
 | `set_task` | `group`, `task`, `push?` | – |
+| `set_option` | `group`, `id`, `value` (an AI option, e.g. 8: scatter under fire for so many seconds, 9: alarm state) | – |
 | `set_command` | `group`, `command` (a DCS command table, e.g. `{"id": "Start", "params": {}}` to start an uncontrolled flight), `unit` (optional: that unit's DCS id goes in `command.params.unitId`, e.g. for a tanker's `ActivateBeacon`) | – |
 | `draw` | `id` (number, owned by the engine), `audience`, `shape`, plus the shape's fields (see below) | – |
 | `draw_batch` | `items`: a list of `draw` data | `{drawn, ms}` (ms of real time DCS took) |

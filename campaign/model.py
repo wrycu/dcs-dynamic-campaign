@@ -530,6 +530,11 @@ class GroundUnit:
     # it's taking supply to, and how much (of that formation's supply, 0 to 1), less what's lost.
     convoy_for: str | None = None
     load: float = 0.0
+    # A garrison's light flak and MANPADS while its place is at the front (campaign/front_ad.py): what of its
+    # composition they are, when they were last made up to strength (0: none), and how many of those types it had before.
+    kit: dict[str, int] = field(default_factory=dict)
+    kit_at: float = 0.0
+    kit_base: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass

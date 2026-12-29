@@ -25,12 +25,22 @@ end: battles ringed, moving formations with a line to where they're going) and `
   infantry is mixed: a fifth anti-tank, a tenth machine guns, the rest riflemen. Red's are AK
   riflemen and paratroopers and RPG gunners (DCS has no red machine-gunner), with BTR-80s and
   ZU-23s. Blue's are M4 riflemen and M249 gunners (DCS has no blue anti-tank soldier), with
-  armed Humvees. No MANPADS yet (backlog item 8). A side that takes an
+  armed Humvees. MANPADS only at the front (below). A side that takes an
   objective leaves a small garrison of its own. A garrison is a formation (role `GARRISON`,
   order `HOLD`) that never moves. It stands round the edge of its town in 3–8 strongpoints, each
   a mix of infantry and vehicles, facing out. It spawns in DCS like any other, but only within
   8 nm of a player (`garrison_spawn_nm`, [bubble](bubble.md)): there are 121 of them, about 3,500
   vehicles in all.
+- **Flak at the front** (`campaign/front_ad.py`). A town or airbase next to the enemy's ground gets a front kit on top of its garrison: for red, two to
+  four light guns (ZU-23s, gun trucks, now and then an S-60), and about two thirds of the places one or two Igla teams; blue's are lighter, with Stingers.
+  A place new to the front gets it 3 h later; losses are made up a day after; it leaves when the front moves on. Red's tank (T-55), mechanised and
+  artillery battalions have a ZU-23 truck each (new campaigns): soldiers on foot would slow a column down. The kneeboard's target page and
+  a flight's details name the front places near its route, not which have missiles; a launch seen is news. The front is only a few links, so it's
+  about three red towns at a time.
+- **Under players' eyes** (backlog item 68). A formation in DCS is judged as it loses vehicles, not at the next hour, by the same rules: its morale falls,
+  and it breaks below 60% strength or 35% morale, turning back by road (one still on its way to attack too). An attack that loses 12% within
+  10 minutes stops for 10 minutes. In DCS every formation scatters under fire; one hit from the air goes on alert with its neighbours (not the SAM
+  sites), and tanks and mechanised infantry mostly pop white smoke (`campaign/reactions.py`).
 - **Town edges.** The map layer has no town outlines, so the edge is estimated from the town's
   size (priority, from its buildings): 500, 750 or 1,000 m from the centre; 1,500 m for an
   airbase.

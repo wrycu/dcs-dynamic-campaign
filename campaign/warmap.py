@@ -48,6 +48,7 @@ from .bubble import strength
 from .catalog import THREAT_RANGE_M, flight_cruise_ms, flyable_types, module_for, threat_range
 from .combat import SAM_LAUNCHERS, sam_class
 from .debrief import DEBRIEF_VERSION
+from .front_ad import low_places, low_text
 from .intel import STORES, Intel
 from .model import (CampaignState, Flight, FlightState, GroundOrder, GroundRole, GroundUnit, ObjectiveType, Pos,
                     Side, SpawnState, Theater, Waypoint)
@@ -991,6 +992,8 @@ class Picture:
                 threats = self._route_threats(gid, pts)
                 infos[f.id] = self._flight_info(f, sq, target) + \
                     f"\nAir defence on the route: {threats or 'none known'}"
+                if low := low_text(low_places(self.st, self.th, self.side, pts)):
+                    infos[f.id] += f"\n{low}"
                 if len(plan) >= 2:   # its route, white, with the time at each waypoint
                     self.objects.append({"kind": "line", "points": [xy(p) for p, _, _ in plan], "color": WHITE,
                                          "style": "solid2", "info": infos[f.id], "select": gid, "groups": [gid]})

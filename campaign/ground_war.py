@@ -51,6 +51,7 @@ from typing import Any, Awaitable, Callable
 from . import combat, damage, industry, variety
 from .bubble import strength
 from .combat import Fighter
+from .front_ad import FrontAD
 from .model import (AirframeState, Battle, CampaignState, GroundOrder, GroundRole, GroundUnit, Link, ObjectiveDef, ObjectiveType,
                     Pos, Side, SpawnState, Theater)
 
@@ -77,6 +78,7 @@ CONVOY_EVERY_H = 6           # a formation away from its supply gets a supply co
 CONVOY_MIN_M = 10_000        # ...when its source is further than this; nearer, it's resupplied each hour as before
 CONVOY_MIN_LOAD = 0.02       # a column carries at least this much, or it doesn't go
 CONVOY_TYPES = {Side.BLUE: {"M 818": 4, "M978 HEMTT Tanker": 1}, Side.RED: {"Ural-375": 4, "ATZ-10": 1}}
+STALL_LOSS, STALL_S = 0.12, 600.0   # an attack in DCS that loses this share this quickly stops for as long
 OFF_ROAD_FACTOR = 1.4        # a link without a DCS road route: this times the straight line
 MANEUVER = {GroundRole.ARMOR, GroundRole.MECH, GroundRole.INFANTRY, GroundRole.ARTILLERY}
 FRONTLINE = {GroundRole.ARMOR, GroundRole.MECH, GroundRole.INFANTRY}   # take a defensive post
@@ -84,14 +86,14 @@ STATIC_ROLES = {GroundRole.SAM, GroundRole.AAA}
 
 # Local troops holding towns and airbases (DCS types). Infantry is a mix: riflemen, anti-tank
 # (RPG) and machine guns. DCS has no red machine-gunner nor blue anti-tank soldier, so those go to
-# riflemen. MANPADS are left out for now (backlog item 8: how to mix them in).
+# riflemen. MANPADS only at the front, with light flak (campaign/front_ad.py).
 @dataclass(frozen=True)
 class GarrisonTypes:
     rifle: str
     rifle2: str | None     # a second rifleman type, for variety (red: paratroopers)
     at: str | None         # anti-tank
     mg: str | None         # machine gun
-    manpads: str           # not in garrisons yet
+    manpads: str           # at the front only (campaign/front_ad.py)
     apc: str | None
     gun: str | None        # AA gun emplacement
 
@@ -337,6 +339,13 @@ class GroundWar:
         self.call = call
         self.next_command = 0.0
         self.routed: dict[str, tuple] = {}   # unit id -> the DCS route last sent to its group
+        self.front_ad = FrontAD(self)        # light flak and MANPADS at the front
+        # Formations in DCS, judged as they take their losses (``_live``, backlog item 68).
+        self.was: dict[str, int] = {}        # unit id -> its vehicles when last looked at
+        self.lost: dict[str, list[tuple[float, float]]] = {}   # unit id -> (when, share of its full strength) lost lately
+        self.halted: dict[str, float] = {}   # an attack stopped by its losses: until when
+        self.stopped: set[str] = set()       # DCS groups told to stop
+        self.on_turn: Callable[[GroundUnit, str, str], None] = lambda u, at, how: None   # "stalled", "broken": who, at what
         for u in state.ground_units.values():
             if not u.full:
                 u.full = strength(u)
@@ -346,22 +355,26 @@ class GroundWar:
                 # Saved before garrisons stood on the edge: site them again on the next spawn.
                 u.ring_m = edge_m(self.objs[u.location_id])
                 u.sited, u.spots = False, []
-            if u.role is GroundRole.GARRISON and u.spawn is SpawnState.AGGREGATED:
+            if u.role is GroundRole.GARRISON and u.spawn is SpawnState.AGGREGATED and not u.kit:
                 _mix_old_garrison(u)
 
     # ---------- System ----------
 
     def export(self) -> dict[str, Any]:
-        return {"next_command": self.next_command}
+        return {"next_command": self.next_command, "front_ad": self.front_ad.export()}
 
     def restore(self, data: dict[str, Any]) -> None:
         self.next_command = float(data.get("next_command", 0.0))
+        self.front_ad.restore(data.get("front_ad") or {})
 
     def on_hello(self, hello, new_run: bool) -> None:
         self.routed.clear()
+        if new_run:
+            self.was, self.lost, self.halted = {}, {}, {}
+            self.stopped.clear()
 
     def on_event(self, data: dict[str, Any]) -> None:
-        pass
+        self.front_ad.on_event(data)
 
     def bridges(self) -> None:
         """The bridges down now (item 15): their roads cut; formations on a cut road turn back."""
@@ -397,13 +410,87 @@ class GroundWar:
         else:
             log.info("WAR %s", text)
 
+    # ---------- formations in DCS, as they take their losses ----------
+
+    def _live(self) -> None:
+        """A formation in DCS loses vehicles there, whoever kills them: its morale falls and it breaks by the rules of
+        an hour of fighting out of DCS (combat.ground_hour), but there and then, where players see it. An attacker that
+        loses STALL_LOSS within STALL_S stops for as long before it goes on."""
+        cfg, now = combat.GroundConfig(), self.state.clock
+        for u in sorted(self.units(), key=lambda u: u.id):
+            if u.role not in FRONTLINE or u.spawn is not SpawnState.SPAWNED:
+                self.was.pop(u.id, None)
+                self.halted.pop(u.id, None)
+                continue
+            n = strength(u)
+            before = self.was.get(u.id, n)
+            self.was[u.id] = n
+            if n >= before:
+                continue
+            share = (before - n) / (u.full or before)
+            u.morale = max(0.0, u.morale - cfg.morale_per_loss * share)
+            late = [(t, s) for t, s in self.lost.get(u.id, []) if now - t < STALL_S] + [(now, share)]
+            self.lost[u.id] = late
+            defending = u.battle is not None and self.owner(u.battle) is u.side
+            attacking = (u.battle is not None and not defending) or (bool(u.route) and u.order is GroundOrder.ATTACK)
+            if not attacking and not defending:
+                continue
+            at = u.battle or u.route[-1]
+            if n / (u.full or n) < cfg.break_strength or u.morale < cfg.break_morale:
+                self._break(u, at)
+            elif attacking and sum(s for _, s in late) >= STALL_LOSS:
+                if u.id not in self.halted:
+                    log.info("WAR %s stops under fire near %s", u.name, self.oname(at))
+                    self.on_turn(u, at, "stalled")
+                self.halted[u.id] = now + STALL_S
+
+    def _break(self, u: GroundUnit, at: str) -> None:
+        self.halted.pop(u.id, None)
+        ours = u.side is Side.BLUE    # the enemy's losses are for the players to judge (item 57): our troops say what they see
+        log.info("WAR %s breaks near %s (%d of %d vehicles, morale %.0f%%)", u.name, self.oname(at), strength(u), u.full, 100 * u.morale)
+        self.on_turn(u, at, "broken")
+        b = self.state.battles.get(u.battle or "")
+        if b is not None:
+            self._retreat(u, b, quiet=not ours)
+            if u.side is b.attacker and not any(v.battle == at or (v.route and v.route[-1] == at) for v in self.units(b.attacker)):
+                self.notify(f"{self.side_name(b.attacker)} attack on {self.oname(at)} fails")
+                self._end_battle(b)
+            return
+        frm, nxt = u.leg_from, u.route[0]      # on its way there: back along the road
+        if frm is None or self.owner(frm) is not u.side or u.leg_from not in self.g.adj.get(nxt, {}):
+            return
+        u.leg_m = max(0.0, self.g.length(frm, nxt) - u.leg_m)
+        u.leg_from, u.route = nxt, [frm]
+        u.order, u.order_target, u.rest_until = GroundOrder.RETREAT, frm, self.state.clock + REST_S
+        if ours:
+            self.notify(f"{u.name} turns back to {self.oname(frm)} ({strength(u)} vehicles left)")
+
+    async def _halts(self) -> None:
+        """Tells DCS which groups stop, and which go on."""
+        want = {u.dcs_group for uid, until in self.halted.items() if until > self.state.clock
+                and (u := self.state.ground_units.get(uid)) is not None and u.dcs_group}
+        there = {u.dcs_group for u in self.state.ground_units.values() if u.dcs_group}
+        for uid in [k for k, until in self.halted.items() if until <= self.state.clock]:
+            del self.halted[uid]
+        self.stopped &= there
+        for group in sorted(want ^ self.stopped):
+            try:
+                await self.call("set_command", {"group": group, "command": {"id": "StopRoute", "params": {"value": group in want}}})
+            except Exception as e:  # noqa: BLE001 - tried again on the next tick
+                log.warning("stopping %s failed: %s", group, e)
+                continue
+            (self.stopped.add if group in want else self.stopped.discard)(group)
+
     def advance(self, t0: float, t1: float) -> None:
         t = t0
+        if self.front_ad.since is None:   # a new war, or one from before there was any
+            self.front_ad.hour()
         while t < t1:
             step = min(t1 - t, 300.0)
             self.bridges()
             self._move(step)
             self._deploy()
+            self._live()
             self._undefended()
             t += step
             if math.floor(t / HOUR_S) > math.floor((t - step) / HOUR_S):
@@ -415,6 +502,7 @@ class GroundWar:
     async def tick(self) -> None:
         if self.call is None:
             return
+        await self._halts()
         for u in self.state.ground_units.values():
             if u.spawn is not SpawnState.SPAWNED or not u.dcs_group:
                 self.routed.pop(u.id, None)
@@ -723,6 +811,7 @@ class GroundWar:
         self._convoys(hour)
         self._replace()
         self._disband()
+        self.front_ad.hour()
 
     def _fight(self, at: str, rng: random.Random) -> None:
         b = self.state.battles[at]
@@ -861,7 +950,7 @@ class GroundWar:
         enemy = [o for o in self.g.adj if self.owner(o) is b.attacker]
         dest = max(options, key=lambda n: min((self.dist(n, e) for e in enemy), default=0.0))
         self.order(u, [u.location_id or b.at, dest], GroundOrder.RETREAT)
-        self.notify(f"{u.name} retreats from {self.oname(b.at)} to {self.oname(dest)}")
+        (log.info if quiet else self.notify)(f"{u.name} retreats from {self.oname(b.at)} to {self.oname(dest)}")
 
     def _capture(self, oid: str, side: Side) -> None:
         st = self.state

@@ -53,6 +53,7 @@ from .camps import Camps
 from .damage import Damage
 from .depots import Depots
 from .darkroom import Darkroom
+from .arrivals import Arrivals
 from .dressing import Dressing
 from .warmap import Picture
 from .wrecks import Wrecks
@@ -217,6 +218,8 @@ class Session:
         self.loaded_file = ""
         self.rides = Rides(engine)
         self.dressing = Dressing(engine, self.rides)   # the squadron parked round the jets (item 49)
+        self.arrivals = Arrivals(engine, self.dressing)   # players' jets home again: a stand, the way, their crew (item 70)
+        self.dressing.arrivals = self.arrivals
         self.works = BaseWorks(engine, self.rides)     # camps, towers, fuel and ammunition at bases near players (item 43)
         self.camps = Camps(engine)                     # each formation's camp near players (item 44)
         self.depots = Depots(engine)                   # each army depot's yard near players (item 44)
@@ -676,6 +679,7 @@ class Session:
             await self.rides.on_mission(groups, [f for f in self.committed() if f.slots and not f.mid_air])
         except Exception as e:  # noqa: BLE001 - stand-ins and rides are extras: Fly still works without them
             log.warning("RIDE setup failed: %s", e)
+        self.arrivals.on_mission()
         try:
             await self.dressing.on_mission()
         except Exception as e:  # noqa: BLE001 - dressing is an extra too
@@ -751,6 +755,7 @@ class Session:
         """A Client unit of a committed flight is born: the flight is in DCS."""
         self.rides.on_event(data)   # F10 marks mapping where rides start
         self.dressing.on_event(data)   # a parked aircraft destroyed
+        self.arrivals.on_event(data)   # a players' jet landed, shut down
         self.works.on_event(data)      # a base's works hit: its stores
         self.camps.on_event(data)      # a formation's camp hit: its supply
         self.depots.on_event(data)     # a depot's yard hit: its stock
@@ -811,6 +816,7 @@ class Session:
                 f.committed, f.slots, f.client_group = False, {}, None
         self.rides.tick()
         await self.room.tick()
+        await self.arrivals.tick()     # before the dressing: the crew that waited goes, the fuelling crew comes
         await self.dressing.tick()
         await self.works.tick()
         await self.camps.tick()

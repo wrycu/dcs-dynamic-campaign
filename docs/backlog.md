@@ -11,15 +11,23 @@ gaps live in each area's "Not done yet" section ([air](air.md#not-done-yet),
 What's left, in short; the details are in each item below. Doubtful entries were checked against the
 code on that date. Update this list when an item is built, seen in DCS or added.
 
-**Next (2026-12-28):** the flight itself: diverts (24) and packages that hold at the rendezvous and push together (46) are built. Suggested next: air defences that react as a network (23), squadron life (34).
+**Next (2026-12-28):** the flight itself. Built: diverts (24), packages that push together (46), an ending on the ground (70), MANPADS and light
+flak at the front (8), a battle that reacts to the players (68). Suggested next: a JTAC for CAS (67), air defences that react as a network (23).
+
+**What would make a flight more complete (suggested 2026-12-28; the user wants flights more enjoyable, not new kinds of operation such as carriers).** Best first in each:
+- Over the target: a JTAC (67). (68 is built.)
+- Being hunted: networked air defence with SAMs that stay dark (23). (MANPADS and light flak at the front are built, 8.)
+- The way home: help when a jet is hurt or short of fuel (69), CSAR (30). (An ending on the ground is built, 70.)
+- Between flights: squadron life (34). On the radio: SRS (66), perhaps with the JTAC's voice.
 
 **Built, to be seen in DCS**
 - Crash recovery (18) and the Humvee ride from the briefing room (41): steps in [testing](testing-in-dcs.md) (put off by the user 2026-12-27).
 - Shares of the sorties, shared strike packages and air goals (2026-12-28, [planner](planner.md)): steps in [testing](testing-in-dcs.md).
 - Airframes picked for the players' squadrons (2026-12-28, [server](server.md#players-squadrons)): steps in [testing](testing-in-dcs.md) (put off by the user 2026-12-28).
   Not for the new ones: loadout changes (their stations aren't in `data/stations.json`), pictures of the jets, cartridges.
-- Diverts (24): being asked, accepting, giving it back, and an AI flight in DCS turning onto its new route confirmed 2026-12-28. Left, low risk: the supply column, declining. `tools/divert_test.py`, steps in [testing](testing-in-dcs.md), last section.
-- Packages that hold at the RV and push together (46): `tools/push_test.py`, steps in [testing](testing-in-dcs.md), last section.
+- Diverts (24): being asked, accepting, giving it back, and an AI flight in DCS turning onto its new route confirmed 2026-12-28. Left, low risk: the supply column, declining. `tools/divert_test.py`, steps in [testing](testing-in-dcs.md), the section on diverts.
+- An ending on the ground (70): `tools/home_test.py`. A battle that reacts (68) and flak at the front (8): `tools/battle_test.py`. Steps in [testing](testing-in-dcs.md), last two sections.
+- Packages that hold at the RV and push together (46): `tools/push_test.py`, steps in [testing](testing-in-dcs.md), the section on packages.
 - Campaign history, war news held back, pilot records (16); SEAD and DEAD in a real campaign session (51).
 - Depot yards in full, their stock destroyed, supply columns (44); ground crew at other bases, stores hit, the blow-up (64).
 - Recon and its BDA (28); the Viper's threat rings and front (58, needs the module); each campaign's own start (63).
@@ -30,12 +38,13 @@ code on that date. Update this list when an item is built, seen in DCS or added.
 - Planner: urgent recon (28);
   road interdiction (44); TARCAP/BARCAP (46); terrain masking, SHORAD and AAA in routes (45).
 - Weather: its effect on the war; climates for other maps (12).
-- Ground war (8): march order, smaller mixed groups, several roads, off-road at the end, MANPADS, delaying
+- Ground war (8): march order, smaller mixed groups, several roads, off-road at the end, delaying
   forces, real town outlines, a watchdog for stuck groups, a captured airbase changing sides during a mission,
   smarter commanders (reserves, a front line to hold, the victory goal).
 - Supply (9): limited weapon stocks, repairs that need supply. Convoys from ports and factories (44). Dams (15).
-- Support (14): ELINT, JTAC.
+- Support (14): ELINT. (JTAC: 67.)
 - Players: late joiners, a commit while others ride or wait (54); a pilot roster (11).
+- The kneeboard's route page (39) runs out of room on long routes: the landing point and the totals are cut off; the package page may too, with weather and five flights.
 - Taxi page (47): take-off order, departure, frequencies, AI wingmen following it.
 - The briefing room (41): first version built 2026-12-25 for the host ([server](server.md#the-briefing-room)), changing a flight's loadout on its board confirmed in DCS 2026-12-27. Then: a loadout for each jet (TODO:
   the Loadout tab changes the whole flight's; buttons to pick the jet, `Flight.pylons` by seat, and the session mission and kneeboard by jet), players on
@@ -48,6 +57,7 @@ code on that date. Update this list when an item is built, seen in DCS or added.
 - AI flights ([air](air.md#not-done-yet)): rules of engagement, an attack floor, parking choice, weapons kept over a respawn, fuel.
 
 **Not started**
+- A JTAC for CAS (67), help when things go wrong (69).
 - Better SRS integration (66).
 - Knowledge and air defence: what each side detects (10; beliefs about struck targets are done, 28), networked air
   defence (23; abstract scrambles are done), SAM emission control, SAMs that move (25), targets in one of several places (65).
@@ -286,7 +296,10 @@ the edge of an objective, limits on reserves and hourly battle reports: done aft
   rather than garrisons), how many, whether they're hidden until they fire, and how players
   learn about them (intel, item 10). In DCS: `SA-18 Igla manpad` / `Soldier stinger` (and the
   `comm` command units); the threat ranges are in `campaign/catalog.py`, and the abstract
-  SHORAD chance in `campaign/combat.py`.
+  SHORAD chance in `campaign/combat.py`. **Wanted for the flying (2026-12-28):** without them, and light flak (ZU-23s,
+  S-60s) with them, flying low near the front has little risk. Start with the front line and formations, not every town.
+  **Built (2026-12-28), to be seen in DCS:** `campaign/front_ad.py`, [ground war](ground-war.md). Left: the front is only about three red
+  towns at a time, so widen it if low flying still feels safe; no missile teams with moving formations.
 - **Real town outlines.** Town edges are estimated from size (500–1,000 m). Measuring each
   town's built-up area in the map extraction would put garrisons and defence lines on the
   real edge, and give long towns the right shape.
@@ -546,8 +559,7 @@ support flights as real campaign flights, from real squadrons, that can be lost.
   Tanker, Orbit) so players can join up, refuel and get pictures from them.
 - **For players:** their callsigns, frequencies, TACAN and orbits on the kneeboard (item 39:
   the package page, or a comms page) and in the cartridge, and drawn on the war map.
-- **JTAC** for CAS: a ground or airborne controller that marks targets for players near the
-  front.
+- **JTAC** for CAS: now item 67.
 
 ## 15. Lasting damage
 
@@ -678,6 +690,8 @@ air plan provides CAS and CAP over the front. Depends on the ground war (item 8)
 - SAM sites are cued by the network: they can stay dark until the network says a target is coming
   (ties into SAM emission control under "Also queued").
 - Losing radars or command posts degrades the network.
+- **For the players (2026-12-28):** what they do should matter: a radar that sees them brings fighters up, flying low or round it
+  doesn't; SAMs light up late, so SEAD has something to wait for. The abstract scrambles (campaign/air_war.py) stay for what's out of DCS.
 
 ## 24. Diverts (BMS)
 
@@ -835,6 +849,10 @@ Downed pilots, AI or player, are on the ground at their ejection point. They can
 CSAR mission (helicopter, with escort) or captured by nearby enemy ground units over time.
 Outcomes feed the pilot roster (item 11).
 
+**For the players (2026-12-28):** a player who ejects is somebody on the ground, not only a respawn: where they came down is marked for
+their flight, a rescue is launched if it can get there, others can cover it (a divert, item 24, could ask them), and the news and their
+pilot record say how it ended. A first version needn't be flyable: AI helicopters only (item 31 is the rest).
+
 ## 31. Helicopters
 
 Transport, air assault (moving troops to objectives), attack helicopters at the front, CSAR
@@ -857,7 +875,8 @@ reduce detection ranges in the air picture (item 23) while jammers are present.
 - Players join a squadron and appear on its roster.
 - AI pilots gain skill over a campaign (DCS skill levels from experience); new replacements are
   green.
-- Logbook per pilot (sorties, hours, kills, losses), ranks and awards.
+- Logbook per pilot (sorties, hours, kills, losses), ranks and awards. Players' pilot records (16) are the start of it.
+- AI wingmen with names, who are the same people from one flight to the next, gain experience and can be lost.
 
 ## 35. Campaign news (BMS)
 
@@ -2010,9 +2029,52 @@ Ideas, to be chosen from with the user when it's started:
 - **Server side:** whether the campaign can hand SRS its frequency plan (named channels, a lobby frequency for the briefing room).
 - **Who's on:** the briefing room or war map showing which players are connected to SRS and on what frequency, if SRS can export that.
 - **The campaign's messages spoken** on the right frequency through SRS (text-to-speech), such as a divert's call. Optional, the
-  text stays: AWACS voice calls were dropped by the user (2026-12), so ask before building any of this.
+  text stays: AWACS voice calls were dropped by the user (2026-12), so ask before building any of this. The JTAC (67) would gain
+  most from it. Worth asking again about AWACS picture calls then too: an escort or a CAP is quiet without them.
 
 SRS stays optional: nobody should need it to play. How SRS does each of these isn't looked up yet.
+
+## 67. A JTAC for CAS (suggested 2026-12-28)
+
+A CAS flight, or one diverted to troops in contact (24), is sent to a place and finds the enemy by itself. A controller with our troops
+there would talk it on:
+- **Check-in** in the radio menu (as a divert's): who they are, what they carry, how long they can stay.
+- **A short nine-line:** the target and where it is (a grid for the A-10, latitude and longitude for the rest, with elevation, as a
+  divert's), what marks it, where our own are, which way to leave. Say again; the next target when it's done.
+- **The mark:** smoke, or a laser with the code the jet's bombs have; at night illumination or an IR pointer.
+- **Cleared hot**, or an abort when our own are too close to it; then what was hit, as somebody there would see it.
+- **Limits:** only where we have troops who can see the target, and they can be lost. Text first; voice through SRS (66) if wanted.
+
+To find out: which of it the mission scripts can do in every jet (laser spots, codes, smoke are in the scripting API; DCS's own FAC tasks
+are an alternative), and that the targets named are the vehicles DCS has there. What's said mustn't break item 57: players still
+judge their own strikes, so decide what the JTAC may report.
+
+## 68. A battle that reacts to the players (suggested 2026-12-28)
+
+**Built (2026-12-28), to be seen in DCS:** `campaign/reactions.py`, and formations in DCS judged as they take losses ([ground war](ground-war.md)).
+Left: a garrison still gives up on the hour and vanishes; voices (66); the JTAC (67).
+
+Attacking a fight should be felt there, while the players are over it:
+- vehicles under attack scatter, stop, or pop smoke, and shoot back;
+- an attack that's been hit hard stalls or turns back while they watch, by the ground war's own rules (8), not a script;
+- our troops say so: thanks, call for another pass, or that they're being overrun (the JTAC's radio, 67, if there's one).
+
+## 69. When things go wrong in the air (suggested 2026-12-28)
+
+A jet that's hurt or short of fuel is on its own today. OPS would offer help, through the diverts' texts and radio menu (24):
+- the nearest friendly field that's usable (not cratered, long enough), with bearing, distance, runway, tower and navaids; or a tanker, if it fits the jet;
+- asked for by the player in the menu, and offered when DCS shows damage or low fuel;
+- fire trucks and an ambulance out by the runway when they land (the fire station's vehicles are there already, 43);
+- the jet stays where it landed and comes home later, and the sortie counts as flown (campaign/basing.py ferries, 11, 16).
+
+## 70. An ending on the ground (suggested 2026-12-28)
+
+**Built (2026-12-28), to be seen in DCS:** `campaign/arrivals.py`, [server](server.md#home-again). Left: DCS's AI may take a stand that's been
+given out; taxiway names (DCS's file has none that we read).
+
+A flight just stops at shutdown. After landing: which stand to taxi to, given on the radio or marked; the ground crew there to meet the
+jet (the crews exist, 49 and 64), and the squadron's other jets coming and going. Coming back to the briefing room for the debrief was
+dropped by the user (41): this ends at the jet.
 
 ## Minor improvements
 

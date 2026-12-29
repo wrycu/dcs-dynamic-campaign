@@ -98,10 +98,12 @@ class Campaign(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((types["blue_vipers"], types["blue_hornets"], types["blue_strike_eagles"]), ("JF-17", "FA-18C_hornet", "F-14B"))
         self.assertEqual(e.state.squadrons["blue_vipers"].strength, 16)
         self.assertTrue(e.state.squadrons["blue_vipers"].player_flyable)
-        e.state.clock = 60.0
-        for s in e.systems:
-            s.advance(0.0, 60.0)
-        flown = {e.state.squadrons[f.squadron_id].aircraft_type for f in e.state.flights.values()}
+        flown: set[str] = set()
+        while not flown & {"JF-17", "F-14B"} and e.state.clock < 6 * 3600:   # its first flights come when the war needs them
+            t0, e.state.clock = e.state.clock, e.state.clock + 60.0
+            for s in e.systems:
+                s.advance(t0, e.state.clock)
+            flown |= {e.state.squadrons[f.squadron_id].aircraft_type for f in e.state.flights.values()}
         self.assertTrue(flown & {"JF-17", "F-14B"})   # which goes first is each war's own
         snap = dumps(e.snapshot())
         with self.assertLogs("campaign", "WARNING") as logs:      # other settings since: said, and nothing changes

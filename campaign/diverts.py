@@ -598,16 +598,20 @@ class Desk:
         """About its package's push (campaign/push.py)."""
         await self._say(f, f"{f.callsign}, {text}", SHORT_TEXT_S if len(text) < 20 else PUSH_TEXT_S)
 
-    async def _say(self, f: Flight, text: str, seconds: int, log_it: bool = True) -> None:
+    async def troops(self, f: Flight, who: str, text: str) -> None:
+        """Our troops, to a flight over their battle (campaign/reactions.py)."""
+        await self._say(f, f"{f.callsign}, {text}", INFO_TEXT_S if len(text) > 90 else SHORT_TEXT_S, who=who, key="troops")
+
+    async def _say(self, f: Flight, text: str, seconds: int, log_it: bool = True, who: str = "OPS", key: str = "divert") -> None:
         """On the group's screens for as long as it takes to read and write down, and in its pilots' traffic."""
-        await self._call("message", {"audience": f"group:{f.client_group}", "text": f"OPS: {text}", "duration": seconds, "clear": True})
+        await self._call("message", {"audience": f"group:{f.client_group}", "text": f"{who}: {text}", "duration": seconds, "clear": True})
         if log_it and self.e.warmap is not None:
             from .messages import Message, Precedence, Station
             seats = {u for u in f.player_seats.values() if u}
             pids = tuple(p for p, u in self.e.warmap.ucids.items() if u in seats and self.e.messages.has_script(p))
             if pids:    # without the client script it'd be a second copy, in the chat
-                await self.e.messages.send(Message(Precedence.PRIORITY, Station.OPS, " ".join(text.split("\n")), players=pids,
-                                                   key=f"divert:{f.id}"))
+                await self.e.messages.send(Message(Precedence.PRIORITY, Station.OPS, " ".join(((f"{who}: " if who != "OPS" else "") + text).split("\n")), players=pids,
+                                                   key=f"{key}:{f.id}"))
 
     async def _menu(self, f: Flight, items: list[dict[str, str]]) -> None:
         await self._call("menu", {"audience": f"group:{f.client_group}", "root": "Divert", "items": items})

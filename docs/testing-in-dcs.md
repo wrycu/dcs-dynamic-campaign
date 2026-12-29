@@ -2937,3 +2937,34 @@ The screen says OK or FAILED after each step; the log is `build/push_test.log`.
 
 In a real war, join a strike with SEAD: `PUSH` lines in `build/logs/server.log` say who pushed, waited or was left behind. **Look for:** the push time on the kneeboard;
 the AI flights circling at the RV when you get there; SEAD going first; no HARMs fired from the hold.
+
+## Home again (item 70; to do)
+
+No sortie needed. Stop the campaign server; have any mission running in DCS as the host. Then `uv run python -m tools.home_test` (`--jet` as for the divert
+test). Pick blue once the second mission has loaded: you're 10 nm out on final.
+
+First try (2026-12-28): the jet started facing 175°, not the field. The mission's jet kept `psi` from the template's, and a client starting
+in the air flies that, not `heading`. Fixed in `tools/miz/patch_mission.lua` (it also put jets back after a DCS crash facing the wrong way); to be
+confirmed: **the field should be straight ahead**, about 307 magnetic with the wind of that day.
+
+1. **Land and slow down.** **Look for:** GROUND's text with a stand; the mark on the F10 map; a crew at the stand.
+2. **Leave the runway.** **Look for:** the way in words, a few turns at a time, and the line on the F10 map agreeing with it. Take a wrong turn once: a new
+   way after about 20 s.
+3. **Taxi in.** **Look for:** nobody and nothing where the wings go; the crewman beyond the stand; room to turn. (Into a shelter: the crew is outside.)
+4. **Shut down.** **Look for:** the crew chief's text; the waiting crew gone and a fuelling crew round the jet; the marks gone.
+5. **Leave the jet, look from outside.** **Look for:** one of the squadron's aircraft on the same spot, not two.
+6. **F10 > Other > Home test > An AI pair comes home.** **Look for:** the two staying where they stopped, after a short gap.
+
+The log is `build/home_test.log` (`HOME` and `DRESS` lines).
+
+## A battle that reacts, and flak at the front (items 68 and 8; to do)
+
+As above, with `uv run python -m tools.battle_test`: you're 10 nm from a town of ours at the front, at 10,000 ft. F10 > Other > Battle test, in order:
+
+1. **Our troops are attacked.** **Look for:** the text from the troops; the enemy where it says.
+2. **Hit the attackers** (or do it yourself). **Look for:** white smoke, vehicles scattering, the attack stopping, and a text.
+3. **Break the attack.** **Look for:** what's left turning round and driving back.
+4. **What's at the front**, then fly to that town, low. **Look for:** tracers and a missile or two: is it a fair risk, or too much?
+   Is 12,000 ft (what the kneeboard says) really clear of them?
+
+The log is `build/battle_test.log` (`REACT` and `WAR` lines). In a real war, watch that columns hit from the air drive on after scattering.

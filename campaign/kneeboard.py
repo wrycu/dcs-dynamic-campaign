@@ -37,6 +37,7 @@ from .geography import Geography, Ring
 from .model import CampaignState, Flight, FlightState, GroundRole, ObjectiveType, Pos, Side, Theater, Waypoint
 from .catalog import RECEIVER_KIND
 from .combat import SAM_LAUNCHERS, SAM_RADARS, sam_class
+from .front_ad import low_places, low_text
 from .ground_spawn import build_ground_spawn
 from .navaids import Airfield
 from .support import Station, station_of, stations, support_flights
@@ -730,6 +731,9 @@ class Kneeboard:
                         RED if rng >= LONG_SAM_NM * NM else INK)
             if len(rows) > MAX_THREATS:
                 pg.line(f"... and {len(rows) - MAX_THREATS} more groups, shorter range", 21, FAINT)
+        if low := low_text(low_places(st, self.c.theater, self.c.side, route), 2):   # flak and MANPADS at the front
+            for row in wrap(low, 52):
+                pg.line(row, 22)
         self.enemy_air(pg, f, plan, here, tgt is not None)
         return pg.png()
 

@@ -56,6 +56,7 @@ from .model import CampaignState, Flight, FlightState, GroundRole, GroundUnit, P
 from .persist import Autosave, SaveError, Snapshot, load
 from .protocol import Envelope, Hello, Src, as_list
 from .push import Pushes
+from .reactions import Reactions
 from .session import Session
 from .settings import Settings, SettingsError, load_settings
 from .wrecks import clear_of
@@ -255,6 +256,13 @@ class Engine:
             self.pushes.flown = lambda f: f.id in self.air.client and f.spawn is SpawnState.SPAWNED
             self.pushes.reroute, self.pushes.tod = self.reroute, self.messages.tod_now
             self.pushes.say = Desk(self).push
+        # Our troops talking to the players over their battle, and vehicles reacting to fire (campaign/reactions.py, item 68).
+        self.reactions: Reactions | None = next((s for s in self.systems if s.name == "reactions"), None)
+        if self.reactions is not None:
+            self.reactions.flights = lambda: [f for f in self.state.flights.values() if f.id in self.air.client
+                                              and f.spawn is SpawnState.SPAWNED and f.pos is not None
+                                              and f.state in (FlightState.ENROUTE, FlightState.ON_STATION, FlightState.EGRESS)]
+            self.reactions.say = Desk(self).troops
         self.clock = WarClock()
         # DCS stopped under players: the next mission is built with their jets (interrupted).
         self.lost_jets = any(f.resume is not None for f in self.state.flights.values())
@@ -489,7 +497,7 @@ class Engine:
         if ab is None:
             raise ValueError(f"no airbase {name!r} in DCS")
         res = await self.mission_call("query", {"what": "parking", "airbase": name, "free_only": True})
-        skip = set(skip)
+        skip = set(skip) | (self.session.arrivals.given(name) if self.session is not None else set())   # a jet's on its way there
         spots = usable_spots([s for s in clear_of(self.state.vehicle_wrecks, as_list(res.get("spots")))
                               if s.get("term") not in skip],
                              await self.stands_at(int(ab["id"])), await self.type_size(sq.aircraft_type))
@@ -741,7 +749,7 @@ class Engine:
             u = data.get("unit") or data.get("victim") or {}
             log.info("EVENT %s %s (%s)%s", kind, u.get("name"), u.get("type"),
                      f" player {u['player']}" if u.get("player") else "")
-        if kind in ("kill", "shot", "hit", "impact"):
+        if kind in ("kill", "shot", "hit", "impact", "struck"):
             data = self.air.campaign_names(data)   # whose strike, whose kill: players' jets too
         self.ground.on_event(data)
         if self.session is not None:

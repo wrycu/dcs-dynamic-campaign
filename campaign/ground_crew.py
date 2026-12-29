@@ -154,6 +154,21 @@ SETS: dict[str, CrewSet] = {s.name: s for s in (
         Item(("Cone01",), 12.0, 0.0), Item(("Cone01",), -11.0, 0.0),
         Item(("Cone01",), -1.5, -9.0), Item(("Cone01",), -1.5, 9.0),
         Item(("Cone01",), 7.0, -7.5), Item(("Cone01",), 7.0, 7.5))),
+    # Waiting for a jet still taxiing in (campaign/arrivals.py): wide of its wings on both sides. It comes in from
+    # the taxiway, ahead of the spot, so whoever waves it in stands beyond, facing out.
+    CrewSet("arrival", (
+        Item(("Soldier M4",), -17.0, 0.0),
+        Item(("Soldier M4",), 1.0, 12.5, turn=-90),
+        Item(GPU, -4.0, -13.0),
+        Item(("FireExtinguisher02",), 2.0, -12.0),
+        Item(("Ladder",), -5.5, 12.5, turn=-90),
+        Item(("Toolbox01", "Toolbox02"), -3.0, 13.5, chance=0.6),
+        Item(("NF-2_LightOff01",), -13.0, 10.0, turn=-30, chance=0.4, night="NF-2_LightOn"))),
+    CrewSet("shelter arrival", (     # out at its mouth, on either side of the way in; the power cart waits inside
+        Item(("Soldier M4",), 25.0, 13.5, outside=True),
+        Item(("Soldier M4",), 25.0, -13.5, chance=0.6, outside=True),
+        Item(("FireExtinguisher02",), 23.0, -13.0, outside=True),
+        Item(GPU, 0.0, -9.5)), shelter=True),
     CrewSet("shelter", (
         Item(GPU, 2.5, -7.9),
         Item(("FireExtinguisher02",), 8.5, -5.0),
@@ -204,7 +219,7 @@ SETS: dict[str, CrewSet] = {s.name: s for s in (
 )}
 
 # A set's version inside a building (a hardened shelter or a hangar).
-INSIDE: dict[str, str] = {"fuelling": "shelter fuelling", "arming": "shelter arming", "checks": "shelter checks",
+INSIDE: dict[str, str] = {"arrival": "shelter arrival", "fuelling": "shelter fuelling", "arming": "shelter arming", "checks": "shelter checks",
                           "repair light": "shelter repair", "repair heavy": "shelter repair"}
 
 # Which sets, how often: a jet getting ready for a flight, or one just parked.

@@ -103,6 +103,8 @@ LOOK_M = 60.0             # buildings this close to a jet are kept clear of (or 
 SWEEP = tuple((f, gc.HORNET_SPAN / 2 + 0.8) for f in (2.0, 6.0, 10.0, 14.0, 18.0, 22.0))
 NIGHT = (6.5, 18.5)       # hours of day: the night variants outside these
 NM = 1852.0
+KEPT_M = 20.0             # a jet shut down this close to a spot was on it
+KEPT_MORE = 4             # this many jets come home beyond the cap are parked where they stopped
 PARKED_OUT_M = 10 * NM    # a base's parked aircraft go once every player is this much beyond parked_nm
 RETRY_S = 300.0           # a line DCS couldn't give parking for is tried again after this (campaign clock)
 
@@ -173,7 +175,12 @@ class Dressing:
         self.outlines: dict[str, list[gc.Placed]] = {}   # jets, lanes and crew already there, by the same keys
         self.night = False
         self.boxes: dict[str, list[float]] | None = None
-        self.landed: dict[str, tuple[str, int]] = {}   # players' jets shut down after landing: unit -> (flight, seat)
+        # Players' jets shut down after landing: unit -> (flight, seat, DCS group).
+        self.landed: dict[str, tuple[str, int, str]] = {}
+        self.arrivals: Any = None              # campaign/arrivals.py: set by the Session
+        # Aircraft home from a sortie, parked where they stopped: (squadron id, airframe) -> (airbase, spot's term).
+        self.kept: dict[tuple[str, int], tuple[str, int]] = {}
+        self.home_at: list[tuple[str, int, Pos]] = []   # AI aircraft shut down after landing: (squadron id, airframe, where)
         self.retry_at: dict[str, float] = {}   # squadron id -> when to try its line again (no parking known)
 
     @property
@@ -199,6 +206,8 @@ class Dressing:
         waiting = [f for f in self.st.flights.values() if f.squadron_id == sq_id and f.committed
                    and f.state is FlightState.PLANNED and f.spawn is SpawnState.AGGREGATED]
         held = {n for f in waiting for n in f.airframes}
+        if self.arrivals is not None:   # home, but its player's still in it: it's there already
+            held |= self.arrivals.sitting(sq_id)
         home = [a for a in sq.parked() if a.n not in held]
         # A waiting flight without its airframes yet (held when the mission is built) will have ready ones.
         missing = sum(max(0, f.aircraft - len(f.airframes)) for f in waiting)
@@ -207,9 +216,11 @@ class Dressing:
         home = [a for a in home if a.n not in drop]
         line = self.lines.get(sq_id)
         shown = {s.airframe for s in line.spots if s.static and not s.wreck} if line else set()
-        # Those parked now stay; then the damaged (being repaired: worth seeing), then by number.
-        home.sort(key=lambda a: (a.n not in shown, a.state is not AirframeState.DAMAGED, a.n))
-        return home[:self.cap]
+        # Those parked now stay; then those just home, where they stopped; then the damaged (being repaired: worth
+        # seeing), then by number.
+        kept = {n for s, n in self.kept if s == sq_id}
+        home.sort(key=lambda a: (a.n not in shown, a.n not in kept, a.state is not AirframeState.DAMAGED, a.n))
+        return home[:self.cap + min(KEPT_MORE, sum(1 for a in home if a.n in kept))]
 
     # ----- the mission -----
 
@@ -217,6 +228,7 @@ class Dressing:
         """The session mission is loaded and the rides know its jets: each committed flight's
         squadron's line."""
         self.lines, self.crews, self.outlines, self.retry_at = {}, {}, {}, {}
+        self.kept, self.home_at, self.landed = {}, [], {}
         await self.time_of_day()
         if not self.rides.jets:
             await self.near()
@@ -404,7 +416,10 @@ class Dressing:
         if not todo:
             return
         free = await self.free_terms(line.airbase)
-        open_ = [s for s in line.spots if not s.static and not s.wreck and s.term in free]
+        # Not where a players' jet is coming back to, nor where another has just stopped.
+        held = self.arrivals.held(line.airbase) if self.arrivals is not None else set()
+        held |= {t for (s, n), (at, t) in self.kept.items() if at == line.airbase and (s, n) not in {(sq_id, a.n) for a in todo}}
+        open_ = [s for s in line.spots if not s.static and not s.wreck and s.term in free and s.term not in held]
         todo.sort(key=lambda a: (a.state is not AirframeState.DAMAGED, a.n))   # the damaged into the shelters first
         for a in todo:
             if not open_:
@@ -547,8 +562,54 @@ class Dressing:
         except (BridgeError, asyncio.TimeoutError) as e:
             log.warning("DRESS removing %s: %s", name, e)
 
+    async def keep(self, sq_id: str, n: int, airbase: str, pos: Pos) -> None:
+        """Airframe ``n`` stopped at ``pos`` after its sortie: once it's back with the squadron (``sync``), it's parked on
+        that spot, so it stays where everybody saw it stop. Not on a spot: it's parked like any other."""
+        line, sq = self.lines.get(sq_id), self.st.squadrons.get(sq_id)
+        a = sq.airframe(n) if sq is not None else None
+        if a is None or line is None or line.airbase != airbase:   # a line put away (nobody near) has it there next time
+            return
+        spot = min(line.spots, key=lambda s: _d(s.pos, pos), default=None)
+        if spot is None or _d(spot.pos, pos) > KEPT_M:   # one the line doesn't use
+            try:
+                res = await self.e.mission_call("query", {"what": "parking", "airbase": airbase, "free_only": False})
+                ab = (getattr(self.e, "airbases", None) or {}).get(airbase) or {}
+                stands = await self.e.stands_at(int(ab["id"])) if "id" in ab and hasattr(self.e, "stands_at") else None
+            except (BridgeError, asyncio.TimeoutError) as e:
+                log.warning("DRESS parking at %s unknown: %s", airbase, e)
+                return
+            every = [Spot(int(s["term"]), int(s["type"]), Pos(float(s["pos"]["x"]), float(s["pos"]["y"])),
+                          float(s.get("dist_rw") or 0.0)) for s in as_list((res or {}).get("spots")) if isinstance(s, dict) and "term" in s]
+            spot = min(every, key=lambda s: _d(s.pos, pos), default=None)
+            if spot is None or _d(spot.pos, pos) > KEPT_M or spot.term in self.reserved(airbase):
+                return
+            spot.name = stand_name(spot.pos, stands)
+            for other in self.lines.values():   # one line's only
+                if other.airbase == airbase:
+                    other.spots = [s for s in other.spots if s.term != spot.term]
+            line.spots.insert(0, spot)
+        if spot.static or spot.wreck:
+            return
+        a.stand = (airbase, spot.term)
+        self.kept[(sq_id, n)] = a.stand
+        log.info("DRESS %s %s stopped at stand %s (spot %d): it stays there", sq.name, sq.tail(n), spot.name or "?", spot.term)
+
+    async def keep_home(self) -> None:
+        """The AI's aircraft shut down after their sorties, kept where they stopped; and those gone flying again forgotten."""
+        todo, self.home_at = self.home_at, []
+        for sq_id, n, pos in todo:
+            line = self.lines.get(sq_id)
+            if line is not None:
+                await self.keep(sq_id, n, line.airbase, pos)
+        for sq_id, n in list(self.kept):
+            sq = self.st.squadrons.get(sq_id)
+            a = sq.airframe(n) if sq is not None else None
+            if a is None or a.stand != self.kept[(sq_id, n)]:   # flying again, lost, or parked elsewhere
+                del self.kept[(sq_id, n)]
+
     async def tick(self) -> None:
         await self.near()
+        await self.keep_home()
         for sq_id in list(self.lines):
             await self.sync(sq_id)
             line = self.lines[sq_id]
@@ -663,11 +724,10 @@ class Dressing:
     async def crew_home(self) -> None:
         """A fuelling crew round each player's jet shut down after its sortie (``on_event``), as
         long as the jet stays where it is (players leaving it take it away)."""
-        for name, (fid, seat) in list(self.landed.items()):
+        for name, (fid, seat, group) in list(self.landed.items()):
             del self.landed[name]
             f = self.st.flights.get(fid)
-            group = f.client_group or f.dcs_group if f is not None else None
-            if not group:
+            if f is None or not group:
                 continue
             try:
                 res = await self.e.mission_call("query", {"what": "group", "group": group})
@@ -738,8 +798,13 @@ class Dressing:
             who = self.e.air.ident(name) if hasattr(self.e, "air") else None
             f = self.st.flights.get(who[0]) if who else None
             live = self.e.air.live.get(f.id) if f is not None else None
-            if f is not None and who[1] and f.id in self.e.air.client and live is not None and name in live.landed:
-                self.landed[name] = (f.id, who[1])
+            if f is not None and who[1] and live is not None and name in live.landed:
+                if f.id in self.e.air.client:
+                    self.landed[name] = (f.id, who[1], str((data.get("unit") or {}).get("group") or f.client_group or f.dcs_group or ""))
+                    return
+                n, p = self.e.air._frame(live, name), (data.get("unit") or {}).get("pos")
+                if n is not None and isinstance(p, dict):
+                    self.home_at.append((f.squadron_id, n, Pos(float(p["x"]), float(p["y"]))))
             return
         if data.get("kind") != "unit_killed":
             return
