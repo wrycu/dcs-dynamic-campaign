@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 
 from campaign import airframes, comms
-from campaign.model import FlightState, Package, Pos, Side, SideState, Waypoint
+from campaign.model import Battle, FlightState, Package, Pos, Side, SideState, Waypoint
 from campaign.navaids import Airfield
 from tests.test_patch_mission import TEMPLATE_MISSION
 from tests.test_picture import World
@@ -77,6 +77,39 @@ class AssignTests(unittest.TestCase):
         self.assertNotIn(comms.khz(self.b.freq_mhz), used)
         self.assertNotIn(comms.khz(self.w.state.packages["p_b"].freq_mhz), used)   # its package's too
 
+    def test_our_troops_in_a_battle(self):
+        st, ss = self.w.state, self.w.state.sides[Side.BLUE]
+        self.a.mission, self.a.target_id = "CAS", "red_ab"
+        self.c.assign(st)
+        mhz = ss.battle_freqs["red_ab"]                        # it's going there: before there's a battle, or between two
+        self.assertIn(comms.khz(mhz), comms.in_use(st))
+        last = comms.flight_presets(st, self.w.theater, self.a)[-1]
+        self.assertEqual((last.name, last.who, last.mhz), ("TROOPS", f"Troops at {self.w.theater.objectives['red_ab'].name}", mhz))
+        self.a.state = FlightState.LANDED
+        st.battles["red_ab"] = Battle("red_ab", Side.RED, 0.0)
+        self.c.assign(st)
+        self.assertEqual(ss.battle_freqs, {"red_ab": mhz})
+        del st.battles["red_ab"]
+        self.c.assign(st)
+        self.assertEqual(ss.battle_freqs, {"red_ab": mhz})        # for a last word
+        st.clock += comms.OVER_S
+        self.c.assign(st)
+        self.assertEqual(ss.battle_freqs, {})
+
+    def test_a_vipers_flight_is_on_vhf(self):
+        st = self.w.state
+        self.a.freq_mhz = 300.0                                  # from before
+        st.squadrons["blue_sq"].aircraft_type = "F-16C_50"
+        self.c.assign(st)
+        self.assertTrue(138 <= self.a.freq_mhz < 152, self.a.freq_mhz)
+        self.assertEqual(self.c.assign(st), 0)
+        pre = comms.presets(st, self.a, [("Tower", 252.95)])
+        self.assertEqual([(p.radio, p.channel, p.name) for p in pre],
+                         [(2, 1, "FLIGHT"), (1, 1, "PACKAGE"), (1, 2, "AWACS"), (1, 3, "BOOM"), (1, 4, "BASKET"), (1, 5, "TOWER")])
+        self.b.freq_mhz, self.b.committed = 300.0, True          # its jets have that one already
+        self.c.assign(st)
+        self.assertEqual((self.b.freq_mhz, comms.presets(st, self.b)[0].radio), (300.0, 1))
+
     def test_the_presets(self):
         self.c.assign(self.w.state)
         st = self.w.state
@@ -113,7 +146,14 @@ class RadioTests(unittest.TestCase):
         for line in out[1:]:   # UHF: ours first, the template's after; VHF untouched
             self.assertEqual(line, "287.35\t311.775\t265\tnil\tnil\t127\t135\tnil")
 
-    def run_patch(self, viper=VIPER, kind="F-16C_50", check=None):
+    def test_a_vipers_vhf_radio_has_its_flight(self):
+        for line in self.run_patch(vhf=[{"mhz": 141.5, "name": "FLIGHT"}])[1:]:
+            self.assertTrue(line.startswith("287.35\t311.775\t265\tnil\tnil\t141.5\t135\t"), line)
+        lines = self.run_patch(kind="A-10C_2", vhf=[{"mhz": 141.5, "name": "FLIGHT"}], check="""
+print(mission.coalition.blue.country[1].plane.group[1].units[1].Radio[3].channels[1])""")
+        self.assertEqual(lines, ["31.5"])                            # FM: left alone
+
+    def run_patch(self, viper=VIPER, kind="F-16C_50", check=None, vhf=None):
         mission = TEMPLATE_MISSION.replace("    } } } } } },\n    [\"red\"]", "    },\n" + viper + "    } } } } },\n    [\"red\"]")
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
@@ -126,6 +166,8 @@ class RadioTests(unittest.TestCase):
                      "presets2": [{"mhz": 311.775, "name": "PACKAGE"}, {"mhz": 287.35, "name": "FLIGHT"}],
                      "units": [{"name": "Viper-1", "skill": "Client", "type": kind, "radios": comms.jet_radios(kind)},
                                {"name": "Viper-2", "skill": "Client", "type": kind, "radios": comms.jet_radios(kind)}]}
+            if vhf:
+                group["presets_vhf"] = vhf
             p = build(template, t / "out", "s.miz", "lua/mission/campaign_bridge.lua", "", "x", None, True, None,
                       {"client_groups": [group], "drop_players": True}, {}, None, False)
             with zipfile.ZipFile(p) as z:
@@ -170,7 +212,7 @@ class SecondRadioTests(unittest.TestCase):
         pre = [comms.Preset(1, "FLIGHT", "Uzi 4", 287.35), comms.Preset(2, "PACKAGE", "Package", 311.775),
                comms.Preset(3, "AWACS", "AWACS", 383.5)]
         self.assertEqual([(p.channel, p.name) for p in comms.second_radio(pre)],
-                         [(1, "PACKAGE"), (2, "FLIGHT"), (3, "AWACS")])
+                         [(1, "PACKAGE"), (2, "PACKAGE"), (3, "AWACS")])
         self.assertEqual(comms.second_radio(pre[:1]), pre[:1])    # no package: as it is
 
     def test_ai_flights_talk_on_their_packages(self):

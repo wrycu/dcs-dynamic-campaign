@@ -27,10 +27,10 @@ class Case(unittest.IsolatedAsyncioTestCase):
             st.ground_units[u.id] = u
         self.r.battle, self.r.leg_from, self.r.leg_m, self.b.battle = "mid", "front", 17 * KM, "mid"
         self.st.battles["mid"] = Battle("mid", Side.RED, 0.0, origin={"r1": "front"})
-        self.f = SimpleNamespace(id="blue_cas_1", callsign="Uzi 4", squadron_id="sq", pos=Pos(22 * KM, 3 * KM))
+        self.f = SimpleNamespace(id="blue_cas_1", callsign="Uzi 4", squadron_id="sq", client_group="uzi", pos=Pos(22 * KM, 3 * KM))
         st.flights[self.f.id] = self.f
         st.squadrons["sq"] = SimpleNamespace(side=Side.BLUE)
-        self.calls, self.said = [], []
+        self.calls, self.said, self.how = [], [], []
 
         async def call(op, data):
             self.calls.append((op, data))
@@ -38,8 +38,9 @@ class Case(unittest.IsolatedAsyncioTestCase):
                 return {"units": [{"pos": {"x": 23 * KM + 40 * i, "y": 0.0}} for i in range(6)]}
             return {}
 
-        async def say(f, who, text):
+        async def say(at, who, text, to, kind):
             self.said.append((who, text))
+            self.how.append((at, [f.id for f in to], kind))
         self.gw.call = call
         self.rx = rx.Reactions(st, self.gw, call)
         self.rx.rng = mock.Mock(random=lambda: 0.0, sample=lambda s, n: s[:n], uniform=lambda a, b: 0.0)
@@ -144,13 +145,78 @@ class UnderFireTests(Case):
 
 
 class RadioTests(Case):
-    async def test_hello_with_where_they_are(self):
+    async def on_station(self):
+        await self.run_s(5)
+        self.rx.check_in(self.f, "mid")
         await self.run_s(60)
-        self.assertEqual(len(self.said), 1)
+        self.assertEqual([k for _, _, k in self.how if k != "ask"], ["hello"])
+        self.said.clear(), self.how.clear()
+
+    async def test_they_wait_to_be_called(self):
+        self.f.pos = Pos(22 * KM, 15 * KM)
+        await self.run_s(60)
+        self.lose(self.r, 2)
+        self.struck(self.r)
+        await self.run_s(60)
+        self.assertEqual(self.said, [])
+        self.rx.check_in(self.f, "mid")
+        await self.rx.talk()                                    # answered at once
         who, text = self.said[0]
-        self.assertEqual(who, "b1")
+        self.assertEqual((who, self.how[0]), ("b1", ("mid", ["blue_cas_1"], "hello")))
         self.assertIn("We're holding Mid", text)
         self.assertIn("360 magnetic from us, 1 nm", text)
+
+    async def test_right_overhead_they_ask_once(self):
+        await self.run_s(120)
+        self.assertEqual(self.how, [("mid", ["blue_cas_1"], "ask")])
+
+    async def test_the_menu_does_it_too(self):
+        await self.run_s(5)
+        menu = self.ops("menu")[-1]
+        self.assertEqual((menu["audience"], menu["root"], [i["key"] for i in menu["items"]]), ("group:uzi", "Troops", ["troops:in:mid"]))
+        pick = lambda what: self.rx.on_event({"kind": "menu_select", "group": "uzi", "key": f"troops:{what}:mid"})
+        pick("in")
+        await self.run_s(60)
+        self.assertEqual([i["key"] for i in self.ops("menu")[-1]["items"]], ["troops:again:mid", "troops:out:mid"])
+        self.lose(self.r, 2)
+        await self.run_s(60)
+        pick("again")
+        await self.run_s(5)
+        self.assertEqual((self.said[-1][1], self.how[-1][2]), ("they've stopped. Keep at them!", "again"))
+        self.assertTrue(self.rx.busy(self.f))
+        pick("out")
+        await self.run_s(5)
+        self.assertEqual((self.how[-1][2], self.rx.busy(self.f)), ("bye", False))
+
+    async def test_a_flight_passing_by(self):
+        self.rx.sent = lambda f, at: False
+        await self.run_s(60)
+        self.assertEqual(self.ops("menu"), [])
+        self.struck(self.b)
+        await self.rx.tick()
+        self.assertEqual(self.how[-1], ("mid", ["blue_cas_1"], "friendly"))      # that it's told
+
+    async def test_two_flights_hear_the_same_call_once(self):
+        other = SimpleNamespace(id="blue_cas_2", callsign="Colt 1", squadron_id="sq", pos=self.f.pos, client_group="colt")
+        third = SimpleNamespace(id="blue_cas_3", callsign="Dodge 1", squadron_id="sq", pos=self.f.pos, client_group="dodge")
+        self.rx.flights = lambda: [self.f, other, third]
+        await self.on_station_all(self.f, other)
+        self.lose(self.r, 2)
+        await self.run_s(60)
+        self.assertEqual(self.how, [("mid", ["blue_cas_1", "blue_cas_2"], "stalled")])
+
+    async def on_station_all(self, *flights):
+        await self.run_s(5)
+        for f in flights:
+            self.rx.check_in(f, "mid")
+        await self.run_s(120)
+        self.said.clear(), self.how.clear()
+
+    async def test_gone_away_is_checked_out(self):
+        await self.on_station()
+        self.f.pos = Pos(22 * KM, 60 * KM)
+        await self.run_s(5)
+        self.assertFalse(self.rx.busy(self.f))
 
     async def test_too_far_to_talk(self):
         self.f.pos = Pos(22 * KM, 40 * KM)
@@ -158,8 +224,7 @@ class RadioTests(Case):
         self.assertEqual(self.said, [])
 
     async def test_an_attack_seen_never_what_it_hit(self):
-        await self.run_s(60)
-        self.said.clear()
+        await self.on_station()
         self.struck(self.r)
         self.struck(self.r)
         await self.run_s(60)
@@ -167,8 +232,7 @@ class RadioTests(Case):
         self.assertIn("we saw that go in", self.said[0][1])
 
     async def test_they_stop_then_turn_back(self):
-        await self.run_s(60)
-        self.said.clear()
+        await self.on_station()
         self.lose(self.r, 2)
         await self.run_s(60)
         self.assertIn("they've stopped", self.said[0][1])
@@ -178,8 +242,7 @@ class RadioTests(Case):
         self.assertFalse(any(c.isdigit() for _, t in self.said for c in t), self.said)
 
     async def test_ours_give_way(self):
-        await self.run_s(60)
-        self.said.clear()
+        await self.on_station()
         self.lose(self.b, 5)
         await self.run_s(5)
         self.assertIn("we can't hold", self.said[0][1])

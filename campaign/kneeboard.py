@@ -873,13 +873,18 @@ class Kneeboard:
         st = self.c.state
         pg = Page("COMMS")
         pre = comms.flight_presets(st, self.c.theater, f, self.c.navaids, self.c.airbases)
-        pg.section("Presets (UHF, AM)")
-        if not pre:
-            pg.line("None given", 22, FAINT)
-        for p in pre:
-            mine = p.name in ("FLIGHT", "PACKAGE")
-            pg.line(f"{p.channel:>2}  {comms.mhz_text(p.mhz)}  {p.who}", 26 if mine else 24,
-                    RED if p.name == "FLIGHT" else INK, bold=mine)
+        split = any(p.radio == 2 for p in pre)
+        for radio in (1, 2) if split else (1,):
+            pg.section({1: "COMM 1 presets (UHF, AM)", 2: "COMM 2 presets (VHF, AM)"}[radio] if split else "Presets (UHF, AM)")
+            if not pre:
+                pg.line("None given", 22, FAINT)
+            for p in (p for p in pre if p.radio == radio):
+                mine = p.name in ("FLIGHT", "PACKAGE")
+                pg.line(f"{p.channel:>2}  {comms.mhz_text(p.mhz)}  {p.who}", 26 if mine else 24,
+                        RED if p.name == "FLIGHT" else INK, bold=mine)
+        if not split and len(pre) > 1 and pre[1].name == "PACKAGE" and \
+                sum(r["uhf"] for r in comms.jet_radios(st.squadrons[f.squadron_id].aircraft_type)) > 1:
+            pg.line("The second UHF radio has the package on 1 too", 20, FAINT)
         others = [g for g in self.others(f) if g.freq_mhz]
         if others:
             pg.section("The package's flights")

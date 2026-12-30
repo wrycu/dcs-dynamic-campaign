@@ -6,11 +6,13 @@ As tools/divert_test.py: a server on a war of its own (build/saves/battle_test.j
 stop the usual one first and have any mission running in DCS as the host. Pick blue: you're put in a jet in the air,
 10 nm from a town of ours at the front. Then F10 > Other > Battle test, in this order:
 
-    Our troops are attacked    a tank battalion of theirs comes at the town, with one of ours in it: the troops call you
+    Our troops are attacked    a tank battalion of theirs comes at the town, with one of ours in it: check in with the troops
     Hit the attackers          blows up a few of them, as if you had: smoke, scattering, and the attack stops
     Break the attack           blows up more: what's left turns round
     What's at the front        the flak and missiles in the nearest town of theirs: fly there, low if you dare
 
+With SRS on (``srs`` in config/campaign.toml), the troops talk on the battle's own
+frequency too: the last channel (TROOPS), also in their text and on the kneeboard's COMMS page. Tune it before you get there.
 Or attack them yourself instead of the second and third. What the campaign made of it is said on screen and in the log
 (DAMAGE-TEST): OK or FAILED.
 """
@@ -59,6 +61,11 @@ class BattleTest(DamageTest):
         way = toward(self.base.pos, town)
         return off(town, way + math.pi, START_NM * NM), START_FT * FT, way % (2 * math.pi)
 
+    async def new_flight(self) -> None:
+        await super().new_flight()
+        if self.flight is not None:
+            self.flight.target_id = self.link()[0]      # sent there: the troops' texts, and their frequency as a preset
+
     def route(self) -> list[Pos]:
         return [self.objs[self.link()[0]].pos]
 
@@ -86,12 +93,13 @@ class BattleTest(DamageTest):
         blue.battle = ours
         b = self.st.battles.setdefault(ours, Battle(ours, Side.RED, self.st.clock))
         b.origin[red.id] = theirs
-        self.say(f"a battalion of theirs attacks {self.objs[ours].name}, from {self.objs[theirs].name}. Go there: the troops call you within 10 nm")
+        self.say(f"a battalion of theirs attacks {self.objs[ours].name}, from {self.objs[theirs].name}. Check in with our troops: F10 > Other > Troops"
+                 + (f", or say \"on station\" on {mhz:.3f}, your last channel" if (mhz := self.st.sides[Side.BLUE].battle_freqs.get(ours)) and self.e.radio.on else ""))
         there = await self.until(lambda: red.spawn is SpawnState.SPAWNED and blue.spawn is SpawnState.SPAWNED, 120)
         self.say("both battalions are in DCS" if there else "they didn't come into DCS: are you near enough?", there)
         told = self.e.reactions.told
-        said = await self.until(lambda: (f.id, ours, "hello") in told, 240)
-        self.say("the troops have called: a text with where the enemy is" if said else "the troops never called", said)
+        said = await self.until(lambda: (f.id, ours, "hello") in told, 900)
+        self.say("the troops have answered: a text with where the enemy is" if said else "you never checked in with the troops", said)
 
     async def shoot(self, n: int) -> int:
         """Blows up ``n`` of the attackers, told to the campaign as this flight's hits."""

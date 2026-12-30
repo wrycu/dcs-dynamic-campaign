@@ -97,12 +97,18 @@ def _thousands(m: re.Match[str]) -> str:
     return f"{' '.join(parts) or 'zero'} feet"
 
 
+def _unit(word: str, n: int) -> str:
+    word = "miles" if word == "nm" else word
+    return word.rstrip("s") if n == 1 and word != "enemy" else word
+
+
 def spoken(text: str) -> str:
     """The text as it's read on the radio: "runway 26L" is "runway two six left", "3,800 ft" "three thousand eight hundred feet"."""
     text = re.sub(rf"\b({'|'.join(SAY_AS)})\b", lambda m: SAY_AS[m[1]], text)
     text = re.sub(r"([\d,]*\d) ft\b", _thousands, text)
     text = re.sub(r"(\d+)\.(\d+)(?: nm\b)?", lambda m: f"{digits(m[1])} point {digits(m[2])}{' miles' if m[0].endswith('nm') else ''}", text)
-    text = re.sub(r"\b(\d+) (nm|miles?|minutes?|vehicles|enemy)\b", lambda m: f"{counted(int(m[1]))} {'miles' if m[2] == 'nm' else m[2]}", text)
+    text = re.sub(r"\b(\d+) min\b", lambda m: f"{m[1]} minute{'' if m[1] == '1' else 's'}", text)
+    text = re.sub(r"\b(\d+) (nm|miles?|minutes?|vehicles|enemy)\b", lambda m: f"{counted(int(m[1]))} {_unit(m[2], int(m[1]))}", text)
     text = re.sub(r"(?<=runway )[\dLRC/]+", lambda m: re.sub("[LRC]", lambda s: f" {SIDES[s[0]]} ", m[0]), text)
     text = re.sub(r"\b[A-Z](?=-?\d)|(?<=\d)[A-Z]\b", lambda m: f" {LETTERS[ord(m[0]) - 65]} ", text)      # stand B12
     text = re.sub(r"(?<=[\w ])[-/:](?=\d)", " ", text)            # Uzi 4-1, runway 15/33, 13:45
@@ -263,10 +269,11 @@ class Station:
         self.task = asyncio.create_task(self._run(), name=f"radio {name}")
         self.ears = asyncio.create_task(self._listen(), name=f"radio {name} hears")
 
-    def say(self, text: str, about: str = "", urgent: bool = False) -> None:
+    def say(self, text: str, about: str = "", urgent: bool = False, who: str = "", speaker: int | None = None) -> None:
+        """``who``: somebody else on its frequency says it, with ``speaker``'s voice."""
         if about:
             self.lines = deque(l for l in self.lines if l.about != about)
-        line = Line((Part(text, speaker=self.speaker),), about, urgent)
+        line = Line((Part(text, who, speaker if who else self.speaker),), about, urgent)
         self.lines.insert(sum(l.urgent if urgent else not l.chatter for l in self.lines), line)
         self.wake.set()
 
@@ -358,10 +365,10 @@ class Station:
         said = [(p, await self.words(p.text, p.speaker)) for p in line.parts]
         if not all(frames for _, frames in said):
             return
+        for p in line.parts:
+            if p.name:
+                await self._guest(p.name)      # joining takes a while: before it listens for quiet, not after
         if line.chatter:
-            for p in line.parts:
-                if p.name:
-                    await self._guest(p.name)      # joining takes a while: before it listens for quiet, not after
             if await self._quiet(line):
                 for i, (p, frames) in enumerate(said):
                     if i:
@@ -445,15 +452,15 @@ class CampaignRadio:
             self.starting = asyncio.gather(self.speaker.start(), self.ears.start(), self.crowd.start())
 
     def open(self, name: str, mhz: Sequence[float], speaker: int | None = None, words: Sequence[str] = (),
-             on_heard: Callable[[str, str, str], Awaitable[None]] | None = None) -> Station | None:
+             on_heard: Callable[[str, str, str], Awaitable[None]] | None = None, deaf: bool = False) -> Station | None:
         """The station, on the air from now on. ``speaker``: its voice, if not the campaign's; ``words``, ``on_heard``: what may be said to it
-        and who takes it, if not the campaign's either. They're as they were when it was opened."""
+        and who takes it, if not the campaign's either. ``deaf``: nobody's listening there. They're as they were when it was opened."""
         if not self.on or not mhz:
             return None
         if name not in self.stations:
             if on_heard is not None:
                 self.hears[name] = (words, on_heard)
-            self.stations[name] = Station(name, mhz, self.host, self.port, self._frames, self._heard, self.ours, speaker)
+            self.stations[name] = Station(name, mhz, self.host, self.port, self._frames, None if deaf else self._heard, self.ours, speaker)
         station = self.stations[name]
         if station.leaving is not None:
             station.leaving.cancel()
@@ -479,11 +486,11 @@ class CampaignRadio:
         s = self.stations.get(name)
         return s is not None and (s.busy or time.perf_counter() - s.spoke_at < seconds)
 
-    def say(self, name: str, mhz: Sequence[float], text: str, about: str = "", urgent: bool = False) -> None:
+    def say(self, name: str, mhz: Sequence[float], text: str, about: str = "", urgent: bool = False, who: str = "", speaker: int | None = None) -> None:
         """``about``: whom or what it's about; what's still waiting about the same is dropped."""
         station = self.open(name, mhz)
         if station is not None:
-            station.say(spoken(text), about, urgent)
+            station.say(spoken(text), about, urgent, who, speaker)
 
     def chatter(self, name: str, mhz: Sequence[float], parts: Sequence[Part], about: str = "") -> None:
         """What others say on the station's frequency, and its answers: only in a quiet moment."""

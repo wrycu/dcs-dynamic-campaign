@@ -8,12 +8,14 @@ SEAD pushes first, the others at their spacing. ``Pushes``, an Engine system:
 - if one of the package is late, all the push times move back together, up to ``WAIT_S`` in all; one that would
   take longer than that is left behind, and flies on by itself when it gets there;
 - nobody waits once the first has pushed, nor for a flight that's lost, gone home or sent elsewhere;
-- AI flights in DCS get the rest of their route as they push; players are told of a new push time, and "push".
+- AI flights in DCS get the rest of their route as they push; players are told of a new push time, and "push";
+- the AI flights say on the package's frequency that they hold and that they push (``chat``), for the players in it.
 """
 from __future__ import annotations
 
 import logging
 import math
+import random
 from typing import Any, Awaitable, Callable
 
 from .catalog import flight_cruise_ms
@@ -52,11 +54,15 @@ class Pushes:
         self.gone: set[str] = set()             # flights that have pushed
         self.orders: list[str] = []             # AI flights in DCS to send on
         self.news: list[tuple[str, str]] = []   # (flight, what its players are told)
+        self.held: set[str] = set()             # flights that have said they hold
         self.counts = {"pushed": 0, "delayed": 0, "left behind": 0}
         # Wired by the engine; offline there are no players, and nothing is in DCS.
         self.flown: Callable[[Flight], bool] = lambda f: False
         self.reroute: Callable[[Flight], Awaitable[None]] | None = None
         self.say: Callable[[Flight, str], Awaitable[None]] | None = None
+        self.aloud: list[tuple[str, str, str, bool]] = []    # (package, what OPS says to it, what about, urgent)
+        self.announce: Callable[[str, str, str, bool], None] | None = None     # OPS, on the package's frequency
+        self.chat: Callable[[Flight, str], None] | None = None     # an AI flight, on its package's frequency
         self.tod: Callable[[float], str] = lambda t: f"T+{int(t // 3600)}:{int(t // 60) % 60:02d}"
 
     # ---------- System ----------
@@ -90,7 +96,11 @@ class Pushes:
                 self._wait(pkg, ahead)
             for f, i in ahead:
                 self._push(f, i)
+                if f.id not in self.gone and f.id not in self.held and f.state in AIRBORNE and self.there(f, i):
+                    self.held.add(f.id)
+                    self._chat(f, random.choice(("at the rendezvous, holding.", "holding at the rendezvous.")))
         self.gone &= st.flights.keys()
+        self.held &= st.flights.keys()
         for d in (self.waited, self.left):
             for k in [k for k in d if k not in st.packages]:
                 del d[k]
@@ -106,6 +116,10 @@ class Pushes:
             except Exception as e:  # noqa: BLE001 - tried again; its orbit in DCS ends by itself in time
                 log.warning("PUSH %s can't be sent on: %s", f.callsign, e)
                 self.orders.append(fid)
+        aloud, self.aloud = self.aloud, []
+        for call in aloud:
+            if self.announce is not None:
+                self.announce(*call)
         news, self.news = self.news, []
         for fid, text in news:
             f = self.st.flights.get(fid)
@@ -153,6 +167,7 @@ class Pushes:
                 left.append(f.id)
                 self.counts["left behind"] += 1
                 log.info("PUSH %s goes without %s (%.0f min late)", pkg.id, f.callsign, by / 60)
+                self._aloud(pkg.id, f"Package, Ops. The package goes without {f.callsign}: it's too late.", f"left {f.id}")
                 self._tell(ahead, f"the package goes without {f.callsign}: it's too late.", but=f)
                 self._tell([(f, i)], "the package goes without you: you'd be too late. Go on by yourself, or go home.")
             else:
@@ -171,6 +186,8 @@ class Pushes:
                 f.hold_until = f.waypoints[i].params["push"]
         who = " and ".join(f.callsign for _, f in late)
         log.info("PUSH %s waits %.0f min for %s", pkg.id, by / 60, who)
+        yours = " ".join(f"{f.callsign}, your push is now {self.tod(push_time(f.waypoints[i]))}." for f, i in ahead if self.flown(f))
+        self._aloud(pkg.id, f"Package, Ops. Waiting for {who}: {by / 60:.0f} min later, all of you. {yours}", "push")
         for f, i in ahead:
             whom = "you" if [x.id for _, x in late] == [f.id] else who
             self._tell([(f, i)], f"the package waits for {whom}. Your push is now {self.tod(push_time(f.waypoints[i]))}, "
@@ -190,10 +207,24 @@ class Pushes:
         if players:
             if there:
                 self._tell([(f, i)], "push.")
+                self._aloud(f.package_id, f"{f.callsign}, Ops. Push.", f"push {f.id}", True)
         elif f.spawn is SpawnState.SPAWNED:
             self.orders.append(f.id)
         if there:
             f.next_wp, f.hold_until = max(f.next_wp, i + 1), None
+            self._chat(f, "pushing.")
+
+    def _chat(self, f: Flight, text: str) -> None:
+        """An AI flight's call, if there's a player in its package to hear it."""
+        pkg = self.st.packages.get(f.package_id)
+        if self.chat is not None and pkg is not None and not self.flown(f) \
+                and any(self.flown(p) and p.state in AIRBORNE for fid in pkg.flight_ids if (p := self.st.flights.get(fid)) is not None):
+            self.chat(f, text)
+
+    def _aloud(self, package: str, text: str, about: str, urgent: bool = False) -> None:
+        """OPS to the whole package, if there's a player in it."""
+        if any(self.flown(f) for fid in self.st.packages[package].flight_ids if (f := self.st.flights.get(fid)) is not None):
+            self.aloud.append((package, text, about, urgent))
 
     def _tell(self, to: list[tuple[Flight, int]], text: str, but: Flight | None = None) -> None:
         self.news += [(f.id, text) for f, _ in to if f is not but and self.flown(f)]

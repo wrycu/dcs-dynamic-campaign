@@ -563,6 +563,8 @@ class SideState:
     reinforcements: list[GroundUnit] = field(default_factory=list)  # arrive over time
     # Each support track's radio frequency, MHz (campaign/comms.py; blue only), by ``Track.key``.
     support_freqs: dict[str, float] = field(default_factory=dict)
+    # Its troops' in each battle, by the objective's id: while there's one, or a CAS flight going there.
+    battle_freqs: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass

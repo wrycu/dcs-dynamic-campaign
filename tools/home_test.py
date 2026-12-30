@@ -43,13 +43,13 @@ WATCH_S = 2.0
 
 
 def tower_first(pre: list[comms.Preset]) -> list[comms.Preset]:
-    """The field's tower, which GROUND is on, on channels 1 and 2, then the rest: the second radio's first two are
-    swapped (``comms.second_radio``), so both radios have it first. As they were if there's no tower."""
+    """The field's tower, which GROUND is on, on channels 1 and 2, then the rest: the second radio starts with the
+    package twice (``comms.second_radio``), so both radios have it first. As they were if there's no tower."""
     tower = next((p for p in pre if p.name == "TOWER"), None)
     if tower is None:
         return pre
-    order = [tower, tower, *(p for p in pre if p is not tower)]
-    return [comms.Preset(i, p.name, p.who, p.mhz) for i, p in enumerate(order, 1)]
+    order = [tower, tower, *(p for p in pre if p is not tower and p.radio == 1)]
+    return [comms.Preset(i, p.name, p.who, p.mhz) for i, p in enumerate(order, 1)] + [p for p in pre if p.radio == 2]
 
 
 class HomeTest(DamageTest):

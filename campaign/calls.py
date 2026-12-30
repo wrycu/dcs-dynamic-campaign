@@ -1,4 +1,5 @@
-"""What players say to GROUND and to OPS: the words each may hear (``WORDS``, ``OPS_WORDS``), and what they ask (``parse``, ``answer``).
+"""What players say to GROUND and to OPS: the words each may hear (``WORDS``, ``OPS_WORDS``, ``TROOPS_WORDS``), and what they
+ask (``parse``, ``answer``, ``to_troops``).
 
 The words are few on purpose: every one more is another that a call's own can be mistaken for (Burble's lesson).
 """
@@ -14,6 +15,8 @@ WORDS = (*DIGITS, *(n.lower() for n in CALLSIGN_NAMES), "ground", "ready", "requ
          "clear", "parking")
 OPS_WORDS = (*DIGITS, *(n.lower() for n in CALLSIGN_NAMES), "ops", "accept", "affirm", "affirmative", "wilco", "decline", "negative", "unable",
              "say", "again", "repeat", "coordinates", "give", "it", "back", "cancel", "tasking", "copy", "roger", "radio", "check")
+TROOPS_WORDS = (*DIGITS, *(n.lower() for n in CALLSIGN_NAMES), "on", "off", "station", "check", "checking", "in", "out", "leaving", "here", "yes", "affirm",
+                "affirmative", "no", "negative", "say", "again", "repeat", "radio", "copy", "roger", "wilco", "with", "you", "for", "to", "help")
 YES, NO = {"accept", "affirm", "affirmative", "wilco"}, {"decline", "negative", "unable"}
 
 
@@ -90,3 +93,26 @@ def answer(text: str) -> Answer:
     else:
         what = "ack" if has & {"copy", "roger"} else ""
     return Answer("ops" in has, what, bool(has & {"[unk]", *DIGITS, *(n.lower() for n in CALLSIGN_NAMES)}))
+
+
+def to_troops(text: str) -> tuple[str, str]:
+    """What a player says to our troops in a battle: ("in", "out", "again", "check", "yes", "no", "ack", "hail": only who they are, or "":
+    unclear; their callsign, as far as it was said)."""
+    has, who = set(text.lower().split()), parse(text).callsign
+    if {"radio", "check"} <= has:
+        what = "check"
+    elif "again" in has or "repeat" in has:
+        what = "again"
+    elif "leaving" in has or has & {"off", "out"} and has & {"station", "check", "checking"}:
+        what = "out"
+    elif has & NO or "no" in has:
+        what = "no"
+    elif "station" in has or "in" in has and has & {"check", "checking"} or "here" in has:
+        what = "in"
+    elif has & YES - {"wilco"} or "yes" in has:
+        what = "yes"
+    elif has & {"copy", "roger", "wilco"}:
+        what = "ack"
+    else:
+        what = "hail" if who else ""
+    return what, who

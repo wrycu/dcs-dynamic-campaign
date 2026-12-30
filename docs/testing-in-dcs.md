@@ -3186,3 +3186,21 @@ Client script 56: copy `lua/client/campaign_client.lua` into `Saved Games/DCS/Sc
 6. Pick spectators, then blue again without a slot. **Expect:** a notice that `-room` takes you back, and it does.
 
 **Confirmed in DCS by the user (2026-12-30).**
+
+## Push calls, our troops and the package by voice (backlog item 66)
+SRS running and connected, `srs` set in `config/campaign.toml`; the usual server stopped, any mission running in DCS as the host.
+1. `uv run python -m tools.push_test --jet F-16C_50`, pick blue. **Expect:** COMM 1 starts on the package (UHF), COMM 2 on the flight (138-152 MHz), as on the
+   kneeboard's COMMS page. SRS shows both. The other jets are as before: channel 1 the flight, 2 the package.
+2. F10 > Other > Push test > One of them is late. **Expect** on the package's frequency: OPS says who the package waits for and your new push time; the first
+   pair says it's holding, later each says it's pushing. Two voices. "Ops, say again" within a minute of its call: the same again.
+   (Confirmed 2026-12-30, but channel 2 of the second UHF radio was the flight's: now the package's, as on the kneeboard.)
+3. Stop it, `uv run python -m tools.battle_test`, pick blue. **Expect:** the kneeboard's COMMS page ends with "Troops at ...", and the jet has it as the last
+   of our channels (confirmed 2026-12-30).
+4. Tune that channel, then Battle test > Our troops are attacked. Say nothing. **Expect:** silence from them, no offer of a divert; within 4 nm, "Aircraft
+   overhead, ... are you here for us?", and as text.
+5. "<Callsign>, on station" there, or F10 > Other > Troops > Check in. **Expect:** where the enemy is, by voice and as text, beginning with your callsign.
+6. Hit the attackers, then Break the attack. **Expect:** your callsign first, then theirs, "they've stopped"; then "they're turning back". "Say again" in between.
+7. "Checking out". **Expect:** "Thanks for the help", and nothing more from them.
+8. With guard (243.0) on, hit our own battalion. **Expect:** "cease fire" there, on their channel and as text.
+
+**Confirmed in DCS by the user (2026-12-30)** with the A-10C II, the check-in with the troops and the package's channel too. Left: the Viper's flight on COMM 2 (step 1).

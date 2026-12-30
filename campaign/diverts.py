@@ -25,6 +25,9 @@ import copy
 import logging
 import math
 import random
+import re
+import time
+import zlib
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
@@ -32,10 +35,11 @@ from . import calls, geo, routing
 from .air_war import AIRBORNE, ATTACK_ACTIONS, FIGHTER_MISSIONS, NM
 from .bubble import strength
 from .catalog import combat_radius_m, flight_cruise_ms
+from .comms import GUARD_MHZ
 from .flight_spawn import ATTACK_RADIUS_M, ORBIT_DEFAULT_S
 from .model import CampaignState, Flight, FlightState, GroundRole, ObjectiveType, Pos, Side, SpawnState, Waypoint
 from .payloads import stores
-from .radio import OPS_SPEAKER, spelled
+from .radio import CROWD, OPS_SPEAKER, Part, spelled
 
 log = logging.getLogger(__name__)
 
@@ -53,6 +57,7 @@ RANGE_SHARE = 0.9          # of what a type can fly in a sortie, all it may have
 MIN_FUEL = 0.4             # and a flight in DCS has at least this much internal fuel
 MAX_EXPOSURE = 0.06        # SAM exposure on the way (campaign/routing.py)
 EGRESS_M = 15_000.0
+STAYS_S = 60.0             # on the radio after a call that asks for nothing: for "say again"
 HELP_S = 600.0             # a CAP stays this long where it was sent
 THREAT_M = 100_000.0       # enemy fighters this near one of ours, and going to where it is
 MGRS_TYPES = ("A-10C", "A-10C_2")   # take a grid; the rest latitude and longitude
@@ -108,6 +113,7 @@ class Diverts:
         self.counts: dict[str, int] = {}       # "tic ai", "convoy player"... since the start, for the tests and tools
         # Wired by the engine; without it (the war offline) no players, and nothing in DCS.
         self.flown: Callable[[Flight], bool] = lambda f: False                     # players are in it, in DCS
+        self.busy: Callable[[Flight], bool] = lambda f: False                      # players at work with our troops (campaign/reactions.py)
         self.desk: Any = None                                                      # what talks to players (``Desk``)
         self.reroute: Callable[[Flight], Awaitable[None]] | None = None            # an AI flight's route in DCS
 
@@ -282,6 +288,8 @@ class Diverts:
 
     def free(self, f: Flight, need: Need) -> bool:
         """What it's doing is worth less than ``need``."""
+        if self.flown(f) and (self.busy(f) or self.st.target_id(f) == need.target):      # it's there already
+            return False
         if need.kind == "air":
             pkg = self.st.packages.get(f.package_id)
             if pkg is not None and pkg.target_id == "support_cover":   # it's guarding the tankers: it stays
@@ -496,6 +504,7 @@ class Brief:
     grid: bool = False
     feet: int | None = None         # its elevation
     sams: bool | None = None        # known ones reach the direct way there
+    troops: float = 0.0             # our troops' frequency there, MHz
 
     def text(self) -> str:
         lines = [f"{self.what} {self.care}".strip()]
@@ -506,6 +515,8 @@ class Brief:
         if self.sams is not None:
             lines.append("Known SAM sites reach the direct way there: go round them, they're on your map." if self.sams
                          else "No SAM site known on the direct way there.")
+        if self.troops:
+            lines.append(f"Our troops there: {self.troops:.3f} MHz. Check in when you're on station.")
         return "\n".join(lines)
 
     def aloud(self) -> str:
@@ -516,6 +527,10 @@ class Brief:
         if self.sams:
             out.append("Known SAM sites reach the direct way there.")
         return " ".join(out)
+
+    def contact(self) -> str:
+        """For the flight that takes it."""
+        return f"Check in with our troops there on {self.troops:.3f}".rstrip("0").rstrip(".") + "." if self.troops else ""
 
     def coordinates(self) -> str:
         if not self.at:
@@ -534,6 +549,16 @@ def about(n: int) -> str:
     return "a few" if n < 5 else f"about {5 * round(n / 5)}"
 
 
+ORDINALS = {"1st": "First", "2nd": "Second", "3rd": "Third", "4th": "Fourth", "5th": "Fifth", "6th": "Sixth", "7th": "Seventh", "8th": "Eighth",
+            "9th": "Ninth", "10th": "Tenth"}
+
+
+def unit_aloud(name: str) -> str:
+    """A formation's name on the radio: "1st BCT: mechanised battalion (Bradley)" is "First Brigade, mechanised battalion"."""
+    name = re.sub(r"\s*\([^)]*\)", "", name).replace("BCT", "Brigade").replace(":", ",")
+    return re.sub(r"\b\d+(?:st|nd|rd|th)\b", lambda m: ORDINALS.get(m[0], m[0]), name)
+
+
 class Desk:
     """OPS talking to a players' flight: its text and radio menu (F10 > Divert) are its DCS group's, so everybody in it
     has them and anybody in it answers for it."""
@@ -541,6 +566,9 @@ class Desk:
     def __init__(self, engine: Any) -> None:
         self.e, self.st = engine, engine.state
         self.stations: dict[str, str] = {}      # OPS's on the radio -> the flight it's there for
+        self.last: dict[str, tuple[float, str]] = {}    # OPS's station on a package's frequency -> that, and its last call, to say again
+        self.others: dict[str, float] = {}      # the packages' stations, and those on guard -> till when
+        self.battles: dict[str, str] = {}       # our troops' stations -> the battle
         self.manners = ""                       # the last remark
 
     # ---------- calls from Diverts ----------
@@ -558,7 +586,7 @@ class Desk:
 
         async def go() -> None:
             b = await self.brief(f, need)
-            self._aloud(f, f"it's yours. Marked on your map. {b.care} {remark}")
+            self._aloud(f, f"it's yours. Marked on your map. {b.care} {b.contact()} {remark}")
             await self._say(f, f"{f.callsign}, it's yours. {b.text()}\n"
                                "It's marked on the F10 map; your jet's own waypoints haven't changed.", INFO_TEXT_S)
             await self._menu(f, ON_IT)
@@ -568,7 +596,7 @@ class Desk:
     def again(self, f: Flight, need: Need) -> None:
         async def go() -> None:
             b = await self.brief(f, need)
-            self._aloud(f, f"{b.aloud()} {QUESTION if f.id in self.e.diverts.offers else ''}")
+            self._aloud(f, f"{b.aloud()} {QUESTION if f.id in self.e.diverts.offers else b.contact()}")
             await self._say(f, b.text(), INFO_TEXT_S, log_it=False)
             if f.id in self.e.diverts.active:
                 await self._mark(f, need)
@@ -606,6 +634,7 @@ class Desk:
         b = Brief(self.what(need))
         if need.kind == "tic":
             b.care = "Our own are close, so make sure of your target."
+            b.troops = self._battle_mhz(need.target)
         elif need.kind == "air":
             b.care = "Get between them, then go back to your station."
         if f.pos is not None:
@@ -667,12 +696,24 @@ class Desk:
         radio, d = self._radio(), self.e.diverts
         if radio is None:
             return
+        now = time.monotonic()
         want = {fid for fid in (*d.offers, *(a.flight_id for a in d.active.values() if a.asked))
                 if (f := self.st.flights.get(fid)) is not None and d.flown(f)}
         for fid in want:
             self._open(self.st.flights[fid])
         for name in [n for n, fid in self.stations.items() if fid not in want]:
             del self.stations[name]
+            radio.leave(name)
+        for name in [n for n, t in self.others.items() if t <= now]:
+            del self.others[name]
+            self.last.pop(name, None)
+            radio.leave(name)
+        rx = getattr(self.e, "reactions", None)
+        near = {at for at in self.st.battles if self._battle_mhz(at) and rx.near(at)} if rx is not None else set()
+        for at in near:
+            self._open_battle(at, self._battle_mhz(at))
+        for name in [n for n, at in self.battles.items() if at not in near]:
+            del self.battles[name]
             radio.leave(name)
 
     def _open(self, f: Flight) -> bool:
@@ -686,6 +727,93 @@ class Desk:
         if self._open(f):
             text = " ".join(text.split())
             self._radio().say(self._station(f), (f.freq_mhz,), f"{f.callsign}, Ops. {text[:1].upper()}{text[1:]}", about=f.id)
+
+    # ---------- our troops, on their battle's frequency ----------
+
+    def _battle_mhz(self, at: str) -> float:
+        return self.st.sides[Side.BLUE].battle_freqs.get(at, 0.0)
+
+    def _battle_name(self, at: str) -> str:
+        o = self.e.scenario.theater.objectives.get(at)
+        return f"Troops {o.name if o is not None else at}"
+
+    def _troops_aloud(self, at: str, who: str, text: str, to: list[Flight], kind: str) -> None:
+        radio, mhz = self._radio(), self._battle_mhz(at)
+        if radio is None or self.e.diverts is None:
+            return
+        whom = "Aircraft overhead" if kind == "ask" else ", ".join(f.callsign for f in to)      # they don't know who it is yet
+        said = {"text": f"{whom}, {unit_aloud(who)}. {text[:1].upper()}{text[1:]}", "about": f"{kind} {whom}", "who": who, "speaker": self._voice(who)}
+        if kind == "friendly":
+            name, on = f"Guard {self._battle_name(at)}" if mhz else "Guard", (GUARD_MHZ, *([mhz] if mhz else []))
+            if radio.open(name, on, deaf=True) is not None:
+                self.others[name] = time.monotonic() + STAYS_S
+                radio.say(name, on, urgent=True, **said)
+        elif mhz and self._open_battle(at, mhz):
+            radio.say(self._battle_name(at), (mhz,), urgent=kind == "out", **said)
+
+    @staticmethod
+    def _voice(who: str) -> int:
+        return CROWD[zlib.crc32(who.encode()) % len(CROWD)]
+
+    def _open_battle(self, at: str, mhz: float) -> bool:
+        name = self._battle_name(at)
+        self.battles[name] = at
+        return self._radio().open(name, (mhz,), words=calls.TROOPS_WORDS, on_heard=self.on_battle) is not None
+
+    async def on_battle(self, station: str, who: str, text: str) -> None:
+        """What a player says on a battle's frequency: they check in, and out."""
+        at, rx, (what, callsign) = self.battles.get(station, ""), self.e.reactions, calls.to_troops(text)
+        near = rx.near(at) if at in self.st.battles else []
+        f = next((f for f in near if callsign and f.callsign == callsign.partition("-")[0]), near[0] if len(near) == 1 else None)
+        log.info("TROOPS hear %s (%s): %r: %s, %s", who or "somebody", station, text, what or "unclear", f.callsign if f else callsign or "nobody known")
+        if not near or what in ("", "ack", "no") or not (us := rx.speaker(at, near[0])):
+            return
+        mhz, on = self._battle_mhz(at), f is not None and (f.id, at) in rx.on
+        if f is None or what == "check":
+            reply = f"{f.callsign}, {unit_aloud(us)}. Loud and clear." if f is not None else "Station calling, say your callsign."
+            self._radio().say(station, (mhz,), reply, who=us, speaker=self._voice(us))
+            return
+        if what == "in" or not on and (what == "hail" or what == "yes" and (f.id, at, "ask") in rx.told):
+            rx.check_in(f, at)
+        elif what == "again":
+            rx.again(f, at)
+        elif what == "out":
+            rx.check_out(f, at)
+        await rx.talk()
+
+    # ---------- a package, on its frequency (campaign/push.py) ----------
+
+    def _open_package(self, pid: str) -> tuple[str, float] | None:
+        """OPS there, for as long as there's something to say and a while after."""
+        radio, pkg = self._radio(), self.st.packages.get(pid)
+        if radio is None or self.e.diverts is None or pkg is None or not pkg.freq_mhz:
+            return None
+        name = f"OPS package {pkg.freq_mhz:.3f}"
+        if radio.open(name, (pkg.freq_mhz,), OPS_SPEAKER, calls.OPS_WORDS, self.on_package) is None:
+            return None
+        self.others[name] = time.monotonic() + STAYS_S
+        return name, pkg.freq_mhz
+
+    def package(self, f: Flight, text: str) -> None:
+        """An AI flight to the others."""
+        if (on := self._open_package(f.package_id)) is not None:
+            self._radio().chatter(on[0], on[1:], [Part(f"{f.callsign}, {text}", f.callsign, CROWD[zlib.crc32(f.id.encode()) % len(CROWD)])],
+                                  about=f"package {f.id}")
+
+    def to_package(self, pid: str, text: str, about: str, urgent: bool = False) -> None:
+        """OPS to all of them."""
+        if (on := self._open_package(pid)) is not None:
+            self.last[on[0]] = (on[1], text)
+            self._radio().say(on[0], on[1:], text, about=about, urgent=urgent)
+
+    async def on_package(self, station: str, who: str, text: str) -> None:
+        """What a player says there: to each other, unless it's to OPS, or right after it has spoken."""
+        a = calls.answer(text)
+        to_us = a.ops or "[unk]" not in text and a.what and self._radio().talked(station, TALKING_S)
+        log.info("OPS hears %s (%s): %r: %s", who or "somebody", station, text, (a.what or "unclear") if to_us else "not to it")
+        mhz, last = self.last.get(station, (0.0, ""))
+        if to_us and mhz and a.what in ("again", "check"):
+            self._radio().say(station, (mhz,), last if a.what == "again" else "Ops, loud and clear.", about="answer")
 
     async def on_heard(self, station: str, who: str, text: str) -> None:
         """What a player (``who``, in SRS) says on their flight's frequency while OPS is there. OPS called them, so it doesn't ask who they
@@ -734,16 +862,24 @@ class Desk:
             log.warning("DIVERT %s failed: %s", op, e)
 
     async def push(self, f: Flight, text: str) -> None:
-        """About its package's push (campaign/push.py)."""
+        """About its package's push, as text (campaign/push.py)."""
         await self._say(f, f"{f.callsign}, {text}", SHORT_TEXT_S if len(text) < 20 else PUSH_TEXT_S)
 
-    async def troops(self, f: Flight, who: str, text: str) -> None:
-        """Our troops, to a flight over their battle (campaign/reactions.py)."""
-        await self._say(f, f"{f.callsign}, {text}", INFO_TEXT_S if len(text) > 90 else SHORT_TEXT_S, who=who, key="troops")
+    async def troops(self, at: str, who: str, text: str, to: list[Flight], kind: str) -> None:
+        """Our troops in a battle, to flights there (campaign/reactions.py)."""
+        self._troops_aloud(at, who, text, to, kind)
+        mhz = self._battle_mhz(at)
+        voice = f'Say "on station" on {mhz:.3f}, or ' if mhz and self._radio() is not None else ""
+        for f in to:
+            if kind == "ask" and not self.e.reactions.sent(f, at):
+                continue            # just passing by
+            how = f"\n{voice}F10 > Other > Troops > Check in." if kind == "ask" else ""
+            await self._say(f, f"{f.callsign}, {text}{how}", INFO_TEXT_S if len(text) > 90 else SHORT_TEXT_S,
+                            who=f"{who} ({mhz:.3f})" if mhz else who, key="troops")
 
     async def _say(self, f: Flight, text: str, seconds: int, log_it: bool = True, who: str = "OPS", key: str = "divert") -> None:
         """On the group's screens for as long as it takes to read and write down, and in its pilots' traffic."""
-        await self._call("message", {"audience": f"group:{f.client_group}", "text": f"{who}: {text}", "duration": seconds, "clear": True})
+        await self._call("message", {"audience": f"group:{f.client_group}", "text": f"{who}: {text}", "duration": seconds})
         if log_it and self.e.roster is not None:
             from .messages import Message, Precedence, Station
             seats = {u for u in f.player_seats.values() if u}

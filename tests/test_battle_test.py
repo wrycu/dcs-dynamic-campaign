@@ -49,6 +49,8 @@ class BattleTestTests(unittest.IsolatedAsyncioTestCase):
             gw._live()
             await gw._halts()
             await t.e.reactions.tick()
+            if t.red is not None and t.red.spawn is SpawnState.SPAWNED and not t.e.reactions.on:
+                t.e.reactions.check_in(self.f, t.link()[0])
         with mock.patch("tools.damage_test.asyncio.sleep", sleep):
             await t.run(key)
 

@@ -444,9 +444,12 @@ class Session:
                 self.place_air_start(group, takeoff.pos)
             pre = await self.radio_presets(f, str(info.get("theatre") or ""))
             if pre:   # the flight's channels in its jets' UHF radios, starting on its own
-                group["frequency"] = pre[0].mhz
-                group["presets"] = [{"mhz": p.mhz, "name": p.name} for p in pre]
-                group["presets2"] = [{"mhz": p.mhz, "name": p.name} for p in comms.second_radio(pre)]
+                uhf, vhf = [p for p in pre if p.radio == 1], [p for p in pre if p.radio == 2]
+                group["frequency"] = (uhf or vhf)[0].mhz
+                group["presets"] = [{"mhz": p.mhz, "name": p.name} for p in uhf]
+                group["presets2"] = [{"mhz": p.mhz, "name": p.name} for p in comms.second_radio(uhf)]
+                if vhf:       # the Viper's flight is on its other radio
+                    group["presets_vhf"] = [{"mhz": p.mhz, "name": p.name} for p in vhf]
             groups.append(group)
             files.update(more)
             taxi = await self.taxi_plan(f, takeoff, str(info.get("theatre") or "")) if not f.mid_air else None

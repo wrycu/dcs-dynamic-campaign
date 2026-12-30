@@ -4,6 +4,7 @@ import unittest
 from unittest import mock
 
 from campaign.air_bubble import fly
+from campaign.comms import presets
 from campaign.model import FlightState, SpawnState
 from tools import push_test as pt
 from tools.damage_test import make
@@ -39,12 +40,17 @@ class PushTestTests(unittest.IsolatedAsyncioTestCase):
             await self.t.run(key)
 
     async def test_on_time(self):
-        plan = list(self.f.waypoints)
+        plan, pkg = list(self.f.waypoints), self.f.package_id
+        self.t.e.comms.assign(self.t.st)
+        self.assertIn("PACKAGE", [p.name for p in presets(self.t.st, self.f)])      # before anything's picked
         await self.step("pt_time")
         self.assertNotIn(False, [ok for ok, _ in self.said], self.said)
         self.assertEqual(self.t.e.pushes.reroute.await_count, 2)
         self.assertEqual([c.args[1] for c in self.texts.await_args_list], ["push."])
-        self.assertEqual((self.f.waypoints, self.f.package_id), (plan, ""))
+        self.assertEqual((self.f.waypoints, self.f.package_id), (plan, pkg))
+        self.said.clear()
+        await self.step("pt_late")                  # and another in the same package
+        self.assertNotIn(False, [ok for ok, _ in self.said], self.said)
 
     async def test_one_late(self):
         await self.step("pt_late")

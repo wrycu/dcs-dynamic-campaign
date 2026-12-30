@@ -6,6 +6,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,7 +16,7 @@ from campaign import diverts as dv, geo
 from campaign.debrief import Debrief, Debriefs, Pilot, Target
 from campaign.diverts import Brief, Desk, Diverts, Need
 from campaign.model import Battle, Flight, FlightState, GroundRole, Package, Pos, Side, SpawnState, StartMode, Waypoint
-from campaign.radio import OPS_SPEAKER, CampaignRadio, spoken
+from campaign.radio import CROWD, OPS_SPEAKER, CampaignRadio, spoken
 from campaign.srs import Radio, SrsClient
 from campaign.persist import dumps, loads
 from campaign.server import Engine, load_scenario
@@ -269,15 +270,19 @@ class Air:
     def __init__(self):
         self.there, self.said, self.just = {}, [], True
 
-    def open(self, name, mhz, speaker=None, words=(), on_heard=None):
+    def open(self, name, mhz, speaker=None, words=(), on_heard=None, deaf=False):
         self.there[name] = (mhz, speaker, on_heard)
         return self
 
     def leave(self, name):
         del self.there[name]
 
-    def say(self, name, mhz, text, about="", urgent=False):
+    def say(self, name, mhz, text, about="", urgent=False, who="", speaker=None):
         self.said.append(text)
+        self.last = (name, who, speaker, urgent)
+
+    def chatter(self, name, mhz, parts, about=""):
+        self.chat = (name, mhz, parts)
 
     def talked(self, name, seconds):
         return self.just
@@ -340,6 +345,95 @@ class OnTheRadio(Base):
         self.assertRegex(said, r"Ops\. November three")
         self.assertIn("Loud and clear", (await self.hear("ops radio check"))[0])
 
+    async def test_ops_to_a_package(self):
+        desk = self.e.diverts.desk
+        pkg = self.st.packages.setdefault(self.f.package_id, Package(self.f.package_id, Side.BLUE, "x", 0.0, [self.f.id]))
+        pkg.freq_mhz = 265.5
+        name = "OPS package 265.500"
+        self.e.pushes.announce(pkg.id, "Colt, Ops. Push.", "push colt", True)
+        self.assertEqual(self.air.there[name][:2], ((265.5,), OPS_SPEAKER))
+        self.assertEqual((self.air.said[-1], self.air.last[0]), ("Colt, Ops. Push.", name))
+        await desk.on_package(name, "Viper", "say again")
+        self.assertEqual(self.air.said[-2:], ["Colt, Ops. Push."] * 2)
+        await desk.on_package(name, "Viper", "ops radio check")
+        self.assertEqual(self.air.said[-1], "Ops, loud and clear.")
+        n = len(self.air.said)
+        await desk.on_package(name, "Viper", "say again [unk]")          # to each other
+        self.assertEqual(len(self.air.said), n)
+        desk.others[name] = 0.0
+        desk.on_air()
+        self.assertEqual((name in self.air.there, desk.last), (False, {}))
+
+    async def test_our_troops_on_their_battles_frequency(self):
+        desk, rx, texts = self.e.diverts.desk, self.e.reactions, []
+        self.d.offers.clear()
+        desk._say = mock.AsyncMock(side_effect=lambda f, text, s, **kw: texts.append((f.id, kw["who"], text)))
+        self.st.sides[Side.BLUE].battle_freqs[self.town] = 265.5
+        there, name = f"Troops {self.objs[self.town].name}", "1st BCT: mechanised battalion (Bradley)"
+        self.f.callsign = "Colt 4"
+        rx.flights = lambda: [self.f]
+        us = mock.Mock(pos=Pos(0, 0))
+        us.name = name
+        with mock.patch.object(rx, "near", return_value=[self.f]), mock.patch.object(rx, "ours", return_value=us), \
+                mock.patch.object(rx, "sent", return_value=True):
+            desk.on_air()
+            self.assertEqual(self.air.there[there][0], (265.5,))
+            await rx.say(self.town, name, "are you here for us?", [self.f], "ask")
+            self.assertTrue(self.air.said[-1].startswith("Aircraft overhead, First Brigade, mechanised battalion. Are you"))
+            self.assertIn('Say "on station" on 265.500, or F10 > Other > Troops > Check in.', texts[-1][2])
+            n = len(self.air.said)
+            await desk.on_battle(there, "Viper", "copy")
+            self.assertEqual(len(self.air.said), n)
+            await desk.on_battle(there, "Viper", "colt four on station")
+            self.assertTrue(rx.busy(self.f))
+            self.assertRegex(self.air.said[-1], "^Colt 4, .* Good to have you")
+            await rx.say(self.town, name, "they've stopped. Keep at them!", [self.f], "stalled")
+            self.assertEqual(self.air.said[-1], "Colt 4, First Brigade, mechanised battalion. They've stopped. Keep at them!")
+            self.assertEqual(self.air.last[:2], (there, name))
+            self.assertEqual(texts[-1], ("colt", f"{name} (265.500)", "Colt 4, they've stopped. Keep at them!"))
+            await desk.on_battle(there, "Viper", "radio check")
+            self.assertEqual((self.air.said[-1], self.air.last[1]), ("Colt 4, First Brigade, mechanised battalion. Loud and clear.", name))
+            await rx.say(self.town, name, "cease fire!", [self.f], "friendly")
+            self.assertEqual(self.air.there[f"Guard {there}"][0], (243.0, 265.5))
+            self.assertTrue(self.air.last[3])
+            await desk.on_battle(there, "Viper", "checking out")
+            self.assertFalse(rx.busy(self.f))
+        two = mock.Mock(callsign="Uzi 1")
+        with mock.patch.object(rx, "near", return_value=[self.f, two]), mock.patch.object(rx, "ours", return_value=us):
+            await desk.on_battle(there, "Viper", "on station")
+            self.assertIn("say your callsign", self.air.said[-1])
+        with mock.patch.object(rx, "near", return_value=[]):
+            desk.on_air()
+        self.assertNotIn(there, self.air.there)
+
+    async def test_not_asked_away_from_the_battle_theyre_at(self):
+        need = next(iter(self.d.offers.values())).need
+        self.assertTrue(self.d.free(self.f, need))
+        self.d.busy = lambda f: f is self.f
+        self.assertFalse(self.d.free(self.f, need))
+        self.d.busy = lambda f: False
+        self.f.target_id = need.target
+        self.assertFalse(self.d.free(self.f, need))
+
+    async def test_ops_says_where_the_troops_are(self):
+        self.st.sides[Side.BLUE].battle_freqs[self.town] = 265.5
+        self.d.answer(self.f, "accept")
+        await self.settle()
+        self.assertIn("Check in with our troops there on 265.5.", self.air.said[-1])
+
+    async def test_an_ai_flight_to_its_package(self):
+        desk, pkg = self.e.diverts.desk, self.st.packages.get(self.ai.package_id)
+        if pkg is None:
+            pkg = self.st.packages[self.ai.package_id] = Package(self.ai.package_id, Side.BLUE, "x", 0.0, [self.ai.id])
+        pkg.freq_mhz = 265.5
+        self.e.pushes.chat(self.ai, "pushing.")
+        name, mhz, (part,) = self.air.chat
+        self.assertEqual((name, mhz, part.name, part.text), ("OPS package 265.500", (265.5,), self.ai.callsign, f"{self.ai.callsign}, pushing."))
+        self.assertIn(name, self.air.there)
+        desk.others[name] = 0.0
+        desk.on_air()
+        self.assertNotIn(name, self.air.there)
+
     async def test_talk_among_themselves(self):
         self.assertEqual(await self.hear("two [unk] negative"), [])
         self.air.just = False                                     # OPS spoke a while ago
@@ -377,8 +471,10 @@ class RealRadio(Base):
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
         with tempfile.TemporaryDirectory() as folder:
+            # no proxy there: its update check fails at once, rather than using up GitHub's 60 an hour (the SRS client hangs without them)
             server = subprocess.Popen([shutil.copy(os.environ["SRS_SERVER_BIN"], folder), "--port", str(port)], cwd=folder,
-                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                      env=os.environ | {"HTTPS_PROXY": "http://127.0.0.1:9"})
             r = self.e.radio = CampaignRadio(f"127.0.0.1:{port}", "en_US-joe-medium", Path("build/voices"))
             got = []
             pilot = SrsClient("127.0.0.1", port, name="Viper", radios=(Radio(300.5),), on_voice=lambda p, t: got.append(p))
@@ -415,6 +511,68 @@ class RealRadio(Base):
                 await self.d.tick()
                 await until(lambda: not r.stations)
                 self.assertGreater(len(got) - n, 30)              # it said so before it left
+            finally:
+                await r.close()
+                await pilot.close()
+                server.terminate()
+                server.wait(10)
+
+    async def test_push_calls_troops_and_the_package(self):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        with tempfile.TemporaryDirectory() as folder:
+            # no proxy there: its update check fails at once, rather than using up GitHub's 60 an hour (the SRS client hangs without them)
+            server = subprocess.Popen([shutil.copy(os.environ["SRS_SERVER_BIN"], folder), "--port", str(port)], cwd=folder,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                      env=os.environ | {"HTTPS_PROXY": "http://127.0.0.1:9"})
+            r = self.e.radio = CampaignRadio(f"127.0.0.1:{port}", "en_US-joe-medium", Path("build/voices"))
+            got = {}         # who -> (frequency, packets)
+
+            def hear(p, t):
+                name = pilot.clients.get(p.client_guid, {}).get("Name")
+                got[name] = (round(p.frequencies[0] / 1e6, 3), got.get(name, (0, 0))[1] + 1)
+            pilot = SrsClient("127.0.0.1", port, name="Viper", radios=(Radio(300.5), Radio(265.5), Radio(255.5)), on_voice=hear)
+            try:
+                for _ in range(100):
+                    try:
+                        socket.create_connection(("127.0.0.1", port), 0.5).close()
+                        break
+                    except OSError:
+                        await asyncio.sleep(0.2)
+                r.start()
+                await r.starting
+                await pilot.connect()
+                f, ai = self.flight("pontiac 6", 30, players=True), self.flight("ai", 25)
+                f.freq_mhz = 300.5
+                pkg = self.st.packages[ai.package_id] = Package(ai.package_id, Side.BLUE, "x", 0.0, [ai.id])
+                pkg.freq_mhz = 265.5
+                self.e.pushes.chat(ai, "pushing.")
+                self.e.pushes.announce(ai.package_id, "Pontiac 6, Ops. Push.", "push", True)
+                self.st.sides[Side.BLUE].battle_freqs[self.town] = 255.5
+                await self.e.reactions.say(self.town, "Haifa garrison", "they've stopped. Keep at them!", [f], "stalled")
+                want = {"OPS package 265.500": 265.5, "Haifa garrison": 255.5, ai.callsign: 265.5}
+                for _ in range(300):
+                    if all(got.get(n, (0, 0))[1] > 15 for n in want):
+                        break
+                    await asyncio.sleep(0.1)
+                self.assertEqual({n: mhz for n, (mhz, _) in got.items()}, want)
+                rx, us = self.e.reactions, mock.Mock(pos=Pos(0, 0))
+                us.name = "Haifa garrison"
+                self.battle()
+                with mock.patch.object(rx, "near", return_value=[f, ai]), mock.patch.object(rx, "ours", return_value=us):
+                    self.e.diverts.desk.on_air()
+                    troops = r.stations[f"Troops {self.objs[self.town].name}"]
+                    for _ in range(100):
+                        if not troops.busy and not troops.lines and time.perf_counter() - troops.spoke_at > 1:
+                            break
+                        await asyncio.sleep(0.1)
+                    await pilot.transmit(await r.speaker.frames(spoken("Pontiac 6-1, on station.")), (Radio(255.5),))
+                    for _ in range(100):
+                        if rx.busy(f):
+                            break
+                        await asyncio.sleep(0.1)
+                    self.assertTrue(rx.busy(f))
             finally:
                 await r.close()
                 await pilot.close()

@@ -263,14 +263,18 @@ class Engine:
         if self.pushes is not None:
             self.pushes.flown = lambda f: f.id in self.air.client and f.spawn is SpawnState.SPAWNED
             self.pushes.reroute, self.pushes.tod = self.reroute, self.messages.tod_now
-            self.pushes.say = Desk(self).push
+            desk = self.diverts.desk if self.diverts is not None else Desk(self)
+            self.pushes.say, self.pushes.chat, self.pushes.announce = desk.push, desk.package, desk.to_package
         # Our troops talking to the players over their battle, and vehicles reacting to fire (campaign/reactions.py, item 68).
         self.reactions: Reactions | None = next((s for s in self.systems if s.name == "reactions"), None)
         if self.reactions is not None:
             self.reactions.flights = lambda: [f for f in self.state.flights.values() if f.id in self.air.client
                                               and f.spawn is SpawnState.SPAWNED and f.pos is not None
                                               and f.state in (FlightState.ENROUTE, FlightState.ON_STATION, FlightState.EGRESS)]
-            self.reactions.say = Desk(self).troops
+            self.reactions.sent = self._sent_to
+            if self.diverts is not None:
+                self.diverts.busy = self.reactions.busy
+            self.reactions.say = (self.diverts.desk if self.diverts is not None else Desk(self)).troops
         self.clock = WarClock()
         # DCS stopped under players: the next mission is built with their jets (interrupted).
         self.lost_jets = any(f.resume is not None for f in self.state.flights.values())
@@ -879,6 +883,12 @@ class Engine:
         log.info("TIME %s", text)
         self.messages.post(Message(Precedence.PRIORITY, Station.SERVER, text, duration=10))
         return text
+
+    def _sent_to(self, f: Flight, battle: str) -> bool:
+        """The flight's target is that battle, or a formation in it."""
+        target = self.state.target_id(f)
+        u = self.state.ground_units.get(target)
+        return target == battle or u is not None and battle in (u.battle, u.location_id)
 
     async def _guard(self, coro, what: str) -> None:
         """One part failing must not stop the rest of the tick."""

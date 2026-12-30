@@ -260,5 +260,44 @@ class Planned(unittest.TestCase):
         self.assertEqual([rv_index(t.s.state.flights[i]) for i in pkg.flight_ids], [None])
 
 
+class OnThePackagesFrequency(Base):
+    def setUp(self):
+        super().setUp()
+        self.p.chat = mock.Mock()
+
+    def heard(self):
+        return [(c.args[0].id, c.args[1].rstrip(".").split()[-1]) for c in self.p.chat.call_args_list]
+
+    async def test_ai_flights_say_they_hold_and_push_once(self):
+        self.flight("sead", 300, away=5_000, mission="SEAD", players=True)
+        a = self.flight("a", 300, there=True)
+        await self.go(5)
+        await self.go(5)
+        self.assertEqual(self.p.chat.call_count, 1)
+        self.assertIn("holding", self.p.chat.call_args.args[1])
+        await self.go(300)
+        self.assertEqual([c.args for c in self.p.chat.call_args_list][-1], (a, "pushing."))
+        self.assertNotIn("sead", {x for x, _ in self.heard()})       # players talk for themselves
+
+    async def test_ops_tells_the_whole_package_at_once(self):
+        self.p.announce = mock.Mock()
+        self.flight("me", 300, there=True, players=True)
+        self.flight("too", 360, there=True, players=True)
+        late = self.flight("late", 300, away=100_000)
+        await self.go(5)
+        (pkg, text, about, urgent), = [c.args for c in self.p.announce.call_args_list]
+        self.assertEqual((pkg, about, urgent), ("p", "push", False))
+        self.assertIn(f"Waiting for {late.callsign}", text)
+        self.assertIn("Me, your push is now", text)
+        self.assertIn("Too, your push is now", text)
+        self.assertNotIn("Late, your push", text)
+
+    async def test_nobody_to_hear_it(self):
+        self.flight("a", 100, there=True)
+        await self.go(5)
+        await self.go(100)
+        self.p.chat.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

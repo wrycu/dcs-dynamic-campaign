@@ -135,7 +135,8 @@ mission open. With a flight committed there's still one more load: its jets are 
 
 Blue's radio plan (`campaign/comms.py`): every blue flight gets its own frequency, every package
 one, and every support track (AWACS, the boom and basket tankers) one, which each jet flying the
-track uses, so reliefs keep it. All UHF AM, 225-400 MHz in 25 kHz steps. They're drawn at random
+track uses, so reliefs keep it. All UHF AM, 225-400 MHz in 25 kHz steps, but a Viper flight's own is VHF AM (138-152 MHz), for its COMM 2. A battle
+our troops are in has one too, and so does a place a CAS flight is going to. They're drawn at random
 from the campaign's id, so each campaign's differ, as the flights are planned (each tick). None is
 ever one in use: not another live flight's or package's, not a support track's (red's included),
 not guard (243.000) and not any airfield tower on the map (DCS's `radio.lua`). A finished flight's
@@ -143,7 +144,7 @@ frequency, and a package's once none of its flights is still flying, is free aga
 (its support keeps `catalog.SUPPORT_COMMS`).
 
 A committed flight's jets get them as presets in every radio that takes UHF (both of the
-Hornet's, the Viper's UHF, the A-10C II's ARC-210 and ARC-164), and start on the first:
+Hornet's, the Viper's COMM 1, the A-10C II's ARC-210 and ARC-164), and start on the first:
 
 | Preset | |
 |---|---|
@@ -153,15 +154,19 @@ Hornet's, the Viper's UHF, the A-10C II's ARC-210 and ARC-164), and start on the
 | 4 | the boom tanker |
 | 5 | the basket tanker |
 | 6, 7 | the departure field's tower, the recovery field's (if another), their UHF |
+| last | a CAS flight's: our troops where it's going |
 
-A jet's second radio that takes UHF (the Hornet's, F-15E's, A-10C II's) has the same presets there with 1 and 2 swapped, so it starts on the package's while the first radio
+**The Viper** has one UHF radio, so its flight is on COMM 2 (VHF), preset 1, and COMM 1 has the rest one number lower: the package on 1, AWACS on 2, and
+so on. Its pilots hear both at once. A Viper flight from an older save gets a VHF frequency when it's loaded, unless it was committed already.
+
+A jet's second radio that takes UHF (the Hornet's, F-15E's, A-10C II's) has the same presets there, but the package on 1 as well as 2, so it starts on the package's while the first radio
 starts on the flight's. Blue AI flights (but support, which keeps its track's) talk on their
 package's frequency (their DCS group's), so players in the package hear them on their second
-radio; on the Viper, its UHF preset 2.
+radio; on the Viper, COMM 1.
 
 The rest keep the base mission's presets, so set those in it as you like. A type the base mission doesn't have gets DCS's own for the
 rest, from `data/radios.json` (`uv run python -m tools.extract_radios`). The F-15C has no presets. The kneeboard's COMMS page
-(after the package page, and the taxi page) lists the presets (the first radio's numbers), the other flights of the package and guard; the package page gives the package's and each flight's frequency, and the support page each
+(after the package page, and the taxi page) lists the presets (the first radio's numbers; both of the Viper's), the other flights of the package and guard; the package page gives the package's and each flight's frequency, and the support page each
 AWACS's and tanker's.
 
 ## The end of the war
@@ -367,9 +372,11 @@ still take one. `tools/home_test.py --fly` shows it from a 3 nm final.
 
 ### Over a battle
 
-Our troops talk to players' flights within 10 nm of a battle they're in (`campaign/reactions.py`, backlog item 68; the rules are in
+Our troops in a battle talk to the players' flights that have checked in with them (`campaign/reactions.py`, backlog item 68; the rules are in
 [ground war](ground-war.md)): where the enemy is from them, that they saw an attack go in, that the enemy has stopped or is turning back, that they're losing.
-Hit them and they say so at once. They never say what an attack destroyed. `tools/battle_test.py` stages one.
+Players check in by voice with SRS on, on a frequency of the battle's own ([on the radio](comms.md#our-troops)), or with F10 > Other > Troops if they were sent
+there. Within 4 nm the troops ask, once. A flight that's checked in isn't offered diverts. Hit them and they say so at once, to anyone: on guard too, and as text.
+They never say what an attack destroyed. `tools/battle_test.py` stages one.
 
 ### Diverts
 

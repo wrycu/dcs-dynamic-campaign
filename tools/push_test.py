@@ -9,7 +9,9 @@ north of King Abdullah II. Then F10 > Other > Push test:
     A package on time     two pairs of F-16s meet 15 nm to your left, circle, and leave one after the other
     One of them is late   the second pair starts far off: the first waits for it, and you're told so
 
-You're in the package too, so you get its texts. Fly over and watch, or use F2. What the campaign made of it is said
+You're in the package too, so you get its texts. With SRS on (``srs`` in config/campaign.toml), OPS says them on the
+package's frequency (channel 2, PACKAGE; channel 1 on the Viper's COMM 1), and the pairs say there that they hold and push.
+ Fly over and watch, or use F2. What the campaign made of it is said
 on screen and in the log (DAMAGE-TEST): OK or FAILED.
 """
 from __future__ import annotations
@@ -37,6 +39,13 @@ class PushTest(DivertTest):
 
     def steps(self) -> dict[str, Any]:
         return {"pt_time": self.on_time, "pt_late": self.one_late}
+
+    async def new_flight(self) -> None:
+        """In its package from the start: the kneeboard and the jet's presets, with the package's frequency, are made before the test is picked."""
+        await super().new_flight()
+        if self.flight is not None:
+            pkg = Package(f"pkg_push_{self.serial + self.n}", Side.BLUE, "", self.st.clock, [self.flight.id])
+            self.st.packages[pkg.id], self.flight.package_id = pkg, pkg.id
 
     def pair(self, pkg: Package, at: Pos, rv: Pos, goal: Pos, push: float, alt: float) -> Flight:
         sq = next(q for q in self.st.squadrons.values() if q.side is Side.BLUE and q.aircraft_type == "F-16C_50")
@@ -72,19 +81,21 @@ class PushTest(DivertTest):
         west = way - math.pi / 2
         rv = off(here, west, 15 * NM)
         goal, now, late = off(rv, west, 45 * NM), self.st.clock, second_nm > NEAR_NM
-        self.n += 1
-        pkg = Package(f"pkg_push_{self.serial + self.n}", Side.BLUE, "", now + PUSH_S, [me.id])
-        self.st.packages[pkg.id] = pkg
-        before = (me.package_id, me.waypoints, me.next_wp)
-        me.package_id, me.next_wp, me.hold_until = pkg.id, 0, now + PUSH_S     # at the rendezvous already, wherever they fly
-        me.waypoints = [Waypoint(here, alt, params={"push": now + PUSH_S})] + me.waypoints[before[2]:]
+        pkg = self.st.packages[me.package_id]
+        pkg.tot, pkg.flight_ids = now + PUSH_S, [me.id]          # without the last test's pairs
+        self.e.pushes.waited.pop(pkg.id, None)
+        self.e.pushes.left.pop(pkg.id, None)
+        before = (me.waypoints, me.next_wp)
+        me.next_wp, me.hold_until = 0, now + PUSH_S     # at the rendezvous already, wherever they fly
+        me.waypoints = [Waypoint(here, alt, params={"push": now + PUSH_S})] + me.waypoints[before[1]:]
         self.e.pushes.gone.discard(me.id)
         try:
             a = self.pair(pkg, off(rv, way, NEAR_NM * NM), rv, goal, now + PUSH_S, alt)
             b = self.pair(pkg, off(rv, way + math.pi, second_nm * NM), rv, goal, now + PUSH_S + APART_S, alt + 2_000 * FT)
             pairs = [a, b]
             self.say(f"{a.callsign} and {b.callsign} meet 15 nm to your left and leave in {PUSH_S // 60} minutes"
-                     + (f", but {b.callsign} is {second_nm} nm off: late" if late else ""))
+                     + (f", but {b.callsign} is {second_nm} nm off: late" if late else "")
+                     + (f". On the radio: {pkg.freq_mhz:.3f}, your PACKAGE preset" if self.e.radio.on and pkg.freq_mhz else ""))
             if not await self.until(lambda: a.spawn is SpawnState.SPAWNED, 60):
                 return self.say(f"{a.callsign} didn't come into DCS (see the log)", ok=False)
             there = await self.until(lambda: a.hold_until is not None, PUSH_S)
@@ -106,7 +117,7 @@ class PushTest(DivertTest):
                 nearer = (was - dist(f.pos, goal)) / NM
                 self.say(f"{f.callsign} is {nearer:.0f} nm nearer to where it was going", nearer > 2)
         finally:
-            me.package_id, me.waypoints, me.next_wp = before
+            me.waypoints, me.next_wp = before
             me.hold_until = None
 
 

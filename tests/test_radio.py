@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from campaign import radio as rd
+from campaign import calls
 from campaign.calls import OPS_WORDS, WORDS, answer, parse
 from campaign.flight_spawn import CALLSIGN_NAMES
 from campaign.radio import CROWD, CampaignRadio, Part, Station, spoken
@@ -49,7 +50,7 @@ class SpokenTests(unittest.TestCase):
         for text, want in {"Known SAM sites reach it. 040 for 22 miles, elevation 2,300 ft.":
                            "Known Sam sites reach it. zero four zero for twenty-two miles, elevation two thousand three hundred feet.",
                            "about 10 enemy vehicles, in about 12 minutes": "about ten enemy vehicles, in about twelve minutes",
-                           "in about 1 minutes, 100 miles": "in about one minutes, one zero zero miles"}.items():
+                           "08:42, 3 min later": "zero eight four two, three minutes later", "in about 1 minutes, 100 miles": "in about one minute, one zero zero miles"}.items():
             self.assertEqual(spoken(text), want)
         self.assertEqual(rd.spelled("37S BT 0189"), "three seven sierra, bravo tango, zero one eight niner")
         self.assertEqual(rd.spelled("N32 10.158"), "november three two, one zero point one five eight")
@@ -273,6 +274,15 @@ class CampaignRadioTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.4)
         self.assertEqual((FakeClient.sent, self.r.stations), (["disregard"], {}))
 
+    async def test_somebody_else_on_its_frequency(self):
+        self.r.say("OPS Colt 1", (300.0,), "they've stopped", who="Haifa garrison", speaker=45)
+        await asyncio.sleep(0.2)
+        self.assertEqual((self.asked, list(self.r.stations["OPS Colt 1"].guests)), ([("they've stopped", 45)], ["Haifa garrison"]))
+
+    async def test_a_deaf_one_hears_nothing(self):
+        self.assertIsNone(self.r.open("Package 265.500", (265.5,), deaf=True).on_heard)
+        self.assertIsNotNone(self.r.open("Base Ground", (251.0,)).on_heard)
+
     async def test_opened_again_it_stays(self):
         station = self.r.open("OPS Colt 1", (300.0,))
         station.busy = True
@@ -285,6 +295,12 @@ class CampaignRadioTests(unittest.IsolatedAsyncioTestCase):
 
 
 class CallTests(unittest.TestCase):
+    def test_to_our_troops(self):
+        for text, want in {"colt four on station": ("in", "Colt 4"), "checking in": ("in", ""), "colt four": ("hail", "Colt 4"), "radio check": ("check", ""),
+                           "say again": ("again", ""), "colt four checking out": ("out", "Colt 4"), "off station": ("out", ""), "affirm": ("yes", ""),
+                           "copy": ("ack", ""), "[unk]": ("", ""), "negative": ("no", "")}.items():
+            self.assertEqual(calls.to_troops(text), want, text)
+
     def test_answers_to_ops(self):
         for text, want in {"ops pontiac six one accept": (True, "accept", True), "affirm": (False, "accept", False), "ops wilco": (True, "accept", False),
                            "ops uzi four one unable": (True, "decline", True), "negative say again": (False, "again", False),
@@ -310,6 +326,7 @@ class CallTests(unittest.TestCase):
         for name in CALLSIGN_NAMES:
             self.assertIn(name.lower(), WORDS)
             self.assertIn(name.lower(), OPS_WORDS)
+            self.assertIn(name.lower(), calls.TROOPS_WORDS)
 
 
 class SpeakerTests(unittest.IsolatedAsyncioTestCase):
@@ -332,8 +349,10 @@ class RealTests(unittest.IsolatedAsyncioTestCase):
             port = s.getsockname()[1]
         with tempfile.TemporaryDirectory() as folder:
             program = shutil.copy(os.environ["SRS_SERVER_BIN"], folder)     # it writes its log beside itself
+            # no proxy there: its update check fails at once, rather than using up GitHub's 60 an hour (the SRS client hangs without them)
             server = subprocess.Popen([program, "--port", str(port)], cwd=folder, stdout=subprocess.DEVNULL,
-                                      stderr=subprocess.DEVNULL)
+                                      stderr=subprocess.DEVNULL,
+                                      env=os.environ | {"HTTPS_PROXY": "http://127.0.0.1:9"})
             r = CampaignRadio(f"127.0.0.1:{port}", "en_US-joe-medium", Path("build/voices"))
             heard = {251.3: [], 118.6: [], 252.0: []}
             clients = [SrsClient("127.0.0.1", port, radios=(Radio(m),), on_voice=lambda p, t, m=m: heard[m].append((t, p))) for m in heard]

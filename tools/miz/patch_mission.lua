@@ -38,7 +38,7 @@ params.lua returns a table:
                   that takes UHF (the unit's ``radios`` say, else the template's presets there are UHF, 225 MHz
                   up); the rest of the channels, and VHF-only radios, stay the template's, or DCS's own for a
                   unit of another type than it: ``radios`` = { { uhf =, channels =, modulations = }, ... }. ``presets2``, if given: the
-                  second such radio's (by radio number) instead.
+                  second such radio's (by radio number) instead. ``presets_vhf``, if given: channels 1.. of its VHF AM radio.
   drop_players    true: remove the template's own player groups (after cloning client_groups from
                   them), so the mission has only the slots it was built with
   combined_arms   { slots =, units = { { name =, type =, x =, y =, heading = }, ... } }: that many
@@ -350,9 +350,10 @@ for gi, cg in ipairs(params.client_groups or {}) do
         local ch = type(radio) == "table" and radio.channels
         local takes = type(ch) == "table" and type(ch[1]) == "number" and ch[1] >= 225
         if known[i] then takes = known[i].uhf and type(ch) == "table" end
-        if takes then
-          uhf = uhf + 1
-          local list = (uhf == 2 and cg.presets2) or cg.presets
+        local vhf = not takes and cg.presets_vhf and type(ch) == "table" and type(ch[1]) == "number" and ch[1] >= 100 and ch[1] < 225
+        if takes or vhf then
+          if takes then uhf = uhf + 1 end
+          local list = (vhf and cg.presets_vhf) or (uhf == 2 and cg.presets2) or cg.presets
           radio.modulations = radio.modulations or {}
           -- As the Mission Editor writes them: a name for every channel of a radio that has names, none for another's
           -- (2026-12-30: an A-10C II, given five names of 25 channels, had other frequencies than these).

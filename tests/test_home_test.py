@@ -44,6 +44,9 @@ class HomeTestTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([p.mhz for p in radio], [251.3, 251.3, 230.0, 240.0])
             self.assertEqual([p.channel for p in radio], [1, 2, 3, 4])
         self.assertEqual(ht.tower_first(usual[:2]), usual[:2])
+        mine = P(1, "FLIGHT", "Uzi 1", 141.5, 2)                 # a Viper's, on its VHF radio
+        got = ht.tower_first([mine, *usual[1:]])
+        self.assertEqual(([p.mhz for p in got], got[-1]), ([251.3, 251.3, 240.0, 141.5], mine))
 
     async def test_the_whole_way_home(self):
         t, f = self.t, self.t.flight

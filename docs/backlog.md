@@ -21,7 +21,7 @@ flak at the front (8), a battle that reacts to the players (68). Suggested next:
 - Between flights: squadron life (34). On the radio: SRS (66), perhaps with the JTAC's voice.
 
 **Asked for, not started**
-- A JTAC on diverts, on a frequency of their own, with OPS handing the flight over to them (67; the user, 2026-12-30).
+- A JTAC for CAS first (67), then a JTAC on diverts, on a frequency of their own, with OPS handing the flight over to them (67; the user, 2026-12-30).
 
 **Built, to be seen in DCS**
 - The war map window (Ctrl+Shift+F8) is gone and the briefing room is required (41; the user, 2026-12-30): confirmed in DCS 2026-12-30. Entries below that say "the war map" are from before: what it showed is in
@@ -32,7 +32,12 @@ flak at the front (8), a battle that reacts to the players (68). Suggested next:
 - GROUND's way out to the runway, as text (66): confirmed in DCS 2026-12-29. Its voice over SRS: heard in DCS. Listening: understood the user's voice in DCS (2026-12-29; not yet with several players). The way home on the radio too: confirmed 2026-12-30.
 - SkyEye as our AWACS's voice (72): confirmed in DCS 2026-12-30 (`tools/awacs_test.py`). Left: terrain that hides low flyers, put off by the user the same day.
 - Diverts by voice (24, 66): confirmed in DCS 2026-12-30 (`tools/divert_test.py`).
-- AI flights on Ground's frequency (66), confirmed 2026-12-30: taxi, rolling, inbound, final, clear of the runway, each flight an SRS client with its callsign (2026-12-29). Left: their calls in the air, on the package's frequency.
+- AI flights on Ground's frequency (66), confirmed 2026-12-30: taxi, rolling, inbound, final, clear of the runway, each flight an SRS client with its callsign (2026-12-29). Their calls in the air, on the package's frequency: holding and pushing built 2026-12-30, below.
+- Our troops by voice on a frequency of their battle's own, once a flight has checked in with them (the user, 2026-12-30), which a JTAC (67) can take over; push
+  calls and AI flights holding and pushing on the package's frequency (66): confirmed in DCS 2026-12-30 (`tools/push_test.py`, `tools/battle_test.py`).
+- A Viper flight's own frequency on VHF, COMM 2 (the user, 2026-12-30): `tools/push_test.py --jet F-16C_50`, steps in [testing](testing-in-dcs.md), the last section.
+- Left of the voices (66): "Magnum", fighters engaged, losses, on the package's frequency. The Phantom's and the JF-17's radios, put off by the user 2026-12-30: the
+  Phantom has one UHF radio and a receiver (AUX, 265-284.9 MHz); the JF-17's two radios share one list of channels.
 - Crash recovery (18) and the Humvee ride from the briefing room (41): steps in [testing](testing-in-dcs.md) (put off by the user 2026-12-27).
 - Shares of the sorties, shared strike packages and air goals (2026-12-28, [planner](planner.md)): steps in [testing](testing-in-dcs.md).
 - Airframes picked for the players' squadrons (2026-12-28, [server](server.md#players-squadrons)): steps in [testing](testing-in-dcs.md) (put off by the user 2026-12-28).
@@ -2072,7 +2077,7 @@ To find out: which of it the mission scripts can do in every jet (laser spots, c
 are an alternative), and that the targets named are the vehicles DCS has there. What's said mustn't break item 57: players still
 judge their own strikes, so decide what the JTAC may report.
 
-**Asked for (the user, 2026-12-30): a JTAC on diverts,** by voice over SRS, as OPS's (24, 66):
+**Asked for (the user, 2026-12-30): a JTAC on diverts,** after the one for CAS (the user, the same day), by voice over SRS, as OPS's (24, 66):
 - **A frequency of their own,** given out like the flights' (`campaign/comms.py`), and a voice of their own.
 - **The handoff is part of the divert:** once the flight accepts, OPS says whom to call and on what ("contact Axeman one one on two six five decimal five"), also in the
   text. The flight checks in with the JTAC there; OPS leaves the flight's frequency.

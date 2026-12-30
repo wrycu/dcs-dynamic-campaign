@@ -41,7 +41,7 @@ Listen for "final" before you take the runway. You can't talk to them, and they 
 
 ## Ops: a new tasking in the air
 
-**Where:** your flight's own frequency, the FLIGHT preset (channel 1). Ops only comes up there when it has something for you, and leaves when that's over.
+**Where:** your flight's own frequency, the FLIGHT preset (channel 1; on the Viper, COMM 2's channel 1). Ops only comes up there when it has something for you, and leaves when that's over.
 Anybody in the flight can answer, and the first answer counts. F10 > Other > Divert does the same.
 
 | When | Say |
@@ -55,6 +55,42 @@ Anybody in the flight can answer, and the first answer counts. F10 > Other > Div
 
 "Copy" or "roger" isn't a yes: Ops asks again. You have 3 minutes to answer. For 40 seconds after Ops has spoken you can leave out "Ops". Right
 then, a plain "affirm" or "negative" to your wingman counts as an answer too.
+
+Your package's push is on the package's frequency instead: see below.
+
+## Our troops
+
+**Where:** each battle has a frequency of its own. A CAS flight has it as its last preset, TROOPS, and on the kneeboard's COMMS page. When you accept a
+divert to troops in contact, Ops reads it out: tune it by hand. Anybody can listen in.
+
+They wait for you to check in, from up to 20 nm. Then they say where the enemy is from them, and keep you told: that they saw your attack go in, that the
+enemy has stopped or is turning back, that they're losing or can't hold. You get it all as text too. If you come within 4 nm without a word, they ask, once,
+whether you're there for them. If you hit them, you hear "cease fire" there and on guard (243.0), and see it as text, checked in or not.
+
+| When | Say |
+|---|---|
+| You're there to help | "Pontiac six one, on station" or "checking in" |
+| They ask if you're there for them | "Affirm" |
+| You missed their last call | "Say again" |
+| You're leaving | "Pontiac six one, checking out" |
+| Checking that they hear you | "Radio check" |
+
+You can leave out the callsign if yours is the only flight around. Without SRS, a flight that was sent there has the same in F10 > Other > Troops. While
+you're checked in, Ops won't ask you to go anywhere else.
+
+## Your package
+
+**Where:** the package's frequency, the PACKAGE preset (channel 2, which a second UHF radio has on 1 too, to start on; on the Viper, COMM 1's channel 1).
+
+Ops tells everybody there when the package waits for a late flight, with each player flight's new push time, when one's left behind, and each player flight
+"push" when it's time. The AI flights say when they're holding at the rendezvous, and when they push.
+
+| When | Say |
+|---|---|
+| You missed Ops's last call | "Ops, say again" |
+| Checking that it hears you | "Ops, radio check" |
+
+Ops stays for a minute after a call.
 
 ## The AWACS
 
