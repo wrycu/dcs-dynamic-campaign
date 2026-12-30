@@ -40,6 +40,7 @@ from typing import Any
 
 from . import geo
 from .air_war import AIRBORNE
+from .bridge import BridgeError
 from .catalog import AWACS_RANGE_NM
 from .model import Flight, Pos, Side, SpawnState
 from .radio import BLUE
@@ -65,6 +66,7 @@ PICTURE_EVERY = "5m"         # its unasked picture
 LINGER_S = 300.0             # it stays this long after the last player's out of their jet
 RETRY_S = 60.0               # before it's started again, or downloaded again, after a failure
 STOP_S = 5.0
+DCS_SILENCE = 7              # DCS's AI option "Silence"
 APART_M = 900.0              # wingmen that aren't in DCS are put this far from each other
 COALITION = {Side.BLUE: "Enemies", Side.RED: "Allies"}      # as Tacview has them
 NOT_OVERLORD = "Magic"       # SkyEye's author asks not to use "Overlord" with it: that's another bot's
@@ -214,6 +216,7 @@ class SkyEye:
         self.callers: set[str] = set()                     # players' jets in the feed
         self.tuned: dict[str, SrsClient] = {}              # those with a client on the AWACS's frequency
         self.tuning: asyncio.Task | None = None
+        self.quiet: dict[str, tuple[Any, bool]] = {}       # an AWACS in DCS -> (that spawn of it, whether DCS's own voice is off)
 
     def start(self) -> None:
         """Get it ready, ahead of the first AWACS."""
@@ -238,6 +241,10 @@ class SkyEye:
             self.fetching.cancel()
             await asyncio.gather(self.fetching, return_exceptions=True)
         await self._stop("the campaign server is closing")
+        try:
+            await asyncio.wait_for(self._hush(), STOP_S)
+        except asyncio.TimeoutError:
+            pass
         if self.tuning is not None:
             await asyncio.gather(self.tuning, return_exceptions=True)
         await self._tune(set(), 0.0)
@@ -260,6 +267,7 @@ class SkyEye:
         if awacs is None or now - self.seen_player > LINGER_S:
             await self._stop("no AWACS on station" if awacs is None else "nobody's flying")
             self._keep_tuned(set(), 0.0)
+            await self._hush()
             return
         self.feed.publish(self.e.state.clock - self.t0, self.contacts(awacs))
         if self.proc is not None and self.flight != awacs.id:
@@ -267,6 +275,27 @@ class SkyEye:
         if self.proc is None and now - self.failed_at >= RETRY_S:
             await self._run(awacs)
         self._keep_tuned(self.callers if self.proc is not None else set(), self._mhz(awacs))
+        await self._hush()
+
+    async def _hush(self) -> None:
+        """DCS's own AWACS talk on the same frequency: none of blue's does while SkyEye runs, each does again when it doesn't."""
+        there, off = {}, self.proc is not None
+        for f in list(self.e.state.flights.values()):
+            live, sq = self.e.air.live.get(f.id), self.e.state.squadrons.get(f.squadron_id)
+            if f.mission != "AWACS" or f.spawn is not SpawnState.SPAWNED or live is None or sq is None or sq.side is not Side.BLUE:
+                continue
+            was = self.quiet.get(f.id)
+            if was is None or was[0] is not live:       # as DCS has it: talking
+                was = (live, False)
+            if was[1] != off:
+                try:
+                    await self.e.mission_call("set_option", {"group": f.dcs_group, "id": DCS_SILENCE, "value": off})
+                    was = (live, off)
+                    log.info("SKYEYE DCS's own voice of %s: %s", f.callsign, "off" if off else "on")
+                except (BridgeError, asyncio.TimeoutError) as e:      # again next tick
+                    log.warning("SKYEYE DCS's own voice of %s couldn't be turned %s: %s", f.callsign, "off" if off else "on", e or type(e).__name__)
+            there[f.id] = was
+        self.quiet = there
 
     # ---------- what the AWACS sees ----------
 

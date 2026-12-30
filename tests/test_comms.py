@@ -111,7 +111,7 @@ class RadioTests(unittest.TestCase):
         out = self.run_patch()
         self.assertEqual(out[0], "287.35\t0")                          # the jets start on the flight's
         for line in out[1:]:   # UHF: ours first, the template's after; VHF untouched
-            self.assertEqual(line, "287.35\t311.775\t265\tFLIGHT\tPACKAGE\t127\t135\tnil")
+            self.assertEqual(line, "287.35\t311.775\t265\tnil\tnil\t127\t135\tnil")
 
     def run_patch(self, viper=VIPER, kind="F-16C_50", check=None):
         mission = TEMPLATE_MISSION.replace("    } } } } } },\n    [\"red\"]", "    },\n" + viper + "    } } } } },\n    [\"red\"]")
@@ -146,13 +146,14 @@ end"""))
         def radios(kind):
             lines = self.run_patch(kind=kind, check="""
 for i, r in ipairs(mission.coalition.blue.country[1].plane.group[1].units[2].Radio) do
-  print(#r.channels, #r.modulations, r.channels[1], r.channels[2], r.channels[3], r.modulations[1], r.channelsNames[1])
+  print(#r.channels, #r.modulations, r.channels[1], r.channels[2], r.channels[3], r.modulations[1], r.channelsNames[1], #r.channelsNames, r.channelsNames[25])
 end""")
             return [line.split("\t") for line in lines]
-        self.assertEqual(radios("A-10C_2"), [["25", "25", "287.35", "311.775", "265", "0", "FLIGHT"], ["20", "20", "311.775", "287.35", "265", "0", "PACKAGE"],
-                                             ["20", "20", "31.5", "45.7", "57", "1", "nil"]])
-        self.assertEqual([r[6] for r in radios("F-15ESE")], ["FLIGHT", "PACKAGE", "FLIGHT"])    # its second starts with VHF presets
-        self.assertEqual([r[6] for r in radios("F-4E-45MC")], ["FLIGHT", "nil"])                # its AUX has only 265-285 MHz
+        self.assertEqual(radios("A-10C_2"), [["25", "25", "287.35", "311.775", "265", "0", "FLIGHT", "25", "Channel  25"],   # a name for each, as the Mission Editor
+                                             ["20", "20", "311.775", "287.35", "265", "0", "nil", "0", "nil"],
+                                             ["20", "20", "31.5", "45.7", "57", "1", "nil", "0", "nil"]])
+        self.assertEqual([r[2] for r in radios("F-15ESE")], ["287.35", "311.775", "287.35"])    # its second starts with VHF presets
+        self.assertEqual([r[2] == "287.35" for r in radios("F-4E-45MC")], [True, False])                # its AUX has only 265-285 MHz
 
     def test_every_players_airframe_has_its_radios(self):
         for a in airframes.AIRFRAMES:
@@ -161,7 +162,7 @@ end""")
     def test_a_second_uhf_radio_starts_on_the_package(self):
         out = self.run_patch(kind="FA-18C_hornet")
         for line in out[1:]:   # radio 2 too: the package's first, so it starts on it
-            self.assertTrue(line.startswith("287.35\t311.775\t265\tFLIGHT\tPACKAGE\t311.775\t287.35\ttable:"), line)
+            self.assertTrue(line.startswith("287.35\t311.775\t265\tnil\tnil\t311.775\t287.35\ttable:"), line)
 
 
 class SecondRadioTests(unittest.TestCase):

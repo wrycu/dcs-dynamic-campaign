@@ -354,11 +354,18 @@ for gi, cg in ipairs(params.client_groups or {}) do
           uhf = uhf + 1
           local list = (uhf == 2 and cg.presets2) or cg.presets
           radio.modulations = radio.modulations or {}
-          radio.channelsNames = radio.channelsNames or {}
+          -- As the Mission Editor writes them: a name for every channel of a radio that has names, none for another's
+          -- (2026-12-30: an A-10C II, given five names of 25 channels, had other frequencies than these).
+          local named = not known[i] or known[i].named
+          radio.channelsNames = named and radio.channelsNames or {}
           for k, pr in ipairs(list) do
             if ch[k] ~= nil or k <= 20 then
-              ch[k], radio.modulations[k], radio.channelsNames[k] = pr.mhz, 0, pr.name
+              ch[k], radio.modulations[k] = pr.mhz, 0
+              if named then radio.channelsNames[k] = pr.name end
             end
+          end
+          if known[i] and named then
+            for k in ipairs(ch) do radio.channelsNames[k] = radio.channelsNames[k] or ("Channel  " .. k) end
           end
         end
       end

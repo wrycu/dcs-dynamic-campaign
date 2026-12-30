@@ -12,6 +12,7 @@ from unittest import mock
 
 from campaign import skyeye as sky
 from campaign.air import _Live
+from campaign.bridge import BridgeError
 from campaign.model import Flight, FlightState, Pos, Side, SpawnState, StartMode, Waypoint
 from campaign.server import Engine, load_scenario
 from tests.test_server import FakeMission, settings
@@ -201,6 +202,33 @@ class WhenItsThere(Base):
         self.s.failed_at -= sky.RETRY_S + 1
         await self.s.tick()
         self.assertIsNotNone(self.s.proc)
+
+    async def test_dcss_own_awacs_is_quiet_meanwhile(self):
+        sent, fail = [], [True]
+
+        async def call(op, data):
+            sent.append((op, data["group"], data["id"], data["value"]))
+            if fail.pop() if fail else False:
+                raise BridgeError("not now")
+        live = lambda: _Live(["x#1"], 0.0, 0.0, set(), set(), set())
+        self.e._mission_call = call
+        self.awacs.dcs_group = "fl:aw"
+        await self.s.tick()
+        self.assertEqual(sent, [])                          # not in DCS
+        self.awacs.spawn, self.e.air.live["aw"] = SpawnState.SPAWNED, live()
+        off, on = ("set_option", "fl:aw", 7, True), ("set_option", "fl:aw", 7, False)
+        with self.assertLogs("campaign", "WARNING"):
+            await self.s.tick()
+        for _ in range(2):
+            await self.s.tick()
+        self.assertEqual(sent, [off, off])                  # again after it failed, then no more
+        self.e.air.live["aw"] = live()
+        await self.s.tick()
+        self.assertEqual(sent, [off] * 3)                   # put in DCS again: it talks there
+        self.e.players, self.s.seen_player = [], -1e9
+        await self.s.tick()
+        await self.s.tick()
+        self.assertEqual(sent, [off] * 3 + [on])            # SkyEye has gone
 
     async def test_players_callsigns_are_on_its_frequency(self):
         self.flight("ai", "Colt 2", "F-16C_50", 10)

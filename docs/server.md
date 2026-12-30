@@ -352,6 +352,7 @@ DCS's own tower is on the same frequency, but only in DCS's own radio, when some
 - **It knows** only what that AWACS would: aircraft in the air within its radar's range (200 nm for an E-3), in DCS or not. Terrain hides nothing yet. No Tacview is needed.
 - **It listens on the graphics card** of the server's PC, with about 750 MB of its memory; an answer takes under a second, the first about 4. Windows and Linux.
 - **In SRS's client list** each player's jet is there with its callsign while SkyEye is: that's how it knows whom to warn. They say nothing.
+- **DCS's own AWACS** keeps quiet on the radio while SkyEye runs, and talks again when it doesn't.
 - Its own log is `build/logs/skyeye.log`: what it heard and said is in there.
 - **Only with coalition security on** in the SRS server (`COALITION_AUDIO_SECURITY`), nobody hears it like that. Turn its External AWACS Mode on, give blue a password
   there, and put the same in `srs_awacs_password`.

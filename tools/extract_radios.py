@@ -1,5 +1,6 @@
 """Write data/radios.json: the radios of the jets players can fly (campaign/airframes.py), from their files in DCS: each radio's
-preset channels (MHz) as DCS has them, their modulations (0 AM, 1 FM), and whether it takes the whole UHF band (225 MHz up).
+preset channels (MHz) as DCS has them, their modulations (0 AM, 1 FM), whether it takes the whole UHF band (225 MHz up), and whether
+its channels have names (which the mission file then has for every one of them).
 
     uv run python -m tools.extract_radios
 """
@@ -41,7 +42,8 @@ def radios(text: str) -> list[dict[str, Any]]:
         found = {int(n): float(f) for n, f in re.findall(r"\[(\d+)\]\s*=\s*\{[^{}]*?default\s*=\s*([\d.]+)", table(panel, chans))}
         channels = [found[n] for n in range(1, len(found) + 1)]
         fm = [any(a <= c <= b and mod == "MODULATION_FM" for a, b, mod in bands) or c < 88 for c in channels]
-        out.append({"name": name[1], "uhf": any(a <= 225 and b >= 399.9 for a, b, _ in bands), "channels": channels, "modulations": [int(f) for f in fm]})
+        out.append({"name": name[1], "uhf": any(a <= 225 and b >= 399.9 for a, b, _ in bands), "channels": channels, "modulations": [int(f) for f in fm],
+                    "named": bool(re.search(r"editableName\s*=\s*true", table(panel, chans)))})
     return out
 
 

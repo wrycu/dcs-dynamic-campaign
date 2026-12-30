@@ -22,13 +22,13 @@ flak at the front (8), a battle that reacts to the players (68). Suggested next:
 
 **Asked for, not started**
 - SEAD flights list the site's radars, not its launchers (71).
-- DCS's own AWACS keeps quiet while SkyEye is its voice (72; the user, 2026-12-30).
-- The jet's channels weren't the frequencies they should be (72; the user, 2026-12-30).
 - A JTAC on diverts, on a frequency of their own, with OPS handing the flight over to them (67; the user, 2026-12-30).
 
 **Built, to be seen in DCS**
+- DCS's own AWACS keeps quiet while SkyEye is its voice (72; 2026-12-30): `tools/awacs_test.py`; its datalink should stay.
+- The A-10C II's channels, now written as the Mission Editor does (72; 2026-12-30): channel 2 should be the AWACS's frequency.
 - GROUND's way out to the runway, as text (66): confirmed in DCS 2026-12-29. Its voice over SRS: heard in DCS. Listening: understood the user's voice in DCS (2026-12-29; not yet with several players). The way home on the radio too: confirmed 2026-12-30.
-- SkyEye as our AWACS's voice (72): confirmed in DCS 2026-12-30 (`tools/awacs_test.py`). Left: the two under "asked for"; terrain that hides low flyers, put off by the user the same day.
+- SkyEye as our AWACS's voice (72): confirmed in DCS 2026-12-30 (`tools/awacs_test.py`). Left: terrain that hides low flyers, put off by the user the same day.
 - Diverts by voice (24, 66): confirmed in DCS 2026-12-30 (`tools/divert_test.py`).
 - AI flights on Ground's frequency (66), confirmed 2026-12-30: taxi, rolling, inbound, final, clear of the runway, each flight an SRS client with its callsign (2026-12-29). Left: their calls in the air, on the package's frequency.
 - Crash recovery (18) and the Humvee ride from the briefing room (41): steps in [testing](testing-in-dcs.md) (put off by the user 2026-12-27).
@@ -2132,10 +2132,11 @@ Left: terrain hides nothing (low flyers should be; put off by the user, 2026-12-
 
 First try in DCS (2026-12-30): SkyEye never started. An AWACS put in DCS near its own airfield was taken for one going home (`_track_route`, `campaign/air.py`), so none
 was on station; that went for anything with an orbit. Fixed, and confirmed the same day. From the same test, for later:
-- **DCS's own AWACS talks too,** on the same frequency. It should be quiet while SkyEye runs. To try: DCS's radio silence option on its group; else its group on another
-  frequency than SkyEye's. Its datalink has to stay. Without SkyEye it should talk as now.
-- **The channels in the jet (A-10C II) weren't the plan's frequencies.** The mission file was right (both UHF radios: 1 FLIGHT 276.600, 2 AWACS 392.525, 3 BOOM 324.150,
-  4 BASKET 301.375, 5 TOWER 253.000), so it's between that and the cockpit. It was channel 2, "something else entirely" (the user).
+- **DCS's own AWACS talked too,** on the same frequency. Now DCS's AI option "Silence" (7) is on for every AWACS of blue's in DCS while SkyEye runs, and off when it
+  doesn't (`SkyEye._hush`). To be seen: that it does silence an AWACS, and that the datalink stays. If not: its group on another frequency than SkyEye's.
+- **The channels in the jet (A-10C II) weren't the plan's frequencies** (channel 2, the AWACS's). The mission file had them right. One thing in it differed from
+  what the Mission Editor writes: the ARC-210 had names for our 5 channels of 25, the ARC-164 had some and should have none. Now as the editor's (2026-12-30), for every
+  jet; that this was the cause is a guess, to be seen in DCS. If not: does the ARC-210 fall back on its own presets (channel 2: 124.000)?
 
 ## Minor improvements
 
