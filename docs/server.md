@@ -390,6 +390,10 @@ again. Declining, or no answer in 3 minutes, sends the next best flight, and cos
 now, and Give it back returns the flight to its plan. The new target is on the war map, marked on the F10 map for the flight, and what the
 debrief asks about. The jet's own waypoints and the kneeboard stay as they were: DCS can't change them in the air. No client script is needed.
 
+With [SRS](#grounds-voice) on, OPS asks by voice too, on the flight's own frequency (its FLIGHT preset), and takes the answer there
+([comms](comms.md)): the same choices as the menu's, so either will do. It's shorter than the text: the coordinates are only read out when asked for. "OPS Pontiac 6" is in SRS's
+client list from when it asks till the tasking's over. `OPS hears` in the log says what it made of each call.
+
 `tools/divert_test.py` tries it without waiting for the war: [testing](testing-in-dcs.md), last section.
 
 ### Debriefs

@@ -10,6 +10,9 @@ north of King Abdullah II. Then F10 > Other > Divert test:
     Supply column         the same, for a column on the road
     Divert an AI flight   a pair flying north beside you is sent off to the west: does it turn?
 
+With SRS on (``srs`` in config/campaign.toml), OPS asks by voice too, on your flight's own frequency (channel 1, FLIGHT), and
+you can answer there: "Ops, accept" (docs/comms.md).
+
 What the campaign made of it is said on screen and in the log (DAMAGE-TEST): OK or FAILED.
 """
 from __future__ import annotations
@@ -61,7 +64,8 @@ class DivertTest(DamageTest):
             return self.say("one at a time: decline or give back the last one (F10 > Other > Divert)", ok=False)
         d.refused.pop(need.key, None)
         d.offers[f.id] = Offer(need, f.id, self.st.clock + OFFER_S)
-        self.say(f"OPS is asking {f.callsign}: look for its text, and F10 > Other > Divert")
+        on = f" On the radio: {f.freq_mhz:.3f}, channel 1." if self.e.radio.on and f.freq_mhz else ""
+        self.say(f"OPS is asking {f.callsign}: look for its text, and F10 > Other > Divert.{on}")
         await self.until(lambda: f.id not in d.offers, OFFER_S + 60)
         a = d.active.get(f.id)
         if a is None:

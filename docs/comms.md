@@ -1,7 +1,7 @@
 # Talking on the radio
 
 What you can say, and when. You need [SRS](http://dcssimpleradio.com), connected to the server's SRS. Without it, F10 > Other > Ground
-has the main ones.
+and F10 > Other > Divert have the main ones.
 
 **In every call:** who you're calling, then your callsign, then what you want: "Ground, Pontiac six one, request taxi". Your callsign is
 the one on your kneeboard, not your name in DCS. Say its numbers one at a time. Plain, short calls work best.
@@ -39,6 +39,23 @@ the one on your kneeboard, not your name in DCS. Say its numbers one at a time. 
 Within 15 nm of the airfield you also hear our AI flights on Ground's frequency: ready to taxi, rolling, inbound, on final and clear of the runway.
 Listen for "final" before you take the runway. You can't talk to them, and they don't hear you.
 
+## Ops: a new tasking in the air
+
+**Where:** your flight's own frequency, the FLIGHT preset (channel 1). Ops only comes up there when it has something for you, and leaves when that's over.
+Anybody in the flight can answer, and the first answer counts. F10 > Other > Divert does the same.
+
+| When | Say |
+|---|---|
+| Ops asks if you can take it, and you can | "Ops, Pontiac six one, accept", "affirm" or "wilco" |
+| You can't, or don't want to | "Ops, Pontiac six one, decline", "negative" or "unable" |
+| You missed it, or want to know where it is now | "Ops, Pontiac six one, say again" |
+| You want the coordinates read out | "Ops, Pontiac six one, say coordinates" |
+| You took it, but can't do it after all | "Ops, Pontiac six one, cancel tasking" or "give it back" |
+| Checking that it hears you | "Ops, Pontiac six one, radio check" |
+
+"Copy" or "roger" isn't a yes: Ops asks again. You have 3 minutes to answer. For 40 seconds after Ops has spoken you can leave out "Ops". Right
+then, a plain "affirm" or "negative" to your wingman counts as an answer too.
+
 ## Nobody's listening yet
 
-Only Ground answers by voice so far. Diverts are answered from the F10 menu, and the AWACS and tankers with DCS's own radio menu.
+Only Ground and Ops answer by voice so far. The AWACS and tankers have DCS's own radio menu.

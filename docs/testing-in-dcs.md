@@ -2929,6 +2929,15 @@ menu; fixed.)
    from first, nor going home. The screen says OK or FAILED after 2.5 minutes.
 5. Decline one, and leave one unanswered for 3 minutes: the menu goes, with a short text.
 
+**By voice (2026-12-30, to do).** The same test with `srs` set and SRS connected. The radios start on your flight's frequency (channel 1); the test says which it is.
+
+1. **Troops in contact.** **Look for:** OPS's voice, not Ground's, with the bearing and distance of the text, then "Can you take it?". You're far from any airfield here: if
+   there's only the text, look for `RADIO OPS` in `build/divert_test.log`; if it's there, the SRS server limits range or line of sight.
+2. Say "Ops, say coordinates", then "copy" (it asks again), then "Ops, accept". **Look for:** "it's yours", the mark and the menu as before.
+3. "Ops, say again", then "Ops, cancel tasking". **Look for:** the menu and the mark go, and "OPS Tester ..." leaves SRS's client list.
+4. **Supply column**, and answer without a callsign, "negative". **Look for:** it's taken as a no; now and then a remark about your radio manners.
+5. Once more, answered in the F10 menu. **Look for:** OPS confirms that by voice too.
+
 In a real war: `DIVERT` lines in `build/logs/server.log` say who was asked and sent, and why.
 
 ## Packages push together (item 46; to do)

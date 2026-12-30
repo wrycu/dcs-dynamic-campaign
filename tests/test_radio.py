@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from campaign import radio as rd
-from campaign.calls import WORDS, parse
+from campaign.calls import OPS_WORDS, WORDS, answer, parse
 from campaign.flight_spawn import CALLSIGN_NAMES
 from campaign.radio import CROWD, CampaignRadio, Part, Station, spoken
 from campaign.settings import SettingsError, server_config
@@ -43,6 +43,16 @@ class SpokenTests(unittest.TestCase):
                            "Take-off 13:45.": "Takeoff one three four five.", "stand B12: left": "stand bravo one two. Left", "Stand 12C, on the F10 map.\nClear": "Stand one two charlie, on your map. Clear",
                            "Cross runway 15L/33R.": "Cross runway one five left three three right.", "Uzi 4 flight, wind calm": "Oozie four flight, wind calm"}.items():
             self.assertEqual(spoken(text), want)
+
+
+    def test_a_divert(self):
+        for text, want in {"Known SAM sites reach it. 040 for 22 miles, elevation 2,300 ft.":
+                           "Known Sam sites reach it. zero four zero for twenty-two miles, elevation two thousand three hundred feet.",
+                           "about 10 enemy vehicles, in about 12 minutes": "about ten enemy vehicles, in about twelve minutes",
+                           "in about 1 minutes, 100 miles": "in about one minutes, one zero zero miles"}.items():
+            self.assertEqual(spoken(text), want)
+        self.assertEqual(rd.spelled("37S BT 0189"), "three seven sierra, bravo tango, zero one eight niner")
+        self.assertEqual(rd.spelled("N32 10.158"), "november three two, one zero point one five eight")
 
 
 class SettingTests(unittest.TestCase):
@@ -228,7 +238,62 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(FakeClient.sent, ["there now"])
 
 
+class CampaignRadioTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        FakeClient.sent, FakeClient.by, FakeClient.there = [], [], True
+        patch = mock.patch.object(rd, "SrsClient", FakeClient)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.r = CampaignRadio("h", "v", Path("."))
+        self.r.ears.text = mock.AsyncMock(side_effect=lambda frames, words: f"heard with {words}")
+        self.asked = []
+
+        async def frames(text, speaker):
+            self.asked.append((text, speaker))
+            return [text.encode()]
+        self.r._frames = frames
+        self.addAsyncCleanup(self.r.close)
+
+    async def test_each_station_has_its_own_words_and_voice(self):
+        self.r.words, self.r.on_heard, ops = "ground's", mock.AsyncMock(), mock.AsyncMock()
+        self.r.open("Base Ground", (251.0,))
+        self.r.open("OPS Colt 1", (300.0,), 632, "ops's", ops)
+        for name in ("Base Ground", "OPS Colt 1"):
+            await self.r._heard(name, "Viper", [])
+            self.r.say(name, (1.0,), "hello")
+        self.r.on_heard.assert_awaited_once_with("Base Ground", "Viper", "heard with ground's")
+        ops.assert_awaited_once_with("OPS Colt 1", "Viper", "heard with ops's")
+        await asyncio.sleep(0.1)
+        self.assertEqual(sorted(self.asked, key=str), [("hello", 632), ("hello", None)])
+
+    async def test_it_leaves_when_its_said_what_it_had_to(self):
+        self.r.say("OPS Colt 1", (300.0,), "disregard")
+        self.r.leave("OPS Colt 1")
+        self.assertTrue(self.r.talked("OPS Colt 1", 1) or self.r.stations["OPS Colt 1"].lines)
+        await asyncio.sleep(0.4)
+        self.assertEqual((FakeClient.sent, self.r.stations), (["disregard"], {}))
+
+    async def test_opened_again_it_stays(self):
+        station = self.r.open("OPS Colt 1", (300.0,))
+        station.busy = True
+        self.r.leave("OPS Colt 1")
+        await asyncio.sleep(0.02)
+        self.assertIs(self.r.open("OPS Colt 1", (300.0,)), station)
+        station.busy = False
+        await asyncio.sleep(0.3)
+        self.assertIs(self.r.stations.get("OPS Colt 1"), station)
+
+
 class CallTests(unittest.TestCase):
+    def test_answers_to_ops(self):
+        for text, want in {"ops pontiac six one accept": (True, "accept", True), "affirm": (False, "accept", False), "ops wilco": (True, "accept", False),
+                           "ops uzi four one unable": (True, "decline", True), "negative say again": (False, "again", False),
+                           "affirm say coordinates": (False, "coordinates", False), "ops give it back": (True, "back", False),
+                           "cancel tasking": (False, "back", False), "affirm negative": (False, "", False), "copy": (False, "ack", False),
+                           "ops [unk] five four accept": (True, "accept", True), "two [unk]": (False, "", True), "ops radio check": (True, "check", False)}.items():
+            a = answer(text)
+            self.assertEqual((a.ops, a.what, a.named), want, text)
+
     def test_what_they_ask(self):
         for text, want in {
             "ground pontiac six one ready to taxi": (True, "taxi", "Pontiac 6-1", ()), "ground request taxi": (True, "taxi", "", ()),
@@ -244,6 +309,7 @@ class CallTests(unittest.TestCase):
     def test_its_words_are_all_heard(self):
         for name in CALLSIGN_NAMES:
             self.assertIn(name.lower(), WORDS)
+            self.assertIn(name.lower(), OPS_WORDS)
 
 
 class SpeakerTests(unittest.IsolatedAsyncioTestCase):

@@ -16,23 +16,26 @@ answer in ``OFFER_S``, the next best flight is, or nobody goes. Declining costs 
 What a flight is sent to is in its waypoints from then on, so the map, the air war, the debrief and the
 planner (which won't plan a second flight for it) follow by themselves. A jet's own waypoints and its
 kneeboard can't be changed in the air: players get the place in words, a mark on the F10 map, and "say
-again" for where it is now.
+again" for where it is now. With SRS (campaign/radio.py) OPS asks by voice too, on the flight's own frequency, and
+takes the answer there (campaign/calls.py): the same choices as the menu's, by the same way (``Diverts.answer``).
 """
 from __future__ import annotations
 
 import copy
 import logging
 import math
+import random
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
-from . import geo, routing
+from . import calls, geo, routing
 from .air_war import AIRBORNE, ATTACK_ACTIONS, FIGHTER_MISSIONS, NM
 from .bubble import strength
 from .catalog import combat_radius_m, flight_cruise_ms
 from .flight_spawn import ATTACK_RADIUS_M, ORBIT_DEFAULT_S
 from .model import CampaignState, Flight, FlightState, GroundRole, ObjectiveType, Pos, Side, SpawnState, Waypoint
 from .payloads import stores
+from .radio import OPS_SPEAKER, spelled
 
 log = logging.getLogger(__name__)
 
@@ -185,6 +188,7 @@ class Diverts:
                 if not o.sent and (f := self.st.flights.get(o.flight_id)) is not None:
                     o.sent = True
                     await self.desk.offer(f, o)
+            self.desk.on_air()
 
     # ---------- what's needed ----------
 
@@ -416,8 +420,8 @@ class Diverts:
 
     # ---------- players ----------
 
-    def answer(self, f: Flight, what: str) -> None:
-        """A choice in the flight's Divert menu."""
+    def answer(self, f: Flight, what: str, remark: str = "") -> None:
+        """A choice in the flight's Divert menu, or on the radio (``remark``: what OPS adds to its reply there)."""
         o, a = self.offers.get(f.id), self.active.get(f.id)
         if what == "again" and self.desk is not None and (o or a):
             self.desk.again(f, (o or a).need)
@@ -429,10 +433,10 @@ class Diverts:
             struck = any(w.action in ATTACK_ACTIONS for w in f.waypoints[:f.next_wp])
             self.send(f, o.need, asked=True)
             if self.desk is not None:
-                self.desk.accepted(f, o.need, struck)
+                self.desk.accepted(f, o.need, struck, remark)
         elif what == "decline" and o is not None:
             self.refused.setdefault(o.need.key, set()).add(f.id)
-            self._withdraw(o, "copy, somebody else is asked. Continue as planned")
+            self._withdraw(o, "copy, somebody else is asked. Continue as planned", remark)
             self.next = min(self.next, self.st.clock)
         elif what == "back" and a is not None and a.asked and a.before:
             self._put_back(f, a)
@@ -440,14 +444,14 @@ class Diverts:
             self.asked.pop(a.need.key, None)
             self.next = min(self.next, self.st.clock)
             if self.desk is not None:
-                self.desk.given_back(f)
+                self.desk.given_back(f, remark)
 
-    def _withdraw(self, o: Offer, why: str) -> None:
+    def _withdraw(self, o: Offer, why: str, remark: str = "") -> None:
         self.offers.pop(o.flight_id, None)
         f = self.st.flights.get(o.flight_id)
         log.info("DIVERT %s: %s: %s", f.callsign if f else o.flight_id, o.need.key, why)
         if self.desk is not None and f is not None:
-            self.desk.closed(f, why)
+            self.desk.closed(f, why, remark)
 
     def status_lines(self) -> list[str]:
         out = []
@@ -468,10 +472,61 @@ def armed(aircraft_type: str, f: Flight) -> bool:
 # ---------- what players see and hear ----------
 
 DIVERT_DRAW_ID = 6000       # its marks on the F10 map: this plus the flight's number (ghosts 3900 up, tests 4000 to 5300)
+QUESTION = "Can you take it?"
 OFFER_TEXT_S, INFO_TEXT_S, SHORT_TEXT_S, PUSH_TEXT_S = 45, 45, 12, 25
 ASKING = [{"label": "Accept", "key": "divert:accept"}, {"label": "Decline", "key": "divert:decline"},
           {"label": "Say again", "key": "divert:again"}]
 ON_IT = [{"label": "Say again (where it is now)", "key": "divert:again"}, {"label": "Give it back", "key": "divert:back"}]
+
+
+TALKING_S = 40.0            # an answer this soon after OPS has spoken needn't start with "Ops"
+MANNERS_ODDS = 1 / 3        # how often a call without a callsign gets a remark
+MANNERS = ("Callsigns are free, by the way.", "I'll assume that was you.", "Next time, with a callsign.", "Whoever that was, good enough.",
+           "Radio discipline, please.", "Your callsign's on your kneeboard, if you've lost it.")
+
+
+@dataclass
+class Brief:
+    """A tasking, as a flight's told of it."""
+    what: str
+    care: str = ""                  # what to mind there
+    bearing: str = ""               # "040", magnetic, from the jet
+    nm: int = 0
+    at: str = ""                    # its coordinates, as the jet takes them; "": it's moving in the air
+    grid: bool = False
+    feet: int | None = None         # its elevation
+    sams: bool | None = None        # known ones reach the direct way there
+
+    def text(self) -> str:
+        lines = [f"{self.what} {self.care}".strip()]
+        if self.bearing:
+            lines.append(f"From you: {self.bearing} magnetic, {self.nm} nm.")
+        if self.at:
+            lines.append(("Grid " if self.grid else "") + self.at + (f", elevation {self.feet:,.0f} ft." if self.feet is not None else "."))
+        if self.sams is not None:
+            lines.append("Known SAM sites reach the direct way there: go round them, they're on your map." if self.sams
+                         else "No SAM site known on the direct way there.")
+        return "\n".join(lines)
+
+    def aloud(self) -> str:
+        """Shorter, and without the coordinates: they're asked for."""
+        out = [self.what]
+        if self.bearing:
+            out.append(f"{self.bearing} for {self.nm} miles{self._high()}.")
+        if self.sams:
+            out.append("Known SAM sites reach the direct way there.")
+        return " ".join(out)
+
+    def coordinates(self) -> str:
+        if not self.at:
+            return f"no coordinates, they're moving. {self.bearing} for {self.nm} miles." if self.bearing else "no coordinates, they're moving."
+        return f"{'grid ' if self.grid else ''}{spelled(self.at)}{self._high()}."
+
+    def _high(self) -> str:
+        if self.feet is None:
+            return ""
+        high = round(self.feet, -2)
+        return f", elevation {abs(high):,.0f} ft{' below sea level' if high < 0 else ''}" if high else ", at sea level"
 
 
 def about(n: int) -> str:
@@ -485,21 +540,26 @@ class Desk:
 
     def __init__(self, engine: Any) -> None:
         self.e, self.st = engine, engine.state
+        self.stations: dict[str, str] = {}      # OPS's on the radio -> the flight it's there for
+        self.manners = ""                       # the last remark
 
     # ---------- calls from Diverts ----------
 
     async def offer(self, f: Flight, o: Offer) -> None:
-        text = await self.words(f, o.need)
-        await self._say(f, f"{f.callsign}, can you take a new tasking? {text}\n"
+        b = await self.brief(f, o.need)
+        self._aloud(f, f"{b.aloud()} {QUESTION}")
+        await self._say(f, f"{f.callsign}, can you take a new tasking? {b.text()}\n"
                            f"Answer in the radio menu within {OFFER_S / 60:.0f} minutes: F10 > Divert > Accept or Decline.", OFFER_TEXT_S)
         await self._menu(f, ASKING)
 
-    def accepted(self, f: Flight, need: Need, struck: bool = False) -> None:
+    def accepted(self, f: Flight, need: Need, struck: bool = False, remark: str = "") -> None:
         """``struck``: it had attacked what it had before."""
         self.e.debriefs.retask(f, keep=struck)
 
         async def go() -> None:
-            await self._say(f, f"{f.callsign}, it's yours. {await self.words(f, need)}\n"
+            b = await self.brief(f, need)
+            self._aloud(f, f"it's yours. Marked on your map. {b.care} {remark}")
+            await self._say(f, f"{f.callsign}, it's yours. {b.text()}\n"
                                "It's marked on the F10 map; your jet's own waypoints haven't changed.", INFO_TEXT_S)
             await self._menu(f, ON_IT)
             await self._mark(f, need)
@@ -507,21 +567,25 @@ class Desk:
 
     def again(self, f: Flight, need: Need) -> None:
         async def go() -> None:
-            await self._say(f, await self.words(f, need), INFO_TEXT_S, log_it=False)
+            b = await self.brief(f, need)
+            self._aloud(f, f"{b.aloud()} {QUESTION if f.id in self.e.diverts.offers else ''}")
+            await self._say(f, b.text(), INFO_TEXT_S, log_it=False)
             if f.id in self.e.diverts.active:
                 await self._mark(f, need)
         self.e.background(go())
 
-    def closed(self, f: Flight, why: str) -> None:
+    def closed(self, f: Flight, why: str, remark: str = "") -> None:
         """Not theirs (any more)."""
+        self._aloud(f, f"{why}. {remark}")      # at once: OPS leaves their frequency next
+
         async def go() -> None:
             await self._say(f, f"{f.callsign}, {why}.", SHORT_TEXT_S)
             await self._clear(f)
         self.e.background(go())
 
-    def given_back(self, f: Flight) -> None:
+    def given_back(self, f: Flight, remark: str = "") -> None:
         self.e.debriefs.retask(f)
-        self.closed(f, "copy, somebody else is asked. Continue as planned")
+        self.closed(f, "copy, somebody else is asked. Continue as planned", remark)
 
     def over(self, f: Flight, need: Need) -> None:
         what = {"tic": "the fight's over", "convoy": "that column's gone: destroyed, or where it was going",
@@ -535,29 +599,31 @@ class Desk:
 
     # ---------- the words ----------
 
-    async def words(self, f: Flight, need: Need) -> str:
+    async def brief(self, f: Flight, need: Need) -> Brief:
         """What, where from the jet, and where on the map."""
         d: Diverts = self.e.diverts
         pos = d.where(need, f) if need.kind != "convoy" else self.st.ground_units[need.target].pos if need.target in self.st.ground_units else need.pos
-        lines = [self.what(need)]
+        b = Brief(self.what(need))
+        if need.kind == "tic":
+            b.care = "Our own are close, so make sure of your target."
+        elif need.kind == "air":
+            b.care = "Get between them, then go back to your station."
         if f.pos is not None:
             brg = (math.degrees(math.atan2(pos.y - f.pos.y, pos.x - f.pos.x)) - self.e.scenario.magvar) % 360
-            lines.append(f"From you: {round(brg) or 360:03d} magnetic, {_d(f.pos, pos) / NM:.0f} nm.")
+            b.bearing, b.nm = f"{round(brg) or 360:03d}", round(_d(f.pos, pos) / NM)
         if need.kind == "air":
-            return "\n".join(lines)
+            return b
         theatre = self.e.scenario.theater_map
         if theatre in geo.TERRAINS:
             from .kneeboard import ddm, ground_key
             lat, lon = geo.xy_to_ll(theatre, pos)
-            grid = self.st.squadrons[f.squadron_id].aircraft_type in MGRS_TYPES
+            b.grid = self.st.squadrons[f.squadron_id].aircraft_type in MGRS_TYPES
+            b.at = geo.mgrs(lat, lon) if b.grid else ddm(lat, lon)
             high = (await self.e.session.ground_heights([pos])).get(ground_key(pos)) if self.e.session is not None else None
-            lines.append(("Grid " + geo.mgrs(lat, lon) if grid else ddm(lat, lon))
-                         + (f", elevation {round(high / 0.3048, -1):,.0f} ft." if high is not None else "."))
+            b.feet = round(high / 0.3048, -1) if high is not None else None
         if f.pos is not None:
-            on_way = d.planner.threats(d.side).covering([f.pos, pos])
-            lines.append("Known SAM sites reach the direct way there: go round them, they're on your map." if on_way
-                         else "No SAM site known on the direct way there.")
-        return "\n".join(lines)
+            b.sams = bool(d.planner.threats(d.side).covering([f.pos, pos]))
+        return b
 
     def what(self, need: Need) -> str:
         objs = self.e.scenario.theater.objectives
@@ -566,7 +632,7 @@ class Desk:
             n = about(sum(strength(u) for u in us))
             where = objs[need.target].name if need.target in objs else "the front"
             how = "Our troops are under attack" if b is None or b.attacker is not self.e.diverts.side else "Our attack is in trouble"
-            return f"Troops in contact at {where}. {how}: {n} enemy vehicles around it. Our own are close, so make sure of your target."
+            return f"Troops in contact at {where}. {how}: {n} enemy vehicles around it."
         if need.kind == "convoy":
             c = self.st.ground_units.get(need.target)
             if c is None:
@@ -579,12 +645,85 @@ class Desk:
         g, prey = self.st.flights.get(need.key.partition(":")[2]), self.st.flights.get(need.target)
         who = f"{prey.callsign} ({ {'AWACS': 'AWACS', 'TANKER': 'tanker'}.get(prey.mission, prey.mission)})" if prey is not None else "one of ours"
         n = f"{g.aircraft} enemy fighter{'s' if g.aircraft != 1 else ''}" if g is not None else "Enemy fighters"
-        return f"{n} going for {who}, with nobody covering. Get between them, then go back to your station."
+        return f"{n} going for {who}, with nobody covering."
 
     def near(self, pos: Pos) -> str:
         objs = [o for o in self.e.scenario.theater.objectives.values() if o.type is not ObjectiveType.BRIDGE]
         o = min(objs, key=lambda o: _d(o.pos, pos), default=None)
         return o.name if o is not None and _d(o.pos, pos) <= 15_000 else ""
+
+    # ---------- on the radio ----------
+
+    def _radio(self) -> Any:
+        radio = getattr(self.e, "radio", None)
+        return radio if radio is not None and radio.on else None
+
+    @staticmethod
+    def _station(f: Flight) -> str:
+        return f"OPS {f.callsign}"
+
+    def on_air(self) -> None:
+        """OPS is on the flights' own frequencies while it has something for them, and leaves when that's over."""
+        radio, d = self._radio(), self.e.diverts
+        if radio is None:
+            return
+        want = {fid for fid in (*d.offers, *(a.flight_id for a in d.active.values() if a.asked))
+                if (f := self.st.flights.get(fid)) is not None and d.flown(f)}
+        for fid in want:
+            self._open(self.st.flights[fid])
+        for name in [n for n, fid in self.stations.items() if fid not in want]:
+            del self.stations[name]
+            radio.leave(name)
+
+    def _open(self, f: Flight) -> bool:
+        radio = self._radio()
+        if radio is None or not f.freq_mhz:
+            return False
+        self.stations[self._station(f)] = f.id
+        return radio.open(self._station(f), (f.freq_mhz,), OPS_SPEAKER, calls.OPS_WORDS, self.on_heard) is not None
+
+    def _aloud(self, f: Flight, text: str) -> None:
+        if self._open(f):
+            text = " ".join(text.split())
+            self._radio().say(self._station(f), (f.freq_mhz,), f"{f.callsign}, Ops. {text[:1].upper()}{text[1:]}", about=f.id)
+
+    async def on_heard(self, station: str, who: str, text: str) -> None:
+        """What a player (``who``, in SRS) says on their flight's frequency while OPS is there. OPS called them, so it doesn't ask who they
+        are. Without "Ops" it's to each other, unless OPS has just spoken and all of it was words it knows."""
+        f, d, a = self.st.flights.get(self.stations.get(station, "")), self.e.diverts, calls.answer(text)
+        to_us = a.ops or "[unk]" not in text and a.what and self._radio().talked(station, TALKING_S)
+        log.info("OPS hears %s (%s): %r: %s", who or "somebody", f.callsign if f else station, text, (a.what or "unclear") if to_us else "not to it")
+        if f is None or not to_us:
+            return
+        offer, active = d.offers.get(f.id), d.active.get(f.id)
+        if offer is None and active is None:
+            return
+        what = "decline" if a.what == "back" and offer is not None else a.what
+        if what == "check":
+            self._aloud(f, "loud and clear.")
+        elif what == "coordinates":
+            b = await self.brief(f, (offer or active).need)
+            self._aloud(f, f"{b.coordinates()} {QUESTION if f.id in d.offers else ''}")
+        elif what == "again":
+            d.answer(f, what)
+        elif offer is not None:
+            if what in ("accept", "decline"):
+                d.answer(f, what, self._remark(a))
+            else:
+                self._aloud(f, "is that a yes? Say accept or decline." if what == "ack" else "say again? Accept or decline.")
+        elif what == "back":
+            d.answer(f, what, self._remark(a))
+        elif what == "decline":
+            self._aloud(f, "it's yours already. Say cancel tasking to give it back.")
+        elif not what:
+            self._aloud(f, "say again?")
+
+    def _remark(self, a: calls.Answer) -> str:
+        """Now and then, on how they talk on the radio."""
+        if a.named or random.random() >= MANNERS_ODDS:
+            return ""
+        self.manners = random.choice([m for m in MANNERS if m != self.manners])     # not the same twice running
+        return self.manners
 
     # ---------- to DCS ----------
 

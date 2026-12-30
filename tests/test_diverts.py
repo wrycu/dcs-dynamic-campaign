@@ -1,12 +1,22 @@
 """Flights sent to something urgent in the air (campaign/diverts.py)."""
+import asyncio
+import os
+import random
+import shutil
+import socket
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 from campaign import diverts as dv, geo
 from campaign.debrief import Debrief, Debriefs, Pilot, Target
-from campaign.diverts import Desk, Diverts, Need
+from campaign.diverts import Brief, Desk, Diverts, Need
 from campaign.model import Battle, Flight, FlightState, GroundRole, Package, Pos, Side, SpawnState, StartMode, Waypoint
+from campaign.radio import OPS_SPEAKER, CampaignRadio, spoken
+from campaign.srs import Radio, SrsClient
 from campaign.persist import dumps, loads
 from campaign.server import Engine, load_scenario
 from tests.test_server import FakeMission, settings
@@ -252,7 +262,174 @@ class Players(Base):
         self.assertEqual(self.e.target_name(self.f), self.objs[self.town].name)   # the map: what it's on now
 
 
+class Air:
+    """The campaign's radio, as far as OPS uses it."""
+    on = True
+
+    def __init__(self):
+        self.there, self.said, self.just = {}, [], True
+
+    def open(self, name, mhz, speaker=None, words=(), on_heard=None):
+        self.there[name] = (mhz, speaker, on_heard)
+        return self
+
+    def leave(self, name):
+        del self.there[name]
+
+    def say(self, name, mhz, text, about="", urgent=False):
+        self.said.append(text)
+
+    def talked(self, name, seconds):
+        return self.just
+
+
+class OnTheRadio(Base):
+    async def asyncSetUp(self):
+        self.air = self.e.radio = Air()
+        self.f = self.flight("colt", 30, players=True)
+        self.f.freq_mhz = 300.5
+        self.ai = self.flight("ai", 25)
+        self.battle()
+        await self.go()
+        self.enterContext(mock.patch.object(random, "random", return_value=1.0))      # no remarks
+
+    async def hear(self, text):
+        """What OPS answers."""
+        n = len(self.air.said)
+        await self.e.diverts.desk.on_heard("OPS Colt", "Viper", text)
+        await self.settle()
+        return self.air.said[n:]
+
+    async def test_asked(self):
+        (name, (mhz, speaker, _)), = self.air.there.items()
+        self.assertEqual((name, mhz, speaker), ("OPS Colt", (300.5,), OPS_SPEAKER))
+        said, = self.air.said
+        self.assertTrue(said.startswith("Colt, Ops. Troops in contact at "), said)
+        self.assertRegex(said, r"\d{3} for 30 miles.*Can you take it\?$")
+        self.assertNotIn("N3", said)
+        self.assertIn("N3", self.dcs.messages[-1])               # the text has it all
+
+    async def test_accepting_and_giving_back(self):
+        said, = await self.hear("ops colt one accept")
+        self.assertIn("It's yours. Marked on your map. Our own are close", said)
+        self.assertEqual((set(self.d.active), self.d.offers), ({"colt"}, {}))
+        self.assertIn("it's yours", self.dcs.messages[-1])
+        self.assertEqual(await self.hear("copy"), [])
+        self.assertIn("already", (await self.hear("negative"))[0])
+        self.assertNotIn("Can you", (await self.hear("say again"))[0])
+        self.assertIn("Continue as planned", (await self.hear("ops cancel tasking"))[0])
+        self.assertEqual(self.d.active, {})
+        await self.go()
+        self.assertEqual(self.air.there, {})                      # it has left their frequency
+
+    async def test_declining(self):
+        self.assertIn("somebody else is asked", (await self.hear("unable"))[0])
+        self.assertEqual(self.d.offers, {})
+        await self.go()
+        self.assertEqual((set(self.d.active), self.air.there), ({"ai"}, {}))        # the AI isn't talked to
+
+    async def test_copy_isnt_yes(self):
+        self.assertIn("is that a yes?", (await self.hear("copy colt one"))[0].lower())
+        self.assertIn("Say again?", (await self.hear("ops [unk]"))[0])
+        self.assertIn("colt", self.d.offers)
+
+    async def test_asking_first(self):
+        for text in ("say again", "ops say coordinates"):
+            said, = await self.hear(text)
+            self.assertTrue(said.endswith("Can you take it?"), said)
+        self.assertRegex(said, r"Ops\. November three")
+        self.assertIn("Loud and clear", (await self.hear("ops radio check"))[0])
+
+    async def test_talk_among_themselves(self):
+        self.assertEqual(await self.hear("two [unk] negative"), [])
+        self.air.just = False                                     # OPS spoke a while ago
+        self.assertEqual(await self.hear("affirm"), [])
+        self.assertIn("colt", self.d.offers)
+        self.assertTrue(await self.hear("ops affirm"))
+
+    async def test_the_menu_and_the_radio_agree(self):
+        self.d.on_event({"kind": "menu_select", "key": "divert:accept", "group": "colt grp"})
+        await self.settle()
+        self.assertIn("It's yours", self.air.said[-1])
+        self.assertEqual(await self.hear("ops accept"), [])
+
+    async def test_remarks_only_without_a_callsign(self):
+        with mock.patch.object(random, "random", return_value=0.0):
+            said = (await self.hear("ops colt one accept"))[0]
+            self.assertFalse(any(said.endswith(m) for m in dv.MANNERS), said)
+            said = (await self.hear("cancel tasking"))[0]
+        self.assertTrue(any(said.endswith(m) for m in dv.MANNERS), said)
+
+    async def test_no_radio(self):
+        self.air.on = False
+        n = len(self.air.said)
+        self.d.on_event({"kind": "menu_select", "key": "divert:accept", "group": "colt grp"})
+        await self.settle()
+        self.assertEqual((len(self.air.said), set(self.d.active)), (n, {"colt"}))
+
+
+@unittest.skipUnless(os.environ.get("SRS_SERVER_BIN"), "SRS_SERVER_BIN (SRS-Server-Commandline) isn't set")
+class RealRadio(Base):
+    """The real SRS server, voices and ears: OPS asks, a player accepts, and gives it back."""
+
+    async def test_a_divert_by_voice(self):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        with tempfile.TemporaryDirectory() as folder:
+            server = subprocess.Popen([shutil.copy(os.environ["SRS_SERVER_BIN"], folder), "--port", str(port)], cwd=folder,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            r = self.e.radio = CampaignRadio(f"127.0.0.1:{port}", "en_US-joe-medium", Path("build/voices"))
+            got = []
+            pilot = SrsClient("127.0.0.1", port, name="Viper", radios=(Radio(300.5),), on_voice=lambda p, t: got.append(p))
+
+            async def until(what, seconds=20):
+                for _ in range(seconds * 10):
+                    if what():
+                        return
+                    await asyncio.sleep(0.1)
+                self.fail("it didn't happen")
+            try:
+                for _ in range(100):
+                    try:
+                        socket.create_connection(("127.0.0.1", port), 0.5).close()
+                        break
+                    except OSError:
+                        await asyncio.sleep(0.2)
+                r.start()
+                await r.starting
+                await pilot.connect()
+                f = self.flight("pontiac 6", 30, players=True)
+                f.freq_mhz = 300.5
+                self.battle()
+                await self.go()
+                name = "OPS Pontiac 6"
+                await until(lambda: len(got) > 100 and not r.stations[name].busy)
+                self.assertEqual({pilot.clients[p.client_guid]["Name"] for p in got}, {name})
+                await pilot.transmit(await r.speaker.frames(spoken("Ops, Pontiac 6-1, accept.")))
+                await until(lambda: f.id in self.d.active)
+                await until(lambda: not r.stations[name].busy and not r.stations[name].lines and r.talked(name, 1))
+                await pilot.transmit(await r.speaker.frames(spoken("Cancel tasking.")))
+                await until(lambda: not self.d.active)
+                n = len(got)
+                await self.d.tick()
+                await until(lambda: not r.stations)
+                self.assertGreater(len(got) - n, 30)              # it said so before it left
+            finally:
+                await r.close()
+                await pilot.close()
+                server.terminate()
+                server.wait(10)
+
+
 class Words(unittest.TestCase):
+    def test_aloud(self):
+        b = Brief("Troops in contact at Irbid.", "Careful.", "040", 22, "36S YA 1234 5678", True, -1380.0, True)
+        self.assertEqual(b.aloud(), "Troops in contact at Irbid. 040 for 22 miles, elevation 1,400 ft below sea level. Known SAM sites reach the direct way there.")
+        self.assertEqual(b.coordinates(), "grid three six sierra, yankee alpha, one two three four, five six seven eight, elevation 1,400 ft below sea level.")
+        self.assertIn("at sea level", Brief("x", bearing="040", nm=2, feet=30).aloud())
+        self.assertEqual(Brief("x", bearing="040", nm=22).coordinates(), "no coordinates, they're moving. 040 for 22 miles.")
+
     def test_grids(self):
         self.assertEqual(geo.mgrs(38.8977, -77.0365, 5), "18S UJ 23394 07395")     # the White House
         self.assertEqual(geo.mgrs(38.8977, -77.0365), "18S UJ 2339 0739")

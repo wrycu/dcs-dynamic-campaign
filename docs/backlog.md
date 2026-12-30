@@ -21,13 +21,13 @@ flak at the front (8), a battle that reacts to the players (68). Suggested next:
 - Between flights: squadron life (34). On the radio: SRS (66), perhaps with the JTAC's voice.
 
 **Asked for, not started**
-- Diverts by voice on the radio (24, 66): next, once the landing calls are seen in DCS (the user, 2026-12-29).
-- SkyEye as our AWACS's voice (72): after diverts.
+- SkyEye as our AWACS's voice (72): next, once diverts by voice are seen in DCS.
 - SEAD flights list the site's radars, not its launchers (71).
 
 **Built, to be seen in DCS**
-- GROUND's way out to the runway, as text (66): confirmed in DCS 2026-12-29. Its voice over SRS: heard in DCS. Listening: understood the user's voice in DCS (2026-12-29; not yet with several players). The way home on the radio too: built, to be tried.
-- AI flights on Ground's frequency (66): taxi, rolling, inbound, final, clear of the runway, each flight an SRS client with its callsign (2026-12-29). Left: their calls in the air, on the package's frequency.
+- GROUND's way out to the runway, as text (66): confirmed in DCS 2026-12-29. Its voice over SRS: heard in DCS. Listening: understood the user's voice in DCS (2026-12-29; not yet with several players). The way home on the radio too: confirmed 2026-12-30.
+- Diverts by voice (24, 66; 2026-12-30): OPS on the flight's own frequency, answered there or in the menu. `tools/divert_test.py`, steps in [testing](testing-in-dcs.md), the section on diverts.
+- AI flights on Ground's frequency (66), confirmed 2026-12-30: taxi, rolling, inbound, final, clear of the runway, each flight an SRS client with its callsign (2026-12-29). Left: their calls in the air, on the package's frequency.
 - Crash recovery (18) and the Humvee ride from the briefing room (41): steps in [testing](testing-in-dcs.md) (put off by the user 2026-12-27).
 - Shares of the sorties, shared strike packages and air goals (2026-12-28, [planner](planner.md)): steps in [testing](testing-in-dcs.md).
 - Airframes picked for the players' squadrons (2026-12-28, [server](server.md#players-squadrons)): steps in [testing](testing-in-dcs.md) (put off by the user 2026-12-28).

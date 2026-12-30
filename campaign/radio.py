@@ -8,8 +8,10 @@ either. Each says one thing at a time, urgent ones first, and waits for a gap wh
 Others talk there too: AI flights (campaign/traffic.py), as **chatter**, which waits for a quiet moment and goes behind everything else.
 Each speaks through a client of its own, a **guest** of the station's, so SRS shows its callsign.
 
-It hears what players say on its frequencies too: each transmission is made into text, of the few words there can be, and handed to
-``CampaignRadio.on_heard``.
+OPS (campaign/diverts.py) is a station on the frequency of each players' flight it has something for, till that's over.
+
+It hears what players say on its frequencies too: each transmission is made into text, of the few words there can be there, and handed to
+``CampaignRadio.on_heard``, or to the station's own listener (``open``).
 
 The words come from campaign/srs/speaker.py and go to campaign/srs/listener.py, programs of their own on this PC (Piper, Vosk); no sound
 leaves it but over SRS, and none is kept. Without SRS, or without the voice, the war goes on with the text; both are tried again every ``RETRY_S``.
@@ -40,6 +42,7 @@ SCRIPTS = Path(__file__).parent / "srs"
 MODEL = "vosk-model-small-en-us-0.15"
 CROWD_VOICE = "en_US-libritts_r-medium"       # one with many speakers: the pilots'
 CROWD = (414, 270, 342, 153, 594, 720, 81, 333, 756, 45)   # those of them easiest to make out, high and low
+OPS_SPEAKER = 632          # of CROWD_VOICE too: OPS, none of the pilots
 CHATTER_GAP_S = 4.0        # quiet this long, theirs and ours: nobody's in the middle of something
 CHATTER_STALE_S = 15.0
 PART_GAP_S = 0.6           # between a call and its answer
@@ -57,7 +60,7 @@ BLUE = 2
 
 DIGITS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "niner")
 SAY_AS = {"Uzi": "Oozie",   # what the voice gets wrong (DCS's other callsigns are right)
-          "the F10 map": "your map"}
+          "SAM": "Sam", "the F10 map": "your map"}
 LETTERS = ("alpha bravo charlie delta echo foxtrot golf hotel india juliett kilo lima mike november oscar papa quebec romeo sierra tango "
            "uniform victor whiskey x-ray yankee zulu").split()
 SIDES = {"L": "left", "R": "right", "C": "center"}
@@ -68,6 +71,22 @@ SIDES = {"L": "left", "R": "right", "C": "center"}
 def digits(text: str) -> str:
     """Digit by digit: "27" is "two seven"."""
     return " ".join(DIGITS[int(c)] for c in text if c.isdigit())
+
+
+ONES = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen").split()
+TENS = ("", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety")
+
+
+def counted(n: int) -> str:
+    """How many of something: 22 is "twenty-two". Digit by digit from 100."""
+    if n < 20:
+        return ONES[n]
+    return digits(str(n)) if n > 99 else TENS[n // 10] + (f"-{ONES[n % 10]}" if n % 10 else "")
+
+
+def spelled(text: str) -> str:
+    """Coordinates, letter by letter: "37S BT" is "three seven sierra, bravo tango"."""
+    return ", ".join(" ".join(DIGITS[int(c)] if c.isdigit() else "point" if c == "." else LETTERS[ord(c) - 65] for c in word) for word in text.split())
 
 
 def _thousands(m: re.Match[str]) -> str:
@@ -83,6 +102,7 @@ def spoken(text: str) -> str:
     text = re.sub(rf"\b({'|'.join(SAY_AS)})\b", lambda m: SAY_AS[m[1]], text)
     text = re.sub(r"([\d,]*\d) ft\b", _thousands, text)
     text = re.sub(r"(\d+)\.(\d+)(?: nm\b)?", lambda m: f"{digits(m[1])} point {digits(m[2])}{' miles' if m[0].endswith('nm') else ''}", text)
+    text = re.sub(r"\b(\d+) (nm|miles?|minutes?|vehicles|enemy)\b", lambda m: f"{counted(int(m[1]))} {'miles' if m[2] == 'nm' else m[2]}", text)
     text = re.sub(r"(?<=runway )[\dLRC/]+", lambda m: re.sub("[LRC]", lambda s: f" {SIDES[s[0]]} ", m[0]), text)
     text = re.sub(r"\b[A-Z](?=-?\d)|(?<=\d)[A-Z]\b", lambda m: f" {LETTERS[ord(m[0]) - 65]} ", text)      # stand B12
     text = re.sub(r"(?<=[\w ])[-/:](?=\d)", " ", text)            # Uzi 4-1, runway 15/33, 13:45
@@ -223,7 +243,11 @@ class Station:
     """Somebody on the radio."""
 
     def __init__(self, name: str, mhz: Sequence[float], host: str, port: int, words: Callable[[str, int | None], Awaitable[list[bytes] | None]],
-                 on_heard: Callable[[str, str, list[bytes]], Awaitable[None]] | None = None, ours: set[str] | None = None) -> None:
+                 on_heard: Callable[[str, str, list[bytes]], Awaitable[None]] | None = None, ours: set[str] | None = None,
+                 speaker: int | None = None) -> None:
+        self.speaker = speaker         # of CROWD_VOICE; None: the campaign's voice
+        self.busy = False              # it's saying something, or about to
+        self.leaving: asyncio.Task | None = None
         self.ours = ours if ours is not None else set()    # the SRS ids of every station and guest: not players
         self.guests: dict[str, tuple[SrsClient, float]] = {}       # name -> it, and when it last spoke (time.monotonic)
         self.spoke_at = -1e9           # the station's or a guest's last word (time.perf_counter)
@@ -242,7 +266,7 @@ class Station:
     def say(self, text: str, about: str = "", urgent: bool = False) -> None:
         if about:
             self.lines = deque(l for l in self.lines if l.about != about)
-        line = Line((Part(text),), about, urgent)
+        line = Line((Part(text, speaker=self.speaker),), about, urgent)
         self.lines.insert(sum(l.urgent if urgent else not l.chatter for l in self.lines), line)
         self.wake.set()
 
@@ -266,7 +290,11 @@ class Station:
         while True:
             try:
                 if await self._connected() and self.lines:
-                    await self._next()
+                    self.busy = True
+                    try:
+                        await self._next()
+                    finally:
+                        self.busy = False
                     continue
                 for name in [n for n, (_, at) in self.guests.items() if time.monotonic() - at > GUEST_IDLE_S]:
                     await self.guests.pop(name)[0].close()
@@ -403,6 +431,7 @@ class CampaignRadio:
         self.ours: set[str] = set()          # the stations' and their guests' ids in SRS
         self.words: Sequence[str] = ()       # that players may say
         self.on_heard: Callable[[str, str, str], Awaitable[None]] | None = None    # (the station's name, the speaker's in SRS, the text)
+        self.hears: dict[str, tuple[Sequence[str], Callable[[str, str, str], Awaitable[None]]]] = {}    # a station's own words and listener
         self.stations: dict[str, Station] = {}
         self.starting: asyncio.Future | None = None
 
@@ -415,13 +444,40 @@ class CampaignRadio:
         if self.on:
             self.starting = asyncio.gather(self.speaker.start(), self.ears.start(), self.crowd.start())
 
-    def open(self, name: str, mhz: Sequence[float]) -> Station | None:
-        """The station, on the air from now on."""
+    def open(self, name: str, mhz: Sequence[float], speaker: int | None = None, words: Sequence[str] = (),
+             on_heard: Callable[[str, str, str], Awaitable[None]] | None = None) -> Station | None:
+        """The station, on the air from now on. ``speaker``: its voice, if not the campaign's; ``words``, ``on_heard``: what may be said to it
+        and who takes it, if not the campaign's either. They're as they were when it was opened."""
         if not self.on or not mhz:
             return None
         if name not in self.stations:
-            self.stations[name] = Station(name, mhz, self.host, self.port, self._frames, self._heard, self.ours)
-        return self.stations[name]
+            if on_heard is not None:
+                self.hears[name] = (words, on_heard)
+            self.stations[name] = Station(name, mhz, self.host, self.port, self._frames, self._heard, self.ours, speaker)
+        station = self.stations[name]
+        if station.leaving is not None:
+            station.leaving.cancel()
+            station.leaving = None
+        return station
+
+    def leave(self, name: str) -> None:
+        """The station goes off the air, once it has said what it had to; unless it's opened again first."""
+        station = self.stations.get(name)
+        if station is not None and station.leaving is None:
+            station.leaving = asyncio.create_task(self._leave(station), name=f"radio {name} leaves")
+
+    async def _leave(self, station: Station) -> None:
+        while station.lines or station.busy:
+            await asyncio.sleep(0.1)
+        del self.stations[station.name]        # from here on it's a new one that's opened
+        self.hears.pop(station.name, None)
+        station.leaving = None
+        await station.close()
+
+    def talked(self, name: str, seconds: float) -> bool:
+        """The station's talking, or has been in the last ``seconds``."""
+        s = self.stations.get(name)
+        return s is not None and (s.busy or time.perf_counter() - s.spoke_at < seconds)
 
     def say(self, name: str, mhz: Sequence[float], text: str, about: str = "", urgent: bool = False) -> None:
         """``about``: whom or what it's about; what's still waiting about the same is dropped."""
@@ -439,14 +495,19 @@ class CampaignRadio:
         return await (self.speaker.frames(text) if speaker is None else self.crowd.frames(text, speaker))
 
     async def _heard(self, station: str, who: str, frames: list[bytes]) -> None:
-        text = await self.ears.text(frames, self.words) if self.on_heard is not None else None
+        words, on_heard = self.hears.get(station, (self.words, self.on_heard))
+        text = await self.ears.text(frames, words) if on_heard is not None else None
         if text:
-            await self.on_heard(station, who, text)
+            await on_heard(station, who, text)
 
     async def close(self) -> None:
         if self.starting is not None:
             self.starting.cancel()
             await asyncio.gather(self.starting, return_exceptions=True)
+        for s in self.stations.values():
+            if s.leaving is not None:
+                s.leaving.cancel()
         await asyncio.gather(*(s.close() for s in self.stations.values()))
         self.stations.clear()
+        self.hears.clear()
         await asyncio.gather(self.speaker.close(), self.ears.close(), self.crowd.close())

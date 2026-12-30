@@ -1,4 +1,4 @@
-"""What players say to GROUND: the words it may hear (``WORDS``), and what they ask (``parse``).
+"""What players say to GROUND and to OPS: the words each may hear (``WORDS``, ``OPS_WORDS``), and what they ask (``parse``, ``answer``).
 
 The words are few on purpose: every one more is another that a call's own can be mistaken for (Burble's lesson).
 """
@@ -12,6 +12,9 @@ DIGITS = {"zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six"
 WORDS = (*DIGITS, *(n.lower() for n in CALLSIGN_NAMES), "ground", "ready", "request", "taxi", "to", "say", "again", "repeat", "instructions",
          "which", "what", "runway", "where", "am", "i", "going", "lost", "copy", "wilco", "roger", "radio", "check", "hold", "short", "cross",
          "clear", "parking")
+OPS_WORDS = (*DIGITS, *(n.lower() for n in CALLSIGN_NAMES), "ops", "accept", "affirm", "affirmative", "wilco", "decline", "negative", "unable",
+             "say", "again", "repeat", "coordinates", "give", "it", "back", "cancel", "tasking", "copy", "roger", "radio", "check")
+YES, NO = {"accept", "affirm", "affirmative", "wilco"}, {"decline", "negative", "unable"}
 
 
 @dataclass(frozen=True)
@@ -57,3 +60,33 @@ def parse(text: str) -> Call:
     else:
         ask = ""
     return Call(text, "ground" in has, ask, callsign, tuple(runways))
+
+
+@dataclass(frozen=True)
+class Answer:
+    ops: bool                        # it says "Ops"
+    what: str                        # "accept", "decline", "again", "coordinates", "back", "check", "ack", or "": unclear
+    named: bool                      # it says who's talking, or something that may be
+
+
+def answer(text: str) -> Answer:
+    """What a player says to OPS about a divert (campaign/diverts.py). Somebody who wants to hear it again hasn't decided, whatever else
+    they say; nor has somebody who says yes and no."""
+    has = set(text.lower().split())
+    if {"radio", "check"} <= has:
+        what = "check"
+    elif "coordinates" in has:
+        what = "coordinates"
+    elif "again" in has or "repeat" in has:
+        what = "again"
+    elif "cancel" in has or {"give", "back"} <= has:
+        what = "back"
+    elif has & YES and has & NO:
+        what = ""
+    elif has & YES:
+        what = "accept"
+    elif has & NO:
+        what = "decline"
+    else:
+        what = "ack" if has & {"copy", "roger"} else ""
+    return Answer("ops" in has, what, bool(has & {"[unk]", *DIGITS, *(n.lower() for n in CALLSIGN_NAMES)}))
