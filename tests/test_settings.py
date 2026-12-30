@@ -30,7 +30,7 @@ class SettingsTests(unittest.TestCase):
             bubble_config({"ground_spawn_nm": 30, "ground_despawn_nm": 25})
 
     def test_shipped_config_loads(self):
-        cfg = load_bubble_config(ROOT / "config" / "campaign.toml")
+        cfg = load_bubble_config(ROOT / "config" / "campaign.example.toml")
         self.assertEqual(cfg.ground_spawn, 20 * NM)
 
     def test_bad_toml(self):

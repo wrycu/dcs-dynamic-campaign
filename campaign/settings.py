@@ -154,6 +154,10 @@ class ServerConfig:
     # A 3D briefing room with the war on its screen in every mission (campaign/room.py, item 41): needs
     # the VNAO Ready Room mod, changed by tools/room_install.py, on the server and on every player's PC.
     briefing_room: bool = False
+    # GROUND's voice on the airfield's tower frequency (campaign/radio.py, item 66): the SRS server's address,
+    # "127.0.0.1" or with a port, "127.0.0.1:5002". "": no radio, only the text. And the voice, one of Piper's.
+    srs: str = ""
+    srs_voice: str = "en_US-joe-medium"
     # Test aid: the F10 map shows every unit and static of both sides, labelled, and external views
     # of any unit (campaign/base_mission.py SEE_ALL_OPTIONS), from the next mission. Also --see-all.
     see_all: bool = False
@@ -184,6 +188,10 @@ class ServerConfig:
             raise ValueError("max_speed must be 1-64")
         if not 1 <= self.max_flight_size <= 4:
             raise ValueError("max_flight_size must be 1-4")
+        if not re.fullmatch(r"([^\s:]+(:\d{1,5})?)?", self.srs):
+            raise ValueError('srs must be the SRS server\'s address, such as "127.0.0.1" or "127.0.0.1:5002", or ""')
+        if not re.fullmatch(r"[a-z]{2}_[A-Z]{2}-\w+-(x_low|low|medium|high)", self.srs_voice):
+            raise ValueError('srs_voice must be the name of a Piper voice, such as "en_US-joe-medium"')
         if self.player_start not in PLAYER_STARTS:
             raise ValueError(f"player_start must be one of {', '.join(PLAYER_STARTS)}")
 
@@ -193,7 +201,7 @@ SERVER_TYPES: dict[str, type | tuple[type, ...]] = {
     "player_start": str, "map_refresh_s": (int, float), "map_live_s": (int, float), "saved_games": str, "mission_template": str, "missions_dir": str,
     "ride_to_jet": bool, "ride_kmh": (int, float), "darkroom": bool, "darkroom_fov": (int, float), "squadron_statics": int, "ground_crew": bool, "crew_nm": (int, float), "base_works": bool, "field_camps": bool, "depot_yards": bool, "vehicle_wrecks": bool, "supply_convoys": bool, "armed_stand_ins": bool,
     "max_flight_size": int, "parked_nm": (int, float), "max_speed": int, "messages_to_chat": bool,
-    "god_view": bool, "god_view_toggle": bool, "see_all": bool, "air_start": str, "briefing_room": bool,
+    "god_view": bool, "god_view_toggle": bool, "see_all": bool, "air_start": str, "briefing_room": bool, "srs": str, "srs_voice": str,
 }
 
 

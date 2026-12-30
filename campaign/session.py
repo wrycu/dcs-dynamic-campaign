@@ -171,6 +171,8 @@ def client_group(f: Flight, aircraft_type: str, side: Side, takeoff: Takeoff, *,
         spec: dict[str, Any] = {"name": seat_name(f, i), "skill": "Client" if player else u["skill"],
                                 "type": aircraft_type, "payload": payload, "callsign": u["callsign"],
                                 "onboard_num": u["onboard_num"], "x": u["x"], "y": u["y"], "heading": u["heading"]}
+        if radios := comms.jet_radios(aircraft_type):
+            spec["radios"] = radios
         if "parking" in u:
             spec["parking"] = u["parking"]
         if player and aircraft_type == HORNET:

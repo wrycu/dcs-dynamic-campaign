@@ -78,7 +78,7 @@ class Settings(unittest.TestCase):
                 squadron_picks(bad)
 
     def test_files(self):
-        load_settings(ROOT / "config" / "campaign.toml")   # the shipped file has the section
+        load_settings(ROOT / "config" / "campaign.example.toml")   # the shipped file has the section
         self.assertEqual(load_settings(None).squadrons, {})
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "c.toml"

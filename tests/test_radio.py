@@ -1,0 +1,185 @@
+"""The campaign's voices over SRS (campaign/radio.py, campaign/srs, backlog item 66)."""
+import asyncio
+import os
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from campaign import radio as rd
+from campaign.radio import CampaignRadio, Station, spoken
+from campaign.settings import SettingsError, server_config
+from campaign.srs import Radio, SrsClient, VoicePacket
+
+GUID = "ufYS_WlLVkmFPjqCgxz6GA"
+
+
+class PacketTests(unittest.TestCase):
+    def test_srs_test_vector(self):
+        """From SRS 2.3.8.2 DCS-SR-CommonTests/Network/UDPVoicePacketTests.cs::EncodeInitialVoicePacket."""
+        packet = VoicePacket(audio=bytes(range(6)), frequencies=(100.0,), modulations=(4,), encryptions=(0,), unit_id=1, packet_number=1,
+                             client_guid=GUID, retransmission_count=4)
+        want = bytes([79, 0, 6, 0, 10, 0, 0, 1, 2, 3, 4, 5, 0, 0, 0, 0, 0, 0, 89, 64, 4, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 4]) + GUID.encode() * 2
+        self.assertEqual(packet.encode(), want)
+        self.assertEqual(VoicePacket.decode(want).audio, bytes(range(6)))
+
+
+class SpokenTests(unittest.TestCase):
+    def test_a_clearance(self):
+        self.assertEqual(
+            spoken("Uzi 4-1, Ground. Taxi to runway 27, wind 090 at 10: left, then 3,800 ft to the hold. Cross runway 15/33. Hold short of runway 27."),
+            "Oozie four one, Ground. Taxi to runway two seven, wind zero niner zero at one zero. Left, then three thousand eight hundred feet to "
+            "the hold. Cross runway one five three three. Hold short of runway two seven.")
+
+    def test_the_rest(self):
+        for text, want in {"runway 26L.": "runway two six left.", "keep left after 400 ft": "keep left after four hundred feet",
+                           "then 1.5 nm to the hold": "then one point five miles to the hold", "Backtrack 2,000 ft": "Backtrack two thousand feet",
+                           "Take-off 13:45.": "Takeoff one three four five.", "Uzi 4 flight, wind calm": "Oozie four flight, wind calm"}.items():
+            self.assertEqual(spoken(text), want)
+
+
+class SettingTests(unittest.TestCase):
+    def test_addresses(self):
+        self.assertEqual(server_config({}).srs, "")
+        self.assertFalse(CampaignRadio("", "v", Path(".")).on)
+        r = CampaignRadio(server_config({"srs": "192.168.1.5:5003"}).srs, "v", Path("."))
+        self.assertEqual((r.on, r.host, r.port), (True, "192.168.1.5", 5003))
+        self.assertEqual(CampaignRadio("127.0.0.1", "v", Path(".")).port, 5002)
+        for bad in ({"srs": "a b"}, {"srs": "host:port"}, {"srs_voice": "../joe"}):
+            with self.assertRaises(SettingsError):
+                server_config(bad)
+
+
+class FakeClient:
+    """An SRS server that's there, or not."""
+    there, sent = True, []
+
+    def __init__(self, host, port, name, coalition, radios, on_voice):
+        self.guid, self.on_voice, self.connected = GUID, on_voice, False
+
+    async def connect(self, timeout):
+        if not FakeClient.there:
+            raise ConnectionRefusedError("refused")
+        self.connected = True
+
+    async def transmit(self, frames):
+        await asyncio.sleep(0.02)
+        FakeClient.sent.append(frames[0].decode())
+
+    async def close(self):
+        self.connected = False
+
+
+class StationTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        FakeClient.there, FakeClient.sent = True, []
+        p = mock.patch.object(rd, "SrsClient", FakeClient)
+        p.start()
+        self.addCleanup(p.stop)
+
+        async def words(text):
+            return [text.encode()]
+        self.s = Station("Base Ground", (251.0, 118.6), "h", 1, words)
+        self.addAsyncCleanup(self.s.close)
+
+    async def test_urgent_first_and_only_the_newest_about_a_jet(self):
+        self.s.say("one", "Uzi 4-1")
+        self.s.say("two", "Colt 1-1")
+        self.s.say("one again", "Uzi 4-1")
+        self.s.say("astray", "Dodge 2-1", urgent=True)
+        self.s.say("astray too", "Dodge 2-2", urgent=True)
+        await asyncio.sleep(0.2)
+        self.assertEqual(FakeClient.sent, ["astray", "astray too", "two", "one again"])
+
+    def packet(self, hz):
+        return VoicePacket(b"x", (hz,), (0,), (0,), 1, 1, "x" * 22)
+
+    async def test_it_waits_for_a_gap(self):
+        await asyncio.sleep(0.02)
+        with mock.patch.object(rd, "GAP_S", 0.15):
+            self.s.client.on_voice(self.packet(118.6e6), time.perf_counter())
+            self.s.say("hello")
+            await asyncio.sleep(0.08)
+            self.assertEqual(FakeClient.sent, [])
+            await asyncio.sleep(0.2)
+        self.assertEqual(FakeClient.sent, ["hello"])
+
+    async def test_other_frequencies_dont_matter(self):
+        await asyncio.sleep(0.02)
+        self.s.client.on_voice(self.packet(252e6), time.perf_counter())
+        self.s.say("hello")
+        await asyncio.sleep(0.1)
+        self.assertEqual(FakeClient.sent, ["hello"])
+
+    async def test_without_srs_nothing_is_kept_for_later(self):
+        FakeClient.there = False
+        self.s.client = None
+        await asyncio.sleep(0.02)
+        with self.assertLogs("campaign", "WARNING") as logs:
+            self.s.wake.set()
+            await asyncio.sleep(0.02)
+            self.s.say("hello")
+            await asyncio.sleep(0.05)
+        self.assertEqual(len(logs.records), 1)
+        self.assertFalse(self.s.lines)
+        FakeClient.there, self.s.failed_at = True, None
+        self.s.say("there now")
+        await asyncio.sleep(0.1)
+        self.assertEqual(FakeClient.sent, ["there now"])
+
+
+class SpeakerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_no_uv_is_said_once(self):
+        speaker = rd.Speaker("en_US-joe-medium", Path("."))
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(rd.shutil, "which", return_value=None):
+            with self.assertLogs("campaign", "WARNING") as logs:
+                self.assertIsNone(await speaker.frames("hello"))
+                self.assertIsNone(await speaker.frames("hello"))
+        self.assertEqual(len(logs.records), 1)
+
+
+@unittest.skipUnless(os.environ.get("SRS_SERVER_BIN"), "SRS_SERVER_BIN (SRS-Server-Commandline) isn't set")
+class RealTests(unittest.IsolatedAsyncioTestCase):
+    """The real SRS server, on a port of its own, and the real voice."""
+
+    async def test_ground_is_heard_on_either_frequency(self):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        with tempfile.TemporaryDirectory() as folder:
+            program = shutil.copy(os.environ["SRS_SERVER_BIN"], folder)     # it writes its log beside itself
+            server = subprocess.Popen([program, "--port", str(port)], cwd=folder, stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL)
+            r = CampaignRadio(f"127.0.0.1:{port}", "en_US-joe-medium", Path("build/voices"))
+            heard = {251.3: [], 118.6: [], 252.0: []}
+            clients = [SrsClient("127.0.0.1", port, radios=(Radio(m),), on_voice=lambda p, t, m=m: heard[m].append((t, p))) for m in heard]
+            try:
+                for _ in range(100):
+                    try:
+                        socket.create_connection(("127.0.0.1", port), 0.5).close()
+                        break
+                    except OSError:
+                        await asyncio.sleep(0.2)
+                await r.speaker.start()
+                for c in clients:
+                    await c.connect()
+                r.open("Ramat David Ground", (251.3, 118.6))
+                await asyncio.sleep(1)
+                self.assertIn("Ramat David Ground", [c.get("Name") for c in clients[0].clients.values()])
+                asked = time.perf_counter()
+                r.say("Ramat David Ground", (251.3, 118.6), "Uzi 4-1, Ground. Runway 27.")
+                await asyncio.sleep(5)
+                self.assertGreater(len(heard[251.3]), 30)
+                self.assertEqual([p.audio for _, p in heard[251.3]], [p.audio for _, p in heard[118.6]])
+                self.assertEqual(heard[252.0], [])
+                print(f"first word after {heard[251.3][0][0] - asked:.2f} s; {len(heard[251.3])} packets")
+            finally:
+                await r.close()
+                for c in clients:
+                    await c.close()
+                server.terminate()
+                server.wait(10)

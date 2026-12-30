@@ -56,6 +56,7 @@ from .model import CampaignState, Flight, FlightState, GroundRole, GroundUnit, P
 from .persist import Autosave, SaveError, Snapshot, load
 from .protocol import Envelope, Hello, Src, as_list
 from .push import Pushes
+from .radio import CampaignRadio
 from .reactions import Reactions
 from .session import Session
 from .settings import Settings, SettingsError, load_settings
@@ -71,6 +72,7 @@ log = logging.getLogger("campaign")
 
 DEFAULT_CONFIG = Path("config/campaign.toml")
 DEFAULT_LOG = Path("build/logs/server.log")
+VOICES = Path("build/voices")         # downloaded (campaign/radio.py)
 FIRST_WAIT_S = 6         # DCS's scripts reconnect every 5 s: by then it's known whether it has a mission open
 FIRST_TRIES = 20         # how often it's asked again, FIRST_WAIT_S apart, while it has
 AIRBASES_CACHE = Path("build/cache/airbases")   # DCS's airbases, per map, for previews (tools/kneeboard_preview.py)
@@ -310,6 +312,7 @@ class Engine:
                              refresh_s=settings.server.map_refresh_s, live_s=settings.server.map_live_s,
                              max_flight=settings.server.max_flight_size) if scenario.theater else None
         # Players into their jets (Commit and Fly on the war map): the session mission.
+        self.radio = CampaignRadio(settings.server.srs, settings.server.srs_voice, VOICES)
         self.session = Session(self) if self.warmap is not None else None
         if self.warmap is not None:
             self.warmap.session = self.session
@@ -1038,6 +1041,7 @@ class Engine:
                 log.error("BASE the campaign's mission couldn't be built: %s", e)
         else:
             self.background(self.refresh_first())
+        self.radio.start()
         reporter = asyncio.create_task(self.report_loop())
         try:
             await stop.wait()
@@ -1046,6 +1050,7 @@ class Engine:
             log.info("saving and closing")
             async with self.tick_lock:  # let a running tick finish, so the save is consistent
                 self.save_now()
+            await self.radio.close()
             await self.bridge.close()
 
 

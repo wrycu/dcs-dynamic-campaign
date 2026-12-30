@@ -7,7 +7,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from campaign import comms
+from campaign import airframes, comms
 from campaign.model import FlightState, Package, Pos, Side, SideState, Waypoint
 from campaign.navaids import Airfield
 from tests.test_patch_mission import TEMPLATE_MISSION
@@ -113,7 +113,7 @@ class RadioTests(unittest.TestCase):
         for line in out[1:]:   # UHF: ours first, the template's after; VHF untouched
             self.assertEqual(line, "287.35\t311.775\t265\tFLIGHT\tPACKAGE\t127\t135\tnil")
 
-    def run_patch(self, viper=VIPER):
+    def run_patch(self, viper=VIPER, kind="F-16C_50", check=None):
         mission = TEMPLATE_MISSION.replace("    } } } } } },\n    [\"red\"]", "    },\n" + viper + "    } } } } },\n    [\"red\"]")
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)
@@ -124,25 +124,42 @@ class RadioTests(unittest.TestCase):
             group = {"name": "Viper", "airdrome_id": 18, "x": 0, "y": 0, "frequency": 287.35,
                      "presets": [{"mhz": 287.35, "name": "FLIGHT"}, {"mhz": 311.775, "name": "PACKAGE"}],
                      "presets2": [{"mhz": 311.775, "name": "PACKAGE"}, {"mhz": 287.35, "name": "FLIGHT"}],
-                     "units": [{"name": "Viper-1", "skill": "Client", "type": "F-16C_50"},
-                               {"name": "Viper-2", "skill": "Client", "type": "F-16C_50"}]}
+                     "units": [{"name": "Viper-1", "skill": "Client", "type": kind, "radios": comms.jet_radios(kind)},
+                               {"name": "Viper-2", "skill": "Client", "type": kind, "radios": comms.jet_radios(kind)}]}
             p = build(template, t / "out", "s.miz", "lua/mission/campaign_bridge.lua", "", "x", None, True, None,
                       {"client_groups": [group], "drop_players": True}, {}, None, False)
             with zipfile.ZipFile(p) as z:
                 (t / "mission").write_bytes(z.read("mission"))
-            (t / "check.lua").write_text("""local f = assert(loadfile(arg[1])); f()
+            (t / "check.lua").write_text("local f = assert(loadfile(arg[1])); f()\n" + (check or """
 local g = mission.coalition.blue.country[1].plane.group[1]
 print(g.frequency, g.modulation)
 for _, u in ipairs(g.units) do
   local r1, r2 = u.Radio[1], u.Radio[2]
   print(r1.channels[1], r1.channels[2], r1.channels[3], r1.channelsNames[1], r1.channelsNames[2],
         r2.channels[1], r2.channels[2], r2.channelsNames)
-end""")
+end"""))
             return subprocess.run(["luajit", str(t / "check.lua"), str(t / "mission")], capture_output=True,
                                   text=True, check=True).stdout.splitlines()
 
+    def test_a_jet_of_another_type_than_the_template(self):
+        """The A-10C flew with DCS's own presets (2026-12-29): the template's a Viper."""
+        def radios(kind):
+            lines = self.run_patch(kind=kind, check="""
+for i, r in ipairs(mission.coalition.blue.country[1].plane.group[1].units[2].Radio) do
+  print(#r.channels, #r.modulations, r.channels[1], r.channels[2], r.channels[3], r.modulations[1], r.channelsNames[1])
+end""")
+            return [line.split("\t") for line in lines]
+        self.assertEqual(radios("A-10C_2"), [["25", "25", "287.35", "311.775", "265", "0", "FLIGHT"], ["20", "20", "311.775", "287.35", "265", "0", "PACKAGE"],
+                                             ["20", "20", "31.5", "45.7", "57", "1", "nil"]])
+        self.assertEqual([r[6] for r in radios("F-15ESE")], ["FLIGHT", "PACKAGE", "FLIGHT"])    # its second starts with VHF presets
+        self.assertEqual([r[6] for r in radios("F-4E-45MC")], ["FLIGHT", "nil"])                # its AUX has only 265-285 MHz
+
+    def test_every_players_airframe_has_its_radios(self):
+        for a in airframes.AIRFRAMES:
+            self.assertEqual(bool(comms.jet_radios(a.type)), a.type != "F-15C", a.type)
+
     def test_a_second_uhf_radio_starts_on_the_package(self):
-        out = self.run_patch(VIPER.replace("[1] = 127, [2] = 135, [3] = 136", "[1] = 305, [2] = 264, [3] = 265"))
+        out = self.run_patch(kind="FA-18C_hornet")
         for line in out[1:]:   # radio 2 too: the package's first, so it starts on it
             self.assertTrue(line.startswith("287.35\t311.775\t265\tFLIGHT\tPACKAGE\t311.775\t287.35\ttable:"), line)
 

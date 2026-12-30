@@ -24,7 +24,7 @@ flak at the front (8), a battle that reacts to the players (68). Suggested next:
 - SEAD flights list the site's radars, not its launchers (71).
 
 **Built, to be seen in DCS**
-- GROUND's way out to the runway, as text (66; 2026-12-29): steps in [testing](testing-in-dcs.md), last section.
+- GROUND's way out to the runway, as text (66): confirmed in DCS 2026-12-29. Its voice over SRS: built, to be heard in DCS ([testing](testing-in-dcs.md), last section). Next: listening.
 - Crash recovery (18) and the Humvee ride from the briefing room (41): steps in [testing](testing-in-dcs.md) (put off by the user 2026-12-27).
 - Shares of the sorties, shared strike packages and air goals (2026-12-28, [planner](planner.md)): steps in [testing](testing-in-dcs.md).
 - Airframes picked for the players' squadrons (2026-12-28, [server](server.md#players-squadrons)): steps in [testing](testing-in-dcs.md) (put off by the user 2026-12-28).
@@ -2044,10 +2044,10 @@ SRS stays optional: nobody should need it to play.
 
 **Started (2026-12-29): GROUND talks a flight out to the runway,** by voice in the end, and players can answer. In order:
 1. The routes: the ends at the runways, taxiway pieces read right, crossing runways told apart (`campaign/taxinet.py`, `taxi_brief.py`). Built.
-2. GROUND as text and an F10 menu (`campaign/departures.py`, [server](server.md#out-to-the-runway)). Built, to be seen in DCS: [testing](testing-in-dcs.md), last section.
-3. The SRS client and listener of the user's Burble (`../dcs-burble`, GPL-3 as this is), copied in: its Vosk with a short word list, about 40 ms a call.
-4. A radio module: stations, their frequencies, a queue for each. GROUND on the airfield's tower frequency.
-5. Speaking (Piper, live: the directions are never the same twice), listening, then the way home (70) on the radio too.
+2. GROUND as text and an F10 menu (`campaign/departures.py`, [server](server.md#out-to-the-runway)). Confirmed in DCS.
+3. The SRS client (built, `campaign/srs/`) and listener (not yet) of the user's Burble (`../dcs-burble`, GPL-3 as this is), copied in: its Vosk with a short word list, about 40 ms a call.
+4. A radio module: stations, their frequencies, a queue for each. GROUND on the airfield's tower frequency. Built (`campaign/radio.py`).
+5. Speaking (Piper, live: the directions are never the same twice): built, to be heard in DCS. Then listening, then the way home (70) on the radio too.
 
 ## 67. A JTAC for CAS (suggested 2026-12-28)
 

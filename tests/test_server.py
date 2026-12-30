@@ -41,7 +41,7 @@ class FakeMission(FakeDCS):
 
 
 def settings():
-    s = load_settings(ROOT / "config" / "campaign.toml")
+    s = load_settings(ROOT / "config" / "campaign.example.toml")
     s.squadrons = {}   # the scenarios' own, whatever this PC's operator picked
     return s
 

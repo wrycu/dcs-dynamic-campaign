@@ -34,9 +34,11 @@ only inside that PC, so don't open that port to the internet.
     * Run every command below in PowerShell or Bash in the project's folder
 2. **Install Dependencies** `uv sync`
     * You may need to open a new PowerShell/Bash window for `uv` to be usable
-3. **Copy the script** into DCS's Hooks folder. If you'll play from this device, you'll need to run through the player setup as well
+3. **Make your settings file:** `copy config\campaign.example.toml config\campaign.toml`
+    * It's yours to change: updates to this project leave it alone
+4. **Copy the script** into DCS's Hooks folder. If you'll play from this device, you'll need to run through the player setup as well
     * `copy lua\hooks\campaign_hooks.lua, lua\client\campaign_client.lua $HOME\Saved Games\DCS\Scripts\Hooks`
-4. **Let missions connect to the campaign server.** Open `Scripts\MissionScripting.lua` in DCS's own folder (usually
+5. **Let missions connect to the campaign server.** Open `Scripts\MissionScripting.lua` in DCS's own folder (usually
    `C:\Program Files\Eagle Dynamics\DCS World`) with a text editor run as administrator, and keep a copy of it. Put `--` in front of these two lines, and leave the others:
    ```lua
    --_G['require'] = nil
@@ -60,6 +62,12 @@ only inside that PC, so don't open that port to the internet.
 squadrons: add `--new` to the command above to start over (the old save is kept).
 
 All settings and options can be found here: [docs/server.md](docs/server.md).
+
+## Ground on the radio (optional)
+
+Ground gives players the way to the runway as text. To hear it over [SRS](http://dcssimpleradio.com) too, on the airfield's tower frequency: run an SRS
+server, open `config\campaign.toml`, set `srs = "127.0.0.1"` (or its address, if it's on another PC), and start the campaign server again. More:
+[docs/server.md](docs/server.md#grounds-voice).
 
 ## The 3D briefing room (optional)
 

@@ -9,7 +9,8 @@ The way home (campaign/arrivals.py) the other way round, for each player's jet o
 3. **At the hold**: the runway's theirs when it's clear, with the backtrack if there's one, and the take-off time.
 
 The runway and the way are the kneeboard's taxi page's (campaign/taxi_brief.py). ``request`` is what a player can ask, whichever way they
-ask it (``ASKS``). DCS's own tower has nothing to do with any of this, and the AI's jets taxi as DCS has them.
+ask it (``ASKS``). With SRS ([server] srs) it's
+said on the airfield's tower frequency too (campaign/radio.py). DCS's own tower has nothing to do with any of this, and the AI's jets taxi as DCS has them.
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from . import navaids
 from .arrivals import AGAIN_S, ASTRAY_M, AT_FIELD_M, CLEAR_M, GONE_TICKS, SLOW_MS, directions, feet, length, rest_of
 from .arrivals import _d, _off
 from .bridge import BridgeError
@@ -66,6 +68,7 @@ class Departures:
         self.jets: dict[str, Departure] = {}
         self.gone: set[str] = set()                            # they've taken off
         self.menus: dict[str, tuple[str, ...]] = {}            # group -> the jets in its menu
+        self.towers: dict[str, tuple[float, ...]] = {}         # airbase -> GROUND's frequencies (MHz): its tower's
 
     @property
     def st(self) -> Any:
@@ -95,6 +98,9 @@ class Departures:
         now = {str(p.get("name")): p for p in self.e.players if isinstance(p, dict) and isinstance(p.get("pos"), dict)}
         for name, p in now.items():
             self._seen(name, p)
+        if self._radio() is not None:
+            for airbase in {d.airbase for d in self.jets.values()}:
+                self._radio().open(f"{airbase} Ground", await self._tower(airbase))
         for d in list(self.jets.values()):
             p = now.get(d.unit)
             if p is None:
@@ -167,7 +173,7 @@ class Departures:
         use = in_use(net, self._weather(), self._magvar(), near=near)
         d.runway = use[0] if use else None
 
-    async def _plan(self, d: Departure) -> None:
+    async def _plan(self, d: Departure, urgent: bool = False) -> None:
         """The way from where it is, told."""
         if d.runway is None:
             await self._runway(d)
@@ -185,16 +191,16 @@ class Departures:
         way = d.out.route
         i = min(range(len(way) - 1), key=lambda i: _off(end, way[i:i + 2]))
         d.way, d.phase = [*way[:i + 1], end], "taxi"
-        await self._clear(d)
+        await self._clear(d, urgent)
 
-    async def _clear(self, d: Departure) -> None:
+    async def _clear(self, d: Departure, urgent: bool = False) -> None:
         """The clearance, from where it is."""
         d.way_at = self.e.model_t or 0.0
         words, d.told_to = directions(d.way, d.hdg, "the hold", "", await self._net(d), pockets=False)
         cross = [c for c in d.out.crosses if _off(c.pos, d.way) <= CLEAR_M]      # those still ahead
         over = "".join(f" {'Taxi along' if c.along else 'Cross'} runway {c.name}." for c in cross)
         log.info("GROUND %s: runway %s: %s", d.unit, d.runway.name, words)
-        await self._say(d, f"taxi to runway {d.runway.name}, {self._wind()}: {words}.{over} Hold short of runway {d.runway.name}.", WAY_TEXT_S, flight=True)
+        await self._say(d, f"taxi to runway {d.runway.name}, {self._wind()}: {words}.{over} Hold short of runway {d.runway.name}.", WAY_TEXT_S, flight=True, urgent=urgent)
 
     async def _guide(self, d: Departure) -> None:
         """On its way: the next turns as it gets to them, the hold, or another way if it's astray."""
@@ -213,7 +219,7 @@ class Departures:
         if d.runway is not None and _off(d.pos, [d.runway.threshold, d.runway.far]) < CLEAR_M:
             d.phase = "hold"           # it's on its runway: it found it by itself
         elif not any(_off(d.pos, [p, q]) < CLEAR_M for p, q in runways(net)):
-            await self._plan(d)
+            await self._plan(d, urgent=True)
 
     def _at_hold(self, d: Departure) -> str:
         f = self.st.flights.get(d.flight_id)
@@ -241,12 +247,32 @@ class Departures:
         except (BridgeError, asyncio.TimeoutError) as e:   # they've left, or DCS has stopped
             log.warning("GROUND %s failed: %s", op, e)
 
-    async def _say(self, d: Departure, text: str, seconds: int, flight: bool = False) -> None:
-        """``flight``: for all its players, if there are more."""
+    async def _say(self, d: Departure, text: str, seconds: int, flight: bool = False, urgent: bool = False) -> None:
+        """``flight``: for all its players, if there are more. ``urgent``: ahead of others on the radio."""
         f: Flight | None = self.st.flights.get(d.flight_id)
         more = flight and f is not None and sum(o.flight_id == d.flight_id for o in self.jets.values()) > 1
-        await self._call("message", {"audience": f"group:{d.group}", "duration": seconds,
-                                     "text": f"GROUND: {f'{f.callsign} flight' if more else d.unit}, {text}"})
+        who = f"{f.callsign} flight" if more else d.unit
+        await self._call("message", {"audience": f"group:{d.group}", "duration": seconds, "text": f"GROUND: {who}, {text}"})
+        if self._radio() is not None:
+            self._radio().say(f"{d.airbase} Ground", await self._tower(d.airbase), f"{who}, Ground. {text[:1].upper()}{text[1:]}",
+                              about=d.unit, urgent=urgent)
+
+    def _radio(self) -> Any:
+        """The campaign's radio (campaign/radio.py), when there is one."""
+        radio = getattr(self.e, "radio", None)
+        return radio if radio is not None and radio.on else None
+
+    async def _tower(self, airbase: str) -> tuple[float, ...]:
+        """The airfield's tower's frequencies (MHz), which GROUND is on: the ones on the kneeboard."""
+        if airbase not in self.towers:
+            from tools.extract_theater import DCS_DIR
+            fields = await asyncio.to_thread(navaids.load, self.rides.dcs_dir or DCS_DIR, self.rides.theatre or "Syria")
+            ab = (getattr(self.e, "airbases", None) or {}).get(airbase) or {}
+            info = fields.get(int(ab["id"])) if "id" in ab else navaids.by_name(fields, airbase)
+            self.towers[airbase] = tuple(m for m in (info.uhf_mhz, info.vhf_mhz) if m) if info is not None else ()
+            if not self.towers[airbase]:
+                log.warning("GROUND %s has no tower frequency: only the text there", airbase)
+        return self.towers[airbase]
 
     async def _menus(self) -> None:
         """What each group can ask: for its jet, or for each of them."""

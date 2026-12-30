@@ -221,3 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# This server's own settings: a copy of config/campaign.example.toml
+/config/campaign.toml

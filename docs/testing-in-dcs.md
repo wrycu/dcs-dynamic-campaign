@@ -3086,3 +3086,20 @@ taxiway: the stand's line bends that way only, so it counted as a bend with nowh
 to the hold"). **Look for:** the first turn, from stands of all kinds, and nothing more than before after it.
 
 **Confirmed by the user (2026-12-29):** "that fixed everything", asked whether the runway came at the painted line, after the fixes above.
+
+## GROUND's voice over SRS (backlog item 66)
+
+Setup: [GROUND's voice](server.md#grounds-voice). Tried without DCS (2026-12-29) against the real SRS server: heard on both tower frequencies and no other.
+
+1. Start the SRS server, set `srs` and start the campaign server. **Look for:** `RADIO the voice is ready`.
+2. Start your SRS client, connect, commit to a flight, Fly. **Look for:** in the log `RADIO <airfield> Ground is on ...` once you're in the jet, and it in SRS's
+   client list.
+3. Tune the tower (the jet's TOWER preset). F10 > Other > Ground > Ready to taxi. **Look for:** the same words as the text, soon after it, and understandable:
+   the callsign, runway, wind, distances. Is it too fast, too quiet, the wrong voice?
+4. Ask again while you hold your own push-to-talk. **Look for:** it speaks only when you've let go.
+5. Taxi. **Look for:** the turns told early enough to act on: they take longer to say than to read.
+6. Stop the SRS server for a minute and ask something. **Look for:** the text as before, one `RADIO` warning, and the voice back within 30 s of SRS's return.
+
+**First try (2026-12-29, Ramat David, A-10C):** GROUND transmitted, but the jet had DCS's own presets: only types in the base mission (Viper, Hornet) got the campaign's.
+Every type gets them now (`data/radios.json`). **Look for:** in a mission built after a Commit, the kneeboard's COMMS channels in the A-10C's ARC-210 and ARC-164 (there
+with FLIGHT and PACKAGE swapped), the ARC-186 as DCS has it; then the same in the other types.

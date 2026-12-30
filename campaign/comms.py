@@ -16,9 +16,11 @@ jets' UHF radios and the kneeboard's COMMS page lists.
 from __future__ import annotations
 
 import functools
+import json
 import logging
 import random
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from .catalog import SUPPORT_COMMS
@@ -188,6 +190,19 @@ def support_track(flights: list[Flight]) -> str:
 
 
 # ---------- a player flight's presets ----------
+
+RADIOS = Path(__file__).parent.parent / "data" / "radios.json"
+
+
+@functools.lru_cache(maxsize=1)
+def _radios() -> dict[str, list[dict[str, Any]]]:
+    return json.loads(RADIOS.read_text(encoding="utf-8"))
+
+
+def jet_radios(aircraft_type: str) -> list[dict[str, Any]]:
+    """The jet's radios with DCS's own presets, and which take UHF (tools/extract_radios.py); none if it's not known."""
+    return _radios().get(aircraft_type, [])
+
 
 def second_radio(pre: list["Preset"]) -> list["Preset"]:
     """The second UHF radio's channels: the first two (flight, package) swapped."""

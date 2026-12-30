@@ -142,9 +142,8 @@ not guard (243.000) and not any airfield tower on the map (DCS's `radio.lua`). A
 frequency, and a package's once none of its flights is still flying, is free again. Red has none
 (its support keeps `catalog.SUPPORT_COMMS`).
 
-A committed flight's jets get them as presets in every radio that takes UHF (its template's
-presets there are UHF, 225 MHz up: both of the Hornet's, the Viper's UHF; VHF-only radios keep the
-template's), and start on the first:
+A committed flight's jets get them as presets in every radio that takes UHF (both of the
+Hornet's, the Viper's UHF, the A-10C II's ARC-210 and ARC-164), and start on the first:
 
 | Preset | |
 |---|---|
@@ -155,14 +154,13 @@ template's), and start on the first:
 | 5 | the basket tanker |
 | 6, 7 | the departure field's tower, the recovery field's (if another), their UHF |
 
-A jet's second radio that takes UHF (the Hornet's, F-15E's, A-10C II's: the build looks at the
-template's radios) has the same presets there with 1 and 2 swapped, so it starts on the package's while the first radio
+A jet's second radio that takes UHF (the Hornet's, F-15E's, A-10C II's) has the same presets there with 1 and 2 swapped, so it starts on the package's while the first radio
 starts on the flight's. Blue AI flights (but support, which keeps its track's) talk on their
 package's frequency (their DCS group's), so players in the package hear them on their second
 radio; on the Viper, its UHF preset 2.
 
-The rest keep the template's presets, so set those in the base mission as you like. A type with no
-template in the base mission gets none (its radios are DCS's defaults). The kneeboard's COMMS page
+The rest keep the base mission's presets, so set those in it as you like. A type the base mission doesn't have gets DCS's own for the
+rest, from `data/radios.json` (`uv run python -m tools.extract_radios`). The F-15C has no presets. The kneeboard's COMMS page
 (after the package page, and the taxi page) lists the presets (the first radio's numbers), the other flights of the package and guard; the package page gives the package's and each flight's frequency, and the support page each
 AWACS's and tanker's.
 
@@ -230,7 +228,7 @@ fly switches to Flights. Older scripts get the panel as one text.
 
 A 3D room in DCS with the war on its screen (item 41, `campaign/room.py`): the map (who holds what, the front, water, roads,
 airbases) with units, flights and air defence moving on it, as your side believes them, and on the whiteboard left of it your
-flight's briefing, or the flights to join. On in `config/campaign.toml`; without the mod on the server's PC, missions have no room. It needs the VNAO Ready Room mod ([credits](../README.md#credits)) **on the server and on every
+flight's briefing, or the flights to join. On in `config/campaign.example.toml`; without the mod on the server's PC, missions have no room. It needs the VNAO Ready Room mod ([credits](../README.md#credits)) **on the server and on every
 player's PC**; a player without it can't join a mission that has the room. So far it's only been built for the host, on Syria.
 
 1. Install the mod in `Saved Games/DCS/Mods/aircraft`, then `python3 -m tools.room_install` (with DCS closed; `--undo` puts the mod back).
@@ -296,6 +294,21 @@ F10 > Other > Ground.
 
 The runway is the one on the kneeboard's taxi page. A jet joins it where a taxiway meets it, as near its end as is worth the taxiing; with less than
 7,900 ft ahead from there it backtracks. DCS's files don't have the taxiways' letters. DCS's own tower and its AI know nothing of this.
+
+#### GROUND's voice
+
+With `srs` set, GROUND also says it on the airfield's **tower frequency** (UHF and VHF, on the kneeboard, and the jet's TOWER preset), over
+[SRS](http://dcssimpleradio.com). The text stays, so nobody needs SRS. Asking is still by the F10 menu: it doesn't listen yet.
+
+1. Run an SRS server, as for any DCS server. The campaign is one more client of it, with the protocol of SRS 2.3.8.2.
+2. In `config/campaign.toml`: `srs = "127.0.0.1"` if it's on this PC, else its address; `:5003` after it if it isn't on port 5002.
+3. Start the campaign server. The first time, `uv` downloads a Python 3.14 or older, [Piper](https://github.com/OHF-Voice/piper1-gpl) and the voice (60 MB); it's ready
+   when the log says `RADIO the voice is ready`.
+
+"Ramat David Ground" is in SRS's client list from when the first player gets into a jet there. It waits for a gap when somebody's talking (12 s at most), says
+urgent things first (a jet that's astray), and leaves out what's out of date. If SRS or the voice isn't there, the log says so once (`RADIO`), and it's tried again
+every 30 s. The words are made on this PC, about 0.3 s for a long clearance on two processor threads (`campaign/srs/speaker.py`, a program of its own: Piper
+doesn't run on the campaign's Python yet). No sound is kept. DCS's own tower is on the same frequency, but only in DCS's own radio, when somebody calls it.
 
 ### Home again
 
@@ -567,7 +580,10 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
 
 ## Settings
 
-`config/campaign.toml`, `[server]`:
+Your settings go in `config/campaign.toml`, a copy of `config/campaign.example.toml` that git leaves alone. A setting it
+doesn't have gets the default below (all of them, without the file), so after an update look in the example for new ones.
+
+`[server]`:
 
 | Key | Default | |
 |---|---|---|
@@ -590,7 +606,9 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
 | `supply_convoys` | `true` | Formations more than 10 km from their supply get it by road in supply columns of trucks, every 6 h: in DCS near players, and targets (item 44). |
 | `darkroom` | `true` | After a strike, BAI, SEAD or DEAD flight is committed, the host's DCS photographs its target in a darkroom mission for a kneeboard page (item 50; client script 37 on the host). |
 | `darkroom_fov` | `80` | The darkroom camera's field of view across the screen, in degrees, for drawing on the photos (Run 77: 80 after DCS's zoom reset). |
-| `briefing_room` | `true` in `config/campaign.toml` (`false` without that file) | A 3D briefing room in every mission: see [the briefing room](#the-briefing-room). Every player needs the mod. |
+| `briefing_room` | `true` in `config/campaign.example.toml` (`false` if your file doesn't have it) | A 3D briefing room in every mission: see [the briefing room](#the-briefing-room). Every player needs the mod. |
+| `srs` | `""` | The SRS server's address, `127.0.0.1` or with a port, `127.0.0.1:5002`: [GROUND's voice](#grounds-voice). `""`: only the text. |
+| `srs_voice` | `en_US-joe-medium` | The voice, one of [Piper's](https://rhasspy.github.io/piper-samples); downloaded to `build/voices`. |
 | `god_view` | `false` | The war map and kneeboards show the enemy's struck targets as they are, not as blue believes them (item 28). With `god_view_toggle`, where each player starts. |
 | `god_view_toggle` | `false` | A God view button on the war map (client script 34) and on the briefing room's Utility tab switches god view for each player. |
 

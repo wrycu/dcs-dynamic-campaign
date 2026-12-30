@@ -1,3 +1,5 @@
+# Your settings go in a copy of this file named campaign.toml, in this folder. Git leaves that one alone.
+#
 # Campaign server settings. Distances in nautical miles, times in seconds.
 
 [server]
@@ -59,6 +61,10 @@ god_view_toggle = true
 # type -room as a blue spectator. Needs the VNAO Ready Room mod changed by tools/room_install.py, on the
 # server and on every player's PC (a player without the mod can't join). docs/server.md, "The briefing room".
 briefing_room = true
+# GROUND's voice over SRS, on the airfield's tower frequency: your SRS server's address, "127.0.0.1" when it's on this PC (":5002"
+# after it for another port). "": only the text. The first start with it downloads the voice. docs/server.md, "GROUND's voice".
+srs = ""
+srs_voice = "en_US-joe-medium"     # any of Piper's: https://rhasspy.github.io/piper-samples
 
 [squadrons]
 # The airframes players' squadrons fly, for a NEW campaign (start the server with --new): one that's

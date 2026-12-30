@@ -63,6 +63,25 @@ class OutTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("to the hold. Hold short of runway 09.", text)
         self.assertNotIn("stand", text)
 
+    async def test_on_the_radio(self):
+        """With SRS, the same on the tower's frequencies; the station's up before anything's said."""
+        class Air:
+            on, opened, said = True, [], []
+
+            def open(self, *a):
+                self.opened.append(a)
+
+            def say(self, *a, **k):
+                self.said.append((a, k))
+        self.e.radio = Air()
+        self.d.towers["Base"] = (251.3, 118.6)
+        await self.start()
+        self.assertEqual(self.e.radio.opened[0], ("Base Ground", (251.3, 118.6)))
+        await self.d.request("Uzi 4-1", "runway")
+        self.assertEqual(self.e.radio.said, [(("Base Ground", (251.3, 118.6), "Uzi 4-1, Ground. Runway 09, wind 090 at 10."),
+                                              {"about": "Uzi 4-1", "urgent": False})])
+        self.assertEqual(len(self.texts()), 1)
+
     async def test_the_menu_asks(self):
         await self.start()
         asked = []

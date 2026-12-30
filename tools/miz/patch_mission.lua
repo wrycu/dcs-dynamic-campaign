@@ -35,8 +35,9 @@ params.lua returns a table:
                   template's loses the template's radio and type-specific settings.
                   Its radios (campaign/comms.py): ``frequency`` (MHz, AM), the group's, and
                   ``presets`` = { { mhz =, name = }, ... }: channels 1.. of each of the units' radios
-                  that takes UHF (the template's presets there are UHF, 225 MHz up); the rest of the
-                  channels, and VHF-only radios, stay the template's. ``presets2``, if given: the
+                  that takes UHF (the unit's ``radios`` say, else the template's presets there are UHF, 225 MHz
+                  up); the rest of the channels, and VHF-only radios, stay the template's, or DCS's own for a
+                  unit of another type than it: ``radios`` = { { uhf =, channels =, modulations = }, ... }. ``presets2``, if given: the
                   second such radio's (by radio number) instead.
   drop_players    true: remove the template's own player groups (after cloning client_groups from
                   them), so the mission has only the slots it was built with
@@ -300,6 +301,12 @@ for gi, cg in ipairs(params.client_groups or {}) do
       for _, k in ipairs(TYPE_SPECIFIC) do u[k] = nil end
       u.type = spec.type
     end
+    if spec.radios and type(u.Radio) ~= "table" then
+      u.Radio = {}
+      for n, r in ipairs(spec.radios) do
+        u.Radio[n] = { channels = deep_copy(r.channels), modulations = deep_copy(r.modulations), channelsNames = {} }
+      end
+    end
     u.unitId, u.name, u.skill = umax + i, spec.name, spec.skill
     u.x, u.y, u.alt, u.speed, u.heading = spec.x or cg.x, spec.y or cg.y, spec.alt or 0, spec.speed or 0, spec.heading or 0
     u.psi = -u.heading   -- as the Mission Editor writes it; a client starting in the air flies this, not heading
@@ -330,7 +337,8 @@ for gi, cg in ipairs(params.client_groups or {}) do
     end
   end
   if cg.presets then
-    for _, u in ipairs(g.units) do
+    for n, u in ipairs(g.units) do
+      local known = cg.units[n].radios or {}
       local idx = {}
       for i in pairs(type(u.Radio) == "table" and u.Radio or {}) do
         if type(i) == "number" then idx[#idx + 1] = i end
@@ -340,7 +348,9 @@ for gi, cg in ipairs(params.client_groups or {}) do
       for _, i in ipairs(idx) do
         local radio = u.Radio[i]
         local ch = type(radio) == "table" and radio.channels
-        if type(ch) == "table" and type(ch[1]) == "number" and ch[1] >= 225 then
+        local takes = type(ch) == "table" and type(ch[1]) == "number" and ch[1] >= 225
+        if known[i] then takes = known[i].uhf and type(ch) == "table" end
+        if takes then
           uhf = uhf + 1
           local list = (uhf == 2 and cg.presets2) or cg.presets
           radio.modulations = radio.modulations or {}
