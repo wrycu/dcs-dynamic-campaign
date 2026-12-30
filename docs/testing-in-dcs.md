@@ -3204,3 +3204,19 @@ SRS running and connected, `srs` set in `config/campaign.toml`; the usual server
 8. With guard (243.0) on, hit our own battalion. **Expect:** "cease fire" there, on their channel and as text.
 
 **Confirmed in DCS by the user (2026-12-30)** with the A-10C II, the check-in with the troops and the package's channel too. Left: the Viper's flight on COMM 2 (step 1).
+
+## The package in a fight, by voice (backlog item 66)
+SRS running and connected, the usual server stopped, any mission running in DCS as the host. `uv run python -m tools.push_test --jet A-10C_2`, pick blue, and
+listen on the package's frequency (channel 2). F10 > Other > Push test, one at a time:
+1. A loss and missiles at you (only said). **Expect** within about 10 s of the pair beside you coming into DCS: "... two is down, one chute"; 15 s or so later a warning
+   of a SAM launch that begins with your callsign, with a bearing and distance; 20 s later one of a Fulcrum's missile 12 miles off; 20 s later a short one
+   ("..., go defensive!"). Nothing is really fired.
+2. SEAD at a SAM site: the pair starts 2 nm to your left, the site 22 nm ahead of you. **Expect:** "magnum" as it fires (watch with F2 or F6), once for each jet; often "SAM launch, SA six, defending" when the site shoots.
+3. Escorts meet fighters. **Expect:** "engaging Fulcrum, bullseye ... for ... miles, ... feet, fox three" with the first missile
+   (compare it with the F10 map; only "engaging, fox three" after two messages or more in the last 20 s), "fox two" close in, and about 10 s after one of ours goes down, who and whether
+   there was a chute. Never a kill.
+4. With `ai_missile_warnings = true`, the third again: "..., missile launch, Fulcrum, ..., go defensive!" as the MiGs fire, about 7 times in 10. `build/push_test.log`
+   has the others: "isn't called", and why.
+
+## The early warning radar set up
+Any test or the campaign itself: come within 20 nm of Busra and look at the radar with F7. **Expect** its antenna up, not folded for the road.

@@ -154,6 +154,45 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(FakeClient.sent, ["your taxi instructions", "say again?", "inbound", "copy"])
         self.assertEqual(FakeClient.by, ["Base Ground"] * 2 + ["Colt 2", "Base Ground"])
 
+    async def test_the_short_way_if_its_busy(self):
+        def long():
+            self.s.chatter([Part("the long way", "Colt 2", 7, "the short way")])
+        with mock.patch.multiple(rd, GAP_S=0.02, CHATTER_GAP_S=0.05, BUSY_S=0.5):
+            await asyncio.sleep(0.02)
+            for _ in range(3):                                                    # a click isn't a message
+                self.s.client.on_voice(self.packet(251e6), time.perf_counter())
+            long()
+            await asyncio.sleep(0.12)
+            long()                                                                # one message just before: not busy
+            await asyncio.sleep(0.12)
+            long()                                                                # two
+            await asyncio.sleep(0.7)
+            long()                                                                # a while ago
+            await asyncio.sleep(0.1)
+            for _ in range(rd.SHORTEST):                                          # and a player's
+                self.s.client.on_voice(self.packet(251e6), time.perf_counter())
+            long()
+            self.s.chatter([Part("no short way", "Colt 2", 7)])
+            await asyncio.sleep(0.3)
+        self.assertEqual(FakeClient.sent, ["the long way", "the long way", "the short way", "the long way", "the short way", "no short way"])
+
+    async def test_a_warning_is_short_if_its_busy_and_never_late(self):
+        with mock.patch.multiple(rd, GAP_S=0.1, BUSY_S=5):
+            for text in ("one", "two"):
+                self.s.say(text)
+            await asyncio.sleep(0.05)
+            self.s.say("the long way", urgent=True, who="Colt 2", speaker=7, short="break!", good_for=5)
+            await asyncio.sleep(0.05)
+            self.s.client.on_voice(self.packet(251e6), time.perf_counter())
+            self.s.say("too late", urgent=True, good_for=0.02)
+            await asyncio.sleep(0.2)
+        self.assertEqual(FakeClient.sent, ["one", "two", "break!"])
+
+    async def test_sam_types_are_spelled(self):
+        self.assertEqual(rd.spoken("Uzi 4-1, magnum, SA-6."), "Oozie four one, magnum, S, A, six.")
+        self.assertEqual(rd.spoken("Uzi 4-1, magnum, SA-8."), "Oozie four one, magnum, S, A. - eight.")
+        self.assertEqual(rd.spoken("SAM launch, SA-11, 080 for 8 miles."), "Sam launch, S, A. - eleven, zero eight zero for eight miles.")
+
     async def test_a_flight_joins_before_it_listens_for_quiet(self):
         join = FakeClient.connect
 

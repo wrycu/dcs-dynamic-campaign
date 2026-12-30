@@ -277,7 +277,7 @@ class Air:
     def leave(self, name):
         del self.there[name]
 
-    def say(self, name, mhz, text, about="", urgent=False, who="", speaker=None):
+    def say(self, name, mhz, text, about="", urgent=False, who="", speaker=None, short="", good_for=0.0):
         self.said.append(text)
         self.last = (name, who, speaker, urgent)
 
@@ -426,7 +426,7 @@ class OnTheRadio(Base):
         if pkg is None:
             pkg = self.st.packages[self.ai.package_id] = Package(self.ai.package_id, Side.BLUE, "x", 0.0, [self.ai.id])
         pkg.freq_mhz = 265.5
-        self.e.pushes.chat(self.ai, "pushing.")
+        self.e.pushes.chat(self.ai, f"{self.ai.callsign}, pushing.")
         name, mhz, (part,) = self.air.chat
         self.assertEqual((name, mhz, part.name, part.text), ("OPS package 265.500", (265.5,), self.ai.callsign, f"{self.ai.callsign}, pushing."))
         self.assertIn(name, self.air.there)
@@ -547,7 +547,7 @@ class RealRadio(Base):
                 f.freq_mhz = 300.5
                 pkg = self.st.packages[ai.package_id] = Package(ai.package_id, Side.BLUE, "x", 0.0, [ai.id])
                 pkg.freq_mhz = 265.5
-                self.e.pushes.chat(ai, "pushing.")
+                self.e.pushes.chat(ai, f"{ai.callsign}, pushing.")
                 self.e.pushes.announce(ai.package_id, "Pontiac 6, Ops. Push.", "push", True)
                 self.st.sides[Side.BLUE].battle_freqs[self.town] = 255.5
                 await self.e.reactions.say(self.town, "Haifa garrison", "they've stopped. Keep at them!", [f], "stalled")

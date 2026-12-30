@@ -36,7 +36,9 @@ flak at the front (8), a battle that reacts to the players (68). Suggested next:
 - Our troops by voice on a frequency of their battle's own, once a flight has checked in with them (the user, 2026-12-30), which a JTAC (67) can take over; push
   calls and AI flights holding and pushing on the package's frequency (66): confirmed in DCS 2026-12-30 (`tools/push_test.py`, `tools/battle_test.py`).
 - A Viper flight's own frequency on VHF, COMM 2 (the user, 2026-12-30): `tools/push_test.py --jet F-16C_50`, steps in [testing](testing-in-dcs.md), the last section.
-- Left of the voices (66): "Magnum", fighters engaged, losses, on the package's frequency. The Phantom's and the JF-17's radios, put off by the user 2026-12-30: the
+- The package's AI flights in a fight, on its frequency (66; 2026-12-30, `campaign/package_calls.py`): magnum, engaging and fox, SAM launches with a chance (the
+  user's idea), losses: confirmed in DCS 2026-12-30. Then the engaging call's details, and warnings of enemy aircraft's missiles, to be seen in DCS. `tools/push_test.py`, steps in [testing](testing-in-dcs.md), the last section.
+- The Phantom's and the JF-17's radios, put off by the user 2026-12-30: the
   Phantom has one UHF radio and a receiver (AUX, 265-284.9 MHz); the JF-17's two radios share one list of channels.
 - Crash recovery (18) and the Humvee ride from the briefing room (41): steps in [testing](testing-in-dcs.md) (put off by the user 2026-12-27).
 - Shares of the sorties, shared strike packages and air goals (2026-12-28, [planner](planner.md)): steps in [testing](testing-in-dcs.md).

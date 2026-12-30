@@ -65,6 +65,9 @@ SAM_CORE: set[str] = {
     "55G6 EWR", "1L13 EWR",
 }
 
+# Radars with nothing to fire: on DCS's own alarm state (auto) they stay packed up, their antennas folded.
+EARLY_WARNING: frozenset[str] = frozenset({"55G6 EWR", "1L13 EWR"})
+
 # DCS country ids used for campaign spawns. CJTF Blue/Red exist in every modern mission's
 # coalition lists, so they avoid depending on which real countries the .miz assigns.
 COUNTRY_FOR_SIDE: dict[Side, int] = {

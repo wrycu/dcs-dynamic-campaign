@@ -63,6 +63,9 @@ srs_voice = "en_US-joe-medium"     # any of Piper's: https://rhasspy.github.io/p
 # docs/server.md, "The AWACS's voice".
 awacs_voice = false
 srs_awacs_password = ""            # only if your SRS server has coalition security on: its External AWACS Mode password for blue
+# On the package's frequency, its AI flights warn you of missiles they see fired at you. Should they warn each other too? (More talking.)
+ai_sam_warnings = false            # of SAMs
+ai_missile_warnings = false        # of enemy aircraft's missiles
 
 [squadrons]
 # The airframes players' squadrons fly, for a NEW campaign (start the server with --new): one that's

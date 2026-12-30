@@ -55,6 +55,7 @@ from .messages import Message, Messenger, Precedence, Station
 from .model import CampaignState, Flight, FlightState, GroundRole, GroundUnit, Pos, Side, SpawnState, Squadron, Theater
 from .persist import Autosave, SaveError, Snapshot, load
 from .protocol import Envelope, Hello, Src, as_list
+from .package_calls import PackageCalls
 from .push import Pushes
 from .radio import CampaignRadio
 from .skyeye import SkyEye
@@ -265,6 +266,7 @@ class Engine:
             self.pushes.reroute, self.pushes.tod = self.reroute, self.messages.tod_now
             desk = self.diverts.desk if self.diverts is not None else Desk(self)
             self.pushes.say, self.pushes.chat, self.pushes.announce = desk.push, desk.package, desk.to_package
+        self.package_calls = PackageCalls(self)       # its AI flights in a fight (campaign/package_calls.py, item 66)
         # Our troops talking to the players over their battle, and vehicles reacting to fire (campaign/reactions.py, item 68).
         self.reactions: Reactions | None = next((s for s in self.systems if s.name == "reactions"), None)
         if self.reactions is not None:
@@ -559,6 +561,7 @@ class Engine:
             self.players = []   # the last mission's: nobody is flying in this one yet (Session.rebuild_block)
         self.ground.on_hello(hello, new_run)
         self.air.on_hello(hello, new_run)
+        self.package_calls.on_hello(new_run)
         for s in self.systems:
             s.on_hello(hello, new_run)
         if new_run:
@@ -763,6 +766,7 @@ class Engine:
             u = data.get("unit") or data.get("victim") or {}
             log.info("EVENT %s %s (%s)%s", kind, u.get("name"), u.get("type"),
                      f" player {u['player']}" if u.get("player") else "")
+        self.package_calls.on_event(data)
         if kind in ("kill", "shot", "hit", "impact", "struck"):
             data = self.air.campaign_names(data)   # whose strike, whose kill: players' jets too
         self.ground.on_event(data)
@@ -822,6 +826,7 @@ class Engine:
             # 6-7
             await self._guard(self.scenario.tick(self), "scenario")
             await self._guard(self.skyeye.tick(), "skyeye")
+            await self._guard(self.package_calls.tick(), "package calls")
             self.save_if_due()
 
     # ---------- fast time ----------

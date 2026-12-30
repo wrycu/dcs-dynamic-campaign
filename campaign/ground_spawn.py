@@ -15,7 +15,7 @@ import zlib
 from dataclasses import dataclass
 from typing import Iterable
 
-from .catalog import COUNTRY_FOR_SIDE, SAM_CORE
+from .catalog import COUNTRY_FOR_SIDE, EARLY_WARNING, SAM_CORE
 from .model import GroundRole, GroundUnit, Pos, Side
 from .protocol import PREFIX_GROUND, group_name, unit_name
 
@@ -25,6 +25,8 @@ SAM_RING_M = 150.0
 STRONGPOINT = 6        # garrison vehicles per strongpoint on the edge of its town
 STRONGPOINT_SPACING_M = 20.0
 AVOID_M = 8.0            # nobody is put within this of a wreck
+
+OPT_ALARM_STATE, ALARM_RED = 9, 2     # AI.Option.Ground
 
 SKILL_FOR_SIDE = {Side.BLUE: "Good", Side.RED: "Average", Side.NEUTRAL: "Average"}
 
@@ -156,4 +158,11 @@ def build_ground_spawn(unit: GroundUnit, heading_deg: float | None = None, avoid
             "units": units,
         },
     }
+    if any(t in EARLY_WARNING for t in types):   # antenna up and looking from the start
+        u = units[0]
+        data["group"]["route"] = {"points": [{
+            "x": u["x"], "y": u["y"], "type": "Turning Point", "action": "Off Road", "speed": 0.0, "speed_locked": True, "ETA": 0, "ETA_locked": True,
+            "task": {"id": "ComboTask", "params": {"tasks": [{
+                "id": "WrappedAction", "enabled": True, "auto": False, "number": 1,
+                "params": {"action": {"id": "Option", "params": {"name": OPT_ALARM_STATE, "value": ALARM_RED}}}}]}}}]}
     return GroundSpawn(data, unit_types)

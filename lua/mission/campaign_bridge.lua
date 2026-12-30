@@ -411,6 +411,16 @@ local function follow_walker(o, from)
   B.walkers[key] = w
 end
 
+-- BEGIN LAUNCHES
+-- How a missile an aircraft fires is called on the radio: "fox1" (semi-active radar), "fox2" (heat), "fox3" (active radar), "arm"
+-- (home on radar: magnum); nil for anything else. Its category 1: a missile, missileCategory 1: air to air; guidance as Weapon.GuidanceType.
+local function launch_call(desc)
+  if not desc or desc.category ~= 1 then return nil end
+  if desc.missileCategory == 1 then return ({ [2] = "fox2", [3] = "fox3", [4] = "fox1" })[desc.guidance] end
+  return desc.guidance == 5 and "arm" or nil
+end
+-- END LAUNCHES
+
 -- BEGIN IMPACTS
 -- Where bombs land: DCS has no event for one hitting the ground. Each bomb (and ground attack missile)
 -- with at least o.min_kg of explosive is followed until it's gone, looked at more often the nearer it is to
@@ -536,6 +546,23 @@ local event_map = {
     pcall(function() category = e.initiator:getDesc().category end)
     if category == Unit.Category.AIRPLANE or category == Unit.Category.HELICOPTER then
       if e.weapon then impacts.follow(e.weapon, describe(e.initiator)) end
+      local call, blue, target   -- a missile of blue's, or one at a blue aircraft: called on the package's frequency (backlog item 66)
+      pcall(function() call = e.weapon and launch_call(e.weapon:getDesc()) end)
+      pcall(function() blue = e.initiator:getCoalition() == 2 end)
+      if call then
+        pcall(function() target = e.weapon:getTarget() end)
+        if not blue then
+          local at_blue
+          pcall(function()
+            local c = target:getDesc().category
+            at_blue = target:getCoalition() == 2 and (c == Unit.Category.AIRPLANE or c == Unit.Category.HELICOPTER)
+          end)
+          blue = at_blue
+        end
+        if blue then
+          emit("launch", { shooter = describe(e.initiator), call = call, target = target and describe(target) or nil })
+        end
+      end
       if e.weapon and #(B.watched or {}) > 0 then   -- a test: fired at something, or (no target) dumped?
         local at, weapon
         pcall(function() at = e.weapon:getTarget() end)

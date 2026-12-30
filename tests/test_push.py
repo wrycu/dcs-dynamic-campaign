@@ -276,7 +276,7 @@ class OnThePackagesFrequency(Base):
         self.assertEqual(self.p.chat.call_count, 1)
         self.assertIn("holding", self.p.chat.call_args.args[1])
         await self.go(300)
-        self.assertEqual([c.args for c in self.p.chat.call_args_list][-1], (a, "pushing."))
+        self.assertEqual([c.args for c in self.p.chat.call_args_list][-1], (a, f"{a.callsign}, pushing."))
         self.assertNotIn("sead", {x for x, _ in self.heard()})       # players talk for themselves
 
     async def test_ops_tells_the_whole_package_at_once(self):

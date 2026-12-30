@@ -163,6 +163,9 @@ class ServerConfig:
     # on: its External AWACS Mode's, for blue.
     awacs_voice: bool = False
     srs_awacs_password: str = ""
+    # The AI flights of a player's package warn the players of missiles (campaign/package_calls.py). Each other too?
+    ai_sam_warnings: bool = False
+    ai_missile_warnings: bool = False
     # Test aid: the F10 map shows every unit and static of both sides, labelled, and external views
     # of any unit (campaign/base_mission.py SEE_ALL_OPTIONS), from the next mission. Also --see-all.
     see_all: bool = False
@@ -206,6 +209,7 @@ SERVER_TYPES: dict[str, type | tuple[type, ...]] = {
     "ride_to_jet": bool, "ride_kmh": (int, float), "darkroom": bool, "darkroom_fov": (int, float), "squadron_statics": int, "ground_crew": bool, "crew_nm": (int, float), "base_works": bool, "field_camps": bool, "depot_yards": bool, "vehicle_wrecks": bool, "supply_convoys": bool, "armed_stand_ins": bool,
     "max_flight_size": int, "parked_nm": (int, float), "max_speed": int, "messages_to_chat": bool,
     "god_view": bool, "god_view_toggle": bool, "see_all": bool, "air_start": str, "srs": str, "srs_voice": str, "awacs_voice": bool, "srs_awacs_password": str,
+    "ai_sam_warnings": bool, "ai_missile_warnings": bool,
 }
 
 

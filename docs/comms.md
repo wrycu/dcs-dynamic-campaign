@@ -83,7 +83,21 @@ you're checked in, Ops won't ask you to go anywhere else.
 **Where:** the package's frequency, the PACKAGE preset (channel 2, which a second UHF radio has on 1 too, to start on; on the Viper, COMM 1's channel 1).
 
 Ops tells everybody there when the package waits for a late flight, with each player flight's new push time, when one's left behind, and each player flight
-"push" when it's time. The AI flights say when they're holding at the rendezvous, and when they push.
+"push" when it's time. The AI flights say when they're holding at the rendezvous, and when they push. In the fight:
+
+| You hear | It means |
+|---|---|
+| "Uzi four one, magnum, SA six" | It has fired at a radar |
+| "Uzi four one, engaging Fulcrum, bullseye zero four zero for sixty miles, one eight thousand feet, fox three" | It has started on enemy aircraft: which, where from the bullseye (magnetic) and how high. Only "engaging, fox three" if the frequency is busy (two messages or more in the last 20 s). "Fox three" is an active radar missile, "fox two" a heat-seeker, "fox one" a semi-active one |
+| "Pontiac six one, Uzi four. SAM launch, S.A. six, zero three zero for eight miles, go defensive!" | A SAM was fired at you: the way to the site from you |
+| "Pontiac six one, Uzi four. Missile launch, Fulcrum, zero three zero for twelve miles, break!" | An enemy aircraft fired at you: which, and the way to it |
+| "Pontiac six one, go defensive!" (or "defend!", "missile launch, break!") | The same, from within 5 nm or on a busy frequency |
+| "Uzi four two, SAM launch, S.A. six, defending" | A SAM was fired at them |
+| "Uzi four, Uzi four two is down, one chute" | It was shot down. If none of the AI flights is left, Ops says it |
+
+Don't count on the warnings: about 3 launches in 10 go unseen, and for the others an AI jet of your package has to be near enough to where it was fired from (20 nm for
+a SAM, 15 nm for a radar missile, 8 nm for a heat-seeker) and not have it behind them. They warn only the players; with `ai_sam_warnings` and
+`ai_missile_warnings` in the [settings](server.md) each other too, wingmen included. The log has every launch nobody called, and why. Nobody says what a missile hit.
 
 | When | Say |
 |---|---|

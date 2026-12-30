@@ -219,7 +219,7 @@ class Pushes:
         pkg = self.st.packages.get(f.package_id)
         if self.chat is not None and pkg is not None and not self.flown(f) \
                 and any(self.flown(p) and p.state in AIRBORNE for fid in pkg.flight_ids if (p := self.st.flights.get(fid)) is not None):
-            self.chat(f, text)
+            self.chat(f, f"{f.callsign}, {text}")
 
     def _aloud(self, package: str, text: str, about: str, urgent: bool = False) -> None:
         """OPS to the whole package, if there's a player in it."""

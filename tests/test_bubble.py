@@ -126,6 +126,14 @@ class GroundSpawnTests(unittest.TestCase):
             if x["type"] == "Kub 2P25 ln":
                 self.assertAlmostEqual(math.hypot(x["x"], x["y"]), 150, delta=1)
 
+    def test_an_early_warning_radar_is_set_up(self):
+        g = build_ground_spawn(gu("ewr", 0, 0, comp={"1L13 EWR": 1}, role=GroundRole.SAM)).data["group"]
+        (point,) = g["route"]["points"]
+        self.assertEqual((point["x"], point["y"]), (g["units"][0]["x"], g["units"][0]["y"]))
+        (task,) = point["task"]["params"]["tasks"]
+        self.assertEqual(task["params"]["action"], {"id": "Option", "params": {"name": 9, "value": 2}})
+        self.assertNotIn("route", build_ground_spawn(gu("sa6", 0, 0, comp={"Kub 1S91 str": 1}, role=GroundRole.SAM)).data["group"])
+
     def test_empty_formation_rejected(self):
         with self.assertRaises(ValueError):
             build_ground_spawn(gu("x", 0, comp={"T-72B": 0}))

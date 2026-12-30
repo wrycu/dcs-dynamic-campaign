@@ -45,6 +45,7 @@ CROWD = (414, 270, 342, 153, 594, 720, 81, 333, 756, 45)   # those of them easie
 OPS_SPEAKER = 632          # of CROWD_VOICE too: OPS, none of the pilots
 CHATTER_GAP_S = 4.0        # quiet this long, theirs and ours: nobody's in the middle of something
 CHATTER_STALE_S = 15.0
+BUSY_N, BUSY_S = 2, 20.0   # this many messages in this long, anybody's: the frequency's busy, and chatter is kept short
 PART_GAP_S = 0.6           # between a call and its answer
 GUEST_IDLE_S = 600.0       # a guest that hasn't spoken for this long leaves
 RETRY_S = 30.0             # between tries at what isn't there
@@ -97,6 +98,12 @@ def _thousands(m: re.Match[str]) -> str:
     return f"{' '.join(parts) or 'zero'} feet"
 
 
+def _sam_type(n: str) -> str:
+    """"SA-6": the voice reads "SA" as a word, and "S.A. six" sounds like "say six" (33 of 40 to the ears; this way none). "eight" and
+    "eleven" are a phrase of their own, or they run into the A."""
+    return f"S, A. - {n}" if n[0] == "e" else f"S, A, {n}"
+
+
 def _unit(word: str, n: int) -> str:
     word = "miles" if word == "nm" else word
     return word.rstrip("s") if n == 1 and word != "enemy" else word
@@ -105,6 +112,7 @@ def _unit(word: str, n: int) -> str:
 def spoken(text: str) -> str:
     """The text as it's read on the radio: "runway 26L" is "runway two six left", "3,800 ft" "three thousand eight hundred feet"."""
     text = re.sub(rf"\b({'|'.join(SAY_AS)})\b", lambda m: SAY_AS[m[1]], text)
+    text = re.sub(r"\bSA-(\d+)\b", lambda m: _sam_type(counted(int(m[1]))), text)
     text = re.sub(r"([\d,]*\d) ft\b", _thousands, text)
     text = re.sub(r"(\d+)\.(\d+)(?: nm\b)?", lambda m: f"{digits(m[1])} point {digits(m[2])}{' miles' if m[0].endswith('nm') else ''}", text)
     text = re.sub(r"\b(\d+) min\b", lambda m: f"{m[1]} minute{'' if m[1] == '1' else 's'}", text)
@@ -234,6 +242,7 @@ class Part:
     text: str
     name: str = ""                     # who, in SRS: a guest; "": the station itself
     speaker: int | None = None         # of CROWD_VOICE; None: the station's voice
+    short: str = ""                 # said instead while the frequency's busy (BUSY_N)
 
 
 @dataclass
@@ -242,6 +251,7 @@ class Line:
     about: str
     urgent: bool
     chatter: bool = False
+    good_for: float = STALE_S
     at: float = field(default_factory=time.monotonic)
 
 
@@ -263,17 +273,21 @@ class Station:
         self.radios = tuple(Radio(m) for m in mhz)
         self.lines: deque[Line] = deque()
         self.wake = asyncio.Event()
+        self.talks: deque[float] = deque(maxlen=BUSY_N)    # when the last messages were, theirs and ours (time.perf_counter)
+        self.run = 0                   # packets so far of what's being heard
         self.heard_at = -1e9           # somebody else's last word (time.perf_counter)
         self.client: SrsClient | None = None
         self.failed_at: float | None = None
         self.task = asyncio.create_task(self._run(), name=f"radio {name}")
         self.ears = asyncio.create_task(self._listen(), name=f"radio {name} hears")
 
-    def say(self, text: str, about: str = "", urgent: bool = False, who: str = "", speaker: int | None = None) -> None:
-        """``who``: somebody else on its frequency says it, with ``speaker``'s voice."""
+    def say(self, text: str, about: str = "", urgent: bool = False, who: str = "", speaker: int | None = None,
+            short: str = "", good_for: float = STALE_S) -> None:
+        """``who``: somebody else on its frequency says it, with ``speaker``'s voice. ``short``: said instead while it's busy.
+        ``good_for``: not said later than this (seconds)."""
         if about:
             self.lines = deque(l for l in self.lines if l.about != about)
-        line = Line((Part(text, who, speaker if who else self.speaker),), about, urgent)
+        line = Line((Part(text, who, speaker if who else self.speaker, short),), about, urgent, good_for=good_for)
         self.lines.insert(sum(l.urgent if urgent else not l.chatter for l in self.lines), line)
         self.wake.set()
 
@@ -339,6 +353,10 @@ class Station:
 
     def _heard(self, packet: VoicePacket, at: float) -> None:
         if packet.client_guid != self.client.guid and any(abs(f - r.frequency_hz) < SAME_HZ for f in packet.frequencies for r in self.radios):
+            if packet.client_guid not in self.ours:        # ours are counted as they're said
+                self.run = 1 if at - self.heard_at >= END_GAP_S else self.run + 1
+                if self.run == SHORTEST:       # not a click
+                    self.talks.append(at)
             self.heard_at = at
             if packet.audio and self.on_heard is not None and packet.client_guid not in self.ours:
                 h = self.hearing.setdefault(packet.client_guid, Heard(packet.client_guid))
@@ -363,6 +381,7 @@ class Station:
     async def _next(self) -> None:
         line = self.lines.popleft()
         said = [(p, await self.words(p.text, p.speaker)) for p in line.parts]
+        short = [await self.words(p.short, p.speaker) if p.short else None for p in line.parts]
         if not all(frames for _, frames in said):
             return
         for p in line.parts:
@@ -370,6 +389,8 @@ class Station:
                 await self._guest(p.name)      # joining takes a while: before it listens for quiet, not after
         if line.chatter:
             if await self._quiet(line):
+                if self._busy():
+                    said = [(p, brief or frames) for (p, frames), brief in zip(said, short)]
                 for i, (p, frames) in enumerate(said):
                     if i:
                         await asyncio.sleep(PART_GAP_S)
@@ -379,9 +400,10 @@ class Station:
             return
         await self._gap()
         newer = line.about and any(l.about == line.about for l in self.lines)
-        if newer or time.monotonic() - line.at > STALE_S:
+        if newer or time.monotonic() - line.at > line.good_for:
             return
-        await self._speak(*said[0])
+        part, frames = said[0]
+        await self._speak(part, short[0] if short[0] and self._busy() else frames)
 
     async def _gap(self) -> bool:
         """Waits till nobody's talking; False if somebody still is after GAP_MAX_S."""
@@ -391,6 +413,9 @@ class Station:
                 return False
             await asyncio.sleep(max(0.02, wait))
         return True
+
+    def _busy(self) -> bool:
+        return len(self.talks) == BUSY_N and time.perf_counter() - self.talks[0] < BUSY_S
 
     async def _quiet(self, line: Line) -> bool:
         """Waits for a quiet moment to say it; False if it isn't said now, for something that matters more, or not at all any more."""
@@ -410,6 +435,7 @@ class Station:
         log.info("RADIO %s: %s", part.name or self.name, part.text)
         await client.transmit(frames)
         self.spoke_at = time.perf_counter()
+        self.talks.append(self.spoke_at)
 
     async def _guest(self, name: str) -> SrsClient:
         client = self.guests[name][0] if name in self.guests else None
@@ -486,17 +512,18 @@ class CampaignRadio:
         s = self.stations.get(name)
         return s is not None and (s.busy or time.perf_counter() - s.spoke_at < seconds)
 
-    def say(self, name: str, mhz: Sequence[float], text: str, about: str = "", urgent: bool = False, who: str = "", speaker: int | None = None) -> None:
+    def say(self, name: str, mhz: Sequence[float], text: str, about: str = "", urgent: bool = False, who: str = "", speaker: int | None = None,
+            short: str = "", good_for: float = STALE_S) -> None:
         """``about``: whom or what it's about; what's still waiting about the same is dropped."""
         station = self.open(name, mhz)
         if station is not None:
-            station.say(spoken(text), about, urgent, who, speaker)
+            station.say(spoken(text), about, urgent, who, speaker, spoken(short), good_for)
 
     def chatter(self, name: str, mhz: Sequence[float], parts: Sequence[Part], about: str = "") -> None:
         """What others say on the station's frequency, and its answers: only in a quiet moment."""
         station = self.open(name, mhz)
         if station is not None:
-            station.chatter([replace(p, text=spoken(p.text)) for p in parts], about)
+            station.chatter([replace(p, text=spoken(p.text), short=spoken(p.short)) for p in parts], about)
 
     async def _frames(self, text: str, speaker: int | None) -> list[bytes] | None:
         return await (self.speaker.frames(text) if speaker is None else self.crowd.frames(text, speaker))

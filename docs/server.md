@@ -644,6 +644,8 @@ doesn't have gets the default below (all of them, without the file), so after an
 | `srs_voice` | `en_US-joe-medium` | The voice, one of [Piper's](https://rhasspy.github.io/piper-samples); downloaded to `build/voices`. |
 | `awacs_voice` | `false` | [The AWACS's voice](#the-awacss-voice) over SRS. |
 | `srs_awacs_password` | `""` | For it, only if the SRS server has coalition security on: its External AWACS Mode password for blue. |
+| `ai_sam_warnings` | `false` | The AI flights of a player's package warn each other of SAM launches too, not only the players: [your package](comms.md). |
+| `ai_missile_warnings` | `false` | The same for missiles enemy aircraft fire. |
 | `god_view` | `false` | The briefing room and kneeboards show the enemy's struck targets as they are, not as blue believes them (item 28). With `god_view_toggle`, where each player starts. |
 | `god_view_toggle` | `false` | A button on the briefing room's Utility tab switches god view for each player. |
 

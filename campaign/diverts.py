@@ -794,11 +794,19 @@ class Desk:
         self.others[name] = time.monotonic() + STAYS_S
         return name, pkg.freq_mhz
 
-    def package(self, f: Flight, text: str) -> None:
-        """An AI flight to the others."""
-        if (on := self._open_package(f.package_id)) is not None:
-            self._radio().chatter(on[0], on[1:], [Part(f"{f.callsign}, {text}", f.callsign, CROWD[zlib.crc32(f.id.encode()) % len(CROWD)])],
-                                  about=f"package {f.id}")
+    def package(self, f: Flight, text: str, must: bool = False, short: str = "", about: str = "", good_for: float | None = None) -> None:
+        """An AI flight to the others. ``must``: it's said even if there's no quiet moment for it. ``short``: said instead if the
+        frequency's busy. ``about``: a newer call of the flight's about the same replaces one still waiting. ``good_for``: a warning, ahead of
+        everything else, and of no use later than this (seconds)."""
+        if (on := self._open_package(f.package_id)) is None:
+            return
+        voice = CROWD[zlib.crc32(f.id.encode()) % len(CROWD)]
+        if good_for is not None:
+            self._radio().say(on[0], on[1:], text, urgent=True, who=f.callsign, speaker=voice, short=short, good_for=good_for)
+        elif must:
+            self._radio().say(on[0], on[1:], text, who=f.callsign, speaker=voice)
+        else:
+            self._radio().chatter(on[0], on[1:], [Part(text, f.callsign, voice, short)], about=f"package {f.id} {about}")
 
     def to_package(self, pid: str, text: str, about: str, urgent: bool = False) -> None:
         """OPS to all of them."""

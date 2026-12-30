@@ -73,6 +73,7 @@ class EventKind:
     HIT = "hit"                      # throttled; statics and scenery only
     STRUCK = "struck"                # a ground unit hit by an aircraft (throttled per group)
     SHOT = "shot"                    # a ground unit fired a missile at an aircraft (throttled per unit)
+    LAUNCH = "launch"                # an aircraft of blue's, or one at a blue aircraft, fired a missile that's called on the radio
     IMPACT = "impact"                # an aircraft's bomb landed by an airfield
     SCENERY_DESTROYED = "scenery_destroyed"
     EJECTION = "ejection"
