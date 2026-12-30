@@ -111,6 +111,23 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
                 return
         self.fail("the ride didn't finish")
 
+    async def test_taxiways_are_joined_only_where_its_paved(self):
+        from campaign.model import Pos
+        from campaign.taxinet import Edge, TaxiNet
+
+        def net():
+            return TaxiNet([Edge(1, 3, 1, 2, [Pos(-1500, 0), Pos(0, 0)]), Edge(2, 1, 2, 4, [Pos(0, 0), Pos(0, 80)]),
+                            Edge(3, 1, 4, 5, [Pos(0, 80), Pos(5, 100), Pos(30, 120), Pos(600, 120)]), Edge(4, 1, 5, 7, [Pos(600, 120), Pos(700, 120)]),
+                            Edge(5, 1, 4, 6, [Pos(0, 80), Pos(-5, 100), Pos(-30, 120), Pos(-600, 120)]), Edge(6, 1, 6, 1, [Pos(-600, 120), Pos(-1500, 0)])])
+        for tarmac, more in (("1", False), ("5", True)):
+            self.e.tarmac = tarmac
+            base = self.s.rides.bases["Joined"] = rides.BaseInfo(net())
+            await self.s.rides.base_at("Joined")
+            self.assertEqual((base.joined, len(base.net.edges) > 6), (True, more))
+            n = len(self.e.calls)
+            await self.s.rides.base_at("Joined")          # asked once
+            self.assertEqual(len(self.e.calls), n)
+
     async def test_the_stands_are_free_before_the_player_goes_in(self):
         """2026-12-26: DCS parked the jet a mile from its stand. 2026-12-29: it does whenever a crew's cart is
         by the stand, though it calls the stand free: the flight's crews go first."""

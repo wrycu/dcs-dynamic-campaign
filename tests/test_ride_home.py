@@ -160,6 +160,41 @@ class RideHomeTests(tr.unittest.IsolatedAsyncioTestCase):
         await self.there()
         self.assertLess(math.dist(self.e.car, (1315, 200)), 40)
 
+    WAY = [Pos(9000.0, 3000.0), Pos(1100.0, 3000.0), Pos(1100.0, 0.0), Pos(1000.0, 0.0)]
+
+    async def test_the_jet_parks_the_other_way_round(self):
+        """2026-12-30: the Humvee turned round through the jet, with its pilot in it."""
+        self.was = (0, 0)
+        self.sent(self.WAY)
+        h = await self.waiting()
+        n = len(self.mission("set_route"))
+        self.homes.stopped("Uzi 4-1", Pos(1000.0, 0.0), math.pi)
+        await self.there()
+        self.assertTrue(h.there)
+        jet = tr.drive.jet_outline(Pos(1000.0, 0.0), math.pi)
+        for d in self.mission("set_route")[n:]:
+            pts = [Pos(p["x"], p["y"]) for p in d["points"]]
+            self.assertGreater(min(jet.distance(p) for p in pts), 2.0)
+            self.assertLessEqual(max(p["speed"] for p in d["points"]), rh.BY_JET_MS)       # somebody's in it
+        self.assertLess(math.dist(self.e.car, (985, 0)), 25)
+        self.assertLess(math.dist((h.back.points[0].x, h.back.points[0].y), self.e.car), 2)
+
+    async def test_no_room_to_turn_it_stays_where_it_waits(self):
+        self.was = (0, 0)
+        self.sent(self.WAY)
+        h = await self.waiting()
+        n, at = len(self.mission("set_route")), self.e.car
+        with mock.patch.object(rh.drive, "turn_round", return_value=None):
+            self.homes.stopped("Uzi 4-1", Pos(1000.0, 0.0), 0.0)
+            await self.there()
+        self.assertEqual((h.there, len(self.mission("set_route")), self.e.car), (True, n, at))
+        self.ready()
+        self.homes.ask(1)
+        await self.settle()
+        again = self.cars()[-1]
+        self.assertLess(math.dist((again["x"], again["y"]), at), 2)        # its pilot gets in there
+        self.assertEqual(self.slot, "4")
+
     async def test_out_of_the_jet_before_its_parked(self):
         self.was = (0, 0)
         self.sent([Pos(9000.0, 3000.0), Pos(1100.0, 3000.0), Pos(1100.0, 0.0), Pos(1000.0, 0.0)])

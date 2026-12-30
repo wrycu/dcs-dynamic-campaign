@@ -8,7 +8,7 @@ Its own because Piper's onnxruntime has no build for the campaign's Python (3.15
 the war up. uv gets it a Python and its packages the first time. The voice (a Piper one, by name: en_US-joe-medium) is
 downloaded to DIR when it isn't there.
 
-It reads a line of JSON for each thing to say ({"id": 1, "text": "..."}) and answers with one: {"id": 1, "ms": how long it
+It reads a line of JSON for each thing to say ({"id": 1, "text": "..."}, with "speaker": 12 for that one of a voice with many) and answers with one: {"id": 1, "ms": how long it
 took, "frames": [...]}, the frames being 40 ms of Opus each (16 kHz, mono, base64), as SRS sends them; or {"id": 1, "error":
 "..."}. First, once it can speak, {"ready": true}, or {"error": "..."}. It ends with its input.
 
@@ -100,10 +100,10 @@ def load(name: str, folder: Path):
     return voice
 
 
-def speak(voice, text: str) -> list[bytes]:
+def speak(voice, text: str, speaker: int | None = None) -> list[bytes]:
     from piper import SynthesisConfig
     pcm, rate = array("h"), 22_050
-    for chunk in voice.synthesize(text, syn_config=SynthesisConfig(length_scale=1 / SPEED, noise_w_scale=NOISE_W_SCALE)):
+    for chunk in voice.synthesize(text, syn_config=SynthesisConfig(speaker_id=speaker, length_scale=1 / SPEED, noise_w_scale=NOISE_W_SCALE)):
         if pcm:
             pcm.extend([0] * int(chunk.sample_rate * SENTENCE_PAUSE_S))
         rate = chunk.sample_rate
@@ -135,7 +135,7 @@ def main() -> None:
         ask = json.loads(line)
         t = time.perf_counter()
         try:
-            frames = speak(voice, ask["text"])
+            frames = speak(voice, ask["text"], ask.get("speaker"))
             answer({"id": ask["id"], "ms": round((time.perf_counter() - t) * 1000), "frames": [base64.b64encode(f).decode() for f in frames]})
         except Exception as e:  # noqa: BLE001 - this one isn't said
             answer({"id": ask["id"], "error": f"{type(e).__name__}: {e}"})

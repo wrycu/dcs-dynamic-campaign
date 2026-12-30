@@ -20,7 +20,7 @@ from __future__ import annotations
 import heapq
 import math
 from dataclasses import dataclass
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from . import ride
 from .model import Pos
@@ -35,7 +35,10 @@ RUNWAY_HALF_M = 35.0     # not this near a runway's line
 CLEARS = (3.0, 2.0)      # kept from everything solid, from the Humvee's middle (it's 2.2 m wide): the second if there's no way
 EVEN_M = 2.5             # little bends are straightened out by up to this much
 SLACK_M = 0.6            # a line may come this much nearer than that: the grid's coarseness
-OFF_OK_M = 2             # a way may be off the tarmac for this far in all: a corner of the grid
+OFF_OK_M = 2             # a way may be off the tarmac for this far in all: a corner of the grid,
+EASE_OFF_M = 12          # and this much for a bend that's eased (``Space.ease``)
+EASE_M = 24.0            # which reaches this far to each side of it
+EASE_DEG = 60.0          # a bend, or two close together, of this much in all is eased
 NEAR_M = 4.0             # within this much more it's dearer
 NEAR_COST, EDGE_COST = 1.8, 1.5
 LONGEST_M = 2000.0       # no longer a ride than this (2.5 min), but from a start the user marked
@@ -56,13 +59,15 @@ JET_HALF_L, JET_HALF_W = 9.5, 8.5                      # a fighter's outline
 SHED_M = 8.0              # a building this big can have a taxiway into it
 PIN_M = 25.0              # DCS is given a point at least this often: on a 140 m straight it went its own way, by 22 m (2026-12-29)
 CORNER_M = 10.0           # a corner is what it turns within this far to each side...
+S_M = 15.0                # bends this near each other are one
 CORNER_DEG = 20.0         # ...if that's as much as this
 CORNER_MS2 = 2.0          # it takes one at this much sideways: 90 degrees at 18 km/h, 45 at 25 (2026-12-29: 90 at 36 km/h went 15 m wide,
                           # through a wall; 56 at 30 km/h stayed within 2 m)
 SLOWEST_MS = 3.5
 BRAKE_MS2 = 1.2           # and slows down for it at this
 CLOSE_PIN_M = 8.0         # with points this often while it does
-REJOIN_M = 10.0           # off its line, it comes back to it this far on
+REJOIN_M = (10.0, 16.0, 25.0, 40.0, -15.0, -30.0)   # off its line, it comes back to it this far on (or back): the first that's clear
+BODY_M = 1.9              # nothing solid this near its middle when it has strayed
 TURN_M = (9.0, 12.0, 7.5)   # it turns round in circles of this radius, the first there's room for
 TURN_DEG = 50.0           # a way that sets off this far from where it's facing needs one
 TURN_STEP_DEG = 15.0
@@ -342,7 +347,66 @@ class Space:
                 j += 1
             i = j
             even.append(out[i])
-        return even
+        return self.ease(even)
+
+    def ease(self, pts: list[Pos]) -> list[Pos]:
+        """Bends right after each other taken out, cutting the corner over a little verge if nothing solid is near. DCS's driver doesn't
+        make the second of two within 10 m or so, and goes straight on, however slowly it drives: 23 m off its line at Ramat David
+        (2026-12-29), through a lamp post's fence and into a wall at King Abdullah II (2026-12-30)."""
+        off = 0
+        for _ in range(12):
+            tight = [m for m, turn, n in _bends(pts) if n > 1 and turn >= math.radians(EASE_DEG)]
+            best = None
+            total = ride.route_length(pts)
+            now = _winding(pts)
+            for m in tight:
+                for a in range(0, int(EASE_M) + 1, 4):
+                    for b in range(4, int(EASE_M) + 1, 4):
+                        if m - a < 0 or m + b > total:
+                            continue
+                        head, tail = ride.cut(pts, m - a) if m - a > 0.1 else pts[:1], _from(pts, m + b)
+                        new = [*head, *tail]
+                        less = now - _winding(new)
+                        if less < math.radians(20) or best is not None and less <= best[0] + 0.01:
+                            continue
+                        grass = self._verge(head[-1], tail[0])
+                        if grass is not None and off + grass <= EASE_OFF_M:
+                            best = less, new, grass
+            if best is None:
+                return pts
+            pts, off = best[1], off + best[2]
+        return pts
+
+    def _verge(self, a: Pos, b: Pos) -> int | None:
+        """How many metres of a line are off the tarmac; None if there's something solid near it, or a runway."""
+        n, off = max(1, math.ceil(_d(a, b))), 0
+        for k in range(n + 1):
+            c = cell(Pos(a.x + (b.x - a.x) * k / n, a.y + (b.y - a.y) * k / n))
+            if c in self.shut or c in self.shut2 or c in self.ground.runway:
+                return None
+            off += not self.ground.surface(c)
+        return off
+
+
+def _from(points: list[Pos], m: float) -> list[Pos]:
+    """The rest of a way from ``m`` metres along it."""
+    head = ride.cut(points, m)
+    return [head[-1], *(p for p in points[len(head) - 1:] if _d(p, head[-1]) > 0.1)]
+
+
+def _bends(points: list[Pos]) -> list[tuple[float, float, int]]:
+    """Each bend: how far along, how much is turned within S_M after it, all told, and in how many bends."""
+    m, each = 0.0, []
+    for a, b, c in zip(points, points[1:], points[2:]):
+        m += _d(a, b)
+        if (t := _off(math.atan2(c.y - b.y, c.x - b.x), math.atan2(b.y - a.y, b.x - a.x))) > math.radians(10):
+            each.append((m, t))
+    return [(m, sum(near), len(near)) for m, _ in each for near in ([t for x, t in each if 0 <= x - m <= S_M],)]
+
+
+def _winding(points: list[Pos]) -> float:
+    """How tight its bends are, all told: those close together count together."""
+    return sum(turn for _, turn, _ in _bends(points))
 
 
 def _chain(prev: dict[Cell, Cell | None], c: Cell) -> list[Cell]:
@@ -565,7 +629,7 @@ def faults(space: Space, points: list[Pos]) -> list[str]:
                 if t not in hit and math.hypot(p.x - f.pos.x, p.y - f.pos.y) < 150 and f.distance(p) < keep:
                     hit.add(t)
                     out.append(f"{f.type or 'something'} in the way at x {p.x:.0f} y {p.y:.0f}")
-    if off > OFF_OK_M:
+    if off > OFF_OK_M + EASE_OFF_M:
         out.append(f"{off} m off the tarmac and roads")
     return out
 
@@ -581,9 +645,11 @@ def hits(space: Space, points: list[Pos], things: Iterable[Footprint]) -> list[F
     return out
 
 
-def waypoints(points: list[Pos], speed_ms: float) -> list[dict[str, Any]]:
-    """DCS's route points: these, and more between them (PIN_M), slower into the corners."""
+def waypoints(points: list[Pos], speed_ms: float, end_ms: float | None = None) -> list[dict[str, Any]]:
+    """DCS's route points: these, and more between them (PIN_M), slower into the corners, and down to ``end_ms`` at the end."""
     slow = corners(points)
+    if end_ms is not None:
+        slow.append((ride.route_length(points), end_ms))
 
     def limit(m: float) -> float:
         """How fast it may be this far along."""
@@ -612,16 +678,16 @@ def corners(points: list[Pos]) -> list[tuple[float, float]]:
         bends.append((m, (turn + math.pi) % (2 * math.pi) - math.pi))
     out = []
     for at_m, own in bends:
-        turn = max(abs(sum(t for x, t in bends if abs(x - at_m) <= CORNER_M)), abs(own))
+        turn = sum(abs(t) for x, t in bends if abs(x - at_m) <= S_M)      # both ways: an S is as tight (2026-12-30: 6 m wide of one)
         if turn >= math.radians(CORNER_DEG):
             out.append((at_m, max(SLOWEST_MS, math.sqrt(CORNER_MS2 * 2 * CORNER_M / turn))))
     return out
 
 
-def rejoin(here: Pos, points: list[Pos]) -> list[Pos]:
-    """From off a way, back to it and on along it."""
+def rejoin(here: Pos, points: list[Pos], on: float = 10.0) -> list[Pos]:
+    """From off a way, straight back to it, ``on`` metres further along, and on."""
     best = min(range(len(points) - 1), key=lambda i: _d(here, ride._seg_point(here, points[i], points[i + 1])))
-    p, on = ride._seg_point(here, points[best], points[best + 1]), REJOIN_M
+    p = ride._seg_point(here, points[best], points[best + 1])
     for i in range(best + 1, len(points)):
         d = _d(p, points[i])
         if d > on:
@@ -631,15 +697,65 @@ def rejoin(here: Pos, points: list[Pos]) -> list[Pos]:
     return [here, points[-1]]
 
 
+def _again(here: Pos, points: list[Pos], back: float) -> list[Pos]:
+    """From off a way, on to it ``back`` metres before the place nearest, to take a bend again."""
+    m, best = 0.0, (math.inf, 0.0)
+    for a, b in zip(points, points[1:]):
+        q = ride._seg_point(here, a, b)
+        best = min(best, (_d(here, q), m + _d(a, q)))
+        m += _d(a, b)
+    first = ride.cut(points, max(0.0, best[1] - back))
+    return [here, first[-1], *points[len(first) - 1:]]
+
+
+def back_to(space: Space, here: Pos, heading: float | None, points: list[Pos]) -> list[Pos] | None:
+    """From off a way, back to it and on along it, clear of everything solid: the nearest place on it there's a clean line to, turning
+    round first if it must, or else a way of its own to the end. None if there's none: straight back went through a lamp post's fence and
+    into a wall (2026-12-30)."""
+    def turned(pts: list[Pos]) -> list[Pos] | None:
+        return pts if heading is None else turn_round(space, here, heading, pts, lambda p: unhurt(space, here, p))
+    tried: list[list[Pos]] = []
+    for on in REJOIN_M:
+        pts = rejoin(here, points, on) if on > 0 else _again(here, points, -on)
+        if pts not in tried:
+            tried.append(pts)
+            if (got := turned(pts)) is not None and unhurt(space, here, got):
+                return got
+    try:
+        leg = way(space, here, points[-1])
+    except NoWay:
+        return None
+    got = turned(leg.points if _d(here, leg.points[0]) < 0.1 else [here, *leg.points])
+    return got if got is not None and unhurt(space, here, got) else None
+
+
+def unhurt(space: Space, here: Pos, points: list[Pos]) -> bool:
+    """Nothing solid is nearer than BODY_M to a way for a Humvee that's strayed to ``here``. It may be on the grass, and by something
+    already: then it only mustn't go nearer."""
+    x0, x1 = min(p.x for p in points) - BODY_M, max(p.x for p in points) + BODY_M
+    y0, y1 = min(p.y for p in points) - BODY_M, max(p.y for p in points) + BODY_M
+    near = [(f, min(BODY_M, f.distance(here) - 0.1)) for f in (*space.ground.buildings, *space.placed)
+            if (r := _reach(f))[0] <= x1 and r[1] >= x0 and r[2] <= y1 and r[3] >= y0]
+    for a, b in zip(points, points[1:]):
+        n = max(1, math.ceil(_d(a, b)))
+        for k in range(n + 1):
+            p = Pos(a.x + (b.x - a.x) * k / n, a.y + (b.y - a.y) * k / n)
+            if any(math.hypot(p.x - f.pos.x, p.y - f.pos.y) < 150 and f.distance(p) < keep for f, keep in near):
+                return False
+    return True
+
+
 def _off(a: float, b: float) -> float:
     """The angle between two headings (radians, 0 to pi)."""
     return abs((a - b + math.pi) % (2 * math.pi) - math.pi)
 
 
-def turn_round(space: Space, here: Pos, heading: float, points: list[Pos]) -> list[Pos] | None:
+def turn_round(space: Space, here: Pos, heading: float, points: list[Pos],
+               clear: Callable[[list[Pos]], bool] | None = None) -> list[Pos] | None:
     """A way for a Humvee at ``here`` facing ``heading`` (radians): as it is if that sets off more or less ahead, else with a turn
-    on to it clear of everything. None if there's no room for one: left to itself, DCS's driver makes it anywhere, through a jet
+    on to it clear of everything (``clear``: whether a line is). None if there's no room for one: left to itself, DCS's driver makes it anywhere, through a jet
     too (2026-12-29)."""
+    clear = clear or (lambda pts: not faults(space, pts))
     marks: list[tuple[float, Pos, float, int]] = []   # along the way: how far, where, which way it goes there, the next point
     m = 0.0
     for i, (a, b) in enumerate(zip(points, points[1:])):
@@ -660,7 +776,7 @@ def turn_round(space: Space, here: Pos, heading: float, points: list[Pos]) -> li
             for k in range(1, round(math.radians(300) / step) + 1):
                 h = heading + side * step * k
                 arc.append(Pos(c.x + side * math.sin(h) * radius, c.y - side * math.cos(h) * radius))
-                if faults(space, arc[-2:]):
+                if not clear(arc[-2:]):
                     break
                 for at_m, p, way_h, nxt in marks:
                     if at_m > 60.0 or (d := _d(arc[-1], p)) < 4.0:
@@ -669,7 +785,7 @@ def turn_round(space: Space, here: Pos, heading: float, points: list[Pos]) -> li
                     if _off(to, h) > step or _off(way_h, to) > limit:
                         continue
                     cost = k * step * radius + d - at_m
-                    if (best is None or cost < best[0]) and not faults(space, [arc[-1], p]):
+                    if (best is None or cost < best[0]) and clear([arc[-1], p]):
                         best = cost, [*arc, p, *points[nxt:]]
         if best is not None:
             return best[1]

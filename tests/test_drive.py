@@ -104,7 +104,7 @@ class DriveTests(unittest.TestCase):
     def test_a_corner_of_the_grid_is_no_fault(self):
         space = drive.Space(ground(APRON))
         self.assertEqual(drive.faults(space, [Pos(100, 100), Pos(100, 202.5)]), [])
-        self.assertEqual(drive.faults(space, [Pos(100, 100), Pos(100, 210)]), ["9 m off the tarmac and roads"])
+        self.assertEqual(drive.faults(space, [Pos(100, 100), Pos(100, 220)]), ["19 m off the tarmac and roads"])
 
     def test_which_stands_a_proper_building_reaches(self):
         g = ground(APRON, (0, 200, 400, 600))                       # two aprons, grass between
@@ -161,6 +161,37 @@ class DriveTests(unittest.TestCase):
         self.assertEqual(drive.rejoin(Pos(50, 8), line), [Pos(50, 8), Pos(60, 0), Pos(100, 0), Pos(100, 100)])
         self.assertEqual(drive.rejoin(Pos(97, -9), line), [Pos(97, -9), Pos(100, 7), Pos(100, 100)])
         self.assertEqual(drive.rejoin(Pos(104, 98), line), [Pos(104, 98), Pos(100, 100)])
+
+    def test_an_s_bend_is_eased(self):
+        """2026-12-30: DCS's driver went straight on at the second bend of one, into a wall."""
+        g = ground((0, 200, 0, 20), (185, 200, 0, 60), (185, 400, 45, 60))
+        pts = [Pos(100, 10), Pos(188, 10), Pos(192, 18), Pos(192, 52), Pos(300, 52)]
+        s_bend = [Pos(0, 10), Pos(100, 10), Pos(107, 17), Pos(114, 10), Pos(190, 10)]
+        space = drive.Space(g)
+        self.assertTrue([1 for _, t, n in drive._bends(s_bend) if n > 1 and t > math.radians(60)])
+        got = space.ease(s_bend)
+        self.assertEqual((got[0], got[-1]), (s_bend[0], s_bend[-1]))
+        self.assertFalse([1 for _, t, n in drive._bends(got) if n > 1 and t > math.radians(60)])
+        self.assertEqual(space.ease(pts)[-1], pts[-1])
+        lamp = drive.Space(g, [box(107, 9, 1.0, 1.0, "lamp")])          # something in the bend: not through it
+        self.assertGreater(off_way(Pos(107, 9), lamp.ease(s_bend)), 3.0)
+
+    def test_strayed_beside_a_wall(self):
+        """Straight back to its line was through the wall: round its end, or not at all."""
+        line = [Pos(20, 100), Pos(300, 100)]
+        wall = box(120, 106, 30, 0.5, "WALL")
+        space = drive.Space(ground(APRON), [wall])
+        here = Pos(110, 115)
+        self.assertFalse(drive.unhurt(space, here, drive.rejoin(here, line)))
+        got = drive.back_to(space, here, 0.0, line)
+        self.assertEqual((got[0], got[-1]), (here, line[-1]))
+        self.assertTrue(drive.unhurt(space, here, got))
+        shut = drive.Space(ground(APRON), [box(110, 115 + s * 5, 8, 0.5, "WALL") for s in (1, -1)] + [box(110 + s * 5, 115, 0.5, 8, "WALL") for s in (1, -1)])
+        self.assertIsNone(drive.back_to(shut, here, 0.0, line))
+
+    def test_slow_at_the_end(self):
+        w = drive.waypoints([Pos(0, 0), Pos(100, 0)], 13.9, 4.0)
+        self.assertEqual((w[0]["speed"], w[-1]["speed"]), (13.9, 4.0))
 
     def test_turning_round_clear_of_the_jet(self):
         """2026-12-29: from the stop by the nose the way on was behind it, and it turned through the jet."""

@@ -5,6 +5,9 @@ airfield's GROUND on its tower's UHF and VHF: a client of its own in SRS (campai
 either. Each says one thing at a time, urgent ones first, and waits for a gap when somebody's talking. What's been waiting for
 ``STALE_S`` isn't said any more, nor what a newer one about the same jet replaces.
 
+Others talk there too: AI flights (campaign/traffic.py), as **chatter**, which waits for a quiet moment and goes behind everything else.
+Each speaks through a client of its own, a **guest** of the station's, so SRS shows its callsign.
+
 It hears what players say on its frequencies too: each transmission is made into text, of the few words there can be, and handed to
 ``CampaignRadio.on_heard``.
 
@@ -25,7 +28,7 @@ import sys
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +38,12 @@ log = logging.getLogger("campaign")
 
 SCRIPTS = Path(__file__).parent / "srs"
 MODEL = "vosk-model-small-en-us-0.15"
+CROWD_VOICE = "en_US-libritts_r-medium"       # one with many speakers: the pilots'
+CROWD = (414, 270, 342, 153, 594, 720, 81, 333, 756, 45)   # those of them easiest to make out, high and low
+CHATTER_GAP_S = 4.0        # quiet this long, theirs and ours: nobody's in the middle of something
+CHATTER_STALE_S = 15.0
+PART_GAP_S = 0.6           # between a call and its answer
+GUEST_IDLE_S = 600.0       # a guest that hasn't spoken for this long leaves
 RETRY_S = 30.0             # between tries at what isn't there
 STALE_S = 25.0             # directions older than this could be wrong by now
 GAP_S = 0.7                # nobody's talking after this long without a word...
@@ -167,9 +176,9 @@ class Speaker(Helper):
     def __init__(self, voice: str, folder: Path) -> None:
         super().__init__("speaker.py", f"the voice {voice}", "--voice", voice, "--dir", str(folder.resolve()))
 
-    async def frames(self, text: str) -> list[bytes] | None:
-        """The text as 40 ms Opus frames; None if it can't be."""
-        a = await self.ask({"text": text})
+    async def frames(self, text: str, speaker: int | None = None) -> list[bytes] | None:
+        """The text as 40 ms Opus frames; None if it can't be. ``speaker``: which, of a voice with many."""
+        a = await self.ask({"text": text} if speaker is None else {"text": text, "speaker": speaker})
         return [base64.b64decode(f) for f in a["frames"]] if a else None
 
 
@@ -193,19 +202,31 @@ class Heard:
     at: float = 0.0                    # its last packet
 
 
+@dataclass(frozen=True)
+class Part:
+    """What one of them says."""
+    text: str
+    name: str = ""                     # who, in SRS: a guest; "": the station itself
+    speaker: int | None = None         # of CROWD_VOICE; None: the station's voice
+
+
 @dataclass
 class Line:
-    text: str
+    parts: tuple[Part, ...]            # one after the other, such as a call and its answer
     about: str
     urgent: bool
+    chatter: bool = False
     at: float = field(default_factory=time.monotonic)
 
 
 class Station:
     """Somebody on the radio."""
 
-    def __init__(self, name: str, mhz: Sequence[float], host: str, port: int, words: Callable[[str], Awaitable[list[bytes] | None]],
-                 on_heard: Callable[[str, str, list[bytes]], Awaitable[None]] | None = None) -> None:
+    def __init__(self, name: str, mhz: Sequence[float], host: str, port: int, words: Callable[[str, int | None], Awaitable[list[bytes] | None]],
+                 on_heard: Callable[[str, str, list[bytes]], Awaitable[None]] | None = None, ours: set[str] | None = None) -> None:
+        self.ours = ours if ours is not None else set()    # the SRS ids of every station and guest: not players
+        self.guests: dict[str, tuple[SrsClient, float]] = {}       # name -> it, and when it last spoke (time.monotonic)
+        self.spoke_at = -1e9           # the station's or a guest's last word (time.perf_counter)
         self.name, self.words, self.on_heard = name, words, on_heard    # on_heard: (this one's name, the speaker's, the frames)
         self.hearing: dict[str, Heard] = {}
         self.host, self.port = host, port
@@ -221,14 +242,23 @@ class Station:
     def say(self, text: str, about: str = "", urgent: bool = False) -> None:
         if about:
             self.lines = deque(l for l in self.lines if l.about != about)
-        line = Line(text, about, urgent)
-        self.lines.insert(sum(l.urgent for l in self.lines) if urgent else len(self.lines), line)
+        line = Line((Part(text),), about, urgent)
+        self.lines.insert(sum(l.urgent if urgent else not l.chatter for l in self.lines), line)
+        self.wake.set()
+
+    def chatter(self, parts: Sequence[Part], about: str = "") -> None:
+        if about:
+            self.lines = deque(l for l in self.lines if l.about != about)
+        self.lines.append(Line(tuple(parts), about, False, chatter=True))
         self.wake.set()
 
     async def close(self) -> None:
         self.task.cancel()
         self.ears.cancel()
         await asyncio.gather(self.task, self.ears, return_exceptions=True)
+        for c, _ in self.guests.values():
+            await c.close()
+        self.guests.clear()
         if self.client is not None:
             await self.client.close()
 
@@ -238,6 +268,8 @@ class Station:
                 if await self._connected() and self.lines:
                     await self._next()
                     continue
+                for name in [n for n, (_, at) in self.guests.items() if time.monotonic() - at > GUEST_IDLE_S]:
+                    await self.guests.pop(name)[0].close()
             except Exception as e:  # noqa: BLE001 - the next one may work
                 log.warning("RADIO %s: %s: %s", self.name, type(e).__name__, e)
             self.wake.clear()
@@ -266,13 +298,14 @@ class Station:
             self.client = None
             return False
         self.failed_at = None
+        self.ours.add(self.client.guid)
         log.info("RADIO %s is on %s", self.name, " and ".join(f"{r.frequency_mhz:.3f}" for r in self.radios))
         return True
 
     def _heard(self, packet: VoicePacket, at: float) -> None:
         if packet.client_guid != self.client.guid and any(abs(f - r.frequency_hz) < SAME_HZ for f in packet.frequencies for r in self.radios):
             self.heard_at = at
-            if packet.audio and self.on_heard is not None:
+            if packet.audio and self.on_heard is not None and packet.client_guid not in self.ours:
                 h = self.hearing.setdefault(packet.client_guid, Heard(packet.client_guid))
                 h.at = at
                 if len(h.frames) < LONGEST:
@@ -294,17 +327,69 @@ class Station:
 
     async def _next(self) -> None:
         line = self.lines.popleft()
-        frames = await self.words(line.text)
-        if not frames:
+        said = [(p, await self.words(p.text, p.speaker)) for p in line.parts]
+        if not all(frames for _, frames in said):
             return
-        until = time.monotonic() + GAP_MAX_S
-        while (wait := self.heard_at + GAP_S - time.perf_counter()) > 0 and time.monotonic() < until:
-            await asyncio.sleep(max(0.02, wait))
+        if line.chatter:
+            for p in line.parts:
+                if p.name:
+                    await self._guest(p.name)      # joining takes a while: before it listens for quiet, not after
+            if await self._quiet(line):
+                for i, (p, frames) in enumerate(said):
+                    if i:
+                        await asyncio.sleep(PART_GAP_S)
+                        if not await self._gap():
+                            return                 # chatter's never said over anybody
+                    await self._speak(p, frames)
+            return
+        await self._gap()
         newer = line.about and any(l.about == line.about for l in self.lines)
         if newer or time.monotonic() - line.at > STALE_S:
             return
-        log.info("RADIO %s: %s", self.name, line.text)
-        await self.client.transmit(frames)
+        await self._speak(*said[0])
+
+    async def _gap(self) -> bool:
+        """Waits till nobody's talking; False if somebody still is after GAP_MAX_S."""
+        until = time.monotonic() + GAP_MAX_S
+        while (wait := self.heard_at + GAP_S - time.perf_counter()) > 0:
+            if time.monotonic() >= until:
+                return False
+            await asyncio.sleep(max(0.02, wait))
+        return True
+
+    async def _quiet(self, line: Line) -> bool:
+        """Waits for a quiet moment to say it; False if it isn't said now, for something that matters more, or not at all any more."""
+        while True:
+            if time.monotonic() - line.at > CHATTER_STALE_S or line.about and any(l.about == line.about for l in self.lines):
+                return False
+            if any(not l.chatter for l in self.lines):
+                self.lines.insert(sum(not l.chatter for l in self.lines), line)      # first again of its kind
+                return False
+            wait = max(self.heard_at, self.spoke_at) + CHATTER_GAP_S - time.perf_counter()
+            if wait <= 0:
+                return True
+            await asyncio.sleep(min(0.2, max(0.02, wait)))
+
+    async def _speak(self, part: Part, frames: list[bytes]) -> None:
+        client = await self._guest(part.name) if part.name else self.client
+        log.info("RADIO %s: %s", part.name or self.name, part.text)
+        await client.transmit(frames)
+        self.spoke_at = time.perf_counter()
+
+    async def _guest(self, name: str) -> SrsClient:
+        client = self.guests[name][0] if name in self.guests else None
+        if client is None or not client.connected:
+            if client is not None:
+                await client.close()
+            client = SrsClient(self.host, self.port, name=name, coalition=BLUE, radios=self.radios, on_voice=None)
+            self.ours.add(client.guid)
+            try:
+                await client.connect(5)
+            except BaseException:
+                await client.close()
+                raise
+        self.guests[name] = (client, time.monotonic())
+        return client
 
 
 class CampaignRadio:
@@ -314,6 +399,8 @@ class CampaignRadio:
         self.host, _, port = address.partition(":")
         self.port = int(port or DEFAULT_PORT)
         self.speaker, self.ears = Speaker(voice, folder), Ears(folder)
+        self.crowd = Speaker(CROWD_VOICE, folder)
+        self.ours: set[str] = set()          # the stations' and their guests' ids in SRS
         self.words: Sequence[str] = ()       # that players may say
         self.on_heard: Callable[[str, str, str], Awaitable[None]] | None = None    # (the station's name, the speaker's in SRS, the text)
         self.stations: dict[str, Station] = {}
@@ -326,14 +413,14 @@ class CampaignRadio:
     def start(self) -> None:
         """The voice and the ears, ahead of the first who needs them."""
         if self.on:
-            self.starting = asyncio.gather(self.speaker.start(), self.ears.start())
+            self.starting = asyncio.gather(self.speaker.start(), self.ears.start(), self.crowd.start())
 
     def open(self, name: str, mhz: Sequence[float]) -> Station | None:
         """The station, on the air from now on."""
         if not self.on or not mhz:
             return None
         if name not in self.stations:
-            self.stations[name] = Station(name, mhz, self.host, self.port, self.speaker.frames, self._heard)
+            self.stations[name] = Station(name, mhz, self.host, self.port, self._frames, self._heard, self.ours)
         return self.stations[name]
 
     def say(self, name: str, mhz: Sequence[float], text: str, about: str = "", urgent: bool = False) -> None:
@@ -341,6 +428,15 @@ class CampaignRadio:
         station = self.open(name, mhz)
         if station is not None:
             station.say(spoken(text), about, urgent)
+
+    def chatter(self, name: str, mhz: Sequence[float], parts: Sequence[Part], about: str = "") -> None:
+        """What others say on the station's frequency, and its answers: only in a quiet moment."""
+        station = self.open(name, mhz)
+        if station is not None:
+            station.chatter([replace(p, text=spoken(p.text)) for p in parts], about)
+
+    async def _frames(self, text: str, speaker: int | None) -> list[bytes] | None:
+        return await (self.speaker.frames(text) if speaker is None else self.crowd.frames(text, speaker))
 
     async def _heard(self, station: str, who: str, frames: list[bytes]) -> None:
         text = await self.ears.text(frames, self.words) if self.on_heard is not None else None
@@ -353,4 +449,4 @@ class CampaignRadio:
             await asyncio.gather(self.starting, return_exceptions=True)
         await asyncio.gather(*(s.close() for s in self.stations.values()))
         self.stations.clear()
-        await asyncio.gather(self.speaker.close(), self.ears.close())
+        await asyncio.gather(self.speaker.close(), self.ears.close(), self.crowd.close())

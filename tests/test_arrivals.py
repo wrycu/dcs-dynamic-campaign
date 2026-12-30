@@ -37,6 +37,16 @@ class WordsTests(unittest.TestCase):
         self.assertTrue(ar.directions(w, 90.0)[0].startswith("left, then"))
         self.assertTrue(ar.directions(w, 180.0)[0].startswith("it's behind you, turn round"))
 
+    def test_a_jet_faces_the_way_it_came_in(self):
+        self.assertAlmostEqual(ar.heading_in(way((0, 0), (300, 0), (300, 50)), 0.0), math.pi / 2)
+        self.assertEqual(ar.heading_in(way((300, 50), (300, 50)), 1.5), 1.5)
+
+    def test_a_taxiway_that_goes_round(self):
+        net = TaxiNet([Edge(1, 1, 1, 2, way((0, 0), (200, 0), (200, -600))), Edge(2, 1, 2, 3, way((200, -600), (260, -600))),
+                       Edge(3, 1, 2, 4, way((200, -600), (200, -900)))])
+        self.assertTrue(ar.directions(net.route(Pos(0, 0), Pos(260, -600)), 0.0, net=net, lead=True)[0]
+                        .startswith("follow the taxiway round to the left, then right after 2,600 ft"))
+
     def test_only_the_next_few_turns(self):
         pts, x, y = [(0, 0)], 0, 0
         for i in range(8):

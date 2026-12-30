@@ -49,6 +49,13 @@ ON_WAY_M = 3.0             # a taxiway this near the way for that far is the way
 POCKET_M = 400.0           # taxiways that go nowhere but to stands, less than this of them in all: nobody takes that for the way out
 PLAIN_DEG = 20.0           # the way's plain if every other one bends off this much more than it does
 KEEP_DEG = 40.0            # less of a bend than this is keeping to a side, not turning
+GAP_M = 130.0              # two taxiways this near each other, in line, that DCS's file doesn't join (``gaps``)
+GAP_LEAST_M = 12.0
+GAP_DEG = 12.0             # in line: no more of a bend than this at either end
+GAP_BACK_M = 150.0         # looked for this far back from where they come together
+GAP_NODES_M = 40.0         # which is one node, or two this near with a taxiway between
+GAP_STEP_M = 4.0
+GAP_DETOUR_M = 300.0       # and only if the way round is this much longer
 SAME_M = 60.0              # choices to the same side this near each other are one
 Step = tuple[int, int]     # an edge (its id) and the node it's left at
 RUNWAY_PENALTY = 20.0      # a metre of runway counts as this many (vehicles keep off it)
@@ -83,16 +90,20 @@ class TaxiNet:
     names: list[tuple[Pos, str]] = field(default_factory=list)      # the runway ends', as painted: "27", "13R"
 
     def __post_init__(self) -> None:
-        for e in self.edges:
-            self._by_id[e.id] = e
-            self._adj.setdefault(e.a, []).append(e)
-            self._adj.setdefault(e.b, []).append(e)
+        self._index()
         if not self.nodes:
             ends: dict[int, list[Pos]] = {}
             for e in self.edges:
                 ends.setdefault(e.a, []).append(e.points[0])
                 ends.setdefault(e.b, []).append(e.points[-1])
             self.nodes = {n: Pos(sum(p.x for p in v) / len(v), sum(p.y for p in v) / len(v)) for n, v in ends.items()}
+
+    def _index(self) -> None:
+        self._by_id, self._adj = {}, {}
+        for e in self.edges:
+            self._by_id[e.id] = e
+            self._adj.setdefault(e.a, []).append(e)
+            self._adj.setdefault(e.b, []).append(e)
 
     # ----- geometry -----
 
@@ -145,6 +156,10 @@ class TaxiNet:
         building (``Edge.inside``: a shelter's own line, from its back wall out of its mouth) cost
         as the runway does and aren't joined or left (Run 57: the ride hopped from the road behind
         a shelter onto its line, and DCS's driver went round the shelter)."""
+        return simplify(self._way(start, goal, keep_out)[0], tolerance_m)
+
+    def _way(self, start: Pos, goal: Pos, keep_out: bool = False) -> tuple[list[Pos], float]:
+        """``route``'s points, all of them, and what it costs (metres of taxiing)."""
         def cost(e: Edge) -> float:
             return RUNWAY_PENALTY if e.runway or (keep_out and e.inside) else 1.0
         e0, i0, p0, _ = self.nearest(start, keep_out=keep_out)
@@ -157,7 +172,7 @@ class TaxiNet:
                 mid = list(reversed(pts[i1 + 1:i0 + 1]))
             if i0 == i1:
                 mid = []
-            return simplify([start, p0, *mid, p1, goal], tolerance_m)
+            return (pts := [start, p0, *mid, p1, goal]), _length(pts)
         into = {e1.a: self._piece(e1, i1, p1, e1.a), e1.b: self._piece(e1, i1, p1, e1.b)}
         sharp = 0.0 if keep_out else SHARP_COST_M
         dist, prev, out = self._spread(e0, i0, p0, cost, skip=e1, sharp=sharp)
@@ -170,7 +185,78 @@ class TaxiNet:
         if best is None:
             raise ValueError("no route on the taxiways")
         # p0 to the node, and from it to p1
-        return simplify([start, *self._chain(best, prev, out), *into[best[1]], goal], tolerance_m)
+        return [start, *self._chain(best, prev, out), *into[best[1]], goal], best_c
+
+    # ----- what the file leaves out -----
+
+    def gaps(self) -> list[tuple[Pos, Pos]]:
+        """Where a jet can go straight on from one taxiway to another in line with it, if it's paved between, though DCS's file only
+        has the two bending off to the same side to meet there: from where to where, the best first. King Abdullah II's apron is
+        two such halves, and the way from one to the other was over the runway and all the way round (2026-12-30)."""
+        ends = [(e, n) for e in self.edges if not e.runway and not e.inside and min(len(self._adj[e.a]), len(self._adj[e.b])) > 1
+                for n in sorted({e.a, e.b})]
+        found: list[tuple[float, Pos, Pos]] = []
+        for i, (e, n) in enumerate(ends):
+            for f, m in ends[i + 1:]:
+                if e is f or _d(self.nodes[n], self.nodes[m]) > GAP_NODES_M or n != m and not any({g.a, g.b} == {n, m} for g in self._adj[n]):
+                    continue
+                best = None
+                for s, p, h in self._back_from(e, n):
+                    for t, q, g in self._back_from(f, m):
+                        d = _d(p, q)
+                        if not GAP_LEAST_M < d < GAP_M or s + t < GAP_LEAST_M:
+                            continue
+                        way = math.degrees(math.atan2(q.y - p.y, q.x - p.x))
+                        x, y = abs((way - h) % 360 - 180), abs((way - g + 180) % 360 - 180)      # h, g: away from the node
+                        if max(x, y) <= GAP_DEG and (best is None or d + 4 * (x + y) < best[0]):
+                            best = d + 4 * (x + y), p, q
+                if best is not None and self.needs(*best[1:]):
+                    found.append(best)
+        return [(p, q) for _, p, q in sorted(found, key=lambda t: t[0])]
+
+    def _back_from(self, e: Edge, n: int) -> list[tuple[float, Pos, float]]:
+        """Points along ``e`` from its node ``n``: how far, where, and which way it goes there (degrees)."""
+        out, m, pts = [], 0.0, self.oriented(e, n)
+        for a, b in zip(pts, pts[1:]):
+            d, h, k = _d(a, b), math.degrees(math.atan2(b.y - a.y, b.x - a.x)), 0.0
+            while k < d and m + k <= GAP_BACK_M:
+                out.append((m + k, Pos(a.x + (b.x - a.x) * k / d, a.y + (b.y - a.y) * k / d), h))
+                k += GAP_STEP_M
+            m += d
+            if m > GAP_BACK_M:
+                break
+        return out
+
+    def needs(self, a: Pos, b: Pos) -> bool:
+        """The way between them is a long way round, or turns a jet back on itself."""
+        d = _d(a, b)
+        x, y = (b.x - a.x) / d * GAP_STEP_M, (b.y - a.y) / d * GAP_STEP_M      # from a little before to a little after: not at a junction
+        try:
+            return self._way(Pos(a.x - x, a.y - y), Pos(b.x + x, b.y + y))[1] > d + GAP_DETOUR_M
+        except ValueError:
+            return True
+
+    def join(self, a: Pos, b: Pos) -> None:
+        """A taxiway straight between two points of others."""
+        n, kind = self._node_at(a)
+        m, _ = self._node_at(b)
+        e = Edge(max(self._by_id) + 1, kind, n, m, [self.nodes[n], self.nodes[m]], runway=False)
+        self.edges.append(e)
+        self._index()
+
+    def _node_at(self, p: Pos) -> tuple[int, int]:
+        """The node there, a new one in the middle of its taxiway if there's none, and the taxiway's type."""
+        e, i, q, _ = self.nearest(p)
+        for n, end in ((e.a, e.points[0]), (e.b, e.points[-1])):
+            if _d(end, q) < 1.0:
+                return n, e.type
+        n, k = max(self.nodes) + 1, max(self._by_id) + 1
+        self.nodes[n] = q
+        at = self.edges.index(e)
+        self.edges[at:at + 1] = [Edge(k, e.type, e.a, n, [*(o for o in e.points[:i + 1] if _d(o, q) > 0.1), q], runway=e.runway, inside=e.inside),
+                                 Edge(k + 1, e.type, n, e.b, [q, *(o for o in e.points[i + 1:] if _d(o, q) > 0.1)], runway=e.runway, inside=e.inside)]
+        self._index()
+        return n, e.type
 
     def route_to_node(self, start: Pos, goals: dict[int, float], cross: dict[int, float] | None = None,
                       tolerance_m: float = 2.0) -> tuple[list[Pos], int]:

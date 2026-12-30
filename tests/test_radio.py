@@ -13,7 +13,7 @@ from unittest import mock
 from campaign import radio as rd
 from campaign.calls import WORDS, parse
 from campaign.flight_spawn import CALLSIGN_NAMES
-from campaign.radio import CampaignRadio, Station, spoken
+from campaign.radio import CROWD, CampaignRadio, Part, Station, spoken
 from campaign.settings import SettingsError, server_config
 from campaign.srs import Radio, SrsClient, VoicePacket
 
@@ -59,10 +59,10 @@ class SettingTests(unittest.TestCase):
 
 class FakeClient:
     """An SRS server that's there, or not."""
-    there, sent = True, []
+    there, sent, by = True, [], []
 
     def __init__(self, host, port, name, coalition, radios, on_voice):
-        self.guid, self.on_voice, self.connected = GUID, on_voice, False
+        self.guid, self.on_voice, self.connected, self.name = GUID if on_voice else name, on_voice, False, name
         self.clients = {"x" * 22: {"Name": "Viper Pilot"}}
 
     async def connect(self, timeout):
@@ -73,6 +73,7 @@ class FakeClient:
     async def transmit(self, frames):
         await asyncio.sleep(0.02)
         FakeClient.sent.append(frames[0].decode())
+        FakeClient.by.append(self.name)
 
     async def close(self):
         self.connected = False
@@ -80,12 +81,12 @@ class FakeClient:
 
 class StationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        FakeClient.there, FakeClient.sent = True, []
+        FakeClient.there, FakeClient.sent, FakeClient.by = True, [], []
         p = mock.patch.object(rd, "SrsClient", FakeClient)
         p.start()
         self.addCleanup(p.stop)
 
-        async def words(text):
+        async def words(text, speaker=None):
             return [text.encode()]
         self.s = Station("Base Ground", (251.0, 118.6), "h", 1, words)
         self.addAsyncCleanup(self.s.close)
@@ -128,6 +129,80 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
                 self.s.client.on_voice(self.packet(hz), time.perf_counter())
             await asyncio.sleep(0.25)
         self.assertEqual(got, [("Base Ground", "Viper Pilot", [b"x"] * 10)])
+
+    async def test_chatter_waits_for_quiet_and_goes_last(self):
+        with mock.patch.multiple(rd, GAP_S=0.02, CHATTER_GAP_S=0.15, PART_GAP_S=0.01):
+            self.s.chatter([Part("inbound", "Colt 2", 7), Part("copy")], "traffic")
+            self.s.say("your taxi instructions", "Uzi 4-1")
+            await asyncio.sleep(0.1)
+            self.assertEqual(FakeClient.sent, ["your taxi instructions"])
+            self.s.client.on_voice(self.packet(251e6), time.perf_counter())      # they answer
+            await asyncio.sleep(0.1)
+            self.s.say("say again?", "Uzi 4-1")                                   # while it waits
+            await asyncio.sleep(0.6)
+        self.assertEqual(FakeClient.sent, ["your taxi instructions", "say again?", "inbound", "copy"])
+        self.assertEqual(FakeClient.by, ["Base Ground"] * 2 + ["Colt 2", "Base Ground"])
+
+    async def test_a_flight_joins_before_it_listens_for_quiet(self):
+        join = FakeClient.connect
+
+        async def slow(client, timeout):
+            if client.name == "Colt 2":
+                await asyncio.sleep(0.1)
+                self.s.client.on_voice(self.packet(251e6), time.perf_counter())      # somebody starts as it joins
+            await join(client, timeout)
+        with mock.patch.multiple(rd, CHATTER_GAP_S=0.2), mock.patch.object(FakeClient, "connect", slow):
+            self.s.chatter([Part("inbound", "Colt 2", 7)])
+            await asyncio.sleep(0.2)
+            self.assertEqual(FakeClient.sent, [])
+            await asyncio.sleep(0.3)
+        self.assertEqual(FakeClient.sent, ["inbound"])
+
+    async def talk_after_the_call(self, seconds):
+        """A player talks between a flight's call and its answer."""
+        self.s.chatter([Part("inbound", "Colt 2", 7), Part("copy")])
+        while not FakeClient.sent:
+            await asyncio.sleep(0.005)
+        until = time.monotonic() + seconds
+        while time.monotonic() < until:
+            self.s.client.on_voice(self.packet(251e6), time.perf_counter())
+            self.assertEqual(FakeClient.sent, ["inbound"])
+            await asyncio.sleep(0.01)
+
+    async def test_the_answer_waits_for_a_player(self):
+        with mock.patch.multiple(rd, GAP_S=0.08, PART_GAP_S=0.05):
+            await self.talk_after_the_call(0.25)
+            await asyncio.sleep(0.2)
+        self.assertEqual(FakeClient.sent, ["inbound", "copy"])
+
+    async def test_the_answer_is_never_said_over_a_player(self):
+        with mock.patch.multiple(rd, GAP_S=0.08, PART_GAP_S=0.05, GAP_MAX_S=0.15):
+            await self.talk_after_the_call(0.4)
+            await asyncio.sleep(0.2)
+        self.assertEqual(FakeClient.sent, ["inbound"])
+
+    async def test_old_chatter_isnt_said(self):
+        with mock.patch.multiple(rd, CHATTER_GAP_S=0.3, CHATTER_STALE_S=0.1):
+            self.s.spoke_at = time.perf_counter()
+            self.s.chatter([Part("final", "Colt 2", 7)])
+            await asyncio.sleep(0.5)
+        self.assertEqual((FakeClient.sent, list(self.s.lines)), ([], []))
+
+    async def test_a_guest_isnt_taken_for_a_player_and_leaves(self):
+        heard = mock.AsyncMock()
+        self.s.on_heard = heard
+        self.s.chatter([Part("inbound", "Colt 2", 7)])
+        await asyncio.sleep(0.1)
+        self.assertEqual(list(self.s.guests), ["Colt 2"])
+        for _ in range(12):
+            self.s.client.on_voice(VoicePacket(b"x", (251e6,), (0,), (0,), 1, 1, "Colt 2"), time.perf_counter())
+        with mock.patch.object(rd, "END_GAP_S", 0.05):
+            await asyncio.sleep(0.25)
+        heard.assert_not_called()
+        with mock.patch.object(rd, "GUEST_IDLE_S", 0.0):
+            self.s.wake.set()
+            await asyncio.sleep(0.05)
+        self.assertEqual(self.s.guests, {})
 
     async def test_other_frequencies_dont_matter(self):
         await asyncio.sleep(0.02)
@@ -209,7 +284,6 @@ class RealTests(unittest.IsolatedAsyncioTestCase):
                 r.open("Ramat David Ground", (251.3, 118.6))
                 await asyncio.sleep(1)
                 self.assertIn("Ramat David Ground", [c.get("Name") for c in clients[0].clients.values()])
-                asked = time.perf_counter()
                 r.say("Ramat David Ground", (251.3, 118.6), "Uzi 4-1, Ground. Runway 27.")
                 await asyncio.sleep(5)
                 self.assertGreater(len(heard[251.3]), 30)
@@ -224,7 +298,18 @@ class RealTests(unittest.IsolatedAsyncioTestCase):
                 await clients[0].transmit(await r.speaker.frames(spoken("Ground, Pontiac 6-1, ready to taxi.")))
                 await asyncio.sleep(1.5)
                 self.assertEqual(said, [("Ramat David Ground", "Campaign", "ground pontiac six one ready to taxi")])
-                print(f"first word after {heard[251.3][0][0] - asked:.2f} s; {len(heard[251.3])} packets")
+                # An AI flight, with a client and a voice of its own, and GROUND's answer: GROUND doesn't take it for a player.
+                said.clear()
+                heard[251.3].clear()
+                await r.crowd.start()
+                await asyncio.sleep(4)
+                r.chatter("Ramat David Ground", (251.3, 118.6), [Part("Ground, Colt 2, flight of two, ten miles east, inbound.", "Colt 2", CROWD[0]),
+                                                                 Part("Colt 2, Ground. Wind calm.")])
+                await asyncio.sleep(11)
+                names = [clients[0].clients.get(p.client_guid, {}).get("Name") for _, p in heard[251.3]]
+                self.assertEqual(list(dict.fromkeys(names)), ["Colt 2", "Ramat David Ground"])
+                self.assertEqual(said, [])
+                print(f"{len(heard[251.3])} packets of the flight and its answer")
             finally:
                 await r.close()
                 for c in clients:

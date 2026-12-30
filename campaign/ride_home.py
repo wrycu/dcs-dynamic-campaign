@@ -4,8 +4,9 @@ The ride out (campaign/rides.py) the other way round, for a player with the clie
 room:
 
 1. **Landed, with a stand** (campaign/arrivals.py): a Humvee sets off from where that field's rides start, to wait beside the stand, off the
-   jet's way in. If the jet could meet it on the way, it goes only as far as it's clear of the jet's way. Once the jet has stopped on its stand it
-   drives up to the nose. (No stand to give: it comes at shutdown.)
+   jet's way in, on the side its nose will be: it taxies in the other way round than it left. If the jet could meet it on the way, it goes only as
+   far as it's clear of the jet's way. Once the jet has stopped on its stand it drives slowly up to the nose, wherever that is by then, if it can
+   get there, turning round if it must, well clear of the jet; else it stays where it waits. (No stand to give: it comes at shutdown.)
 2. **The player gets out** by themselves once the jet's shut down and the Humvee's there (``BOARD_S``); before that by the group's F10 menu, by ``-room`` in the chat, or by picking spectators in DCS's own slot list. With the
    first two only their view leaves (client script 49): DCS takes a player's jet away the moment they leave its slot, so they keep it
    till they're at the briefing room, and the jet stays on its stand; the squadron's own aircraft takes its place then. The
@@ -30,7 +31,7 @@ from .bridge import BridgeError
 from .catalog import COUNTRY_FOR_SIDE
 from .model import Pos, Side
 from .protocol import as_list
-from .rides import CLEAR_S, KMH, POS_S, SHELTER_LOOK_M, SPAWN_WAIT_S, VEHICLE, Ride, RideJet, Rider, Route, eye_for
+from .rides import debug_of, CLEAR_S, KMH, POS_S, SHELTER_LOOK_M, SPAWN_WAIT_S, VEHICLE, Ride, RideJet, Rider, Route, eye_for
 
 if TYPE_CHECKING:
     from .room import BriefingRoom
@@ -50,6 +51,8 @@ JET_MS = 13.0              # no jet taxis in faster than this (25 kt)
 OFF_S = 15.0               # the Humvee's on its way this long after it's sent for, at the latest
 AS_PLANNED_M, AS_PLANNED_DEG = 8.0, 30.0   # a jet this near where it was to stop: the way that was planned
 HELD_M = 15.0              # held this close to where it was to wait: on from there
+BESIDE_M = 60.0           # waiting this near the jet, it needn't come nearer
+BY_JET_MS = 4.0           # no faster than this there: somebody's in the jet
 NUDGE_S, NUDGES = 6.0, 4   # still where it started after this long: the route again, this many times
 MOVED_M = 3.0
 SETTLE_S = 10.0            # the view gets this long to get out of the jet and settle in the seat before it drives off
@@ -73,6 +76,7 @@ class Home:
     way: Route | None = None
     out: plan_ride.Leg | None = None  # to the jet
     planned_at: RideJet | None = None   # the jet as ``out`` has it
+    mouth: float | None = None        # it's in a shelter, whose way out is this way (radians), however the jet faces
     waits: Pos | None = None          # beside the stand
     held_m: float = 0.0               # or this far along ``out``
     stopped: asyncio.Event = field(default_factory=asyncio.Event)   # the jet's where it stays: ``jet`` is right
@@ -157,14 +161,33 @@ class RidesHome:
     async def _plan(self, h: Home) -> None:
         """The way from the start to the jet's nose, as the jet stands (or is to stand), and back."""
         base = await self.rides.base_at(h.airbase, [h.jet])
-        jet = h.jet
+        await self.rides.ground(base, [h.jet])
+        at = h.jet.pos
+        inside = base.ground is not None and any(math.hypot(b.pos.x - at.x, b.pos.y - at.y) < SHELTER_LOOK_M + 40 and b.distance(at) == 0.0
+                                                 for b in base.ground.buildings)
+        h.mouth = plan_ride.parked_heading(base.net, at) if inside else None
+        jet = self._nose(h)
         h.way = await self.rides.route(h.airbase, base, [jet], h.start[0] if h.start else None, {jet.unit}, away=False)
         h.start = h.start or (h.way.start, h.way.beside)
         h.out = h.way.legs[0]
         h.back, h.planned_at = reversed_leg(h.out), jet
 
+    @staticmethod
+    def _nose(h: Home) -> RideJet:
+        """The jet, facing the way the Humvee has to come from: its nose, or out of its shelter."""
+        return h.jet if h.mouth is None else RideJet(0, h.jet.unit, None, h.jet.type, h.jet.pos, h.mouth)
+
+    async def _space(self, h: Home) -> drive.Space:
+        """The ground with what stands on it by now, the jet too."""
+        base = await self.rides.base_at(h.airbase, [h.jet])
+        try:
+            placed = await self.rides.placed(base, [self._nose(h)], {h.jet.unit})
+        except (BridgeError, asyncio.TimeoutError):
+            return h.way.space
+        return await asyncio.to_thread(drive.Space, base.ground, placed.values(), h.way.space.clear)
+
     def _as_planned(self, h: Home) -> bool:
-        p, j = h.planned_at, h.jet
+        p, j = h.planned_at, self._nose(h)
         return p is not None and math.hypot(p.pos.x - j.pos.x, p.pos.y - j.pos.y) <= AS_PLANNED_M \
             and math.cos(p.heading - j.heading) >= math.cos(math.radians(AS_PLANNED_DEG))
 
@@ -190,7 +213,7 @@ class RidesHome:
 
     async def _meet(self, h: Home) -> None:
         """As near the stand as it can be without the jet coming across it."""
-        jet, speed, space = h.jet, self._speed(), h.way.space
+        jet, speed, space = self._nose(h), self._speed(), h.way.space
         others = [o.waits for o in self.homes.values() if o is not h and o.waits is not None]
         near = [b for b in space.ground.buildings if math.hypot(b.pos.x - jet.pos.x, b.pos.y - jet.pos.y) < SHELTER_LOOK_M + 40]
         spot = drive.wait_spot(space, jet.pos, jet.heading, plan_ride.out_of_shelter(jet.pos, jet.heading, near), h.way_in,
@@ -215,13 +238,35 @@ class RidesHome:
             await self._drive(h, plan_ride.Leg(pts[-1], pts, 0), f"{jet.unit} (held clear of its way)")
 
     async def _to_nose(self, h: Home) -> None:
-        if not self._as_planned(h):
+        """Up to the jet, whose player's still in it: only on a way that's clear for a Humvee facing as this one does. Without one it stays
+        where it is, if that's beside the jet (2026-12-30: the jet had parked the other way round, and it turned round through it)."""
+        here = h.ride.pos or h.out.points[0]
+        beside = math.hypot(here.x - h.jet.pos.x, here.y - h.jet.pos.y) <= BESIDE_M
+        try:
+            leg, space = await self._last_leg(h, here)
+            points = leg.points if h.ride.hdg is None else await asyncio.to_thread(drive.turn_round, space, here, h.ride.hdg, leg.points)
+            why = "no room to turn round for it"
+        except drive.NoWay as e:
+            if not beside:
+                raise
+            points, why, space = None, str(e), await self._space(h)
+        if points is not None:
+            if await self._drive(h, plan_ride.Leg(leg.to, points, 0), f"{h.jet.unit} (to fetch its pilot)", space, [h.jet], beside):
+                await self._way_back(h, space, leg.to)
+            else:
+                await self.e.mission_call("despawn_group", {"group": h.ride.group})     # it's put down again for its rider
+            return
+        log.info("RIDE HOME %s: it stays where it is, x %.0f y %.0f: %s", h.jet.unit, here.x, here.y, why)
+        if beside:
+            await self._way_back(h, space, here)
+
+    async def _last_leg(self, h: Home, here: Pos) -> tuple[plan_ride.Leg, drive.Space]:
+        """From where it is to the nose of the jet as it stands."""
+        planned = self._as_planned(h)
+        if not planned:
             await self._plan(h)
-            planned = False
-        else:
-            planned = True
-        here, out = h.ride.pos or h.out.points[0], h.out
-        base = await self.rides.base_at(h.airbase, [h.jet])
+        jet, out = self._nose(h), h.out
+        base = await self.rides.base_at(h.airbase, [jet])
         leg = None
         if h.waits is None:        # still on its way out: the rest of it
             pts = plan_ride.cut(out.points, h.held_m) if h.held_m else out.points[:1]
@@ -229,14 +274,18 @@ class RidesHome:
                 leg = plan_ride.Leg(out.to, [pts[-1], *out.points[max(1, len(pts) - 1):]], 0)
         elif h.way.space.line(here, out.to, None):
             leg = plan_ride.Leg(out.to, [here, out.to], 0)
-        if leg is None or not await self.rides.still_clear(base, [h.jet], leg, h.way.space.clear, {h.jet.unit}):
-            leg = (await self.rides.route(h.airbase, base, [h.jet], here, {h.jet.unit}, away=False)).legs[0]
-            h.back, back_from = None, leg.to
-            try:                   # and from where it stops now, back
-                h.back = await asyncio.to_thread(drive.way, h.way.space, back_from, h.start[0])
-            except drive.NoWay:
-                h.back = reversed_leg(h.out)
-        await self._drive(h, leg, f"{h.jet.unit} (to fetch its pilot)")
+        if leg is None or not await self.rides.still_clear(base, [jet], leg, h.way.space.clear, {jet.unit}):
+            leg = (await self.rides.route(h.airbase, base, [jet], here, {jet.unit}, away=False)).legs[0]
+        return leg, await self._space(h)
+
+    async def _way_back(self, h: Home, space: drive.Space, here: Pos) -> None:
+        """The way back from where it has come to stand."""
+        if math.hypot(h.back.points[0].x - here.x, h.back.points[0].y - here.y) < 1.0:
+            return
+        try:
+            h.back = await asyncio.to_thread(drive.way, space, here, h.start[0])
+        except drive.NoWay:
+            h.back = reversed_leg(h.out)
 
     async def _put(self, h: Home, at: Pos, heading: float) -> None:
         r = h.ride
@@ -250,14 +299,22 @@ class RidesHome:
     def _speed(self) -> float:
         return float(getattr(self.e.settings.server, "ride_kmh", 50.0)) * KMH
 
-    async def _drive(self, h: Home, leg: plan_ride.Leg, what: str) -> None:
-        speed = self._speed()
-        route = {"group": h.ride.group, "points": drive.waypoints(leg.points, speed)}
+    async def _drive(self, h: Home, leg: plan_ride.Leg, what: str, space: drive.Space | None = None, taken: list[RideJet] | None = None,
+                     slowly: bool = False) -> bool:
+        """False: it came too near the jet (``taken``: somebody's in it). ``slowly``: all of it beside the jet."""
+        speed = min(self._speed(), BY_JET_MS) if slowly else self._speed()
+        end = BY_JET_MS if taken else None
+        space = space or h.way.space
+        base = await self.rides.base_at(h.airbase, [h.jet])
+        now = debug_of(h.airbase, base, Route(leg.points[0], h.start[1], [leg], space), [h.jet], speed)      # to replay (tools/ride_check.py)
+        old = h.ride.debug or {"legs": [], "track": []}
+        h.ride.debug = {**now, "home": True, "legs": old["legs"] + now["legs"], "track": old["track"]}
+        route = {"group": h.ride.group, "points": drive.waypoints(leg.points, speed, end)}
         await self.rides.retry("set_route", route)
         await self.rides.draw_way(h.ride.key, h.side, [leg])
         nudge = asyncio.ensure_future(self._nudge(h, leg.points[0], route))
         try:
-            await self.rides.drive_leg(h.ride, leg, what, speed)
+            return await self.rides.drive_leg(h.ride, leg, what, speed, space, taken or (), end)
         finally:
             nudge.cancel()
 
@@ -349,7 +406,7 @@ class RidesHome:
             while loop.time() < until:
                 await self.rides.send_pos(r)
                 await asyncio.sleep(POS_S)
-            await self._drive(h, h.back, "the briefing room")
+            await self._drive(h, h.back, "the briefing room", await self._space(h))
         except asyncio.CancelledError:
             if not h.skip:
                 over = True

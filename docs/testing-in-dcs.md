@@ -3128,3 +3128,26 @@ Send the `GROUND hears` lines: they show what it makes of a real voice.
    Another time ask while still on the runway. **Look for:** the way by itself once you're clear.
 3. "Ground, <callsign>, say again", and "I'm lost" after a wrong turn. The same from F10 > Other > Ground.
 4. Shut down. **Look for:** the crew chief as text only.
+
+### The Humvee and the parked jet, after 2026-12-30
+
+2026-12-30 (user, King Abdullah II): the way to the stand was "behind you" (it was ahead and left), the Humvee turned round through the jet, and the ride back
+hit a wall. The same test again (`tools.home_test --fly --jet A-10C_2`):
+
+1. Exit, stop, request taxi. **Look for:** about 1,600 ft along the apron, not over the runway; the F10 line agrees.
+2. Park nose in. **Look for:** the Humvee waits on your nose's side, well clear, and comes up slowly without touching anything.
+3. Ride back. **Look for:** no walls, lamp posts or fences. It cuts the corner between the apron and the road over a little dirt.
+4. Another time, turn the jet round on the stand before you stop. **Look for:** it comes round to the nose, or stays where it is.
+
+Where it really drove is kept in `build/rides/last_ride_home.json`; to draw it: `uv run python -m tools.ride_check --draw build/rides build/rides/last_ride_home.json`.
+
+### AI flights on the radio
+
+The same test (`tools.home_test --fly`), once you're down and off the runway: F10 > Other > Home test > An AI pair comes home.
+
+1. **Look for:** in SRS a client with the pair's callsign; by voice, in a voice that isn't Ground's: "inbound" and Ground's answer, "final" with the runway they
+   really land on, "clear of the runway".
+2. Ask Ground something as they come in. **Look for:** your answer first.
+3. In a campaign, on your stand near a base with AI flights leaving. **Look for:** "ready to taxi" as they start to move, "rolling" on the take-off run.
+
+The log has `TRAFFIC` for each call due, and `RADIO` for each said.

@@ -64,6 +64,8 @@ HALTED_M = 30.0            # or halted this close
 HALTED_S = 5.0             # for this long (and within a third of the leg)
 TRACK_S = 1.0              # the Humvee's position saved this often (RIDE_DEBUG_PATH's track)
 TILE_M = 250.0             # the ground's asked for in squares of this
+GAP_TILE_M = 100.0         # where taxiways may be joined, in squares of this,
+GAP_SAME_M = 15.0          # and two of those this near each other are one
 AROUND_M = 600.0           # this far round the jets,
 NEAR_M = 250.0             # and this far round the way to a start farther off,
 FARTHER = 2                # for so many of those
@@ -198,6 +200,9 @@ class BaseInfo:
     tiles: set[tuple[int, int]] = field(default_factory=set)
     paving: list[dict[str, Any]] = field(default_factory=list)   # what DCS said of it, to replay
     buildings: list[dict[str, Any]] | None = None                # those a ride could start at
+    gaps: list[tuple[Pos, Pos]] | None = None                    # where its taxiways may go straight on (TaxiNet.gaps)
+    joined: bool = False                                         # and they do, where it's paved
+    joining: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
 @dataclass
@@ -261,9 +266,10 @@ def save_debug(r: Ride) -> None:
     """The ride's route and track so far to RIDE_DEBUG_PATH (tools/ride_check.py draws it)."""
     if r.debug is None:
         return
+    path = RIDE_DEBUG_PATH.with_name("last_ride_home.json") if r.debug.get("home") else RIDE_DEBUG_PATH
     try:
-        RIDE_DEBUG_PATH.parent.mkdir(parents=True, exist_ok=True)
-        RIDE_DEBUG_PATH.write_text(json.dumps(r.debug))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(r.debug))
     except OSError:
         pass
 
@@ -427,11 +433,59 @@ class Rides:
     async def base_at(self, name: str, jets: list[RideJet] | None = None) -> BaseInfo:
         """``base`` for an airbase by name."""
         base = self.bases.get(name) or await self._read_base(name, jets)
+        if not base.joined:
+            await self._join(base)
         ab = (getattr(self.e, "airbases", None) or {}).get(name)       # new with every mission
         if ab is not None and base.net is not None and not ab.get("named"):
             ab["named"] = True
             taxi_brief.name_runways(base.net, ab, float(getattr(getattr(self.e, "scenario", None), "magvar", 0.0) or 0.0))
         return base
+
+    async def _join(self, base: BaseInfo) -> None:
+        """The taxiways DCS's file leaves unjoined (TaxiNet.gaps), joined where DCS says it's paved between them. Asked once."""
+        async with base.joining:
+            if base.joined or base.net is None:
+                return
+            net = base.net
+            tiles: dict[tuple[int, int], list[str]] = {}
+            refused: list[tuple[Pos, Pos]] = []
+            n = 0
+            if base.gaps is None:
+                base.gaps = await asyncio.to_thread(net.gaps)
+            try:
+                for a, b in base.gaps:
+                    if any(_dist(a, p) < GAP_SAME_M and _dist(b, q) < GAP_SAME_M or _dist(a, q) < GAP_SAME_M and _dist(b, p) < GAP_SAME_M
+                           for p, q in refused) or not net.needs(a, b):
+                        continue
+                    if await self._paved(a, b, tiles):
+                        net.join(a, b)
+                        n += 1
+                    else:
+                        refused.append((a, b))
+            except (BridgeError, asyncio.TimeoutError) as e:      # what's joined stays; the rest another time
+                log.info("RIDE the taxiways aren't all joined: %s", e)
+                return
+            base.joined = True
+            if n:
+                log.info("RIDE %d places joined where the taxiways go straight on and DCS's file doesn't", n)
+
+    async def _paved(self, a: Pos, b: Pos, tiles: dict[tuple[int, int], list[str]]) -> bool:
+        """Tarmac all the way from a to b, wide enough for a jet's wheels."""
+        d = _dist(a, b)
+        ux, uy, size = (b.x - a.x) / d, (b.y - a.y) / d, round(GAP_TILE_M / drive.WIDE)
+        for k in range(math.ceil(d / drive.WIDE) + 1):
+            m = min(d, k * drive.WIDE)
+            for side in (-drive.WIDE, 0.0, drive.WIDE):
+                i, j = round((a.x + ux * m - uy * side) / drive.WIDE), round((a.y + uy * m + ux * side) / drive.WIDE)
+                t = i // size, j // size
+                if t not in tiles:
+                    res = await self.e.mission_call("query", {"what": "surface_grid", "x0": t[0] * GAP_TILE_M, "y0": t[1] * GAP_TILE_M,
+                                                              "cell": drive.WIDE, "nx": size, "ny": size})
+                    tiles[t] = [r for r in as_list((res or {}).get("rows")) if isinstance(r, str)] if isinstance(res, dict) else []
+                rows = tiles[t]
+                if len(rows) != size or len(rows[i % size]) != size or rows[i % size][j % size] not in (plan_ride.SURFACE_RUNWAY, plan_ride.SURFACE_ROAD):
+                    return False
+        return True
 
     async def _read_base(self, name: str, jets: list[RideJet] | None) -> BaseInfo:
         net = near = None
@@ -1285,9 +1339,10 @@ class Rides:
         return u
 
     async def drive_leg(self, r: Ride, leg: plan_ride.Leg, what: str, speed: float, space: drive.Space | None = None,
-                        taken: Iterable[RideJet] = ()) -> bool:
+                        taken: Iterable[RideJet] = (), end_ms: float | None = None) -> bool:
         """Until the Humvee is at the end of the leg (or stuck for good, or far too long). False if it mustn't go on: too near one
-        of the jets ``taken`` (someone's in them). ``space``: to turn round in, if it has to get back to its line."""
+        of the jets ``taken`` (someone's in them). ``space``: to get back to its line in, clear of everything. ``end_ms``: as slow as
+        this at the end."""
         loop = asyncio.get_running_loop()
         began = last_move = warned = loop.time()
         tracked = began - TRACK_S
@@ -1317,13 +1372,11 @@ class Rides:
                 return False
             if off > STRAY_M and to_go > ARRIVE_M and now - told >= STRAY_AGAIN_S and times < STRAY_TIMES:
                 told, times = now, times + 1
-                back = drive.rejoin(here, leg.points)
-                if space is not None and r.hdg is not None:
-                    back = await asyncio.to_thread(drive.turn_round, space, here, r.hdg, back)
+                back = drive.rejoin(here, leg.points) if space is None else await asyncio.to_thread(drive.back_to, space, here, r.hdg, leg.points)
                 log.info("RIDE %s is %.0f m off its line at x %.0f y %.0f: %s", r.group, off, here.x, here.y,
-                         "back to it" if back else "no room to turn back to it")
+                         "back to it" if back else "no clear way back to it: left to it")
                 if back:
-                    await self.retry("set_route", {"group": r.group, "points": drive.waypoints(back, speed)})
+                    await self.retry("set_route", {"group": r.group, "points": drive.waypoints(back, speed, end_ms)})
             if to_go <= ARRIVE_M or (to_go <= halted_m and now - last_move >= HALTED_S):
                 log.info("RIDE %s at %s: %.0f m from the stop%s after %.0f s", r.group, what, to_go,
                          "" if to_go <= ARRIVE_M else f" (halted {now - last_move:.0f} s)", now - began)

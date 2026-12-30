@@ -34,6 +34,11 @@ the one on your kneeboard, not your name in DCS. Say its numbers one at a time. 
 | Checking that it hears you | "Ground, Pontiac six one, radio check" |
 | Ground told you something | "Copy, Pontiac six one", "wilco" or a readback, if you like: you don't have to |
 
+### AI flights there
+
+Within 15 nm of the airfield you also hear our AI flights on Ground's frequency: ready to taxi, rolling, inbound, on final and clear of the runway.
+Listen for "final" before you take the runway. You can't talk to them, and they don't hear you.
+
 ## Nobody's listening yet
 
 Only Ground answers by voice so far. Diverts are answered from the F10 menu, and the AWACS and tankers with DCS's own radio menu.

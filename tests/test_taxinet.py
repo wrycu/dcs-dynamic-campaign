@@ -126,6 +126,30 @@ class TaxiNetTest(unittest.TestCase):
         self.assertGreater(taxinet.route_length(net.route(P(0, -400), P(-45, -300))), 1500)
         self.assertLess(taxinet.route_length(net.route(P(0, -400), P(-45, -300), keep_out=True)), 750)   # the Humvee can
 
+    def test_two_halves_of_an_apron_are_joined(self) -> None:
+        """King Abdullah II (2026-12-30): the taxiways on both sides of an exit bend down to it, and none goes straight on. "It's
+        behind you", said GROUND: over the runway and all the way round."""
+        def edges():
+            return [taxinet.Edge(1, 3, 1, 2, [Pos(-1500, 0), Pos(0, 0)]), taxinet.Edge(2, 3, 2, 3, [Pos(0, 0), Pos(1500, 0)]),        # the runway
+                    taxinet.Edge(3, 1, 2, 4, [Pos(0, 0), Pos(0, 80)]),                                                           # the exit
+                    taxinet.Edge(4, 1, 4, 5, [Pos(0, 80), Pos(5, 100), Pos(30, 120), Pos(600, 120)]),
+                    taxinet.Edge(5, 1, 4, 6, [Pos(0, 80), Pos(-5, 100), Pos(-30, 120), Pos(-600, 120)]),
+                    taxinet.Edge(6, 1, 5, 3, [Pos(600, 120), Pos(1500, 0)]), taxinet.Edge(7, 1, 6, 1, [Pos(-600, 120), Pos(-1500, 0)]),
+                    taxinet.Edge(8, 1, 6, 7, [Pos(-600, 120), Pos(-600, 160)])]                                                  # a stand
+        net = taxinet.TaxiNet(edges())
+        a, b = Pos(500, 120), Pos(-600, 160)
+        (p, q), *_ = gaps = net.gaps()
+        self.assertEqual({round(p.y), round(q.y)}, {120})
+        self.assertLess(p.x * q.x, 0)
+        for p, q in gaps:
+            if net.needs(p, q):
+                net.join(p, q)
+        way = net.route(a, b)
+        self.assertTrue(all(w.y >= 119 for w in way), way)
+        self.assertAlmostEqual(taxinet.route_length(way), 1140, delta=5)
+        self.assertFalse(any(net.needs(p, q) for p, q in gaps))
+        self.assertEqual(len({e.id for e in net.edges}), len(net.edges))
+
     def test_route_keeps_off_the_runway(self) -> None:
         # From near node 0 to near node 2: round the square (2,000 m), not along the runway (1,414 m).
         r = self.net.route(P(-20, 20), P(1020, 980))

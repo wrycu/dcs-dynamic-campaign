@@ -331,6 +331,12 @@ For 40 s after Ground has spoken to you, you can leave out "Ground", but not you
 out gets "say again?". The log has each call as `GROUND hears`. Players' speech is made into text on the server's PC (`campaign/srs/listener.py`,
 about 50 ms a call, only the words in `campaign/calls.py`); neither the sound nor anything else leaves it, but the text of it is in the log.
 
+**AI flights** call there too (`campaign/traffic.py`), by voice only, while a player is within 15 nm of the airfield: ready to taxi, rolling, inbound (12 nm),
+final (5 nm) and clear of the runway, each once for a flight; Ground answers some. The runway in "rolling" and "final" is the one they're really lined up
+with. Each flight is a client of its own in SRS, with its callsign, from its first call until 10 minutes after its last, and has one of ten voices (one more
+Piper model, 78 MB). They wait for 4 s of quiet, never talk over anybody (nor does GROUND's answer to them), let anything for a player go first, and drop what would be 15 s late. Not in fast time. The log has them as `TRAFFIC`
+(what a flight had to say) and `RADIO` (what was said).
+
 DCS's own tower is on the same frequency, but only in DCS's own radio, when somebody calls it.
 
 ### Home again
@@ -340,13 +346,14 @@ A players' jet that lands is looked after until its player leaves it (`campaign/
 - Once it's slow, GROUND says how to leave the runway ("exit right when able": the exit ahead with the least taxiing to its stand), and to stop then and
   request taxi. It has a stand by then: the one it left from if that's free, else one near its flight or its squadron. It's marked on the
   F10 map for its group, and its ground crew comes out to it, clear of the wings: a fuel truck on one side, bombs and a lift on the other, and one of them beyond the stand to wave the jet in.
-- Off the runway and asked (F10 > Other > Ground > Request taxi, or by voice), GROUND gives the stand's number and the way there along DCS's own taxiways, the next few turns at a time, and draws it on the F10 map (the whole
+- Off the runway and asked (F10 > Other > Ground > Request taxi, or by voice), GROUND gives the stand's number and the way there along DCS's own taxiways (joined up where DCS's file leaves a gap that it says is paved), the next few turns at a time, and draws it on the F10 map (the whole
   side sees the line: DCS can't draw one for a group). Taken another way, the jet gets the way from there.
 - On the way: Say again there, or Where do I go from here?; or by voice, [on the radio](#grounds-voice).
 - Shut down, the crew chief takes it: how long its turnaround or repair will be. The crew that waited is the one that works on it. Nothing about how the sortie went.
 - **The ride back** (`campaign/ride_home.py`; `ride_to_jet` on, the briefing room in the mission, the client script): a Humvee sets off when the
   jet has landed and got its stand. It waits beside the stand, off the jet's way in (if the jet could meet it on the way there, it stops short, clear of
-  the jet's way), and comes up to the nose once the jet has stopped on its stand. Shut down for 8 s and the Humvee there: the player's put in its front
+  the jet's way), and comes up to the nose at walking pace once the jet has stopped on its stand, whichever way it faces; with no clear way there, it stays
+  where it waits. Shut down for 8 s and the Humvee there: the player's put in its front
   seat. Not waiting for it: F10 > Other > Briefing room, `-room` in the chat, or picking spectators. It drives to where the field's rides start; then
   they're in the briefing room. `-room` on the way skips the rest. With client script 49 only their view rides: DCS removes a player's jet when they leave
   its slot, so they keep the slot, and the jet its stand, till the briefing room (not when they pick spectators themselves). The debrief

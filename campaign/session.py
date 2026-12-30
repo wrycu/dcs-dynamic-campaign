@@ -55,6 +55,7 @@ from .depots import Depots
 from .darkroom import Darkroom
 from .arrivals import Arrivals
 from .departures import Departures
+from .traffic import Traffic
 from .ride_home import RidesHome
 from .dressing import Dressing
 from .warmap import Picture
@@ -225,6 +226,7 @@ class Session:
         self.arrivals = Arrivals(engine, self.dressing)   # players' jets home again: a stand, the way, their crew (item 70)
         self.dressing.arrivals = self.arrivals
         self.departures = Departures(engine, self.rides, self.arrivals)   # players' jets out to the runway (item 66)
+        self.traffic = Traffic(engine, self.departures)   # AI flights on the radio there
         self.works = BaseWorks(engine, self.rides)     # camps, towers, fuel and ammunition at bases near players (item 43)
         self.camps = Camps(engine)                     # each formation's camp near players (item 44)
         self.depots = Depots(engine)                   # each army depot's yard near players (item 44)
@@ -687,6 +689,7 @@ class Session:
             log.warning("RIDE setup failed: %s", e)
         self.arrivals.on_mission()
         self.departures.on_mission()
+        self.traffic.on_mission()
         self.homes.on_mission()
         try:
             await self.dressing.on_mission()
@@ -831,6 +834,7 @@ class Session:
         await self.room.tick()
         await self.arrivals.tick()     # before the dressing, which takes over the crew that waited
         await self.departures.tick()
+        await self.traffic.tick()
         await self.homes.tick()
         await self.dressing.tick()
         await self.works.tick()

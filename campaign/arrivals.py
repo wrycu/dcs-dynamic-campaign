@@ -59,6 +59,8 @@ AHEAD_M = 40.0            # the way a jet sets off: this far along
 ABOUT_DEG = 130.0         # the way starts behind the jet
 ONTO_M = 8.0              # further than this from the taxiways, a jet has to turn on to one
 ONE_TURN_M = 60.0          # onto the taxiway, and a turn the same way this soon: one turn
+ROUND_M = 120.0           # the first turn's further off than this: which way the taxiway goes till then is told
+NOSE_M = 10.0             # a jet faces the way it came these last metres
 PASSED_M = 15.0           # on its way, a junction this near is one it's in already
 TURNS = 4                 # this many told at a time
 EXIT_S, EXIT_M = 6.0, 60.0   # an exit nearer than this (at the jet's speed; at least so far) comes too soon, if there's another
@@ -127,16 +129,24 @@ def rest_of(way: list[Pos], p: Pos) -> list[Pos]:
     return [p, *way[i + 1:]]
 
 
+def heading_in(way: list[Pos], other: float) -> float:
+    """The way a jet faces that has taxied in along the way and stopped at its end (radians); ``other`` if it can't be told."""
+    end = way[-1]
+    back = next((p for p in reversed(way) if _d(p, end) >= NOSE_M), way[0])
+    return math.radians(_brg(back, end)) if _d(back, end) > 1.0 else other
+
+
 def length(way: list[Pos]) -> float:
     return sum(_d(a, b) for a, b in zip(way, way[1:]))
 
 
 def directions(way: list[Pos], heading: float | None, to: str = "your parking", last: str = " into your parking",
-               net: TaxiNet | None = None, pockets: bool = True) -> tuple[str, float]:
+               net: TaxiNet | None = None, pockets: bool = True, lead: bool = False) -> tuple[str, float]:
     """The way in words, for a jet at its start facing ``heading`` (degrees true), as far as the next TURNS turns: "left,
     right after 1,200 ft, left after 600 ft into the stand"; and how much of the way is left after them (0: all told). ``to``: what's
     at its end; ``last``: what a turn just before that is. With the taxiways (``net``) only the places it could go wrong are told
-    (TaxiNet.choices, ``pockets``), not every bend (2026-12-29: five turns told where there was one fork)."""
+    (TaxiNet.choices, ``pockets``), not every bend (2026-12-29: five turns told where there was one fork);
+    ``lead``: and which way the taxiway goes round before the first."""
     if len(way) < 2:
         return "", 0.0
     if net is not None:
@@ -156,6 +166,11 @@ def directions(way: list[Pos], heading: float | None, to: str = "your parking", 
         parts.append(("right" if first > 0 else "left") + (" onto the taxiway" if net is not None else ""))
         if net is not None and found and found[0][0] <= ONE_TURN_M and found[0][1] * first > 0:
             found = found[1:]       # the same turn
+    if lead and net is not None and heading is not None and not parts and (d := found[0][0] if found else length(way)) >= ROUND_M:
+        # a long taxiway with nowhere to go wrong on it, but not where the jet's looking
+        on = _turn(heading, _brg(*ride_out)) if len(ride_out := plan_ride.cut(way, d)[-2:]) > 1 else 0.0
+        if TURN_DEG <= abs(on) <= ABOUT_DEG:
+            parts.append(f"follow the taxiway round to the {'right' if on > 0 else 'left'}" + (", then" if found else ""))
     at = 0.0
     into = False
     for d, t in found:
@@ -171,7 +186,7 @@ def directions(way: list[Pos], heading: float | None, to: str = "your parking", 
     elif not into:
         ahead_ = "follow the taxiway" if net is not None else "ahead"
         parts.append(f"{ahead_ if not parts else 'then'} {feet(total - at)} to {to}")
-    return ", ".join(parts), left
+    return ", ".join(parts).replace("then, ", "then "), left
 
 
 def way_off(net: TaxiNet, pos: Pos, heading: float, speed_ms: float, stand: Pos) -> tuple[str, bool] | None:
@@ -458,7 +473,7 @@ class Arrivals:
         parked = [s.pos for line in d.lines.values() if line.airbase == a.airbase for s in line.spots if s.static]
         parked += [j.pos for js in d.rides.jets.values() for j in js if _d(j.pos, a.spot.pos) > PARKED_M]
         parked += [b.spot.pos for b in self.jets.values() if b is not a and b.spot is not None and b.airbase == a.airbase]
-        self.homes.send(a.unit, a.group, a.ucid, a.type, a.spot.pos, a.heading, a.airbase, self._side(a), way, parked)
+        self.homes.send(a.unit, a.group, a.ucid, a.type, a.spot.pos, heading_in(way, a.heading), a.airbase, self._side(a), way, parked)
 
     async def _stand(self, a: Arrival) -> Spot | None:
         """The one it left from, else the free one nearest its flight's others, its squadron's aircraft, or itself."""
@@ -507,7 +522,7 @@ class Arrivals:
         except ValueError:
             return False
         again, a.way, a.way_at = bool(a.way), way, self.e.model_t or 0.0
-        words, a.told_to = directions(way, hdg, net=net)
+        words, a.told_to = directions(way, hdg, net=net, lead=True)
         log.info("HOME %s: %s: %s", a.unit, "another way" if again else "the way", words)
         await self._say(a, f"{'from there' if again else 'taxi'} to {self._name(a)}: {words}.",
                         WAY_TEXT_S, urgent=again)
