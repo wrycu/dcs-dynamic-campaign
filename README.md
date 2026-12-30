@@ -66,8 +66,8 @@ All settings and options can be found here: [docs/server.md](docs/server.md).
 ## Ground on the radio (optional)
 
 Ground gives players the way to the runway as text. To hear it, and ask it by voice, over [SRS](http://dcssimpleradio.com), on the airfield's tower frequency: run an SRS
-server, open `config\campaign.toml`, set `srs = "127.0.0.1"` (or its address, if it's on another PC), and start the campaign server again. More:
-[docs/server.md](docs/server.md#grounds-voice).
+server, open `config\campaign.toml`, set `srs = "127.0.0.1"` (or its address, if it's on another PC), and start the campaign server again. What players can
+say: [docs/comms.md](docs/comms.md). More: [docs/server.md](docs/server.md#grounds-voice).
 
 ## The 3D briefing room (optional)
 
@@ -87,6 +87,7 @@ without the mod can't join a server that uses the room. So far only the hosting 
 
 ## More documentation
 
+- [Talking on the radio](docs/comms.md): what players can say, and when
 - [The server](docs/server.md): settings, options and how it all works
 - [Roadmap](docs/roadmap.md) and [backlog](docs/backlog.md): what's planned and what's done
 

@@ -310,7 +310,7 @@ urgent things first (a jet that's astray), and leaves out what's out of date. If
 every 30 s. The words are made on this PC, about 0.3 s for a long clearance on two processor threads (`campaign/srs/speaker.py`, a program of its own: Piper
 doesn't run on the campaign's Python yet). No sound is kept.
 
-**Asking by voice**, on the same frequency, with "Ground" and your callsign in every call: there can be many players on it, and the callsign says whose jet
+**Asking by voice** (for players: [comms](comms.md)), on the same frequency, with "Ground" and your callsign in every call: there can be many players on it, and the callsign says whose jet
 it's about ("Pontiac six" is enough while only one of that flight is there). Without one Ground asks who's calling (in one of a few ways); your
 callsign alone is enough of an answer, and it does what you first asked.
 
