@@ -47,7 +47,10 @@ SAME_HZ = 1000.0
 BLUE = 2
 
 DIGITS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "niner")
-SAY_AS = {"Uzi": "Oozie"}   # what the voice gets wrong (DCS's other callsigns are right)
+SAY_AS = {"Uzi": "Oozie",   # what the voice gets wrong (DCS's other callsigns are right)
+          "the F10 map": "your map"}
+LETTERS = ("alpha bravo charlie delta echo foxtrot golf hotel india juliett kilo lima mike november oscar papa quebec romeo sierra tango "
+           "uniform victor whiskey x-ray yankee zulu").split()
 SIDES = {"L": "left", "R": "right", "C": "center"}
 
 
@@ -71,10 +74,11 @@ def spoken(text: str) -> str:
     text = re.sub(rf"\b({'|'.join(SAY_AS)})\b", lambda m: SAY_AS[m[1]], text)
     text = re.sub(r"([\d,]*\d) ft\b", _thousands, text)
     text = re.sub(r"(\d+)\.(\d+)(?: nm\b)?", lambda m: f"{digits(m[1])} point {digits(m[2])}{' miles' if m[0].endswith('nm') else ''}", text)
-    text = re.sub(r"\b(\d\d?)([LRC])\b", lambda m: f"{digits(m[1])} {SIDES[m[2]]}", text)
-    text = re.sub(r"(?<=\w)[-/:](?=\d)", " ", text)            # Uzi 4-1, runway 15/33, 13:45
+    text = re.sub(r"(?<=runway )[\dLRC/]+", lambda m: re.sub("[LRC]", lambda s: f" {SIDES[s[0]]} ", m[0]), text)
+    text = re.sub(r"\b[A-Z](?=-?\d)|(?<=\d)[A-Z]\b", lambda m: f" {LETTERS[ord(m[0]) - 65]} ", text)      # stand B12
+    text = re.sub(r"(?<=[\w ])[-/:](?=\d)", " ", text)            # Uzi 4-1, runway 15/33, 13:45
     text = re.sub(r"\d+", lambda m: f" {digits(m[0])} ", text)
-    text = re.sub(r"\s*[:\n]\s*(\w)", lambda m: f". {m[1].upper()}", text)
+    text = re.sub(r"\.?\s*[:\n]\s*(\w)", lambda m: f". {m[1].upper()}", text)
     return re.sub(r"\s+([.,?!])", r"\1", re.sub(r"\s+", " ", text)).replace("Take-off", "Takeoff").strip()
 
 

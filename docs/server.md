@@ -323,6 +323,9 @@ callsign alone is enough of an answer, and it does what you first asked.
 | "Ground, Pontiac six one, radio check" | "loud and clear" |
 | "Copy", "wilco", or a readback, with your callsign | nothing, unless you read back a runway that isn't yours: then the right one |
 
+Once you've landed it's the same frequency (that airfield's tower): GROUND says your stand and the way there, and "say again", "I'm lost" or "where am I
+going?" get what's left of it, or the way from where you are. The crew chief isn't on the radio, only text.
+
 For 40 s after Ground has spoken to you, you can leave out "Ground", but not your callsign. Without it, anything else on the frequency is ignored; with it, what it can't make
 out gets "say again?". The log has each call as `GROUND hears`. Players' speech is made into text on the server's PC (`campaign/srs/listener.py`,
 about 50 ms a call, only the words in `campaign/calls.py`); neither the sound nor anything else leaves it, but the text of it is in the log.
@@ -337,6 +340,7 @@ A players' jet that lands is looked after until its player leaves it (`campaign/
   F10 map for its group, and its ground crew comes out to it, clear of the wings: a fuel truck on one side, bombs and a lift on the other, and one of them beyond the stand to wave the jet in.
 - Off the runway, GROUND gives the way there along DCS's own taxiways, the next few turns at a time, and draws it on the F10 map (the whole
   side sees the line: DCS can't draw one for a group). Taken another way, the jet gets the way from there.
+- On the way: F10 > Other > Ground > Say again, or Where do I go from here?; or by voice, [on the radio](#grounds-voice).
 - Shut down, the crew chief takes it: how long its turnaround or repair will be. The crew that waited is the one that works on it. Nothing about how the sortie went.
 - **The ride back** (`campaign/ride_home.py`; `ride_to_jet` on, the briefing room in the mission, the client script): a Humvee sets off when the
   jet has landed and got its stand. It waits beside the stand, off the jet's way in (if the jet could meet it on the way there, it stops short, clear of

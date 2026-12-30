@@ -36,6 +36,15 @@ class HomeTestTests(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(math.cos(way), 1.0)
         self.assertGreater(alt, 300)
 
+    async def test_both_radios_start_on_ground(self):
+        P = ht.comms.Preset
+        usual = [P(1, "FLIGHT", "Uzi 1", 230.0), P(2, "PACKAGE", "Package", 240.0), P(3, "TOWER", "Home tower", 251.3)]
+        got = ht.tower_first(usual)
+        for radio in (got, ht.comms.second_radio(got)):
+            self.assertEqual([p.mhz for p in radio], [251.3, 251.3, 230.0, 240.0])
+            self.assertEqual([p.channel for p in radio], [1, 2, 3, 4])
+        self.assertEqual(ht.tower_first(usual[:2]), usual[:2])
+
     async def test_the_whole_way_home(self):
         t, f = self.t, self.t.flight
         f.spawn = SpawnState.SPAWNED

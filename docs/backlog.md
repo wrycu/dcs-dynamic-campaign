@@ -21,10 +21,12 @@ flak at the front (8), a battle that reacts to the players (68). Suggested next:
 - Between flights: squadron life (34). On the radio: SRS (66), perhaps with the JTAC's voice.
 
 **Asked for, not started**
+- Diverts by voice on the radio (24, 66): next, once the landing calls are seen in DCS (the user, 2026-12-29).
+- SkyEye as our AWACS's voice (72): after diverts.
 - SEAD flights list the site's radars, not its launchers (71).
 
 **Built, to be seen in DCS**
-- GROUND's way out to the runway, as text (66): confirmed in DCS 2026-12-29. Its voice over SRS: heard in DCS. Listening: built, to be tried in DCS ([testing](testing-in-dcs.md), last section). Next: the way home on the radio.
+- GROUND's way out to the runway, as text (66): confirmed in DCS 2026-12-29. Its voice over SRS: heard in DCS. Listening: understood the user's voice in DCS (2026-12-29; not yet with several players). The way home on the radio too: built, to be tried.
 - Crash recovery (18) and the Humvee ride from the briefing room (41): steps in [testing](testing-in-dcs.md) (put off by the user 2026-12-27).
 - Shares of the sorties, shared strike packages and air goals (2026-12-28, [planner](planner.md)): steps in [testing](testing-in-dcs.md).
 - Airframes picked for the players' squadrons (2026-12-28, [server](server.md#players-squadrons)): steps in [testing](testing-in-dcs.md) (put off by the user 2026-12-28).
@@ -77,7 +79,7 @@ flak at the front (8), a battle that reacts to the players (68). Suggested next:
 - Server (18): scheduled restarts, admin commands, recovery when a player's own DCS crashes.
 - SAM sites on the map's own revetments.
 
-**Dropped:** AWACS calls (36), Discord notifications, live kneeboard updates (39, by the user 2026-12-27); for the briefing room (41, by the user 2026-12-27): news and the strike's effect on coming back
+**Dropped:** AWACS calls of our own (36; SkyEye instead, 72), Discord notifications, live kneeboard updates (39, by the user 2026-12-27); for the briefing room (41, by the user 2026-12-27): news and the strike's effect on coming back
 to it after a sortie (the ride back itself was asked for 2026-12-28 and is built, 70), background sound, walking to the jet (the Humvee does it), and looking for why its map
 once froze (test it if it's seen again).
 
@@ -892,7 +894,7 @@ Daily headlines and intel summaries from the campaign's events log: "Red armour 
 "Bridge at Y destroyed", "Airbase Z captured". Shown in the overview UI and as messages at
 mission start.
 
-## 36. AWACS calls (dropped 2026-12-07)
+## 36. AWACS calls (dropped 2026-12-07; SkyEye instead, item 72)
 
 **Dropped from the plan (2026-12-07).** Was: threat and picture calls from the side's air picture (item 23): bullseye and BRAA to nearby
 threats, "picture" on request through the F10 menu. As text messages first; optionally spoken
@@ -2102,6 +2104,25 @@ A SEAD flight's target should list the site's radars, not its launchers: the rad
 - **What's there to use:** `SAM_RADARS` (campaign/combat.py) has the radar types. As with the launchers, only what the side believes, roughly;
   god view has the truth. "Radar active" / "Radar down" stays.
 - **To decide:** which radars to name (search, track), and whether DEAD, whose target is the whole site, lists both.
+
+## 72. SkyEye as our AWACS (asked for 2026-12-29)
+
+[SkyEye](https://github.com/dharmab/skyeye) is a GCI bot on SRS: picture, bogey dope, declare and threat calls by voice, and it
+understands spoken requests. Tie it to the campaign's own AWACS flight (14). Not started. From reading its docs and source (v1.10.2;
+not run yet):
+
+- **Up and down with the aircraft:** a program the server starts when blue's AWACS comes on station and stops (SIGTERM is a clean exit)
+  when it leaves or is shot down: `--callsign`, `--coalition`, `--srs-frequencies` (251.0AM), `--srs-server-address`, `--srs-eam-password`.
+- **Our own feed instead of Tacview's:** it knows nothing of an AWACS aircraft and sees everything in Tacview's real-time stream
+  (`--telemetry-address`; a text stream over TCP). The server serves that stream itself: only aircraft within the AWACS's radar range
+  (`catalog.AWACS_RANGE_NM`; terrain perhaps later), flights not in DCS too, the bullseye, and each player's campaign callsign as the
+  pilot's name (SkyEye finds callers by it). No Tacview needed.
+- **Wingmen:** the bridge's telemetry has only each AI group's lead; it needs every aircraft's position.
+- **"Faded" calls are fine** (the user, 2026-12-29): it says so when an enemy near friendlies disappears, and has no option against it.
+- **Where it runs:** its author warns against speech recognition on the CPU of the PC running DCS. The graphics card there (about 2 GB of
+  its memory), or another PC such as the SRS server's.
+- **SRS server:** External AWACS Mode on, with a password (kept in the local config, never in the example).
+- **Optional,** like SRS. **First step:** a standalone trial with a made-up feed: does it hear the user, and how fast does it answer?
 
 ## Minor improvements
 

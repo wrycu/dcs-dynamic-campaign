@@ -17,13 +17,15 @@ A players' jet that lands at one of the airfields is looked after to the end, ea
 While the player is still in the jet, its airframe isn't parked anywhere else (``sitting``), and nothing else of the
 campaign's takes a stand it has given out, or the one a flight still flying left from (``held``). DCS's own AI parks where it likes.
 
-How the sortie went is never said here: players judge that themselves (item 57).
+GROUND says it on the radio too, and answers there (``request``), with campaign/departures.py's voice and ears; the crew chief isn't on the
+radio. How the sortie went is never said here: players judge that themselves (item 57).
 """
 from __future__ import annotations
 
 import asyncio
 import logging
 import math
+import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -65,6 +67,7 @@ PLACES = 40
 STAND_TEXT_S, WAY_TEXT_S, CREW_TEXT_S = 25, 40, 25
 FT, NM = 0.3048, 1852.0
 COLOR = [1.0, 0.75, 0.1, 0.9]
+NO_STAND = "no stand to give you: park where there's room."
 POINTS = ("north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west")
 
 
@@ -191,6 +194,7 @@ class Arrival:
     drawn: int = 0                    # lines on the map
     marked: bool = False
     said_down: bool = False
+    spoken_at: float = -math.inf      # when GROUND last spoke to it (time.monotonic)
 
     @property
     def key(self) -> str:
@@ -203,6 +207,7 @@ class Arrivals:
     def __init__(self, engine: Engine, dressing: Dressing) -> None:
         self.e, self.dressing = engine, dressing
         self.homes: Any = None                             # the rides back (campaign/ride_home.py): set by the Session
+        self.ground: Any = None                            # GROUND's voice (campaign/departures.py): set by it
         self.jets: dict[str, Arrival] = {}                 # unit -> it
         self.starts: dict[str, tuple[str, str, int]] = {}  # unit -> (its flight, airbase, the spot it left from)
 
@@ -317,16 +322,15 @@ class Arrivals:
         a.spot = await self._stand(a)
         if a.spot is None:
             log.info("HOME no stand free for %s at %s", a.unit, a.airbase)
-            await self._say(a, "no stand to give you: park where there's room.", STAND_TEXT_S)
+            await self._say(a, NO_STAND, STAND_TEXT_S)
             return
         s = a.spot
         h = plan_ride.parked_heading(await self._net(a), s.pos)
         a.heading = h if h is not None else 0.0
-        where = f"{feet(_d(a.pos, s.pos))} {POINTS[round(_brg(a.pos, s.pos) / 45) % 8]} of you"
         mine = self.starts.get(a.unit)
         back = ", where you left from" if mine is not None and mine[1:] == (a.airbase, s.term) else ""
         log.info("HOME %s: stand %s (spot %d) at %s", a.unit, s.name or "?", s.term, a.airbase)
-        await self._say(a, f"welcome back. {f'Stand {s.name}' if s.name else 'Your stand'}{back}: {where}, marked on the F10 map.\n"
+        await self._say(a, f"welcome back. {f'Stand {s.name}' if s.name else 'Your stand'}{back}: {self._where(a)}, marked on the F10 map.\n"
                            "Clear the runway when you can.", STAND_TEXT_S)
         a.marked = True
         await self._call("draw", {"id": MARK_ID + a.place, "audience": f"group:{a.group}", "shape": "mark", "read_only": True,
@@ -337,6 +341,29 @@ class Arrivals:
         wide = max(0.0, (size.span - HORNET_SPAN) / 2) if size is not None else 0.0
         await d.dress(a.key, a.type, s.pos, a.heading, "arrival", COUNTRY_FOR_SIDE[sq.side], out_m=wide)
         await self._send_ride(a)
+
+    def _where(self, a: Arrival) -> str:
+        return f"{feet(_d(a.pos, a.spot.pos))} {POINTS[round(_brg(a.pos, a.spot.pos) / 45) % 8]} of you"
+
+    async def request(self, unit: str, what: str) -> None:
+        """A player's call to GROUND (departures.ASKS), about their jet: whatever they ask, it's the way to their stand they need. "again":
+        what's left of the one they have; else the way from where they are."""
+        a = self.jets.get(unit)
+        if a is None or a.phase == "down":
+            return
+        log.info("HOME %s asks: %s", unit, what)
+        stand = f"stand {a.spot.name}" if a.spot is not None and a.spot.name else "your stand"
+        if a.phase == "landed" or a.pos is None:
+            await self._say(a, "your stand when you've slowed down.", STAND_TEXT_S)
+        elif a.spot is None:
+            await self._say(a, NO_STAND, STAND_TEXT_S)
+        elif _d(a.pos, a.spot.pos) <= ON_STAND_M:
+            await self._say(a, "you're at your stand.", STAND_TEXT_S)
+        elif what in ("again", "runway") and a.way and _off(a.pos, a.way) <= ASTRAY_M:
+            words, a.told_to = directions(rest_of(a.way, a.pos), a.hdg, net=await self._net(a))
+            await self._say(a, f"{stand}: {words}.", WAY_TEXT_S)
+        elif not await self._way(a, a.hdg):      # on a runway still, or there's no way known
+            await self._say(a, f"{stand}, {self._where(a)}. Clear the runway when you can.", STAND_TEXT_S)
 
     async def _send_ride(self, a: Arrival) -> None:
         """The Humvee that takes its player to the briefing room sets off to meet it."""
@@ -386,21 +413,25 @@ class Arrivals:
                 words, a.told_to = directions(rest, None, net=await self._net(a))   # it's in that turn now
                 await self._say(a, f"{words}.", WAY_TEXT_S)
             return
-        if t - a.way_at < AGAIN_S:
-            return
+        if t - a.way_at >= AGAIN_S:
+            await self._way(a, hdg)
+
+    async def _way(self, a: Arrival, hdg: float | None) -> bool:
+        """The way from where it is, told and drawn; False if there's none, or it's on a runway."""
         net = await self._net(a)
         if net is None or not net.edges or any(_off(a.pos, [p, q]) < CLEAR_M for p, q in runways(net)):
-            return
+            return False
         try:
             way = net.route(a.pos, a.spot.pos)
         except ValueError:
-            return
-        again, a.way, a.way_at = bool(a.way), way, t
+            return False
+        again, a.way, a.way_at = bool(a.way), way, self.e.model_t or 0.0
         words, a.told_to = directions(way, hdg, net=net)
         log.info("HOME %s: %s: %s", a.unit, "another way" if again else "the way", words)
         await self._say(a, f"{'from there' if again else 'taxi'} to {f'stand {a.spot.name}' if a.spot.name else 'your stand'}: {words}.",
-                        WAY_TEXT_S)
+                        WAY_TEXT_S, urgent=again)
         await self._draw(a)
+        return True
 
     async def _down(self, a: Arrival) -> None:
         """Shut down: the crew has it from here."""
@@ -446,8 +477,11 @@ class Arrivals:
         except (BridgeError, asyncio.TimeoutError) as e:   # they've left, or DCS has stopped
             log.warning("HOME %s failed: %s", op, e)
 
-    async def _say(self, a: Arrival, text: str, seconds: int, who: str = "GROUND") -> None:
+    async def _say(self, a: Arrival, text: str, seconds: int, who: str = "GROUND", urgent: bool = False) -> None:
         await self._call("message", {"audience": f"group:{a.group}", "text": f"{who}: {a.unit}, {text}", "duration": seconds})
+        if who == "GROUND" and self.ground is not None:
+            a.spoken_at = time.monotonic()
+            await self.ground.on_air(a.airbase, a.unit, a.unit, text, urgent)
 
     async def _draw(self, a: Arrival) -> None:
         """The way on the F10 map: thinned until it's few enough lines."""

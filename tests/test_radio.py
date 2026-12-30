@@ -40,7 +40,8 @@ class SpokenTests(unittest.TestCase):
     def test_the_rest(self):
         for text, want in {"runway 26L.": "runway two six left.", "keep left after 400 ft": "keep left after four hundred feet",
                            "then 1.5 nm to the hold": "then one point five miles to the hold", "Backtrack 2,000 ft": "Backtrack two thousand feet",
-                           "Take-off 13:45.": "Takeoff one three four five.", "Uzi 4 flight, wind calm": "Oozie four flight, wind calm"}.items():
+                           "Take-off 13:45.": "Takeoff one three four five.", "stand B12: left": "stand bravo one two. Left", "Stand 12C, on the F10 map.\nClear": "Stand one two charlie, on your map. Clear",
+                           "Cross runway 15L/33R.": "Cross runway one five left three three right.", "Uzi 4 flight, wind calm": "Oozie four flight, wind calm"}.items():
             self.assertEqual(spoken(text), want)
 
 

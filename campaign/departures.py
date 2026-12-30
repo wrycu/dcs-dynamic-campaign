@@ -10,7 +10,8 @@ The way home (campaign/arrivals.py) the other way round, for each player's jet o
 
 The runway and the way are the kneeboard's taxi page's (campaign/taxi_brief.py). ``request`` is what a player can ask, whichever way they
 ask it (``ASKS``). With SRS ([server] srs) it's
-said on the airfield's tower frequency too (campaign/radio.py), and players can ask it there in their own words (campaign/calls.py). DCS's own tower has nothing to do with any of this, and the AI's jets taxi as DCS has them.
+said on the airfield's tower frequency too (campaign/radio.py), and players can ask it there in their own words (campaign/calls.py): those on their way home too (campaign/arrivals.py),
+which GROUND talks to on the same frequency. DCS's own tower has nothing to do with any of this, and the AI's jets taxi as DCS has them.
 """
 from __future__ import annotations
 
@@ -40,6 +41,7 @@ SETTLE_S = 120.0           # ...but gives a player this long in the jet first
 AT_HOLD_M = 40.0           # this near the hold short point is there
 KEY = "ground:"            # the menu's keys: this, what's asked, and the jet's name
 ASKS = {"taxi": "Ready to taxi", "again": "Say again", "runway": "Which runway?", "lost": "Where do I go from here?"}
+HOME_ASKS = ("again", "lost")   # of those, in the menu of a jet that's landed
 WAY_TEXT_S, SHORT_TEXT_S = 40, 20
 WHO = ("Station calling Ground, who's calling?", "Station calling Ground, say your callsign.", "Last caller, who was that?",
        "Calling Ground, say again your callsign.", "Aircraft calling Ground, identify yourself.", "Ground here, who am I talking to?")
@@ -75,7 +77,8 @@ class Departures:
         self.gone: set[str] = set()                            # they've taken off
         self.unknown: dict[tuple[str, str], tuple[str, float]] = {}    # (station, who in SRS) -> what they asked without a callsign, and when
         self.who = ""                                          # how it last asked who's calling
-        self.menus: dict[str, tuple[str, ...]] = {}            # group -> the jets in its menu
+        home.ground = self
+        self.menus: dict[str, tuple[tuple[str, bool], ...]] = {}   # group -> the jets in its menu, and whether they've landed
         self.towers: dict[str, tuple[float, ...]] = {}         # airbase -> GROUND's frequencies (MHz): its tower's
         if self._radio() is not None:
             self._radio().words, self._radio().on_heard = calls.WORDS, self.on_heard
@@ -101,6 +104,8 @@ class Departures:
             what, _, unit = str(data["key"]).removeprefix(KEY).partition(":")
             if unit in self.jets and what in ASKS:
                 self.e.background(self.request(unit, what))
+            elif unit in self.home.jets and what in ASKS:
+                self.e.background(self.home.request(unit, what))
 
     # ---------- the tick ----------
 
@@ -109,7 +114,7 @@ class Departures:
         for name, p in now.items():
             self._seen(name, p)
         if self._radio() is not None:
-            for airbase in {d.airbase for d in self.jets.values()}:
+            for airbase in {d.airbase for d in (*self.jets.values(), *self.home.jets.values())}:
                 self._radio().open(f"{airbase} Ground", await self._tower(airbase))
         for d in list(self.jets.values()):
             p = now.get(d.unit)
@@ -191,21 +196,23 @@ class Departures:
                 self._radio().say(station, await self._tower(airbase), self.who, about=f"who {who}")
             return
         self.unknown.pop((station, who), None)
+        ground = self if isinstance(d, Departure) else self.home
         if ask == "check":
-            await self._say(d, "loud and clear.", SHORT_TEXT_S)
+            await ground._say(d, "loud and clear.", SHORT_TEXT_S)
         elif ask == "ready":
-            await self.request(d.unit, "again" if d.phase == "hold" else "taxi")
+            await ground.request(d.unit, "again" if d.phase == "hold" else "taxi")
         elif ask in ASKS:
-            await self.request(d.unit, ask)
+            await ground.request(d.unit, ask)
         elif ask == "ack":
-            if self._wrong(d, call.runways):
+            if ground is self and self._wrong(d, call.runways):
                 await self._say(d, f"negative, runway {d.runway.name}. Hold short of runway {d.runway.name}.", SHORT_TEXT_S, urgent=True)
         else:
-            await self._say(d, "say again?" if "[unk]" in text else "go ahead.", SHORT_TEXT_S)
+            await ground._say(d, "say again?" if "[unk]" in text else "go ahead.", SHORT_TEXT_S)
 
-    def _called(self, airbase: str, callsign: str) -> Departure | None:
-        """The jet there with the callsign; "Uzi 4" does while only one of that flight's is."""
-        found = [d for d in self.jets.values() if callsign and d.airbase == airbase
+    def _called(self, airbase: str, callsign: str) -> Any:
+        """The jet there with the callsign, on its way out (a Departure) or home (an Arrival); "Uzi 4" does while only one of that
+        flight's is."""
+        found = [d for d in (*self.jets.values(), *(a for a in self.home.jets.values() if a.phase != "down")) if callsign and d.airbase == airbase
                  and (d.unit == callsign or d.unit.startswith((f"{callsign}-", f"{callsign} ")))]
         return found[0] if len(found) == 1 else None
 
@@ -311,9 +318,13 @@ class Departures:
         who = f"{f.callsign} flight" if more else d.unit
         await self._call("message", {"audience": f"group:{d.group}", "duration": seconds, "text": f"GROUND: {who}, {text}"})
         d.spoken_at = time.monotonic()
+        await self.on_air(d.airbase, d.unit, who, text, urgent)
+
+    async def on_air(self, airbase: str, unit: str, who: str, text: str, urgent: bool = False) -> None:
+        """What GROUND there says to ``who``, about the jet, on the radio if there's one."""
         if self._radio() is not None:
-            self._radio().say(f"{d.airbase} Ground", await self._tower(d.airbase), f"{who}, Ground. {text[:1].upper()}{text[1:]}",
-                              about=d.unit, urgent=urgent)
+            self._radio().say(f"{airbase} Ground", await self._tower(airbase), f"{who}, Ground. {text[:1].upper()}{text[1:]}", about=unit,
+                              urgent=urgent)
 
     def _radio(self) -> Any:
         """The campaign's radio (campaign/radio.py), when there is one."""
@@ -334,13 +345,14 @@ class Departures:
 
     async def _menus(self) -> None:
         """What each group can ask: for its jet, or for each of them."""
-        want: dict[str, tuple[str, ...]] = {}
-        for d in sorted(self.jets.values(), key=lambda d: d.unit):
-            want[d.group] = (*want.get(d.group, ()), d.unit)
+        want: dict[str, tuple[tuple[str, bool], ...]] = {}
+        for d in sorted((*self.jets.values(), *(a for a in self.home.jets.values() if a.phase != "down")), key=lambda d: d.unit):
+            want[d.group] = (*want.get(d.group, ()), (d.unit, not isinstance(d, Departure)))
         for g in [g for g in {*want, *self.menus} if want.get(g) != self.menus.get(g)]:
             units = want.get(g, ())
-            asks = {u: [{"label": label, "key": f"{KEY}{what}:{u}"} for what, label in ASKS.items()] for u in units}
-            items = asks[units[0]] if len(units) == 1 else [{"label": u, "items": asks[u]} for u in units]
+            asks = {u: [{"label": label, "key": f"{KEY}{what}:{u}"} for what, label in ASKS.items() if not home or what in HOME_ASKS]
+                    for u, home in units}
+            items = next(iter(asks.values())) if len(units) == 1 else [{"label": u, "items": asks[u]} for u in asks]
             if units:
                 self.menus[g] = units
             else:

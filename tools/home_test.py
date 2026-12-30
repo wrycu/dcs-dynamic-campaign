@@ -24,7 +24,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from campaign import taxinet
+from campaign import comms, taxinet
 from campaign.flight_spawn import assign_number, callsign_of
 from campaign.model import Flight, FlightState, Pos, Side, SpawnState, StartMode, Waypoint
 from campaign.planner import pick_loadout
@@ -42,11 +42,22 @@ LANDING_S, TAXI_S, RIDE_S = 900, 1500, 900
 WATCH_S = 2.0
 
 
+def tower_first(pre: list[comms.Preset]) -> list[comms.Preset]:
+    """The field's tower, which GROUND is on, on channels 1 and 2, then the rest: the second radio's first two are
+    swapped (``comms.second_radio``), so both radios have it first. As they were if there's no tower."""
+    tower = next((p for p in pre if p.name == "TOWER"), None)
+    if tower is None:
+        return pre
+    order = [tower, tower, *(p for p in pre if p is not tower)]
+    return [comms.Preset(i, p.name, p.who, p.mhz) for i, p in enumerate(order, 1)]
+
+
 class HomeTest(DamageTest):
     TITLE = "Home test"
     START_MS = 100.0     # 195 kt: slow enough for the gear and a landing from there, in any of them
     MENU = [("ht_pair", "An AI pair comes home")]
     end: RunwayEnd | None = None
+    ground_mhz: float | None = None      # GROUND's, which the jet's radios start on
 
     def steps(self) -> dict[str, Any]:
         return {"ht_pair": self.pair}
@@ -61,6 +72,15 @@ class HomeTest(DamageTest):
         self.s.room.joined = not_first
         homes = self.s.homes
         homes.can = lambda pid: homes.room.slot is not None and homes.room.has_script(pid)
+        presets = self.s.radio_presets
+
+        async def ground_first(f: Flight, theatre: str) -> list[comms.Preset]:
+            got = tower_first(await presets(f, theatre))
+            if got and got[0].name == "TOWER":
+                self.ground_mhz = got[0].mhz
+                log.info("DAMAGE-TEST the jet's radios start on GROUND's frequency, %.3f", self.ground_mhz)
+            return got
+        self.s.radio_presets = ground_first
 
     def field(self) -> str:
         return self.e.dcs_airbase(self.squadron.base_id)
@@ -107,7 +127,8 @@ class HomeTest(DamageTest):
             log.info("DAMAGE-TEST the jet heads %.0f true, the field is at %.0f", f.hdg, want)
             if away > 30:
                 self.say(f"the jet started {away:.0f} degrees off the way to the field", ok=False)
-        self.say(f"the field is {FINAL_NM} nm from the start, on {(want - self.e.scenario.magvar) % 360:03.0f} magnetic: land there")
+        self.say(f"the field is {FINAL_NM} nm from the start, on {(want - self.e.scenario.magvar) % 360:03.0f} magnetic: land there"
+                 + (f". GROUND is on {self.ground_mhz:.3f}, channels 1 and 2 of your UHF radios" if self.ground_mhz else ""))
         if not await self.until(lambda: any(a.flight_id == f.id for a in homes.jets.values()), LANDING_S):
             return self.say("no landing seen", ok=False)
         a = next(a for a in homes.jets.values() if a.flight_id == f.id)

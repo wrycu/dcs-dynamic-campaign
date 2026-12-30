@@ -149,6 +149,62 @@ class HomeTests(unittest.IsolatedAsyncioTestCase):
         await self.s.tick()
         self.assertIn("from there to your stand", self.texts()[-1])
 
+    async def test_on_the_radio_and_asked_there(self):
+        said = []
+
+        class Air:
+            on = True
+            open = staticmethod(lambda *a: None)
+            say = staticmethod(lambda name, mhz, text, about="", urgent=False: said.append((name, text, urgent)))
+        self.e.radio, out = Air(), self.s.departures
+        out.towers["Base"] = (251.3,)
+
+        async def hears(text):
+            said.clear()
+            await out.on_heard("Base Ground", "Viper", text)
+            return [t for _, t, _ in said]
+        await self.land()
+        self.assertEqual(await hears("ground uzi four one where am i going"), ["Uzi 4-1, Ground. Your stand when you've slowed down."])
+        self.at(2800, -500)
+        said.clear()
+        await self.s.tick()
+        ((name, text, _),) = said
+        self.assertEqual(name, "Base Ground")
+        self.assertTrue(text.startswith("Uzi 4-1, Ground. Welcome back. Your stand, where you left from"), text)
+        (text,) = await hears("ground uzi four one where am i going")             # still on the runway
+        self.assertIn("Clear the runway when you can.", text)
+        self.at(3000, -300, hdg=90.0)
+        await self.s.tick()
+        (text,) = await hears("uzi four one say again")
+        self.assertIn("Ground. Your stand: right after 1,200 ft", text)
+        self.assertEqual(await hears("ground uzi four one radio check"), ["Uzi 4-1, Ground. Loud and clear."])
+        self.assertEqual(await hears("ground uzi four one"), ["Uzi 4-1, Ground. Go ahead."])
+        self.at(3200, 60)                                                         # another way, asked before it's told
+        (text,) = await hears("ground uzi four one lost") if await self.s.arrivals.tick() is None else ("",)
+        self.assertIn("From there to your stand", text)
+        self.assertTrue(said[-1][2])
+        # The crew chief isn't on the radio; nor does GROUND answer for a jet that's shut down.
+        self.at(1002, 1, spd=0)
+        self.e.groups = {"Uzi 4 BAI": [("Uzi 4-1", 1002.0, 1.0)]}
+        said.clear()
+        self.event("engine_shutdown", x=1002.0, y=1.0)
+        await self.s.tick()
+        self.assertEqual(said, [])
+        self.assertIsNone(out._called("Base", "Uzi 4-1"))
+
+    async def test_its_menu(self):
+        await self.land()
+        self.at(2800, -500)
+        await self.s.tick()
+        menus = [m for m in self.mission("menu") if m["root"] == "Ground"]
+        self.assertEqual([i["key"] for i in menus[-1]["items"]], ["ground:again:Uzi 4-1", "ground:lost:Uzi 4-1"])
+        asked = []
+        self.e.background = asked.append
+        self.s.departures.on_event({"kind": "menu_select", "key": "ground:lost:Uzi 4-1"})
+        n = len(self.texts())
+        await asked[0]
+        self.assertEqual(len(self.texts()), n + 1)
+
     async def test_down_the_crew_takes_it_and_the_marks_go(self):
         await self.land()
         self.at(2800, -500)
