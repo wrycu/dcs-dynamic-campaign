@@ -75,6 +75,7 @@ SETTLE_MAX_S = 30.0        # the Humvee waits at most this long for the ground b
 SETTLE_POLL_S = 0.5        # checked this often,
 NEWEST_GAP_S = 2.0         # then this long after: F7 cycles newest first, and in Run 67 the base's 44-man
                            # garrison spawned in the same second, so F7 walked its soldiers, never the Humvee
+NEWEST_S = 15.0            # and no ground unit comes into DCS for this long from then: F7 finds the Humvee in 2 to 5 s
 PARK_S = 1.5               # parked this long at a jet before its rider goes in
 CLEAR_POLL_S = 0.5         # before a player's put in, DCS is asked this often whether the flight's stands are free,
 CLEAR_WAIT_S = 3.0         # for this long after their stand-ins and crews go
@@ -1123,6 +1124,10 @@ class Rides:
         if waited:
             log.info("RIDE %s: waited %.1f s for the ground bubble%s", r.group, loop.time() - t0,
                      " (gave up)" if settling() else "")
+        hold = getattr(self.e.ground, "hold", None)
+        if callable(hold):      # before anything else gets a turn
+            hold(NEWEST_S)
+        if waited:
             await asyncio.sleep(NEWEST_GAP_S)
 
     async def after_first(self, r: Ride) -> None:

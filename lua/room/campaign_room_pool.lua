@@ -26,8 +26,8 @@ CAMPAIGN_ROOM_TAB = { w = 0.242, h = 0.066, u = -0.496, v = 0.452, step = 0.248,
 CAMPAIGN_ROOM_SUBS = 3        -- the details tab's own tabs, where its second line would be; SUB_AT in room_install.py is the same
 CAMPAIGN_ROOM_SUB = { w = 0.24, h = 0.046, u = -0.501, v = 0.380, step = 0.25 }
 -- The loadout tab's row of stations, as DCS's rearm window: how many at most, one's size and the step to the next, the
--- height of their middle and of their names (m, from the board's). STATION in campaign/room.py is the same.
-CAMPAIGN_ROOM_STATIONS = { n = 15, w = 0.078, h = 0.078, step = 0.082, v = 0.035, name = 0.096 }
+-- height of their middle and of their names (m, from the board's), and the size of the tag that says how many are on it. STATION in campaign/room.py is the same.
+CAMPAIGN_ROOM_STATIONS = { n = 15, w = 0.078, h = 0.078, step = 0.082, v = 0.035, name = 0.096, many_w = 0.034, many_h = 0.027 }
 -- The jet from the front over them (campaign_jet_<type>.tga, made likewise from DCS's own; JET_PICTURES in tools/room_install.py).
 CAMPAIGN_ROOM_FRAMES = { "A-10C_2", "F-15ESE", "F-16C_50", "FA-18C_hornet" }
 CAMPAIGN_ROOM_FRAME = { w = 0.552, h = 0.184, v = 0.208 }

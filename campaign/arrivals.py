@@ -55,6 +55,7 @@ WIGGLE_M, BEND_M = 12.0, 60.0
 AHEAD_M = 40.0            # the way a jet sets off: this far along
 ABOUT_DEG = 130.0         # the way starts behind the jet
 ONTO_M = 8.0              # further than this from the taxiways, a jet has to turn on to one
+ONE_TURN_M = 60.0          # onto the taxiway, and a turn the same way this soon: one turn
 PASSED_M = 15.0           # on its way, a junction this near is one it's in already
 TURNS = 4                 # this many told at a time
 LAST_M = 90.0             # a turn this near the end is the one into the stand
@@ -130,7 +131,7 @@ def directions(way: list[Pos], heading: float | None, to: str = "the stand", las
     if len(way) < 2:
         return "", 0.0
     if net is not None:
-        found, total = net.choices(way, pockets, PASSED_M if heading is None else 0.0), length(way)
+        found, total = net.choices(way, pockets, PASSED_M if heading is None else 0.0, heading), length(way)
     else:
         found, total = turns(way)
     left = 0.0
@@ -144,6 +145,8 @@ def directions(way: list[Pos], heading: float | None, to: str = "the stand", las
         parts.append("it's behind you, turn round")
     elif abs(first) >= TURN_DEG and (net is None or net.nearest(way[0])[3] > ONTO_M):
         parts.append(("right" if first > 0 else "left") + (" onto the taxiway" if net is not None else ""))
+        if net is not None and found and found[0][0] <= ONE_TURN_M and found[0][1] * first > 0:
+            found = found[1:]       # the same turn
     at = 0.0
     into = False
     for d, t in found:

@@ -470,8 +470,10 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
             def settling(self):
                 self.checks += 1
                 return self.checks <= 3
+            def hold(self, seconds):
+                held.append((self.checks, seconds, len(spawned_after)))
         self.e.ground = ground = Ground()
-        spawned_after = []
+        spawned_after, held = [], []
         orig = self.e.mission_call
         async def call(op, data):
             if op == "spawn_group" and data["group"]["name"].startswith("Ride"):
@@ -485,6 +487,7 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
         await self.settle()
         self.assertEqual(len(spawned_after), 1)
         self.assertGreaterEqual(spawned_after[0], 4)   # not while it was still settling
+        self.assertEqual([(s, n) for _, s, n in held], [(rides.NEWEST_S, 0)])    # and nothing comes after it, from before it's out
 
     async def test_a_stuck_humvee_is_given_up_on_and_the_ride_goes_on(self):
         self.e.stuck = True

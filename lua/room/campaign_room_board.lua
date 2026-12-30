@@ -139,4 +139,28 @@ for name, n in pairs(CAMPAIGN_ROOM_STORES) do
     end
   end)
 end
+-- How many there are on a station, if more than one ("3x"), in the corner of its picture: that's of one.
+local tag = MakeMaterial(nil, { 16, 20, 24, 255 })
+for i = 1, ST.n do
+  local params = { "ROOM_N_station" .. i, "ROOM_U_station" .. i, "ROOM_X_station" .. i }
+  local right, low = ST.w / 2, ST.v - ST.h / 2
+  local e = CreateElement "ceMeshPoly"
+  e.name = create_guid_string()
+  e.primitivetype = "triangles"
+  e.vertices = { { right - ST.many_w, low + ST.many_h }, { right, low + ST.many_h }, { right, low }, { right - ST.many_w, low } }
+  e.indices, e.material = { 0, 1, 2, 2, 3, 0 }, tag
+  e.element_params = params
+  e.controllers = { { "parameter_in_range", 0, 0.5, 1.5 }, { "move_left_right_using_parameter", 1, M } }
+  AddElement(e)
+  local t = CreateElement "ceStringPoly"
+  t.name = create_guid_string()
+  t.material = fonts[0]
+  t.init_pos = { right - ST.many_w / 2, low + ST.many_h / 2 }
+  t.alignment = "CenterCenter"
+  t.stringdefs = { 0.024 * M, 0.024 * NARROW * M, 0, 0 }
+  t.formats = { "%s" }
+  t.element_params = params
+  t.controllers = { { "parameter_in_range", 0, 0.5, 1.5 }, { "move_left_right_using_parameter", 1, M }, { "text_using_parameter", 2, 0 } }
+  AddElement(t)
+end
 pcall(function() log.write("CAMPAIGN-ROOM", log.INFO, "board drawn") end)

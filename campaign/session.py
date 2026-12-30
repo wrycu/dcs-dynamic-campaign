@@ -289,10 +289,7 @@ class Session:
             return why if why.startswith("A mission") else f"{why}: commit once they're out of their jets"
         self.building = True
         self.e.background(self._commit(player_id, f))
-        seats = sorted(s for s, who in f.player_seats.items() if who)
-        return (f"Committing {f.callsign}: {len(seats)} player{'s' if len(seats) != 1 else ''}"
-                + (f", {f.aircraft - len(seats)} AI" if f.aircraft > len(seats) else "")
-                + f". Building the mission; it restarts in about {RELOAD_DELAY_S} s")
+        return "Building the mission with player flights in it"      # ``_commit`` says when it restarts
 
     def rebuild_block(self) -> str:
         """Why a new session mission can't be loaded now ("" if it can)."""
@@ -341,6 +338,8 @@ class Session:
             if photo is not None:   # never raises: without the page, the session goes ahead
                 await self.darkroom.develop(f, photo, name)
             await self.e.hooks_call("load_mission", {"file": name, "delay": RELOAD_DELAY_S})
+            if photo is None:       # else they're in the darkroom's mission by now
+                await self.room.tell_flight(f, f"The mission will restart in {RELOAD_DELAY_S} seconds with player flights in it")
             log.info("SESSION %s committed by player %s; loading %s in %d s", f.id, player_id, name, RELOAD_DELAY_S)
             self.e.save_if_due(force=True)
         except (Exception, SystemExit) as e:  # noqa: BLE001 - tell the lead, put the flight back (build() exits on a bad patch)

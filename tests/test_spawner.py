@@ -81,6 +81,21 @@ class SpawnerTests(unittest.IsolatedAsyncioTestCase):
         await self.sp.tick()
         self.assertFalse(self.sp.settling())                       # spawned
 
+    async def test_nothing_comes_into_dcs_while_its_held(self):
+        """2026-12-29: a garrison was put back on its posts as the Humvee came, and F7 (newest first) never got to it."""
+        await self.step((0, 0))
+        first = self.dcs.groups["gu:a"]
+        self.sp.hold(60)
+        self.assertFalse(await self.sp.respawn("a"))
+        await self.step((0, 0), (50_000, 0))
+        self.assertIs(self.dcs.groups["gu:a"], first)              # left as it is
+        self.assertNotIn("gu:b", self.dcs.groups)                  # near a player, but not now
+        self.assertTrue(self.sp.settling())                        # it's still to come
+        self.sp.hold(0)
+        await self.step((0, 0), (50_000, 0))
+        self.assertIsNot(self.dcs.groups["gu:a"], first)           # both after it
+        self.assertIn("gu:b", self.dcs.groups)
+
     async def test_spawn_then_despawn_when_player_leaves(self):
         await self.step((0, 0))
         a = self.state.ground_units["a"]

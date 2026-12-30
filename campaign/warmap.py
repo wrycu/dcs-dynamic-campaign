@@ -1187,6 +1187,8 @@ class Picture:
             return {"label": f"Waiting for {seat_name(f, 1)} to commit", "key": "", "ok": False}
         if not self.can_fly(f):
             return {"label": f"{me}: needs the {module_for(self.type_of(f))} module (leave it)", "key": "", "ok": False}
+        if not f.slots:             # committed just now: its mission is being built, or about to load
+            return {"label": "Waiting for the mission to restart", "key": "", "ok": False}
         if seat not in f.slots:
             return {"label": f"{me} has no jet in this mission", "key": "", "ok": False}
         opens = f.takeoff_time - FLY_OPEN_S - self.st.clock

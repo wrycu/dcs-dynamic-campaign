@@ -57,7 +57,7 @@ network (DCS can't send RPC to itself).
 Lua 5.1 (DCS).
 ]]
 
-local VERSION = 54
+local VERSION = 55
 
 local function log_info(msg) log.write("CAMPAIGN-CLIENT", log.INFO, msg) end
 local function log_error(msg) log.write("CAMPAIGN-CLIENT", log.ERROR, msg) end
@@ -1810,7 +1810,7 @@ local function target()
   local o = best[2]
   return best[1], string.format("looking at %s (%s, id %s, group %s) %.0f m out, %.0f m off the line of sight",
                        tostring(o.UnitName), tostring(o.Name), tostring(best[1]), tostring(o.GroupName),
-                       best_along, best_off)
+                       best_along, best_off), best_off
 end
 
 local function looking_at()
@@ -1955,6 +1955,35 @@ function HOME.taken_away()
   return true
 end
 
+-- Version 55 (2026-12-29): newest first, DCS's F7 starts (and goes on, round from the oldest unit) at the second newest: the
+-- newest, which the Humvee is, comes one step forward from there. Two rides went through 40 units and never got it. So where
+-- it can be seen which ground unit F7 has landed on, the next press goes the shorter way from there to the Humvee: the
+-- units come in the order of their ids. The command for that way; nil: not known, or it isn't getting there.
+HOME.steps, HOME.flips = 30, 4     -- presses that way, and changes of direction, at most
+function HOME.steer(f)
+  local on, _, off = target()
+  local from, to = tonumber(on), tonumber(ride.obj)
+  local list_fn = export_fn("LoGetWorldObjects")
+  if not (from and to and off and off <= 5 and from ~= to and list_fn) then return nil end
+  local ok, objs = pcall(list_fn)
+  if not ok or type(objs) ~= "table" then return nil end
+  local function ground(o) return type(o) == "table" and type(o.Type) == "table" and o.Type.level1 == 2 end
+  if not ground(objs[on]) then return nil end
+  local all, up = 0, 0
+  for id, o in pairs(objs) do
+    local n = tonumber(id)
+    if n and (n == to or ground(o)) then
+      all = all + 1
+      if (from < to and n > from and n <= to) or (from > to and (n > from or n <= to)) then up = up + 1 end
+    end
+  end
+  local way = up <= all - up and "iCommandViewSwitchForward" or "iCommandViewSwitchReverse"
+  if way ~= f.way then f.flips = (f.flips or 0) + 1 end
+  f.steps = (f.steps or 0) + 1
+  if f.steps > HOME.steps or f.flips > HOME.flips then return nil end
+  return way, up, all - up
+end
+
 local function focus_frame()
   local f, t = ride.focus, now_s()
   if t < f.at + SETTLE_S then return end
@@ -1972,6 +2001,16 @@ local function focus_frame()
       local moved = not (p and f.last) or math.abs(p.x - f.last.x) + math.abs(p.y - f.last.y)
                                            + math.abs(p.z - f.last.z) > 1
       f.still, f.last = moved and 0 or f.still + 1, p
+      local way, up, down
+      if moved then way, up, down = HOME.steer(f) end
+      if way then
+        local turn = way ~= f.way and ((way == "iCommandViewSwitchForward" and cycle_for({ nil, nil, way }) or cycle_newest_all()) .. "; ") or ""
+        f.way, f.presses, f.at = way, f.presses + 1, t
+        ride_event(string.format("focus: F7 landed %s, %s; the Humvee's %d forward or %d back; %s%s", rel_text(), looking_at(),
+                                 up, down, turn, press("iCommandViewGround", "F7")))
+        return
+      end
+      f.way = nil
       if f.still >= F7_STILL or f.presses >= (f.try == 0 and F7_FIRST_TRY or F7_PER_TRY) then
         local why = f.still >= F7_STILL and string.format("F7 isn't moving the camera (%s, %s)", rel_text(), looking_at())
                     or string.format("F7 didn't reach the Humvee in %d presses (%s, %s)", f.presses, rel_text(), looking_at())

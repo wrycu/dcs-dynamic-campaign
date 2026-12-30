@@ -45,6 +45,9 @@ for i = 1, CAMPAIGN_ROOM_STATIONS.n do
   stations[i].t:set("")
   stations[i].look = get_param_handle("ROOM_K_station" .. i)
   stations[i].look:set(0)
+  stations[i].many = { on = get_param_handle("ROOM_N_station" .. i), t = get_param_handle("ROOM_X_station" .. i) }
+  stations[i].many.on:set(0)
+  stations[i].many.t:set("")
   stations[i].click = {}
 end
 for name, n in pairs(CAMPAIGN_ROOM_STORES) do
@@ -166,6 +169,8 @@ local function apply(d)
     me.t:set(station_name(s.t))
     me.look:set(s.t and (tonumber(s.c) or (s.k and 2 or 1)) or 0)
     button(me.click, "CAMPAIGN_STATION_" .. i, s)
+    me.many.t:set(words(s.x))
+    me.many.on:set(s.x and s.u and 1 or 0)
     place(me, s.u, s.u and 0)
     local copies = s.p and stores[s.p]
     if copies then

@@ -185,10 +185,12 @@ class TaxiNet:
             raise ValueError("no route on the taxiways")
         return simplify([start, *self._chain(best, prev, out), self.nodes[best[1]]], tolerance_m), best[1]
 
-    def choices(self, way: list[Pos], pockets: bool = True, passed_m: float = 0.0) -> list[tuple[float, float]]:
+    def choices(self, way: list[Pos], pockets: bool = True, passed_m: float = 0.0, heading: float | None = None) -> list[tuple[float, float]]:
         """Where a jet on the way could go wrong: how far along it, and the turn to take there (degrees, right positive). Only
         where taxiways meet, and not where the way is plainly the one that goes on: a bend with nowhere else to go is none.
-        ``pockets``: count the ways that lead to a few stands and nothing else. Not the junctions in the first ``passed_m``."""
+        ``pockets``: count the ways that lead to a few stands and nothing else. Not the junctions in the first ``passed_m``.
+        And the turn off a stand onto a taxiway that goes both ways: the stand's line may only bend one way, but the tarmac goes both
+        (Ramat David, 2026-12-29). ``heading``: the jet's at the start, degrees true."""
         at = [0.0]
         for a, b in zip(way, way[1:]):
             at.append(at[-1] + _d(a, b))
@@ -207,6 +209,13 @@ class TaxiNet:
         def turn(a: float, b: float) -> float:
             return (b - a + 180) % 360 - 180
         found: list[tuple[float, float]] = []
+        if len(way) > 1 and (out_ := self._off_stand(way, at)) is not None and out_ >= passed_m:
+            ways = [bearing(along(m), along(m + 5.0)) for m in range(int(max(0.0, out_ - LOOK_M)), int(min(at[-1], out_ + LOOK_M)) - 5, 5)]
+            if heading is not None and out_ <= LOOK_M:
+                ways = [heading, *ways]
+            t = sum(turn(a, b) for a, b in zip(ways, ways[1:]))       # all the way round, so it's never the wrong side
+            if abs(t) >= KEEP_DEG:
+                found.append((out_, t))
         for n, p in self.nodes.items():
             if len(self._adj.get(n, ())) < 3 or len(way) < 2 or off(p) > ON_WAY_M:
                 continue
@@ -235,6 +244,26 @@ class TaxiNet:
             else:
                 out.append((m, t))
         return out
+
+    def _off_stand(self, way: list[Pos], at: list[float]) -> float | None:
+        """How far along the way it leaves the stand's own line for a taxiway that goes on the other way too; None: it doesn't
+        start on one, or the other way there's nothing but stands."""
+        def place(p: Pos) -> tuple[float, float]:       # how far off the way, and along it
+            return min((_d(p, q), at[i] + _d(a, q)) for i, (a, b) in enumerate(zip(way, way[1:])) for q in (_project(p, a, b),))
+        on = sorted((m, n) for n, p in self.nodes.items() if len(self._adj.get(n, ())) > 2 for off, m in (place(p),) if off <= ON_WAY_M)
+        for m, n in on:
+            back = ahead = None
+            for e in self._adj[n]:
+                off, there = place(self._on(e, n, min(10.0, e.length))[-1])
+                if off <= ON_WAY_M and there < m - 1.0:
+                    back = e
+                elif off <= ON_WAY_M and there > m + 1.0:
+                    ahead = e
+            if back is None or not self._pocket(back, n):
+                return None
+            if ahead is not None and not self._pocket(ahead, n):
+                return m if any(e is not back and e is not ahead and not self._pocket(e, n) for e in self._adj[n]) else None
+        return None
 
     def _on(self, e: Edge, n: int, m: float) -> list[Pos]:
         """The taxiway from the node ``n`` along ``e`` for ``m`` metres, straight on where it meets others: a point every few."""

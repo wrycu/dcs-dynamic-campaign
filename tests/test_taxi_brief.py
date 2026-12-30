@@ -151,6 +151,20 @@ class WayOutTests(unittest.TestCase):
         net.names = [(Pos(0, 1), "28"), (Pos(0, 2999), "10")]                                # the wrong way round
         self.assertEqual(sorted(e.name for e in taxi_brief.ends(net, 0.0)), ["09", "27"])
 
+    def test_the_turn_off_the_stand_is_told(self):
+        """2026-12-29, Ramat David: the stand's line only bends left onto the taxiway, whose other way it doesn't join, and the
+        words had no turn at all. The tarmac goes both ways."""
+        from campaign.arrivals import directions
+        stand, join = ((100, 0), (30, 0), (10, 5), (0, 20)), (0, 20)
+        net = self.net(stand, (join, (0, 900), (0, 1500)), ((0, -900), join), runway=(((-900, 1500), (900, 1500)),))
+        way = [Pos(*p) for p in ((90, 0), (30, 0), (10, 5), (0, 20), (0, 900))]
+        words, _ = directions(way, 180.0, "the hold", "", net, pockets=False)       # facing south, then east
+        self.assertRegex(words, r"^left after \d+ ft, then [\d,]+ ft to the hold$")
+        west = [Pos(*p) for p in ((90, 0), (30, 0), (10, 5), (0, 20), (0, -900))]
+        self.assertRegex(directions(west, 180.0, "the hold", "", net, pockets=False)[0], r"^right after")
+        on = [Pos(*p) for p in ((0, -300), (0, 20), (0, 900))]                       # already on the taxiway: past a stand
+        self.assertEqual(directions(on, 90.0, "the hold", "", net, pockets=False)[0], "follow the taxiway 3,900 ft to the hold")
+
     def test_only_told_where_it_could_go_wrong(self):
         """2026-12-29, King Hussein: five turns told, of a taxiway that bends, with one fork on it."""
         from campaign.arrivals import directions

@@ -36,7 +36,7 @@ from .bubble import strength
 from .flight_spawn import ATTACK_RADIUS_M
 from .geography import Geography, load_geography
 from .kneeboard import runway_in_use, short_type, weather_lines
-from .model import FlightState, GroundRole, ObjectiveType, Pos, Side, SpawnState
+from .model import Flight, FlightState, GroundRole, ObjectiveType, Pos, Side, SpawnState
 from .payloads import STATIONS as STATIONS_BY_TYPE
 from .payloads import KIND_NAMES, allowed, can_change, dcs_payload, kind, options, picture, pylons_of, station_list, store_label, store_name
 from .protocol import as_list
@@ -771,6 +771,8 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", bo
         buttons = [b for b in buttons if b["n"] < BODY]
     said = wrap(answer)[:2] if answer else []       # always there, so what's over it doesn't move under the pointer
     act = pic.action_button(mine) if viewed is not None and viewed is mine else None
+    if said and mine is not None and mine.committed and not mine.slots:
+        act = None          # its mission's on the way, which is what's said
     if said or act is not None:
         out += [""] * (BODY - len(out)) + said + [""] * (2 - len(said))
     if act is not None:     # Commit or Fly, or why not yet: in the middle of the last line
@@ -1091,10 +1093,12 @@ def station_row(pic: Picture, f: Any, menu: tuple[str, str, int] | None = None) 
     row = station_list(pic.type_of(f), f.loadout, f.pylons)[:STATIONS]
     first, mine = (STATIONS - len(row)) // 2 + 1, can_rearm(pic, f)
     out = []
-    for n, (number, name, store, _) in enumerate(row, first):
+    for n, (number, name, store, many) in enumerate(row, first):
         s: dict[str, Any] = {"n": n, "t": name, "u": round((n - (STATIONS + 1) / 2) * STATION_STEP, 4)}
         if store:
             s["p"] = picture(store)
+        if store and many > 1:      # the picture's of one, whatever the rack holds
+            s["x"] = f"{many}x"
         if mine:
             s.update(k=f"stn:{number}", h=f"Station {name}: change it", c=3 if menu and menu[0] == str(number) else 2)
         out.append(s)
@@ -1395,6 +1399,15 @@ class BriefingRoom:
             self.answers.pop(pid, None)
         elif pid in self.inside:
             self.answers[pid] = (text, self.e.warmap.clock() + ANSWER_S)
+
+    async def tell_flight(self, f: Flight, text: str) -> None:
+        """On the whiteboard of each of the flight's players in here, as an answer."""
+        wm = self.e.warmap
+        for p in sorted(self.inside):
+            if self.seated(p) is f:
+                self.answer(p, text)
+                if self.has_script(p):
+                    await wm._safe(self.send(p))
 
     def answered(self, pid: int) -> str:
         text, until = self.answers.get(pid, ("", 0.0))

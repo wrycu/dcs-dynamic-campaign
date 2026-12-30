@@ -3066,3 +3066,23 @@ counted. Now only the places a jet could go wrong are told: there it's "keep lef
 centreline at about half of all runway ends (up to 925 m, Beirut). That's runway now: for the hold, crossings, where a way comes onto it, the length
 and the taxi page. The hold comes out 4 m from where the jet stood. **Look for:** the runway given at the painted line; "Cross runway 13/31" from the
 same stands. Before the ride it waited a minute as a spectator with nothing said: the ride now comes before the parked aircraft, and the player's told.
+
+**Fifth try (2026-12-29, Ramat David, A-10C):** the view never got to the Humvee (F7 goes through the ground units, newest first): the base's garrison was put
+back on its posts in the second the Humvee came, 49 units newer than it. No ground unit comes into DCS now for 15 s from just before the
+Humvee; they come after it. **Look for:** `watching the Humvee after` 1 or 2 F7 in the log, and the garrison turning up on its posts a little later.
+
+**The board, from the same tries (2026-12-29):** after Commit there's one message at a time ("Building the mission ...", then "The mission will restart in 15
+seconds with player flights in it"), and the loadout tab's pictures say how many are on the station ("3x") when it's more than one. The second needs
+`tools.room_install` again and a DCS restart. **Look for:** the tag in the corner of the picture, readable, and gone from a station that's emptied.
+
+**Sixth try (2026-12-29, Ramat David, A-10C):** again not on the Humvee, with nothing newer in DCS than it. The logs of five rides agree: newest first, DCS's F7 starts
+at the *second* newest unit, and goes round from the oldest to it too. The newest comes one step forward from there. When the first press did nothing
+(just out of the room), the script went off from the oldest unit and passed the Humvee by. Client script 55 sees which unit it's on and goes the
+shorter way to the Humvee. Copy `lua/client/campaign_client.lua` to DCS's `Scripts/Hooks` and restart DCS. **Look for:** `the Humvee's 1 forward` in
+the log, then `watching the Humvee`, within about 3 s.
+
+**The taxi itself, third try (2026-12-29, Ramat David, RWY 27, A-10C):** the crossing was told and the map was right, but not the left turn from the stand onto the
+taxiway: the stand's line bends that way only, so it counted as a bend with nowhere else to go. That turn is told now where the taxiway goes both ways ("left, then 3,800 ft
+to the hold"). **Look for:** the first turn, from stands of all kinds, and nothing more than before after it.
+
+**Confirmed by the user (2026-12-29):** "that fixed everything", asked whether the runway came at the painted line, after the fixes above.

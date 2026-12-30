@@ -68,6 +68,8 @@ class GroundSpawner:
         self.dead: dict[str, set[str]] = {}               # formation -> DCS unit names counted dead
         self.missing: dict[str, int] = {}
         self.orphans: set[str] = set()                    # DCS group names to remove
+        self.held_until = 0.0                             # time.monotonic(): see hold
+        self.put_back: set[str] = set()                   # to respawn once that's over
         self._tick_lock = asyncio.Lock()
 
     # ---------- save / load ----------
@@ -104,6 +106,7 @@ class GroundSpawner:
         if new_run:
             self.observers = []  # positions from the old run are meaningless now
             self.dead.clear()
+            self.put_back.clear()
             self.unit_types.clear()
         known = {u.dcs_group for u in self.state.ground_units.values() if u.spawn is SpawnState.SPAWNED}
         for name in live - known:
@@ -163,10 +166,20 @@ class GroundSpawner:
             forced=spawn,
         )
 
+    def hold(self, seconds: float) -> None:
+        """No formation comes into DCS for this long, new or put back: they come after it. For a ride's Humvee, which has to
+        be the newest unit until the client's F7 has found it (2026-12-29: the base's garrison was put back on its posts
+        in the second the Humvee came, and F7 went through its 49)."""
+        self.held_until = time.monotonic() + seconds
+
+    @property
+    def held(self) -> bool:
+        return time.monotonic() < self.held_until
+
     def settling(self) -> bool:
         """Formations being spawned or removed now, or due to be: the bubble hasn't caught up yet
         (the ride waits for this, so its Humvee is the newest unit for F7: Run 67)."""
-        if self.busy or self._tick_lock.locked():
+        if self.busy or self.put_back or self._tick_lock.locked():
             return True
         plan = self.plan()
         return bool(plan.spawn or plan.despawn)
@@ -177,6 +190,8 @@ class GroundSpawner:
             return SpawnPlan()
         async with self._tick_lock:
             plan = self.plan()
+            if self.held:
+                plan.spawn.clear()
             jobs = [self._remove_orphan(n) for n in list(self.orphans)]
             jobs += [self._despawn(self.state.ground_units[i]) for i in plan.despawn]
             jobs += [self._spawn(self.state.ground_units[i]) for i in plan.spawn]
@@ -184,11 +199,18 @@ class GroundSpawner:
                 self.busy.add(i)
             if jobs:
                 await asyncio.gather(*jobs)
-            return plan
+        if not self.held:
+            for uid in list(self.put_back):
+                self.put_back.discard(uid)
+                await self.respawn(uid)
+        return plan
 
     async def respawn(self, unit_id: str) -> bool:
         """A formation in DCS taken out and put back (where it stands now changed: an airbase
-        garrison's posts, campaign/base_works.py). Not while it's fighting or being moved."""
+        garrison's posts, campaign/base_works.py). Not while it's fighting or being moved; during a ``hold``, after it."""
+        if self.held:
+            self.put_back.add(unit_id)
+            return False
         u = self.state.ground_units.get(unit_id)
         if u is None or u.spawn is not SpawnState.SPAWNED or unit_id in self.busy \
                 or self.engaged_until.get(unit_id, 0.0) > self.clock():

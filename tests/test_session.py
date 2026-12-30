@@ -199,7 +199,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_commit_builds_and_loads_the_session_mission(self):
         reply, build = await self.commit()
-        self.assertEqual(reply, "Committing Uzi 4: 1 player, 1 AI. Building the mission; it restarts in about 15 s")
+        self.assertEqual(reply, "Building the mission with player flights in it")
         self.assertTrue(self.f.committed)
         self.assertEqual(self.f.client_group, "Uzi 4 BAI")
         args = build.call_args.args

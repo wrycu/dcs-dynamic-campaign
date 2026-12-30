@@ -355,6 +355,23 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(sorted(shown), sorted(["campaign_jet_FA-18C_hornet.tga"] + [f"campaign_store_{s['p']}.tga" for s in live["stations"] if "p" in s]))
         self.assertFalse([ln for ln in run_screen({"live": dict(live, stations=[], frame="")}) if ln.startswith("PIC ")])
 
+    def test_the_loadouts_pictures_say_how_many(self):
+        """2026-12-29: 3x Mk-82 in the list, one in the picture."""
+        w = self.w
+        f = w.flight("uzi", "blue_sq", FlightState.PLANNED, takeoff=w.state.clock + 3600, player=True)
+        w.state.squadrons["blue_sq"].aircraft_type = "A-10C_2"
+        f.loadout = "AGM-65D*2,AGM-65H*2,GBU-12,GBU-38,MK82*3,MK82AIR*3,MK5*7,TGP,AM-9*2"
+        f.player_seats = {1: "me"}
+        pic, spec = picture(w, me="me")
+        live = live_picture(pic, spec, self.view, board=room.Board("details", sub="loadout"))
+        want = {name: f"{n}x" if n > 1 else None for _, name, store, n in payloads.station_list(pic.type_of(f), f.loadout, f.pylons)}
+        self.assertEqual({s["t"]: s.get("x") for s in live["stations"]}, want)
+        tags = sorted(v for v in want.values() if v)
+        self.assertEqual(tags, ["2x", "2x", "2x", "3x", "3x"])
+        shown = lambda live: sorted(m[1] for ln in run_screen({"live": live}) if (m := re.search(r"(?<![\w.])(\d+x)$", ln)) and not ln.startswith("CLICK"))
+        self.assertEqual(shown(live), tags)
+        self.assertEqual(shown(dict(live, stations=[])), [])           # and gone with them
+
     def test_every_loadout_fits_the_board(self):
         """The players' jets, with any loadout: a name for each store, its picture on the board often enough, all its lines."""
         text = (ROOT / "lua/room/campaign_room_pool.lua").read_text()
@@ -596,6 +613,21 @@ class ScreenTests(unittest.TestCase):
                         self.assertAlmostEqual(a, b * f + p, places=3)
                 self.assertLessEqual(abs(live["pan"][0]) + 0.9, 0.9 * f / room.ZOOMS[0] + 1e-3)   # never past what's drawn
         self.assertIn("air_blue", live_picture(pic, spec, self.view, zoom=3, center=Pos(40 * K, 30 * K))["symbols"])
+
+    def test_one_line_while_the_mission_restarts(self):
+        """2026-12-29: "Committing ..." with "Pontiac 6-1 has no jet in this mission" under it."""
+        w = World()
+        f = w.flight("uzi", "blue_sq", FlightState.PLANNED, takeoff=3600, player=True)
+        f.player_seats, f.committed, f.slots = {1: "abc"}, True, {}
+        pic, spec = picture(w, me="abc")
+        said = "The mission will restart in 15 seconds with player flights in it"
+        def bottom(answer):
+            lines = room.briefing(pic, spec, f, answer, YOURS, f"f:{f.id}")[0]
+            return " ".join(x.strip() for x in lines[room.BODY:] if x.strip())
+        self.assertEqual(bottom(said), said)
+        self.assertIn("Waiting for the mission to restart", bottom(""))      # the answer's gone by then
+        f.slots = {2: "9"}
+        self.assertIn("no jet in this mission", bottom(""))
 
     def test_the_players_flight_is_briefed(self):
         w = self.w
