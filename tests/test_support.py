@@ -58,7 +58,7 @@ class SupportTests(unittest.TestCase):
                 self.assertLessEqual(b0, a1)                       # the next is there before the last leaves
                 self.assertGreater(b1, a1)
             self.assertGreater(windows[-1][1], 24 * 3600.0)
-        self.assertEqual(self.flights("AWACS")[0].callsign, "Overlord 1")
+        self.assertEqual(self.flights("AWACS")[0].callsign, "Magic 1")
         self.assertEqual(self.flights("TANKER")[0].callsign, "Texaco 1")
 
     def test_the_opening_support_first(self):
@@ -89,7 +89,7 @@ class SupportTests(unittest.TestCase):
         aw.state = FlightState.ON_STATION
         self.planner.state.clock = self.sup.window(aw)[0] + 60
         line = next(l for l in self.planner.status_lines() if l.startswith("Support on station, blue"))
-        self.assertIn("Overlord 1 AWACS 251.000 FL300, until T+", line)
+        self.assertIn("Magic 1 AWACS 251.000 FL300, until T+", line)
         self.assertTrue(line.endswith("escort none"), line)
 
     def test_one_shot_down_leaves_a_gap_until_the_next_plan(self):
@@ -216,7 +216,7 @@ class SupportTests(unittest.TestCase):
                 self.assertLogs("campaign.planner", "INFO") as logs:
             self.planner.plan_slot(Side.BLUE, 0.0, SLOT_S)
         self.assertEqual(self.sup.escorts(self.awacs()), [])
-        self.assertTrue(any("Overlord 1's escort skipped" in m for m in logs.output))
+        self.assertTrue(any("Magic 1's escort skipped" in m for m in logs.output))
 
     def test_no_escort_where_no_enemy_fighter_reaches(self):
         del self.s.state.squadrons["fulcrums"]

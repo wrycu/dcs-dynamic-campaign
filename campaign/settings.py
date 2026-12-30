@@ -158,6 +158,10 @@ class ServerConfig:
     # "127.0.0.1" or with a port, "127.0.0.1:5002". "": no radio, only the text. And the voice, one of Piper's.
     srs: str = ""
     srs_voice: str = "en_US-joe-medium"
+    # SkyEye as the voice of blue's AWACS (campaign/skyeye.py, item 72). The password is only for an SRS server with coalition security
+    # on: its External AWACS Mode's, for blue.
+    awacs_voice: bool = False
+    srs_awacs_password: str = ""
     # Test aid: the F10 map shows every unit and static of both sides, labelled, and external views
     # of any unit (campaign/base_mission.py SEE_ALL_OPTIONS), from the next mission. Also --see-all.
     see_all: bool = False
@@ -201,7 +205,7 @@ SERVER_TYPES: dict[str, type | tuple[type, ...]] = {
     "player_start": str, "map_refresh_s": (int, float), "map_live_s": (int, float), "saved_games": str, "mission_template": str, "missions_dir": str,
     "ride_to_jet": bool, "ride_kmh": (int, float), "darkroom": bool, "darkroom_fov": (int, float), "squadron_statics": int, "ground_crew": bool, "crew_nm": (int, float), "base_works": bool, "field_camps": bool, "depot_yards": bool, "vehicle_wrecks": bool, "supply_convoys": bool, "armed_stand_ins": bool,
     "max_flight_size": int, "parked_nm": (int, float), "max_speed": int, "messages_to_chat": bool,
-    "god_view": bool, "god_view_toggle": bool, "see_all": bool, "air_start": str, "briefing_room": bool, "srs": str, "srs_voice": str,
+    "god_view": bool, "god_view_toggle": bool, "see_all": bool, "air_start": str, "briefing_room": bool, "srs": str, "srs_voice": str, "awacs_voice": bool, "srs_awacs_password": str,
 }
 
 

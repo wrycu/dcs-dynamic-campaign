@@ -151,7 +151,7 @@ class Diverts:
             elif not self.stands(o.need):
                 self._withdraw(o, "that tasking's gone: disregard")
             elif t1 >= o.until:
-                self._withdraw(o, "no answer, so somebody else is asked")
+                self._withdraw(o, "no answer, so disregard. Continue as planned")
                 self.refused.setdefault(o.need.key, set()).add(f.id)
         self._follow()
         for need in sorted(self.needs(), key=lambda n: (-n.score, n.key)):
@@ -436,7 +436,7 @@ class Diverts:
                 self.desk.accepted(f, o.need, struck, remark)
         elif what == "decline" and o is not None:
             self.refused.setdefault(o.need.key, set()).add(f.id)
-            self._withdraw(o, "copy, somebody else is asked. Continue as planned", remark)
+            self._withdraw(o, "copy, continue as planned", remark)
             self.next = min(self.next, self.st.clock)
         elif what == "back" and a is not None and a.asked and a.before:
             self._put_back(f, a)
@@ -585,7 +585,7 @@ class Desk:
 
     def given_back(self, f: Flight, remark: str = "") -> None:
         self.e.debriefs.retask(f)
-        self.closed(f, "copy, somebody else is asked. Continue as planned", remark)
+        self.closed(f, "copy, continue as planned", remark)
 
     def over(self, f: Flight, need: Need) -> None:
         what = {"tic": "the fight's over", "convoy": "that column's gone: destroyed, or where it was going",

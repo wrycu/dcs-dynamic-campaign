@@ -64,6 +64,7 @@ class _Live:
     busy: bool = False
     number: int = 0                   # callsign/board-number flight number
     frames: list[int] = field(default_factory=list)   # the airframe (Airframe.n) in each unit, as ``names``
+    jets: list[tuple[int, float, float, float, float]] = field(default_factory=list)   # each in the air: which, x, y, altitude, heading
 
 
 class AirSpawner:
@@ -378,6 +379,9 @@ class AirSpawner:
             for attr, key in (("alt_m", "alt"), ("hdg", "hdg"), ("speed_ms", "spd"), ("fuel", "fuel")):
                 if isinstance(g.get(key), (int, float)):
                     setattr(f, attr, float(g[key]))
+            if (live := self.live.get(f.id)) is not None:
+                live.jets = [(who[1], float(j["pos"]["x"]), float(j["pos"]["y"]), float(j.get("alt") or 0.0), float(j.get("hdg") or 0.0))
+                             for j in as_list(g.get("jets")) if (who := self.ident(j.get("name"))) is not None and who[1] is not None]
             if f.pos is not None and g.get("in_air", True):
                 self._track_route(f, exits)
         for fid, live in list(self.live.items()):  # _vanished() removes entries
@@ -401,7 +405,9 @@ class AirSpawner:
         SEAD, DEAD, BOMB) is never skipped: it is passed only by reaching it, nor is a RECON one (the
         film: ``on_passed``). A LAND waypoint is never
         passed by flying near it, only by landing: a flight overhead or in the pattern hasn't
-        landed, and taken out of DCS there it must still fly to the field and land.
+        landed, and taken out of DCS there it must still fly to the field and land. Nor does being near it
+        count before the flight's been to its ORBIT: it's just left (2026-12-30: an AWACS put in DCS by its own
+        airfield was taken for one going home, so nobody had an AWACS).
         """
         now = self.state.clock
         for j in range(f.next_wp, len(f.waypoints)):
@@ -413,6 +419,9 @@ class AirSpawner:
                     break   # never skip an attack (or a look): a later point near the route doesn't mean it's done
                 continue
             if wp.action == "LAND":
+                if any(w.action == "ORBIT" and (i != f.next_wp or f.hold_until is None)
+                       for i, w in enumerate(f.waypoints[f.next_wp:j], f.next_wp)):
+                    break
                 f.next_wp, f.hold_until = j, None
             elif wp.action == "ORBIT":
                 if f.next_wp != j or f.hold_until is None:

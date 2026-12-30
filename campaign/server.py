@@ -57,6 +57,7 @@ from .persist import Autosave, SaveError, Snapshot, load
 from .protocol import Envelope, Hello, Src, as_list
 from .push import Pushes
 from .radio import CampaignRadio
+from .skyeye import SkyEye
 from .reactions import Reactions
 from .session import Session
 from .settings import Settings, SettingsError, load_settings
@@ -73,6 +74,8 @@ log = logging.getLogger("campaign")
 DEFAULT_CONFIG = Path("config/campaign.toml")
 DEFAULT_LOG = Path("build/logs/server.log")
 VOICES = Path("build/voices")         # downloaded (campaign/radio.py)
+SKYEYE = Path("build/skyeye")         # downloaded too (campaign/skyeye.py)
+SKYEYE_LOG = Path("build/logs/skyeye.log")
 FIRST_WAIT_S = 6         # DCS's scripts reconnect every 5 s: by then it's known whether it has a mission open
 FIRST_TRIES = 20         # how often it's asked again, FIRST_WAIT_S apart, while it has
 AIRBASES_CACHE = Path("build/cache/airbases")   # DCS's airbases, per map, for previews (tools/kneeboard_preview.py)
@@ -313,6 +316,7 @@ class Engine:
                              max_flight=settings.server.max_flight_size) if scenario.theater else None
         # Players into their jets (Commit and Fly on the war map): the session mission.
         self.radio = CampaignRadio(settings.server.srs, settings.server.srs_voice, VOICES)
+        self.skyeye = SkyEye(self, SKYEYE, SKYEYE_LOG)      # the voice of blue's AWACS
         self.session = Session(self) if self.warmap is not None else None
         if self.warmap is not None:
             self.warmap.session = self.session
@@ -823,6 +827,7 @@ class Engine:
             await self._guard(self.scenario.tick(self), "scenario")
             if self.warmap is not None:
                 await self._guard(self.warmap.tick(), "war map")
+            await self._guard(self.skyeye.tick(), "skyeye")
             self.save_if_due()
 
     # ---------- fast time ----------
@@ -1042,6 +1047,7 @@ class Engine:
         else:
             self.background(self.refresh_first())
         self.radio.start()
+        self.skyeye.start()
         reporter = asyncio.create_task(self.report_loop())
         try:
             await stop.wait()
@@ -1050,6 +1056,7 @@ class Engine:
             log.info("saving and closing")
             async with self.tick_lock:  # let a running tick finish, so the save is consistent
                 self.save_now()
+            await self.skyeye.close()
             await self.radio.close()
             await self.bridge.close()
 

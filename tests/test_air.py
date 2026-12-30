@@ -434,6 +434,18 @@ class AirSpawnerTests(unittest.IsolatedAsyncioTestCase):
         self.tele(41_000)
         self.assertEqual((f.next_wp, f.hold_until), (2, None))
 
+    def test_leaving_home_isnt_coming_home(self):
+        home = Pos(0, 0)
+        f = flight(mission="AWACS", wps=[Waypoint(Pos(20_000, 0), 9000), Waypoint(Pos(90_000, 0), 9000, action="ORBIT", params={"duration_s": 600}),
+                                         Waypoint(home, 0, action="LAND")])
+        def at(x):
+            f.pos = Pos(x, 0)
+            self.air._track_route(f, [])
+            return f.next_wp
+        self.assertEqual([at(5_000), at(20_000), at(50_000), at(90_000)], [0, 1, 1, 1])
+        self.assertIsNotNone(f.hold_until)
+        self.assertEqual(at(5_000), 2)      # it's been there, and went home early
+
     async def test_orbit_done_while_leaving_the_area(self):
         f = self.add(flight())
         await self.air.spawn(f)

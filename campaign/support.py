@@ -64,7 +64,8 @@ ESCORT_S = 2 * 3600          # each escort stays this long with the AWACS
 ESCORT_OVERLAP_S = 600       # the next arrives this long before the last leaves
 ESCORT_AHEAD_S = 1800        # an escort is planned when the last one leaves within this of the slot's end
 ESCORT_BELOW_M = 2000 * FT   # escorts fly this far below the AWACS
-CALLSIGNS = {"AWACS": ("Overlord", "Magic", "Wizard", "Focus", "Darkstar"), "TANKER": ("Texaco", "Arco", "Shell")}
+# Overlord last: SkyEye's author asks not to use it with SkyEye (campaign/skyeye.py), since it's another bot's.
+CALLSIGNS = {"AWACS": ("Magic", "Wizard", "Focus", "Darkstar", "Overlord"), "TANKER": ("Texaco", "Arco", "Shell")}
 
 
 def mission_of(sq: Squadron) -> str | None:
@@ -347,7 +348,7 @@ class Support:
         return f
 
     def callsign(self, side: Side, mission: str, f: Flight) -> str:
-        """Blue: the first of the mission's callsigns (Overlord 1, Texaco 2, ...) no other support
+        """Blue: the first of the mission's callsigns (Magic 1, Texaco 2, ...) no other support
         flight still flying has; red: a number, like its other flights."""
         if side is Side.RED:
             return callsign_of(side, f.number)

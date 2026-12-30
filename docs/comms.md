@@ -56,6 +56,23 @@ Anybody in the flight can answer, and the first answer counts. F10 > Other > Div
 "Copy" or "roger" isn't a yes: Ops asks again. You have 3 minutes to answer. For 40 seconds after Ops has spoken you can leave out "Ops". Right
 then, a plain "affirm" or "negative" to your wingman counts as an answer too.
 
+## The AWACS
+
+**Where:** its own frequency, the AWACS preset, once you're in the air. Its callsign is on your kneeboard's support page: Magic, Wizard, Focus or Darkstar;
+"Anyface" always works. It's there while our AWACS is on station; it says "sunrise" when it comes up. No AWACS up, no voice.
+
+| When | Say |
+|---|---|
+| Who's out there? | "Magic, Pontiac six one, picture" |
+| The nearest enemy to you | "Magic, Pontiac six one, bogey dope" |
+| Friend or foe? | "Magic, Pontiac six one, declare, bullseye zero four zero, twenty-two" |
+| Something has you on its radar | "Magic, Pontiac six one, spiked zero four zero" |
+| The way to a tanker | "Magic, Pontiac six one, vector to tanker" |
+| Checking that it hears you | "Magic, Pontiac six one, radio check" |
+
+It warns you by itself of enemies closing on you, and gives a picture every 5 minutes. "Faded" means it's lost sight of somebody, not that they were shot down.
+More: [SkyEye's guide for players](https://github.com/dharmab/skyeye/blob/main/docs/PLAYER.md).
+
 ## Nobody's listening yet
 
-Only Ground and Ops answer by voice so far. The AWACS and tankers have DCS's own radio menu.
+The tankers have DCS's own radio menu. So does the AWACS, besides its voice.

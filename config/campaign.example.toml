@@ -65,6 +65,10 @@ briefing_room = true
 # after it for another port). "": only the text. The first start with it downloads the voice. docs/server.md, "GROUND's voice".
 srs = ""
 srs_voice = "en_US-joe-medium"     # any of Piper's: https://rhasspy.github.io/piper-samples
+# A voice for blue's AWACS over SRS (SkyEye). It needs a graphics card with 1 GB to spare, and downloads 670 MB the first time.
+# docs/server.md, "The AWACS's voice".
+awacs_voice = false
+srs_awacs_password = ""            # only if your SRS server has coalition security on: its External AWACS Mode password for blue
 
 [squadrons]
 # The airframes players' squadrons fly, for a NEW campaign (start the server with --new): one that's

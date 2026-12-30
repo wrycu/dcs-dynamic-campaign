@@ -317,13 +317,13 @@ class OnTheRadio(Base):
         self.assertEqual(await self.hear("copy"), [])
         self.assertIn("already", (await self.hear("negative"))[0])
         self.assertNotIn("Can you", (await self.hear("say again"))[0])
-        self.assertIn("Continue as planned", (await self.hear("ops cancel tasking"))[0])
+        self.assertIn("continue as planned", (await self.hear("ops cancel tasking"))[0])
         self.assertEqual(self.d.active, {})
         await self.go()
         self.assertEqual(self.air.there, {})                      # it has left their frequency
 
     async def test_declining(self):
-        self.assertIn("somebody else is asked", (await self.hear("unable"))[0])
+        self.assertIn("Copy, continue as planned", (await self.hear("unable"))[0])
         self.assertEqual(self.d.offers, {})
         await self.go()
         self.assertEqual((set(self.d.active), self.air.there), ({"ai"}, {}))        # the AI isn't talked to

@@ -339,6 +339,24 @@ Piper model, 78 MB). They wait for 4 s of quiet, never talk over anybody (nor do
 
 DCS's own tower is on the same frequency, but only in DCS's own radio, when somebody calls it.
 
+#### The AWACS's voice
+
+[SkyEye](https://github.com/dharmab/skyeye) can be the voice of blue's AWACS on its own frequency: pictures, bogey dopes, threat warnings
+([what to say](comms.md#the-awacs)). `campaign/skyeye.py` runs it.
+
+1. In `config/campaign.toml`: `srs` as for GROUND, and `awacs_voice = true`. The SRS server needs no change and no password.
+2. Start the campaign server. The first time it downloads SkyEye (180 MB) and its speech model (490 MB) to `build/skyeye`, and checks both. It's ready when the log
+   says `SKYEYE is ready`.
+
+- **It's there** while an AWACS is on station and somebody's in a jet (and 5 minutes after). Shot down, it's gone; the next one has another callsign.
+- **It knows** only what that AWACS would: aircraft in the air within its radar's range (200 nm for an E-3), in DCS or not. Terrain hides nothing yet. No Tacview is needed.
+- **It listens on the graphics card** of the server's PC, with about 750 MB of its memory; an answer takes under a second, the first about 4. Windows and Linux.
+- **In SRS's client list** each player's jet is there with its callsign while SkyEye is: that's how it knows whom to warn. They say nothing.
+- Its own log is `build/logs/skyeye.log`: what it heard and said is in there.
+- **Only with coalition security on** in the SRS server (`COALITION_AUDIO_SECURITY`), nobody hears it like that. Turn its External AWACS Mode on, give blue a password
+  there, and put the same in `srs_awacs_password`.
+- AWACS are called Magic, Wizard, Focus or Darkstar: SkyEye's author asks not to use Overlord. In a campaign from before, an AWACS that's still Overlord answers to Magic.
+
 ### Home again
 
 A players' jet that lands is looked after until its player leaves it (`campaign/arrivals.py`, backlog item 70):
@@ -645,6 +663,8 @@ doesn't have gets the default below (all of them, without the file), so after an
 | `briefing_room` | `true` in `config/campaign.example.toml` (`false` if your file doesn't have it) | A 3D briefing room in every mission: see [the briefing room](#the-briefing-room). Every player needs the mod. |
 | `srs` | `""` | The SRS server's address, `127.0.0.1` or with a port, `127.0.0.1:5002`: [GROUND's voice](#grounds-voice). `""`: only the text. |
 | `srs_voice` | `en_US-joe-medium` | The voice, one of [Piper's](https://rhasspy.github.io/piper-samples); downloaded to `build/voices`. |
+| `awacs_voice` | `false` | [The AWACS's voice](#the-awacss-voice) over SRS. |
+| `srs_awacs_password` | `""` | For it, only if the SRS server has coalition security on: its External AWACS Mode password for blue. |
 | `god_view` | `false` | The war map and kneeboards show the enemy's struck targets as they are, not as blue believes them (item 28). With `god_view_toggle`, where each player starts. |
 | `god_view_toggle` | `false` | A God view button on the war map (client script 34) and on the briefing room's Utility tab switches god view for each player. |
 

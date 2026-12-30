@@ -3150,6 +3150,19 @@ hit a wall. The same test again (`tools.home_test --fly --jet A-10C_2`):
 
 Where it really drove is kept in `build/rides/last_ride_home.json`; to draw it: `uv run python -m tools.ride_check --draw build/rides build/rides/last_ride_home.json`.
 
+### The AWACS's voice (72; confirmed 2026-12-30)
+
+First, once: `awacs_voice = true` ([server](server.md#the-awacss-voice)). Then stop the campaign server; have any mission running in
+DCS as the host; `uv run python -m tools.awacs_test`. Its mission replaces yours; pick blue: you're in the air by King Abdullah II.
+
+1. Tune the AWACS preset. The test says whom to call, on what, and your callsign (F10 > Other > AWACS test > Who to call). **Listen for:** "sunrise".
+2. "Magic, (your callsign), radio check". **Listen for:** loud and clear, and no word of not seeing you.
+3. **MiGs from the front**, wait 15 s, "Magic, (your callsign), bogey dope". **Listen for:** two Fulcrums, the bearing and range agreeing with the F10 map.
+4. Fly on. **Listen for:** a threat call by itself inside 25 nm, for you and not for AI flights.
+5. "Magic, (your callsign), picture". 6. Out of the jet for 5 minutes: it leaves SRS's client list.
+
+`SKYEYE` lines in `build/awacs_test.log`; what it heard and said in `build/logs/skyeye.log`.
+
 ### AI flights on the radio
 
 The same test (`tools.home_test --fly`), once you're down and off the runway: F10 > Other > Home test > An AI pair comes home.

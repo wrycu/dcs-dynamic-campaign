@@ -1463,6 +1463,13 @@ local function telemetry()
         local st = unit_state(u)
         entry.alt, entry.hdg, entry.spd, entry.fuel = st.alt, st.hdg, st.spd, u:getFuel()
         entry.in_air = u:inAir()
+        if entry.in_air then      -- each of its aircraft, for the AWACS (campaign/skyeye.py)
+          entry.jets = {}
+          for _, w in ipairs(g:getUnits() or {}) do
+            local s = unit_state(w)
+            if s.pos then entry.jets[#entry.jets + 1] = { name = s.name, pos = s.pos, alt = s.alt, hdg = s.hdg } end
+          end
+        end
       end
       groups[#groups + 1] = entry
     else

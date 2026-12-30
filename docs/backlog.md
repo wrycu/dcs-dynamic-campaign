@@ -21,12 +21,15 @@ flak at the front (8), a battle that reacts to the players (68). Suggested next:
 - Between flights: squadron life (34). On the radio: SRS (66), perhaps with the JTAC's voice.
 
 **Asked for, not started**
-- SkyEye as our AWACS's voice (72): next, once diverts by voice are seen in DCS.
 - SEAD flights list the site's radars, not its launchers (71).
+- DCS's own AWACS keeps quiet while SkyEye is its voice (72; the user, 2026-12-30).
+- The jet's channels weren't the frequencies they should be (72; the user, 2026-12-30).
+- A JTAC on diverts, on a frequency of their own, with OPS handing the flight over to them (67; the user, 2026-12-30).
 
 **Built, to be seen in DCS**
 - GROUND's way out to the runway, as text (66): confirmed in DCS 2026-12-29. Its voice over SRS: heard in DCS. Listening: understood the user's voice in DCS (2026-12-29; not yet with several players). The way home on the radio too: confirmed 2026-12-30.
-- Diverts by voice (24, 66; 2026-12-30): OPS on the flight's own frequency, answered there or in the menu. `tools/divert_test.py`, steps in [testing](testing-in-dcs.md), the section on diverts.
+- SkyEye as our AWACS's voice (72): confirmed in DCS 2026-12-30 (`tools/awacs_test.py`). Left: the two under "asked for"; terrain that hides low flyers, put off by the user the same day.
+- Diverts by voice (24, 66): confirmed in DCS 2026-12-30 (`tools/divert_test.py`).
 - AI flights on Ground's frequency (66), confirmed 2026-12-30: taxi, rolling, inbound, final, clear of the runway, each flight an SRS client with its callsign (2026-12-29). Left: their calls in the air, on the package's frequency.
 - Crash recovery (18) and the Humvee ride from the briefing room (41): steps in [testing](testing-in-dcs.md) (put off by the user 2026-12-27).
 - Shares of the sorties, shared strike packages and air goals (2026-12-28, [planner](planner.md)): steps in [testing](testing-in-dcs.md).
@@ -2067,6 +2070,14 @@ To find out: which of it the mission scripts can do in every jet (laser spots, c
 are an alternative), and that the targets named are the vehicles DCS has there. What's said mustn't break item 57: players still
 judge their own strikes, so decide what the JTAC may report.
 
+**Asked for (the user, 2026-12-30): a JTAC on diverts,** by voice over SRS, as OPS's (24, 66):
+- **A frequency of their own,** given out like the flights' (`campaign/comms.py`), and a voice of their own.
+- **The handoff is part of the divert:** once the flight accepts, OPS says whom to call and on what ("contact Axeman one one on two six five decimal five"), also in the
+  text. The flight checks in with the JTAC there; OPS leaves the flight's frequency.
+- **To settle:** which diverts get one (troops in contact have our own there to talk; a supply column has nobody near, unless a drone or a spotter), what happens if
+  nobody checks in, and who's told when the tasking is given back or over.
+- A jet's presets can't be changed in the air: the frequency is tuned by hand, or one's kept on a preset for JTACs from take-off.
+
 ## 68. A battle that reacts to the players (suggested 2026-12-28)
 
 **Built (2026-12-28), to be seen in DCS:** `campaign/reactions.py`, and formations in DCS judged as they take losses ([ground war](ground-war.md)).
@@ -2108,22 +2119,23 @@ A SEAD flight's target should list the site's radars, not its launchers: the rad
 
 ## 72. SkyEye as our AWACS (asked for 2026-12-29)
 
-[SkyEye](https://github.com/dharmab/skyeye) is a GCI bot on SRS: picture, bogey dope, declare and threat calls by voice, and it
-understands spoken requests. Tie it to the campaign's own AWACS flight (14). Not started. From reading its docs and source (v1.10.2;
-not run yet):
+**Built and confirmed in DCS 2026-12-30** (`campaign/skyeye.py`, [server](server.md#the-awacss-voice)): [SkyEye](https://github.com/dharmab/skyeye) v1.10.2, run while blue's AWACS is
+on station and somebody's flying, on a Tacview stream of our own with only what that AWACS sees. Tried outside DCS with the real program and a real SRS server: it answers
+in under a second on the graphics card, warns the player and not the AI, and says "faded" (fine with the user, 2026-12-29).
 
-- **Up and down with the aircraft:** a program the server starts when blue's AWACS comes on station and stops (SIGTERM is a clean exit)
-  when it leaves or is shot down: `--callsign`, `--coalition`, `--srs-frequencies` (251.0AM), `--srs-server-address`, `--srs-eam-password`.
-- **Our own feed instead of Tacview's:** it knows nothing of an AWACS aircraft and sees everything in Tacview's real-time stream
-  (`--telemetry-address`; a text stream over TCP). The server serves that stream itself: only aircraft within the AWACS's radar range
-  (`catalog.AWACS_RANGE_NM`; terrain perhaps later), flights not in DCS too, the bullseye, and each player's campaign callsign as the
-  pilot's name (SkyEye finds callers by it). No Tacview needed.
-- **Wingmen:** the bridge's telemetry has only each AI group's lead; it needs every aircraft's position.
-- **"Faded" calls are fine** (the user, 2026-12-29): it says so when an enemy near friendlies disappears, and has no option against it.
-- **Where it runs:** its author warns against speech recognition on the CPU of the PC running DCS. The graphics card there (about 2 GB of
-  its memory), or another PC such as the SRS server's.
-- **SRS server:** External AWACS Mode on, with a password (kept in the local config, never in the example).
-- **Optional,** like SRS. **First step:** a standalone trial with a made-up feed: does it hear the user, and how fast does it answer?
+Found out:
+- It must look at the feed less often than it's told: an aircraft seen twice in the same place has no speed, and it leaves out what's under 50 kt.
+- `--threat-monitoring-requires-srs=false` warns nobody in v1.10.2, though its help says everybody. So players' callsigns are on its frequency as silent SRS clients.
+- It needs neither External AWACS Mode nor a password, unless the SRS server has coalition security on (the user wants no password, 2026-12-30).
+
+Left: terrain hides nothing (low flyers should be; put off by the user, 2026-12-30); running it on another PC than the server's.
+
+First try in DCS (2026-12-30): SkyEye never started. An AWACS put in DCS near its own airfield was taken for one going home (`_track_route`, `campaign/air.py`), so none
+was on station; that went for anything with an orbit. Fixed, and confirmed the same day. From the same test, for later:
+- **DCS's own AWACS talks too,** on the same frequency. It should be quiet while SkyEye runs. To try: DCS's radio silence option on its group; else its group on another
+  frequency than SkyEye's. Its datalink has to stay. Without SkyEye it should talk as now.
+- **The channels in the jet (A-10C II) weren't the plan's frequencies.** The mission file was right (both UHF radios: 1 FLIGHT 276.600, 2 AWACS 392.525, 3 BOOM 324.150,
+  4 BASKET 301.375, 5 TOWER 253.000), so it's between that and the cockpit. It was channel 2, "something else entirely" (the user).
 
 ## Minor improvements
 
