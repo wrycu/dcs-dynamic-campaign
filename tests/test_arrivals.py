@@ -20,7 +20,7 @@ def way(*pts):
 class WordsTests(unittest.TestCase):
     def test_turns_with_their_distances(self):
         w = way((0, 0), (300, 0), (300, 600), (900, 600), (900, 640))    # north, right, left, right into the stand
-        self.assertEqual(ar.directions(w, 0.0), ("right after 1,000 ft, left after 2,000 ft, right after 2,000 ft into the stand", 0.0))
+        self.assertEqual(ar.directions(w, 0.0), ("right after 1,000 ft, left after 2,000 ft, right after 2,000 ft into your parking", 0.0))
 
     def test_a_curve_of_short_pieces_is_one_turn(self):
         bend = [(200 + 60 * math.sin(a), 60 - 60 * math.cos(a)) for a in (i * math.pi / 16 for i in range(9))]
@@ -30,7 +30,7 @@ class WordsTests(unittest.TestCase):
 
     def test_a_wiggle_isnt_told(self):
         w = way((0, 0), (300, 0), (330, 11), (900, 11))
-        self.assertEqual(ar.directions(w, 0.0)[0], "ahead 3,000 ft to the stand")
+        self.assertEqual(ar.directions(w, 0.0)[0], "ahead 3,000 ft to your parking")
 
     def test_the_first_turn_is_from_the_way_the_jet_faces(self):
         w = way((0, 0), (900, 0))
@@ -112,7 +112,8 @@ class HomeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(a.spot.term, 31)
         (text,) = self.texts()
         self.assertIn("where you left from", text)
-        self.assertIn("Clear the runway", text)
+        self.assertIn("Welcome back. Exit right when able, then stop and request taxi.".lower(), text.lower())
+        self.assertNotIn("stand", text.lower())
         mark = next(d for d in self.mission("draw") if d["shape"] == "mark")
         self.assertEqual((mark["pos"], mark["audience"]), ({"x": 1000.0, "y": 0.0}, "group:Uzi 4 BAI"))
         crew = [d["static"] for d in self.mission("spawn_static") if d["static"]["name"].startswith("st:crew_bai2_arrival_1#")]
@@ -128,7 +129,10 @@ class HomeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.texts()), 1)        # still on it
         self.at(3000, -300, hdg=90.0)
         await self.s.tick()
+        self.assertEqual(len(self.texts()), 1)        # not till it's asked
+        await self.s.arrivals.request("Uzi 4-1", "taxi")
         self.assertEqual(len(self.texts()), 2)
+        self.assertIn("taxi to your parking: ", self.texts()[1])
         self.assertIn("right after 1,200 ft", self.texts()[1])
         lines = [i for d in self.mission("draw_batch") for i in d["items"]]
         self.assertTrue(lines)
@@ -136,18 +140,63 @@ class HomeTests(unittest.IsolatedAsyncioTestCase):
         await self.s.tick()
         self.assertEqual(len(self.texts()), 2)        # once
 
+    async def test_asked_on_the_runway_its_told_once_clear(self):
+        await self.land()
+        self.at(2800, -500)
+        await self.s.tick()
+        await self.s.arrivals.request("Uzi 4-1", "taxi")
+        self.assertTrue(self.texts()[-1].endswith("exit right when able. I'll have your taxi instructions when you're clear."), self.texts())
+        self.at(3000, -300, hdg=90.0)
+        await self.s.tick()
+        self.assertIn("taxi to your parking: ", self.texts()[-1])
+
+    async def test_the_stands_number_waits_for_the_taxi_instructions(self):
+        await self.land()
+        self.at(2800, -500)
+        await self.s.tick()
+        self.assertNotIn("stand", self.texts()[-1].lower())
+        self.s.arrivals.jets["Uzi 4-1"].spot.name = "04"
+        self.at(3000, -300, hdg=90.0)
+        await self.s.tick()
+        await self.s.arrivals.request("Uzi 4-1", "taxi")
+        self.assertIn("taxi to stand 04: ", self.texts()[-1])
+
+    async def test_asked_while_still_fast(self):
+        await self.land()
+        await self.s.arrivals.request("Uzi 4-1", "taxi")
+        self.at(2800, -500)
+        await self.s.tick()
+        self.assertTrue(self.texts()[-1].endswith("I'll have your taxi instructions when you're clear."), self.texts())
+        self.assertNotIn("request taxi", self.texts()[-1])
+
+    async def test_which_side_to_leave_the_runway(self):
+        stand = Pos(1000.0, 0.0)
+        off = lambda x, hdg, spd=15.0, net=self.net, y=-500: ar.way_off(net, Pos(x, y), hdg, spd, stand)
+        self.assertEqual(off(1000, 0.0), ("right", False))        # north along it, the exit to the east
+        self.assertEqual(off(2000, 3.0), ("right", False))
+        self.assertEqual(off(2000, 180.0), ("right", True))       # nothing ahead: round, and then it's on the right
+        self.assertEqual(off(2960, 0.0), ("right", False))        # soon, but the only one
+        self.assertIsNone(off(3000, 90.0, y=-300))                # off it
+        # A way off to the other side sooner, but it's back over the runway from there: not that one.
+        both = TaxiNet([Edge(1, 3, 1, 6, way((0, -500), (1500, -500))), Edge(7, 3, 6, 2, way((1500, -500), (3000, -500))), *self.net.edges[1:],
+                        Edge(5, 1, 6, 7, way((1500, -500), (1500, -900)))])
+        self.assertEqual(off(1000, 0.0, net=both), ("right", False))
+        # As long as it's the only one's side, left it is.
+        self.assertEqual(off(1000, 0.0, net=TaxiNet([both.edges[0], both.edges[1], both.edges[-1]])), ("left", False))
+
     async def test_another_way_when_it_strays(self):
         await self.land()
         self.at(2990, -500)
         await self.s.tick()
         self.at(3000, -300, hdg=90.0)
         await self.s.tick()
+        await self.s.arrivals.request("Uzi 4-1", "taxi")
         self.at(3200, 60)
         await self.s.tick()
         self.assertEqual(len(self.texts()), 2)        # not again so soon
         self.e.model_t += 60
         await self.s.tick()
-        self.assertIn("from there to your stand", self.texts()[-1])
+        self.assertIn("from there to your parking", self.texts()[-1])
 
     async def test_on_the_radio_and_asked_there(self):
         said = []
@@ -164,24 +213,24 @@ class HomeTests(unittest.IsolatedAsyncioTestCase):
             await out.on_heard("Base Ground", "Viper", text)
             return [t for _, t, _ in said]
         await self.land()
-        self.assertEqual(await hears("ground uzi four one where am i going"), ["Uzi 4-1, Ground. Your stand when you've slowed down."])
+        self.assertEqual(await hears("ground uzi four one where am i going"), ["Uzi 4-1, Ground. Slow down first, then I'll have your taxi instructions."])
         self.at(2800, -500)
         said.clear()
         await self.s.tick()
         ((name, text, _),) = said
         self.assertEqual(name, "Base Ground")
-        self.assertTrue(text.startswith("Uzi 4-1, Ground. Welcome back. Your stand, where you left from"), text)
+        self.assertTrue(text.startswith("Uzi 4-1, Ground. Welcome back. Exit right when able. I'll have your taxi"), text)
         (text,) = await hears("ground uzi four one where am i going")             # still on the runway
-        self.assertIn("Clear the runway when you can.", text)
+        self.assertIn("Exit right when able. I'll have your taxi instructions when you're clear.", text)
         self.at(3000, -300, hdg=90.0)
         await self.s.tick()
         (text,) = await hears("uzi four one say again")
-        self.assertIn("Ground. Your stand: right after 1,200 ft", text)
+        self.assertIn("Ground. To your parking: right after 1,200 ft", text)
         self.assertEqual(await hears("ground uzi four one radio check"), ["Uzi 4-1, Ground. Loud and clear."])
         self.assertEqual(await hears("ground uzi four one"), ["Uzi 4-1, Ground. Go ahead."])
         self.at(3200, 60)                                                         # another way, asked before it's told
         (text,) = await hears("ground uzi four one lost") if await self.s.arrivals.tick() is None else ("",)
-        self.assertIn("From there to your stand", text)
+        self.assertIn("From there to your parking", text)
         self.assertTrue(said[-1][2])
         # The crew chief isn't on the radio; nor does GROUND answer for a jet that's shut down.
         self.at(1002, 1, spd=0)
@@ -197,7 +246,7 @@ class HomeTests(unittest.IsolatedAsyncioTestCase):
         self.at(2800, -500)
         await self.s.tick()
         menus = [m for m in self.mission("menu") if m["root"] == "Ground"]
-        self.assertEqual([i["key"] for i in menus[-1]["items"]], ["ground:again:Uzi 4-1", "ground:lost:Uzi 4-1"])
+        self.assertEqual([i["key"] for i in menus[-1]["items"]], ["ground:taxi:Uzi 4-1", "ground:again:Uzi 4-1", "ground:lost:Uzi 4-1"])
         asked = []
         self.e.background = asked.append
         self.s.departures.on_event({"kind": "menu_select", "key": "ground:lost:Uzi 4-1"})

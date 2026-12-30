@@ -2,11 +2,12 @@
 
 A players' jet that lands at one of the airfields is looked after to the end, each by itself:
 
-1. **Slow enough to listen** (``SLOW_MS``): GROUND gives it a stand. The one it left from if that's free
+1. **Slow enough to listen** (``SLOW_MS``): GROUND says which side to leave the runway (``way_off``), and to ask for taxi once it's
+   clear. It has a stand by then, but its number waits for the taxi instructions: it's no use on the landing roll. The one it left from if that's free
    (its ground crew knows it), else the free one its type fits nearest its flight's others, or its squadron's parked
    aircraft. The stand is marked on the F10 map for its group, and its ground crew comes out: a crewman
    beyond it, waving the jet in, the rest beside it, clear of the wings (ground_crew.py "arrival").
-2. **Off the runway**: the way there, the next few turns (``TURNS``) at a time as it gets to them, along DCS's own taxiways (taxinet.py), and drawn on the F10 map
+2. **Off the runway, and asked** (by voice or F10; asked before that, as soon as it's off): the way there, the next few turns (``TURNS``) at a time as it gets to them, along DCS's own taxiways (taxinet.py), and drawn on the F10 map
    (for its side: DCS can't draw a line for one group). Somewhere else than the way it was given: the way from there.
 3. **Shut down**: the crew's word about what's next for the jet (its turnaround, or repairs), the marks go, and the crew that waited
    sets to work: it's the one with the fuel and the weapons (Dressing.crew_home). A Humvee comes to take the player back to
@@ -60,6 +61,10 @@ ONTO_M = 8.0              # further than this from the taxiways, a jet has to tu
 ONE_TURN_M = 60.0          # onto the taxiway, and a turn the same way this soon: one turn
 PASSED_M = 15.0           # on its way, a junction this near is one it's in already
 TURNS = 4                 # this many told at a time
+EXIT_S, EXIT_M = 6.0, 60.0   # an exit nearer than this (at the jet's speed; at least so far) comes too soon, if there's another
+EXIT_LOOK_M = 250.0       # a taxiway that isn't CLEAR_M from the runway's centre line by then isn't a way off it
+HARD_DEG, HARD_COST_M = 120.0, 1500.0   # an exit that turns back this far is worth this much more taxiing to avoid
+BACK_COST_M = 3000.0      # and so is one whose way to the stand goes back over the runway
 LAST_M = 90.0             # a turn this near the end is the one into the stand
 MARK_ID, LINE_ID = 6200, 6600   # marks and lines on the F10 map: these plus the jet's place
 LINE_MAX = 30             # lines for one jet's way, at most
@@ -67,7 +72,8 @@ PLACES = 40
 STAND_TEXT_S, WAY_TEXT_S, CREW_TEXT_S = 25, 40, 25
 FT, NM = 0.3048, 1852.0
 COLOR = [1.0, 0.75, 0.1, 0.9]
-NO_STAND = "no stand to give you: park where there's room."
+NO_STAND = "no parking to give you: park where there's room."
+PARKING = "marked on the F10 map"
 POINTS = ("north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west")
 
 
@@ -125,7 +131,7 @@ def length(way: list[Pos]) -> float:
     return sum(_d(a, b) for a, b in zip(way, way[1:]))
 
 
-def directions(way: list[Pos], heading: float | None, to: str = "the stand", last: str = " into the stand",
+def directions(way: list[Pos], heading: float | None, to: str = "your parking", last: str = " into your parking",
                net: TaxiNet | None = None, pockets: bool = True) -> tuple[str, float]:
     """The way in words, for a jet at its start facing ``heading`` (degrees true), as far as the next TURNS turns: "left,
     right after 1,200 ft, left after 600 ft into the stand"; and how much of the way is left after them (0: all told). ``to``: what's
@@ -168,6 +174,50 @@ def directions(way: list[Pos], heading: float | None, to: str = "the stand", las
     return ", ".join(parts), left
 
 
+def way_off(net: TaxiNet, pos: Pos, heading: float, speed_ms: float, stand: Pos) -> tuple[str, bool] | None:
+    """Which side a jet rolling out leaves the runway it's on ("left", "right"), and whether it has to turn round first (nothing
+    ahead of it any more; the side's as it'll face then). By the exit with the least taxiing to its stand. None: it isn't on a
+    runway, or no way off is known."""
+    line = min(runways(net), key=lambda ln: _off(pos, list(ln)), default=None)
+    if line is None or _off(pos, list(line)) >= CLEAR_M:
+        return None
+    a, b = line if abs(_turn(heading, _brg(*line))) <= 90 else line[::-1]
+    size, course = _d(a, b) or 1.0, _brg(a, b)
+    ux, uy = (b.x - a.x) / size, (b.y - a.y) / size
+
+    def place(p: Pos) -> tuple[float, float]:       # along the runway from the jet, and off its centre line (right positive)
+        return (p.x - pos.x) * ux + (p.y - pos.y) * uy, (p.y - a.y) * ux - (p.x - a.x) * uy
+
+    def back_over(way: list[Pos]) -> bool:
+        return any(_off(Pos(p.x + (q.x - p.x) * k / n, p.y + (q.y - p.y) * k / n), [a, b]) < CLEAR_M / 2
+                   for p, q in zip(way, way[1:]) for n in (max(1, int(_d(p, q) / 10)),) for k in range(n + 1))
+    exits: list[tuple[int, float, str]] = []         # 0 ahead, 1 ahead but soon, 2 behind; its cost; its side
+    for e in net.edges:
+        if e.runway:
+            continue
+        for n in {e.a, e.b}:
+            if _off(net.nodes[n], [a, b]) > ONTO_M:
+                continue
+            line_ = net._on(e, n, EXIT_LOOK_M)
+            clear = next((p for p in line_ if _off(p, [a, b]) >= CLEAR_M), None)
+            if clear is None:
+                continue
+            try:
+                way = net.route(clear, stand)
+            except ValueError:
+                continue
+            along, off = place(net.nodes[n])[0], place(clear)[1]
+            behind = along < ONTO_M
+            when = 2 if behind else 1 if along < max(EXIT_M, speed_ms * EXIT_S) else 0
+            bend = abs(_turn((course + 180) % 360 if behind else course, _brg(net.nodes[n], clear)))
+            cost = abs(along) + length(way) + (HARD_COST_M if bend > HARD_DEG else 0.0) + (BACK_COST_M if back_over(way) else 0.0)
+            exits.append((when, cost, "right" if (off > 0) != behind else "left"))
+    if not exits:
+        return None
+    when, _, side = min(exits)
+    return side, when == 2
+
+
 @dataclass
 class Arrival:
     """One players' jet, from its landing till its player has left it."""
@@ -194,6 +244,8 @@ class Arrival:
     drawn: int = 0                    # lines on the map
     marked: bool = False
     said_down: bool = False
+    asked: bool = False               # for its way to the stand: it's told when it's off the runway
+    speed: float = 0.0                # m/s
     spoken_at: float = -math.inf      # when GROUND last spoke to it (time.monotonic)
 
     @property
@@ -301,7 +353,8 @@ class Arrivals:
                 continue
             a.missing, a.pos = 0, Pos(float(p["pos"]["x"]), float(p["pos"]["y"]))
             hdg = a.hdg = float(p["hdg"]) if isinstance(p.get("hdg"), (int, float)) else None
-            if a.phase == "landed" and float(p.get("spd") or 0.0) <= SLOW_MS:
+            a.speed = float(p.get("spd") or 0.0)
+            if a.phase == "landed" and a.speed <= SLOW_MS:
                 await self._give(a)
             elif a.phase == "taxi":
                 await self._guide(a, hdg)
@@ -330,11 +383,17 @@ class Arrivals:
         mine = self.starts.get(a.unit)
         back = ", where you left from" if mine is not None and mine[1:] == (a.airbase, s.term) else ""
         log.info("HOME %s: stand %s (spot %d) at %s", a.unit, s.name or "?", s.term, a.airbase)
-        await self._say(a, f"welcome back. {f'Stand {s.name}' if s.name else 'Your stand'}{back}: {self._where(a)}, marked on the F10 map.\n"
-                           "Clear the runway when you can.", STAND_TEXT_S)
+        off = await self._exit(a)
+        off = f"{off[:1].upper()}{off[1:]}"
+        if a.asked:
+            await self._say(a, f"welcome back. {off}. I'll have your taxi instructions when you're clear.", STAND_TEXT_S)
+        else:
+            await self._say(a, f"welcome back. {off}, then stop and request taxi.\nBy voice (\"Ground, {a.unit}, request taxi\") or F10 > Other > Ground. "
+                               f"Your parking{back} is {PARKING}.", STAND_TEXT_S,
+                            aloud=f"welcome back. {off}, then stop and request taxi.")
         a.marked = True
         await self._call("draw", {"id": MARK_ID + a.place, "audience": f"group:{a.group}", "shape": "mark", "read_only": True,
-                                  "pos": {"x": s.pos.x, "y": s.pos.y}, "text": f"{a.unit}: stand {s.name or ''}".rstrip()})
+                                  "pos": {"x": s.pos.x, "y": s.pos.y}, "text": f"{a.unit}: {self._name(a)}"})
         d, sq = self.dressing, self.st.squadrons[a.squadron_id]
         d.outlines[a.key] = d.jet_outline(a.type, s.pos, a.heading, taxis=True)
         size = await self.e.type_size(a.type) if hasattr(self.e, "type_size") else None
@@ -342,28 +401,50 @@ class Arrivals:
         await d.dress(a.key, a.type, s.pos, a.heading, "arrival", COUNTRY_FOR_SIDE[sq.side], out_m=wide)
         await self._send_ride(a)
 
+    @staticmethod
+    def _name(a: Arrival) -> str:
+        return f"stand {a.spot.name}" if a.spot is not None and a.spot.name else "your parking"
+
     def _where(self, a: Arrival) -> str:
         return f"{feet(_d(a.pos, a.spot.pos))} {POINTS[round(_brg(a.pos, a.spot.pos) / 45) % 8]} of you"
 
+    async def _exit(self, a: Arrival) -> str:
+        """How to leave the runway: "exit right when able"."""
+        net = await self._net(a)
+        if net is None or not net.edges:
+            return "exit the runway when able"
+        if a.pos is not None and all(_off(a.pos, [p, q]) >= CLEAR_M for p, q in runways(net)):
+            return "keep clear of the runway"
+        side = way_off(net, a.pos, a.hdg, a.speed, a.spot.pos) if a.hdg is not None and a.spot is not None else None
+        log.info("HOME %s: off the runway: %s", a.unit, side)
+        if side is None:
+            return "exit the runway when able"
+        return f"turn round when able, then exit {side[0]}" if side[1] else f"exit {side[0]} when able"
+
     async def request(self, unit: str, what: str) -> None:
         """A player's call to GROUND (departures.ASKS), about their jet: whatever they ask, it's the way to their stand they need. "again":
-        what's left of the one they have; else the way from where they are."""
+        what's left of the one they have; else the way from where they are, or once they're off the runway."""
         a = self.jets.get(unit)
         if a is None or a.phase == "down":
             return
         log.info("HOME %s asks: %s", unit, what)
-        stand = f"stand {a.spot.name}" if a.spot is not None and a.spot.name else "your stand"
+        a.asked = True
+        stand = self._name(a)
         if a.phase == "landed" or a.pos is None:
-            await self._say(a, "your stand when you've slowed down.", STAND_TEXT_S)
+            await self._say(a, "slow down first, then I'll have your taxi instructions.", STAND_TEXT_S)
         elif a.spot is None:
             await self._say(a, NO_STAND, STAND_TEXT_S)
         elif _d(a.pos, a.spot.pos) <= ON_STAND_M:
-            await self._say(a, "you're at your stand.", STAND_TEXT_S)
+            await self._say(a, f"you're at {stand}.", STAND_TEXT_S)
         elif what in ("again", "runway") and a.way and _off(a.pos, a.way) <= ASTRAY_M:
             words, a.told_to = directions(rest_of(a.way, a.pos), a.hdg, net=await self._net(a))
-            await self._say(a, f"{stand}: {words}.", WAY_TEXT_S)
+            await self._say(a, f"to {stand}: {words}.", WAY_TEXT_S)
         elif not await self._way(a, a.hdg):      # on a runway still, or there's no way known
-            await self._say(a, f"{stand}, {self._where(a)}. Clear the runway when you can.", STAND_TEXT_S)
+            net = await self._net(a)
+            if net is not None and net.edges and any(_off(a.pos, [p, q]) < CLEAR_M for p, q in runways(net)):
+                await self._say(a, f"{await self._exit(a)}. I'll have your taxi instructions when you're clear.", STAND_TEXT_S)
+            else:
+                await self._say(a, f"taxi at your discretion. {stand[:1].upper()}{stand[1:]} is {self._where(a)}, {PARKING}.", STAND_TEXT_S)
 
     async def _send_ride(self, a: Arrival) -> None:
         """The Humvee that takes its player to the briefing room sets off to meet it."""
@@ -403,8 +484,8 @@ class Arrivals:
         return min(spots, key=lambda s: _d(s.pos, c))
 
     async def _guide(self, a: Arrival, hdg: float | None) -> None:
-        """Off the runway: the way to its stand; again if it's gone another way."""
-        if a.spot is None or _d(a.pos, a.spot.pos) <= ON_STAND_M:
+        """Off the runway, and asked for: the way to its stand; again if it's gone another way."""
+        if not a.asked or a.spot is None or _d(a.pos, a.spot.pos) <= ON_STAND_M:
             return
         t = self.e.model_t or 0.0
         if a.way and _off(a.pos, a.way) <= ASTRAY_M:
@@ -428,7 +509,7 @@ class Arrivals:
         again, a.way, a.way_at = bool(a.way), way, self.e.model_t or 0.0
         words, a.told_to = directions(way, hdg, net=net)
         log.info("HOME %s: %s: %s", a.unit, "another way" if again else "the way", words)
-        await self._say(a, f"{'from there' if again else 'taxi'} to {f'stand {a.spot.name}' if a.spot.name else 'your stand'}: {words}.",
+        await self._say(a, f"{'from there' if again else 'taxi'} to {self._name(a)}: {words}.",
                         WAY_TEXT_S, urgent=again)
         await self._draw(a)
         return True
@@ -477,11 +558,12 @@ class Arrivals:
         except (BridgeError, asyncio.TimeoutError) as e:   # they've left, or DCS has stopped
             log.warning("HOME %s failed: %s", op, e)
 
-    async def _say(self, a: Arrival, text: str, seconds: int, who: str = "GROUND", urgent: bool = False) -> None:
+    async def _say(self, a: Arrival, text: str, seconds: int, who: str = "GROUND", urgent: bool = False, aloud: str = "") -> None:
+        """``aloud``: what's said on the radio, if it's not the whole text."""
         await self._call("message", {"audience": f"group:{a.group}", "text": f"{who}: {a.unit}, {text}", "duration": seconds})
         if who == "GROUND" and self.ground is not None:
             a.spoken_at = time.monotonic()
-            await self.ground.on_air(a.airbase, a.unit, a.unit, text, urgent)
+            await self.ground.on_air(a.airbase, a.unit, a.unit, aloud or text, urgent)
 
     async def _draw(self, a: Arrival) -> None:
         """The way on the F10 map: thinned until it's few enough lines."""

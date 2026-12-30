@@ -41,7 +41,7 @@ SETTLE_S = 120.0           # ...but gives a player this long in the jet first
 AT_HOLD_M = 40.0           # this near the hold short point is there
 KEY = "ground:"            # the menu's keys: this, what's asked, and the jet's name
 ASKS = {"taxi": "Ready to taxi", "again": "Say again", "runway": "Which runway?", "lost": "Where do I go from here?"}
-HOME_ASKS = ("again", "lost")   # of those, in the menu of a jet that's landed
+HOME_ASKS = {"taxi": "Request taxi", "again": ASKS["again"], "lost": ASKS["lost"]}   # in the menu of a jet that's landed
 WAY_TEXT_S, SHORT_TEXT_S = 40, 20
 WHO = ("Station calling Ground, who's calling?", "Station calling Ground, say your callsign.", "Last caller, who was that?",
        "Calling Ground, say again your callsign.", "Aircraft calling Ground, identify yourself.", "Ground here, who am I talking to?")
@@ -350,7 +350,7 @@ class Departures:
             want[d.group] = (*want.get(d.group, ()), (d.unit, not isinstance(d, Departure)))
         for g in [g for g in {*want, *self.menus} if want.get(g) != self.menus.get(g)]:
             units = want.get(g, ())
-            asks = {u: [{"label": label, "key": f"{KEY}{what}:{u}"} for what, label in ASKS.items() if not home or what in HOME_ASKS]
+            asks = {u: [{"label": label, "key": f"{KEY}{what}:{u}"} for what, label in (HOME_ASKS if home else ASKS).items()]
                     for u, home in units}
             items = next(iter(asks.values())) if len(units) == 1 else [{"label": u, "items": asks[u]} for u in asks]
             if units:

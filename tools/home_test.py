@@ -7,7 +7,7 @@
 With --fly, as tools/divert_test.py: a server on a war of its own (build/saves/home_test.json; your campaign's isn't touched), so
 stop the usual one first and have any mission running in DCS as the host. Pick blue: you're put in a jet in the air,
 3 nm out on the final of its base's runway in use, the field straight ahead. Land, and do as you're told:
-GROUND gives you a stand and the way to it, the crew that'll fuel and arm it waves you in, shut down. The Humvee that set off when you
+GROUND says which way to leave the runway, and gives you a stand and the way to it once you're clear and request taxi, the crew that'll fuel and arm it waves you in, shut down. The Humvee that set off when you
 landed takes you to the briefing room (F10 > Other > Briefing room, or -room, not to wait for it).
 
 F10 > Other > Home test > An AI pair comes home: two of your squadron land after you (start it once you're down, or parked): each is
@@ -134,7 +134,7 @@ class HomeTest(DamageTest):
         a = next(a for a in homes.jets.values() if a.flight_id == f.id)
         if not await self.until(lambda: a.spot is not None, 180):
             return self.say(f"{a.unit} landed, but got no stand", ok=False)
-        self.say(f"{a.unit} has stand {a.spot.name or a.spot.term}: look for the F10 mark, the way drawn, and the crew there")
+        self.say(f"{a.unit} has stand {a.spot.name or a.spot.term}: look for the F10 mark and the crew there, and the way drawn once you've requested taxi")
         if not await self.until(lambda: a.phase == "down", TAXI_S):
             return self.say("never shut down", ok=False)
         d = dist(a.pos, a.spot.pos)

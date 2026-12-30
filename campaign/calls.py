@@ -10,7 +10,8 @@ from .flight_spawn import CALLSIGN_NAMES
 
 DIGITS = {"zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "niner": 9}
 WORDS = (*DIGITS, *(n.lower() for n in CALLSIGN_NAMES), "ground", "ready", "request", "taxi", "to", "say", "again", "repeat", "instructions",
-         "which", "what", "runway", "where", "am", "i", "going", "lost", "copy", "wilco", "roger", "radio", "check", "hold", "short", "cross")
+         "which", "what", "runway", "where", "am", "i", "going", "lost", "copy", "wilco", "roger", "radio", "check", "hold", "short", "cross",
+         "clear", "parking")
 
 
 @dataclass(frozen=True)
@@ -51,7 +52,7 @@ def parse(text: str) -> Call:
         ask = "taxi" if "taxi" in has or "request" in has else "ready"
     elif runways or has & {"copy", "wilco", "roger", "hold"}:
         ask = "ack"
-    elif "taxi" in has:
+    elif has & {"taxi", "clear", "parking"}:       # "clear of the runway": they want to know the way
         ask = "taxi"
     else:
         ask = ""

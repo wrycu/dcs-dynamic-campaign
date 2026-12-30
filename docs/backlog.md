@@ -54,7 +54,7 @@ flak at the front (8), a battle that reacts to the players (68). Suggested next:
 - Support (14): ELINT. (JTAC: 67.)
 - Players: late joiners, a commit while others ride or wait (54); a pilot roster (11).
 - The kneeboard's route page (39) runs out of room on long routes: the landing point and the totals are cut off; the package page may too, with weather and five flights.
-- Taxi page (47): take-off order, departure, frequencies, AI wingmen following it.
+- Taxi page (47): stand numbers on an airfield chart, as GROUND gives them after landing (the user, 2026-12-29: eventually); take-off order, departure, frequencies, AI wingmen following it.
 - The briefing room (41): first version built 2026-12-25 for the host ([server](server.md#the-briefing-room)), changing a flight's loadout on its board confirmed in DCS 2026-12-27. Then: a loadout for each jet (TODO:
   the Loadout tab changes the whole flight's; buttons to pick the jet, `Flight.pylons` by seat, and the session mission and kneeboard by jet), players on
   other PCs, several in one room, other maps.

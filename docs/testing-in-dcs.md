@@ -3121,7 +3121,10 @@ Send the `GROUND hears` lines: they show what it makes of a real voice.
 
 `uv run python -m tools.home_test --fly --jet A-10C_2` starts on a 3 nm final (stop the usual server first; it uses the same `srs` setting). The jet's UHF radios have GROUND's frequency on channels 1 and 2 there, and the group's own is it too (the kneeboard still lists the usual channels).
 
-1. Check that the radio is on GROUND's frequency (said on screen; channel 1 if not), land and slow down. **Look for:** GROUND welcoming you back by voice, with your stand.
-2. Off the runway. **Look for:** the way there by voice, early enough for each turn.
+1. Check that the radio is on GROUND's frequency (said on screen; channel 1 if not), land and slow down. **Look for:** GROUND welcoming you back by voice, with the right side to
+   leave the runway ("exit right when able") and to stop then and request taxi. No stand number yet.
+2. Off the runway, stop. **Look for:** nothing more by itself. "Ground, <callsign>, request taxi" (or F10 > Other > Ground > Request taxi).
+   **Look for:** your stand's number and the way there, then the next turns by themselves, early enough for each.
+   Another time ask while still on the runway. **Look for:** the way by itself once you're clear.
 3. "Ground, <callsign>, say again", and "I'm lost" after a wrong turn. The same from F10 > Other > Ground.
 4. Shut down. **Look for:** the crew chief as text only.

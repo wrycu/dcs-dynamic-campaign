@@ -157,6 +157,7 @@ class CallTests(unittest.TestCase):
     def test_what_they_ask(self):
         for text, want in {
             "ground pontiac six one ready to taxi": (True, "taxi", "Pontiac 6-1", ()), "ground request taxi": (True, "taxi", "", ()),
+            "ground uzi four one clear [unk] runway": (True, "taxi", "Uzi 4-1", ()), "ground request taxi to parking": (True, "taxi", "", ()),
             "ground say again": (True, "again", "", ()), "repeat taxi instructions": (False, "again", "", ()),
             "ground which runway": (True, "runway", "", ()), "ground where am i going": (True, "lost", "", ()), "ground i [unk] lost": (True, "lost", "", ()),
             "ground uzi four one radio check": (True, "check", "Uzi 4-1", ()), "copy": (False, "ack", "", ()), "uzi four one ready": (False, "ready", "Uzi 4-1", ()),
