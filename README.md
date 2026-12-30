@@ -65,7 +65,7 @@ All settings and options can be found here: [docs/server.md](docs/server.md).
 
 ## Ground on the radio (optional)
 
-Ground gives players the way to the runway as text. To hear it over [SRS](http://dcssimpleradio.com) too, on the airfield's tower frequency: run an SRS
+Ground gives players the way to the runway as text. To hear it, and ask it by voice, over [SRS](http://dcssimpleradio.com), on the airfield's tower frequency: run an SRS
 server, open `config\campaign.toml`, set `srs = "127.0.0.1"` (or its address, if it's on another PC), and start the campaign server again. More:
 [docs/server.md](docs/server.md#grounds-voice).
 

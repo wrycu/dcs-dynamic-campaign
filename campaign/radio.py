@@ -5,8 +5,11 @@ airfield's GROUND on its tower's UHF and VHF: a client of its own in SRS (campai
 either. Each says one thing at a time, urgent ones first, and waits for a gap when somebody's talking. What's been waiting for
 ``STALE_S`` isn't said any more, nor what a newer one about the same jet replaces.
 
-The words come from campaign/srs/speaker.py, a program of its own on this PC (Piper); no sound leaves it but over SRS, and none is
-kept. Without SRS, or without the voice, the war goes on with the text; both are tried again every ``RETRY_S``.
+It hears what players say on its frequencies too: each transmission is made into text, of the few words there can be, and handed to
+``CampaignRadio.on_heard``.
+
+The words come from campaign/srs/speaker.py and go to campaign/srs/listener.py, programs of their own on this PC (Piper, Vosk); no sound
+leaves it but over SRS, and none is kept. Without SRS, or without the voice, the war goes on with the text; both are tried again every ``RETRY_S``.
 """
 from __future__ import annotations
 
@@ -24,18 +27,22 @@ from collections import deque
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from .srs import DEFAULT_PORT, Radio, SrsClient, VoicePacket
 
 log = logging.getLogger("campaign")
 
-SPEAKER = Path(__file__).parent / "srs" / "speaker.py"
+SCRIPTS = Path(__file__).parent / "srs"
+MODEL = "vosk-model-small-en-us-0.15"
 RETRY_S = 30.0             # between tries at what isn't there
 STALE_S = 25.0             # directions older than this could be wrong by now
 GAP_S = 0.7                # nobody's talking after this long without a word...
 GAP_MAX_S = 12.0           # ...and it's said over them after this long
 READY_S = 900.0            # the voice's first time: uv fetches Python and Piper, and the voice is 60 MB
-SPEAK_S = 20.0
+ANSWER_S = 20.0
+END_GAP_S = 0.4            # a transmission's over after this long without a word
+SHORTEST, LONGEST = 8, 500  # its 40 ms packets: less is a click, and a stuck microphone's is cut there
 SAME_HZ = 1000.0
 BLUE = 2
 
@@ -71,13 +78,13 @@ def spoken(text: str) -> str:
     return re.sub(r"\s+([.,?!])", r"\1", re.sub(r"\s+", " ", text)).replace("Take-off", "Takeoff").strip()
 
 
-# ---------- the voice ----------
+# ---------- the voice, and the ears ----------
 
-class Speaker:
-    """campaign/srs/speaker.py, running."""
+class Helper:
+    """A program of its own in campaign/srs, running: a line of JSON for each question, and one for its answer."""
 
-    def __init__(self, voice: str, folder: Path) -> None:
-        self.voice, self.folder = voice, folder
+    def __init__(self, script: str, what: str, *args: str) -> None:
+        self.script, self.what, self.args = SCRIPTS / script, what, args
         self.proc: asyncio.subprocess.Process | None = None
         self.lock = asyncio.Lock()
         self.asked = 0
@@ -88,24 +95,22 @@ class Speaker:
         async with self.lock:
             await self._up()
 
-    async def frames(self, text: str) -> list[bytes] | None:
-        """The text as 40 ms Opus frames; None if it can't be."""
+    async def ask(self, question: dict[str, Any]) -> dict[str, Any] | None:
         async with self.lock:
             if not await self._up():
                 return None
             self.asked += 1
             try:
-                self.proc.stdin.write((json.dumps({"id": self.asked, "text": text}) + "\n").encode())
+                self.proc.stdin.write((json.dumps({"id": self.asked, **question}) + "\n").encode())
                 await self.proc.stdin.drain()
-                a = await self._answer(SPEAK_S)
+                a = await self._answer(ANSWER_S)
             except (OSError, ValueError, asyncio.TimeoutError) as e:
                 await self._failed(e)
                 return None
-            if "frames" not in a:
-                log.warning("RADIO can't say %r: %s", text, a.get("error"))
+            if "error" in a:
+                log.warning("RADIO %s: %s", self.what, a["error"])
                 return None
-            log.debug("RADIO %s ms to make %r", a.get("ms"), text)
-            return [base64.b64decode(f) for f in a["frames"]]
+            return a
 
     async def _up(self) -> bool:
         if self.proc is not None and self.proc.returncode is None:
@@ -117,10 +122,9 @@ class Speaker:
             if uv is None:
                 raise OSError("uv isn't on this PC's PATH")
             apart = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32" else {"start_new_session": True}
-            log.info("RADIO getting the voice %s ready (the first time it's downloaded)", self.voice)
-            self.proc = await asyncio.create_subprocess_exec(
-                uv, "run", "--script", str(SPEAKER), "--voice", self.voice, "--dir", str(self.folder.resolve()),
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, limit=1 << 24, **apart)
+            log.info("RADIO getting %s ready (the first time it's downloaded)", self.what)
+            self.proc = await asyncio.create_subprocess_exec(uv, "run", "--script", str(self.script), *self.args, stdin=subprocess.PIPE,
+                                                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, limit=1 << 24, **apart)
             a = await self._answer(READY_S)
             if not a.get("ready"):
                 raise OSError(a.get("error") or "no answer")
@@ -128,23 +132,22 @@ class Speaker:
             await self._failed(e)
             return False
         self.failed_at = None
-        log.info("RADIO the voice is ready")
+        log.info("RADIO %s: ready", self.what)
         return True
 
-    async def _answer(self, seconds: float) -> dict:
+    async def _answer(self, seconds: float) -> dict[str, Any]:
         line = await asyncio.wait_for(self.proc.stdout.readline(), seconds)
         if not line:
-            raise OSError("it stopped (to see why: uv run --script campaign/srs/speaker.py --voice "
-                          f"{self.voice} --dir {self.folder})")
+            raise OSError(f"it stopped (to see why: uv run --script campaign/srs/{self.script.name} {' '.join(self.args)})")
         return json.loads(line)
 
     async def _failed(self, why: Exception) -> None:
         if self.failed_at is None:
-            log.warning("RADIO no voice, only text; trying again as it's needed: %s", str(why) or type(why).__name__)
+            log.warning("RADIO %s isn't there; trying again as it's needed: %s", self.what, str(why) or type(why).__name__)
         self.failed_at = time.monotonic()
-        await self._stop()
+        await self.close()
 
-    async def _stop(self) -> None:
+    async def close(self) -> None:
         proc, self.proc = self.proc, None
         if proc is None or proc.returncode is not None:
             return
@@ -155,10 +158,36 @@ class Speaker:
             proc.kill()
             await proc.wait()
 
-    close = _stop
+
+class Speaker(Helper):
+    def __init__(self, voice: str, folder: Path) -> None:
+        super().__init__("speaker.py", f"the voice {voice}", "--voice", voice, "--dir", str(folder.resolve()))
+
+    async def frames(self, text: str) -> list[bytes] | None:
+        """The text as 40 ms Opus frames; None if it can't be."""
+        a = await self.ask({"text": text})
+        return [base64.b64decode(f) for f in a["frames"]] if a else None
+
+
+class Ears(Helper):
+    def __init__(self, folder: Path) -> None:
+        super().__init__("listener.py", "the ears", "--model", MODEL, "--dir", str(folder.resolve()))
+
+    async def text(self, frames: list[bytes], words: Sequence[str]) -> str | None:
+        """What's said in 40 ms Opus frames, of these words; None if it can't be heard."""
+        a = await self.ask({"words": list(words), "frames": [base64.b64encode(f).decode() for f in frames]})
+        return a["text"] if a else None
 
 
 # ---------- the stations ----------
+
+@dataclass
+class Heard:
+    """A transmission, till it's over."""
+    who: str                           # its speaker's id in SRS
+    frames: list[bytes] = field(default_factory=list)
+    at: float = 0.0                    # its last packet
+
 
 @dataclass
 class Line:
@@ -171,8 +200,10 @@ class Line:
 class Station:
     """Somebody on the radio."""
 
-    def __init__(self, name: str, mhz: Sequence[float], host: str, port: int, words: Callable[[str], Awaitable[list[bytes] | None]]) -> None:
-        self.name, self.words = name, words
+    def __init__(self, name: str, mhz: Sequence[float], host: str, port: int, words: Callable[[str], Awaitable[list[bytes] | None]],
+                 on_heard: Callable[[str, str, list[bytes]], Awaitable[None]] | None = None) -> None:
+        self.name, self.words, self.on_heard = name, words, on_heard    # on_heard: (this one's name, the speaker's, the frames)
+        self.hearing: dict[str, Heard] = {}
         self.host, self.port = host, port
         self.radios = tuple(Radio(m) for m in mhz)
         self.lines: deque[Line] = deque()
@@ -181,6 +212,7 @@ class Station:
         self.client: SrsClient | None = None
         self.failed_at: float | None = None
         self.task = asyncio.create_task(self._run(), name=f"radio {name}")
+        self.ears = asyncio.create_task(self._listen(), name=f"radio {name} hears")
 
     def say(self, text: str, about: str = "", urgent: bool = False) -> None:
         if about:
@@ -191,7 +223,8 @@ class Station:
 
     async def close(self) -> None:
         self.task.cancel()
-        await asyncio.gather(self.task, return_exceptions=True)
+        self.ears.cancel()
+        await asyncio.gather(self.task, self.ears, return_exceptions=True)
         if self.client is not None:
             await self.client.close()
 
@@ -235,6 +268,25 @@ class Station:
     def _heard(self, packet: VoicePacket, at: float) -> None:
         if packet.client_guid != self.client.guid and any(abs(f - r.frequency_hz) < SAME_HZ for f in packet.frequencies for r in self.radios):
             self.heard_at = at
+            if packet.audio and self.on_heard is not None:
+                h = self.hearing.setdefault(packet.client_guid, Heard(packet.client_guid))
+                h.at = at
+                if len(h.frames) < LONGEST:
+                    h.frames.append(packet.audio)
+
+    async def _listen(self) -> None:
+        """Hand over each transmission as it ends."""
+        while True:
+            await asyncio.sleep(0.1)
+            for h in [h for h in self.hearing.values() if time.perf_counter() - h.at >= END_GAP_S]:
+                del self.hearing[h.who]
+                if len(h.frames) < SHORTEST:
+                    continue
+                name = str(((self.client.clients if self.client is not None else {}).get(h.who) or {}).get("Name") or "")
+                try:
+                    await self.on_heard(self.name, name, h.frames)
+                except Exception:  # noqa: BLE001 - the next one may do
+                    log.exception("RADIO %s couldn't take what %s said", self.name, name)
 
     async def _next(self) -> None:
         line = self.lines.popleft()
@@ -257,25 +309,27 @@ class CampaignRadio:
     def __init__(self, address: str, voice: str, folder: Path) -> None:
         self.host, _, port = address.partition(":")
         self.port = int(port or DEFAULT_PORT)
-        self.speaker = Speaker(voice, folder)
+        self.speaker, self.ears = Speaker(voice, folder), Ears(folder)
+        self.words: Sequence[str] = ()       # that players may say
+        self.on_heard: Callable[[str, str, str], Awaitable[None]] | None = None    # (the station's name, the speaker's in SRS, the text)
         self.stations: dict[str, Station] = {}
-        self.starting: asyncio.Task | None = None
+        self.starting: asyncio.Future | None = None
 
     @property
     def on(self) -> bool:
         return bool(self.host)
 
     def start(self) -> None:
-        """The voice, ahead of the first who needs it."""
+        """The voice and the ears, ahead of the first who needs them."""
         if self.on:
-            self.starting = asyncio.create_task(self.speaker.start())
+            self.starting = asyncio.gather(self.speaker.start(), self.ears.start())
 
     def open(self, name: str, mhz: Sequence[float]) -> Station | None:
         """The station, on the air from now on."""
         if not self.on or not mhz:
             return None
         if name not in self.stations:
-            self.stations[name] = Station(name, mhz, self.host, self.port, self.speaker.frames)
+            self.stations[name] = Station(name, mhz, self.host, self.port, self.speaker.frames, self._heard)
         return self.stations[name]
 
     def say(self, name: str, mhz: Sequence[float], text: str, about: str = "", urgent: bool = False) -> None:
@@ -284,10 +338,15 @@ class CampaignRadio:
         if station is not None:
             station.say(spoken(text), about, urgent)
 
+    async def _heard(self, station: str, who: str, frames: list[bytes]) -> None:
+        text = await self.ears.text(frames, self.words) if self.on_heard is not None else None
+        if text:
+            await self.on_heard(station, who, text)
+
     async def close(self) -> None:
         if self.starting is not None:
             self.starting.cancel()
             await asyncio.gather(self.starting, return_exceptions=True)
         await asyncio.gather(*(s.close() for s in self.stations.values()))
         self.stations.clear()
-        await self.speaker.close()
+        await asyncio.gather(self.speaker.close(), self.ears.close())

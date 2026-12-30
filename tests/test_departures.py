@@ -82,6 +82,56 @@ class OutTests(unittest.IsolatedAsyncioTestCase):
                                               {"about": "Uzi 4-1", "urgent": False})])
         self.assertEqual(len(self.texts()), 1)
 
+    async def test_asked_by_voice(self):
+        await self.start()
+        asked = []
+
+        class Air:
+            on = True
+            open = staticmethod(lambda *a: None)
+            say = staticmethod(lambda name, mhz, text, **k: asked.append(text))
+        self.e.radio = Air()
+        self.d.towers["Base"] = (251.3,)
+
+        async def said(text):
+            n = len(self.texts())
+            asked.clear()
+            await self.d.on_heard("Base Ground", "Somebody", text)
+            return [t.removeprefix("GROUND: Uzi 4-1, ") for t in self.texts()[n:]]
+        self.assertEqual((await said("uzi four one ready to taxi"), asked), ([], []))     # not to GROUND, as far as it knows
+        (clear,) = await said("ground uzi four one ready to taxi")
+        self.assertTrue(clear.startswith("taxi to runway 09"), clear)
+        self.assertEqual(await said("runway zero niner uzi four one"), [])                # read back
+        self.assertEqual(await said("runway two seven uzi four one"), ["negative, runway 09. Hold short of runway 09."])
+        self.assertEqual(await said("uzi four one say again"), [clear])                   # it's just been spoken to
+        self.assertEqual(await said("uzi four one which runway"), ["runway 09, wind 090 at 10."])
+        self.assertEqual(await said("uzi [unk] lost nine"), [])                           # chatter
+        self.assertEqual(await said("ground uzi four one radio check"), ["loud and clear."])
+        self.assertEqual(await said("ground [unk] uzi four one"), ["say again?"])
+        # Without a callsign, or with nobody's.
+        for text in ("ground say again", "ground colt one one ready to taxi"):
+            self.assertEqual(await said(text), [])
+            self.assertIn(asked[0], dp.WHO)
+        was = asked[0]
+        self.assertEqual(await said("four two four"), [])                                 # still no callsign
+        self.assertIn(asked[0], set(dp.WHO) - {was})
+        (text,) = await said("uzi four one")                                              # that's who: it's what they asked for
+        self.assertTrue(text.startswith("taxi to runway 09"), text)
+        self.assertEqual(await said("ground uzi four one"), ["go ahead."])
+        self.d.jets["Uzi 4-1"].spoken_at = -1e9
+        self.assertEqual(await said("uzi four one"), [])                                  # nobody's asked them now
+        for text in ("say again", "copy", "ground copy", "runway two seven"):
+            self.assertEqual((await said(text), asked), ([], []), text)
+
+    async def test_whose_call_it_is(self):
+        await self.start(seats=("Uzi 4-1", "Uzi 4-2"))
+        unit = lambda *a: getattr(self.d._called(*a), "unit", None)
+        self.assertEqual(unit("Base", "Uzi 4-2"), "Uzi 4-2")
+        for a in (("Base", "Uzi 4"), ("Base", ""), ("Base", "Uzi 4-3"), ("Elsewhere", "Uzi 4-1")):
+            self.assertIsNone(unit(*a), a)
+        del self.d.jets["Uzi 4-2"]
+        self.assertEqual(unit("Base", "Uzi 4"), "Uzi 4-1")
+
     async def test_the_menu_asks(self):
         await self.start()
         asked = []

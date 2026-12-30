@@ -11,6 +11,8 @@ from pathlib import Path
 from unittest import mock
 
 from campaign import radio as rd
+from campaign.calls import WORDS, parse
+from campaign.flight_spawn import CALLSIGN_NAMES
 from campaign.radio import CampaignRadio, Station, spoken
 from campaign.settings import SettingsError, server_config
 from campaign.srs import Radio, SrsClient, VoicePacket
@@ -60,6 +62,7 @@ class FakeClient:
 
     def __init__(self, host, port, name, coalition, radios, on_voice):
         self.guid, self.on_voice, self.connected = GUID, on_voice, False
+        self.clients = {"x" * 22: {"Name": "Viper Pilot"}}
 
     async def connect(self, timeout):
         if not FakeClient.there:
@@ -108,6 +111,23 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.2)
         self.assertEqual(FakeClient.sent, ["hello"])
 
+    async def test_a_transmission_is_handed_over_when_it_ends(self):
+        await asyncio.sleep(0.02)
+        got = []
+
+        async def heard(*a):
+            got.append(a)
+        self.s.on_heard = heard
+        with mock.patch.object(rd, "END_GAP_S", 0.05):
+            for _ in range(3):                       # a click
+                self.s.client.on_voice(self.packet(251e6), time.perf_counter())
+            await asyncio.sleep(0.25)
+            self.assertEqual(got, [])
+            for hz in [251e6] * 10 + [252e6]:
+                self.s.client.on_voice(self.packet(hz), time.perf_counter())
+            await asyncio.sleep(0.25)
+        self.assertEqual(got, [("Base Ground", "Viper Pilot", [b"x"] * 10)])
+
     async def test_other_frequencies_dont_matter(self):
         await asyncio.sleep(0.02)
         self.s.client.on_voice(self.packet(252e6), time.perf_counter())
@@ -130,6 +150,23 @@ class StationTests(unittest.IsolatedAsyncioTestCase):
         self.s.say("there now")
         await asyncio.sleep(0.1)
         self.assertEqual(FakeClient.sent, ["there now"])
+
+
+class CallTests(unittest.TestCase):
+    def test_what_they_ask(self):
+        for text, want in {
+            "ground pontiac six one ready to taxi": (True, "taxi", "Pontiac 6-1", ()), "ground request taxi": (True, "taxi", "", ()),
+            "ground say again": (True, "again", "", ()), "repeat taxi instructions": (False, "again", "", ()),
+            "ground which runway": (True, "runway", "", ()), "ground where am i going": (True, "lost", "", ()), "ground i [unk] lost": (True, "lost", "", ()),
+            "ground uzi four one radio check": (True, "check", "Uzi 4-1", ()), "copy": (False, "ack", "", ()), "uzi four one ready": (False, "ready", "Uzi 4-1", ()),
+            "taxi to runway two seven cross runway one five three three uzi four": (False, "ack", "Uzi 4", (27, 15, 33)),
+            "ground [unk]": (True, "", "", ())}.items():
+            c = parse(text)
+            self.assertEqual((c.ground, c.ask, c.callsign, c.runways), want, text)
+
+    def test_its_words_are_all_heard(self):
+        for name in CALLSIGN_NAMES:
+            self.assertIn(name.lower(), WORDS)
 
 
 class SpeakerTests(unittest.IsolatedAsyncioTestCase):
@@ -176,6 +213,15 @@ class RealTests(unittest.IsolatedAsyncioTestCase):
                 self.assertGreater(len(heard[251.3]), 30)
                 self.assertEqual([p.audio for _, p in heard[251.3]], [p.audio for _, p in heard[118.6]])
                 self.assertEqual(heard[252.0], [])
+                said = []
+
+                async def on_heard(*a):
+                    said.append(a)
+                r.words, r.on_heard = WORDS, on_heard
+                await r.ears.start()
+                await clients[0].transmit(await r.speaker.frames(spoken("Ground, Pontiac 6-1, ready to taxi.")))
+                await asyncio.sleep(1.5)
+                self.assertEqual(said, [("Ramat David Ground", "Campaign", "ground pontiac six one ready to taxi")])
                 print(f"first word after {heard[251.3][0][0] - asked:.2f} s; {len(heard[251.3])} packets")
             finally:
                 await r.close()

@@ -3103,3 +3103,16 @@ Setup: [GROUND's voice](server.md#grounds-voice). Tried without DCS (2026-12-29)
 **First try (2026-12-29, Ramat David, A-10C):** GROUND transmitted, but the jet had DCS's own presets: only types in the base mission (Viper, Hornet) got the campaign's.
 Every type gets them now (`data/radios.json`). **Look for:** in a mission built after a Commit, the kneeboard's COMMS channels in the A-10C's ARC-210 and ARC-164 (there
 with FLIGHT and PACKAGE swapped), the ARC-186 as DCS has it; then the same in the other types.
+
+### Asking by voice
+
+GROUND's voice was heard in DCS (2026-12-29). Listening was tried without DCS: 52 of 52 calls right in four made-up voices, and one through the real SRS server.
+
+1. Restart the campaign server. **Look for:** `RADIO the ears: ready` (40 MB the first time).
+2. On the tower's frequency: "Ground, <callsign>, radio check". **Look for:** "loud and clear"; in the log `GROUND hears <you> (<your jet>)` and the words.
+3. "Ground, <callsign>, ready to taxi"; then without "Ground": "<callsign>, say again"; "<callsign>, which runway".
+   Then "Ground, say again" without the callsign. **Look for:** "who's calling?"; answer with only the callsign, and it says again.
+4. Read back a wrong runway, with your callsign. **Look for:** "negative, runway ...". The right one, or "copy": nothing.
+5. Talk about something else without "Ground", a minute after it last spoke. **Look for:** no answer, and `not to it` in the log.
+
+Send the `GROUND hears` lines: they show what it makes of a real voice.

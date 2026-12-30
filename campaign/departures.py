@@ -10,16 +10,18 @@ The way home (campaign/arrivals.py) the other way round, for each player's jet o
 
 The runway and the way are the kneeboard's taxi page's (campaign/taxi_brief.py). ``request`` is what a player can ask, whichever way they
 ask it (``ASKS``). With SRS ([server] srs) it's
-said on the airfield's tower frequency too (campaign/radio.py). DCS's own tower has nothing to do with any of this, and the AI's jets taxi as DCS has them.
+said on the airfield's tower frequency too (campaign/radio.py), and players can ask it there in their own words (campaign/calls.py). DCS's own tower has nothing to do with any of this, and the AI's jets taxi as DCS has them.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
+import random
+import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from . import navaids
+from . import calls, navaids
 from .arrivals import AGAIN_S, ASTRAY_M, AT_FIELD_M, CLEAR_M, GONE_TICKS, SLOW_MS, directions, feet, length, rest_of
 from .arrivals import _d, _off
 from .bridge import BridgeError
@@ -39,6 +41,9 @@ AT_HOLD_M = 40.0           # this near the hold short point is there
 KEY = "ground:"            # the menu's keys: this, what's asked, and the jet's name
 ASKS = {"taxi": "Ready to taxi", "again": "Say again", "runway": "Which runway?", "lost": "Where do I go from here?"}
 WAY_TEXT_S, SHORT_TEXT_S = 40, 20
+WHO = ("Station calling Ground, who's calling?", "Station calling Ground, say your callsign.", "Last caller, who was that?",
+       "Calling Ground, say again your callsign.", "Aircraft calling Ground, identify yourself.", "Ground here, who am I talking to?")
+TALKING_S = 40.0           # what a player says with their callsign this soon after GROUND spoke to them is to GROUND, "Ground" or not
 
 
 @dataclass
@@ -58,6 +63,7 @@ class Departure:
     way_at: float = 0.0                # when it was given
     told_to: float = 0.0               # what's left of the way after the last turn told of
     missing: int = 0
+    spoken_at: float = -1e9            # when GROUND last spoke to it (time.monotonic)
 
 
 class Departures:
@@ -67,8 +73,12 @@ class Departures:
         self.e, self.rides, self.home = engine, rides, home    # home: campaign/arrivals.py, whose the jets are once they've landed
         self.jets: dict[str, Departure] = {}
         self.gone: set[str] = set()                            # they've taken off
+        self.unknown: dict[tuple[str, str], tuple[str, float]] = {}    # (station, who in SRS) -> what they asked without a callsign, and when
+        self.who = ""                                          # how it last asked who's calling
         self.menus: dict[str, tuple[str, ...]] = {}            # group -> the jets in its menu
         self.towers: dict[str, tuple[float, ...]] = {}         # airbase -> GROUND's frequencies (MHz): its tower's
+        if self._radio() is not None:
+            self._radio().words, self._radio().on_heard = calls.WORDS, self.on_heard
 
     @property
     def st(self) -> Any:
@@ -77,7 +87,7 @@ class Departures:
     # ---------- inputs ----------
 
     def on_mission(self) -> None:
-        self.jets, self.gone, self.menus = {}, set(), {}
+        self.jets, self.gone, self.menus, self.unknown = {}, set(), {}, {}
 
     def on_event(self, data: dict[str, Any]) -> None:
         kind, name = data.get("kind"), str((data.get("unit") or {}).get("name") or "")
@@ -159,6 +169,53 @@ class Departures:
             await self._clear(d)
         else:                          # ready to taxi; lost; or there was nothing to say again
             await self._plan(d)
+
+    async def on_heard(self, station: str, who: str, text: str) -> None:
+        """What a player (``who``, in SRS) says on GROUND's frequency. The callsign they give says which jet it's about: there can be many
+        on it. Without one GROUND asks who's calling, and the callsign alone is enough of an answer. Without "Ground" it's to somebody
+        else, unless GROUND has just spoken to them and all of it was words it knows."""
+        call, airbase = calls.parse(text), station.removesuffix(" Ground")
+        d = self._called(airbase, call.callsign)
+        now, (asked, asked_at) = time.monotonic(), self.unknown.get((station, who), ("", -1e9))
+        answers = now - asked_at < TALKING_S            # they've been asked who they are
+        recent = answers or d is not None and now - d.spoken_at < TALKING_S
+        to_us = call.ground or recent and "[unk]" not in text
+        ask = call.ask or (asked if answers else "")
+        log.info("GROUND hears %s (%s): %r: %s", who or "somebody", d.unit if d else "no jet's callsign", text, (ask or "unclear") if to_us else "not to it")
+        if not to_us:
+            return
+        if d is None:
+            if self._radio() is not None and ask != "ack":
+                self.unknown[(station, who)] = (ask, now)
+                self.who = random.choice([w for w in WHO if w != self.who])    # not the same twice running
+                self._radio().say(station, await self._tower(airbase), self.who, about=f"who {who}")
+            return
+        self.unknown.pop((station, who), None)
+        if ask == "check":
+            await self._say(d, "loud and clear.", SHORT_TEXT_S)
+        elif ask == "ready":
+            await self.request(d.unit, "again" if d.phase == "hold" else "taxi")
+        elif ask in ASKS:
+            await self.request(d.unit, ask)
+        elif ask == "ack":
+            if self._wrong(d, call.runways):
+                await self._say(d, f"negative, runway {d.runway.name}. Hold short of runway {d.runway.name}.", SHORT_TEXT_S, urgent=True)
+        else:
+            await self._say(d, "say again?" if "[unk]" in text else "go ahead.", SHORT_TEXT_S)
+
+    def _called(self, airbase: str, callsign: str) -> Departure | None:
+        """The jet there with the callsign; "Uzi 4" does while only one of that flight's is."""
+        found = [d for d in self.jets.values() if callsign and d.airbase == airbase
+                 and (d.unit == callsign or d.unit.startswith((f"{callsign}-", f"{callsign} ")))]
+        return found[0] if len(found) == 1 else None
+
+    def _wrong(self, d: Departure, said: tuple[int, ...]) -> bool:
+        """They read back a runway that isn't theirs, nor one on their way."""
+        if d.runway is None or not said:
+            return False
+        ours = int(d.runway.name[:2])
+        ways = {int(n[:2]) for c in (d.out.crosses if d.out is not None else []) for n in c.name.split("/")}
+        return ours not in said and any(n not in ways for n in said)
 
     async def _net(self, d: Departure) -> Any:
         return (await self.rides.base_at(d.airbase)).net
@@ -253,6 +310,7 @@ class Departures:
         more = flight and f is not None and sum(o.flight_id == d.flight_id for o in self.jets.values()) > 1
         who = f"{f.callsign} flight" if more else d.unit
         await self._call("message", {"audience": f"group:{d.group}", "duration": seconds, "text": f"GROUND: {who}, {text}"})
+        d.spoken_at = time.monotonic()
         if self._radio() is not None:
             self._radio().say(f"{d.airbase} Ground", await self._tower(d.airbase), f"{who}, Ground. {text[:1].upper()}{text[1:]}",
                               about=d.unit, urgent=urgent)

@@ -298,17 +298,36 @@ The runway is the one on the kneeboard's taxi page. A jet joins it where a taxiw
 #### GROUND's voice
 
 With `srs` set, GROUND also says it on the airfield's **tower frequency** (UHF and VHF, on the kneeboard, and the jet's TOWER preset), over
-[SRS](http://dcssimpleradio.com). The text stays, so nobody needs SRS. Asking is still by the F10 menu: it doesn't listen yet.
+[SRS](http://dcssimpleradio.com). The text and the F10 menu stay, so nobody needs SRS.
 
 1. Run an SRS server, as for any DCS server. The campaign is one more client of it, with the protocol of SRS 2.3.8.2.
 2. In `config/campaign.toml`: `srs = "127.0.0.1"` if it's on this PC, else its address; `:5003` after it if it isn't on port 5002.
-3. Start the campaign server. The first time, `uv` downloads a Python 3.14 or older, [Piper](https://github.com/OHF-Voice/piper1-gpl) and the voice (60 MB); it's ready
-   when the log says `RADIO the voice is ready`.
+3. Start the campaign server. The first time, `uv` downloads a Python 3.14 or older, [Piper](https://github.com/OHF-Voice/piper1-gpl) the voice (60 MB) and [Vosk](https://alphacephei.com/vosk)
+   with its model (40 MB). They're ready when the log says `RADIO the voice ...: ready` and `RADIO the ears: ready`.
 
 "Ramat David Ground" is in SRS's client list from when the first player gets into a jet there. It waits for a gap when somebody's talking (12 s at most), says
 urgent things first (a jet that's astray), and leaves out what's out of date. If SRS or the voice isn't there, the log says so once (`RADIO`), and it's tried again
 every 30 s. The words are made on this PC, about 0.3 s for a long clearance on two processor threads (`campaign/srs/speaker.py`, a program of its own: Piper
-doesn't run on the campaign's Python yet). No sound is kept. DCS's own tower is on the same frequency, but only in DCS's own radio, when somebody calls it.
+doesn't run on the campaign's Python yet). No sound is kept.
+
+**Asking by voice**, on the same frequency, with "Ground" and your callsign in every call: there can be many players on it, and the callsign says whose jet
+it's about ("Pontiac six" is enough while only one of that flight is there). Without one Ground asks who's calling (in one of a few ways); your
+callsign alone is enough of an answer, and it does what you first asked.
+
+| Say | Ground |
+|---|---|
+| "Ground, Pontiac six one, ready to taxi" / "request taxi" | the clearance |
+| "Ground, Pontiac six one, say again" / "repeat taxi instructions" | what's left of it |
+| "Ground, Pontiac six one, which runway?" | the runway and the wind |
+| "Ground, Pontiac six one, I'm lost" / "where am I going?" | the way from where you are |
+| "Ground, Pontiac six one, radio check" | "loud and clear" |
+| "Copy", "wilco", or a readback, with your callsign | nothing, unless you read back a runway that isn't yours: then the right one |
+
+For 40 s after Ground has spoken to you, you can leave out "Ground", but not your callsign. Without it, anything else on the frequency is ignored; with it, what it can't make
+out gets "say again?". The log has each call as `GROUND hears`. Players' speech is made into text on the server's PC (`campaign/srs/listener.py`,
+about 50 ms a call, only the words in `campaign/calls.py`); neither the sound nor anything else leaves it, but the text of it is in the log.
+
+DCS's own tower is on the same frequency, but only in DCS's own radio, when somebody calls it.
 
 ### Home again
 
