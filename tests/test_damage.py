@@ -85,7 +85,7 @@ class BridgeWar(unittest.TestCase):
         self.assertNotIn("br1", [t.target_id for t in self.planner.bridge_tasks(Side.BLUE)])
 
     def test_a_bridge_down_is_on_the_war_map(self):
-        from campaign.warmap import Picture
+        from campaign.picture import Picture
         self.drop()
         pic = Picture(self.s.state, self.s.theater, Side.BLUE)
         pic.build()
@@ -94,7 +94,7 @@ class BridgeWar(unittest.TestCase):
         self.assertIn("repaired in about 48 h", b[0]["info"])
 
     def test_an_enemy_bridge_we_hit_is_on_the_map_as_we_believe_it(self):
-        from campaign.warmap import Picture
+        from campaign.picture import Picture
 
         def shown(**kw):
             pic = Picture(self.s.state, self.s.theater, Side.BLUE, intel=self.intel, **kw)
@@ -143,14 +143,14 @@ class DamageInDcs(unittest.IsolatedAsyncioTestCase):
             o.owner = Side.RED
         hits = []
         intel = SimpleNamespace(hit=lambda side, oid: hits.append((side, oid, dict(self.e.state.objectives[oid].feature_damage))))
-        self.e.warmap = SimpleNamespace(side=Side.BLUE, god_view=False, intel=intel)
+        self.e.roster = SimpleNamespace(side=Side.BLUE, god_view=False, intel=intel)
         self.d.on_event({"kind": "scenery_destroyed", "object": {"name": "777"}})
         self.assertEqual(self.news, [])
         self.assertEqual(hits, [(Side.BLUE, "br1", {})])       # the result's unknown, from before the damage
-        self.e.warmap.god_view = True
+        self.e.roster.god_view = True
         self.d.on_event({"kind": "scenery_destroyed", "object": {"name": "1"}})
         self.assertEqual(self.news, ["Fac: 50% destroyed"])
-        self.e.warmap.god_view = False
+        self.e.roster.god_view = False
         self.e.state.objectives["fac"].owner = Side.BLUE       # ours: we know
         self.d.on_event({"kind": "scenery_destroyed", "object": {"name": "2"}})
         self.assertEqual(self.news[1:], ["Fac: 100% destroyed"])
@@ -259,7 +259,7 @@ class DamageInDcs(unittest.IsolatedAsyncioTestCase):
         def strike(side, target, fid, callsign):
             seen.append((side, target, fid, dict(os_.feature_damage)))
             return SimpleNamespace(hits=False)
-        self.e.warmap = SimpleNamespace(intel=SimpleNamespace(strike=strike))
+        self.e.roster = SimpleNamespace(intel=SimpleNamespace(strike=strike))
         self.e.state.flights["f1"] = SimpleNamespace(id="f1", squadron_id="hogs", callsign="Enfield 1")
         self.e.state.squadrons["hogs"] = SimpleNamespace(side=Side.BLUE)
         bomb(0, 0, shooter={"name": "fl:f1#1", "player": "Viper"})

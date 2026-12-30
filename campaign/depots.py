@@ -327,7 +327,7 @@ class Depots:
         name = str((data.get("victim") or {}).get("name") or "")
         yard = self.yard_of(name)
         killer = parse_dcs_name((data.get("killer") or {}).get("name"))
-        intel = getattr(getattr(self.e, "warmap", None), "intel", None)
+        intel = getattr(getattr(self.e, "roster", None), "intel", None)
         if yard is None or killer is None or killer.prefix != PREFIX_FLIGHT or intel is None:
             return
         f = self.st.flights.get(killer.model_id)

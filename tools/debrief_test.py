@@ -127,7 +127,7 @@ class DebriefTest(DamageTest):
             return self.say("you didn't get into the briefing room (see the log)", ok=False)
         up = await self.until(lambda: pids <= self.opened, OPEN_S)
         self.say("the debrief window is open in the briefing room: choose an answer and file it" if up else
-                 "the debrief window didn't open (client script 50?)", up)
+                 "the debrief window didn't open (client script 56?)", up)
         for n, d in enumerate(sorties):
             if not await self.until(lambda: all(p.filed is not None for p in d.pilots.values()), FILE_S):
                 return self.say(f"{d.callsign}'s debrief wasn't filed", ok=False)

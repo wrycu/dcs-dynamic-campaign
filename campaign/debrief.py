@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import math
+import textwrap
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable
 
@@ -27,7 +28,8 @@ from .seats import seat_name
 
 log = logging.getLogger(__name__)
 
-DEBRIEF_VERSION = 40      # the client script's first version with this form
+DEBRIEF_VERSION = 56      # the client script's first version that gets this form by itself (campaignDebrief)
+PAGE_LINES, PAGE_CHARS = 18, 74   # the window with what's been filed
 KEPT = 50                 # debriefs kept
 SITE_FIND_M = 5_000       # a SEAD flight's site: the enemy SAM site this close to its waypoint
 BOUNCE_S = 60             # a "landing" this soon after an air start isn't one (DCS sends them)
@@ -231,7 +233,7 @@ class Debriefs:
         log.info("DEBRIEF %s-%d (%s) %s: debrief waiting", d.callsign, p.seat, p.name, how)
         if not p.told:
             p.told = True
-            self.tell(p.ucid, f"{d.callsign}: debrief waiting (also on the war map's Debrief tab)")
+            self.tell(p.ucid, f"{d.callsign}: debrief waiting (also on the briefing room's UTILITY tab)")
 
     def targets(self, f: Flight, side: Side) -> list[Target]:
         """What it was sent to attack. A battle's enemies (CAS) are no one target intel knows."""
@@ -266,7 +268,7 @@ class Debriefs:
         return [(d, p) for d in self.all if d.targets for p in d.pilots.values() if ucid and p.ucid == ucid and p.waiting]
 
     def form(self, ucid: str | None) -> dict[str, Any] | None:
-        """The war map's form for the player's first debrief to file (the client script's ``spec.debrief``)."""
+        """The form for the player's first debrief to file (the client script's ``campaignDebrief``)."""
         todo = self.waiting(ucid)
         if not todo:
             return None
@@ -279,6 +281,21 @@ class Debriefs:
         return {"id": d.flight_id, "waiting": len(todo), "head": head, "targets": [
             {"ask": f"{t.name}: {ASK.get(t.kind, ASK_VEHICLES)}",
              "answers": [*ANSWERS.get(t.kind, ANSWERS_AMOUNT), "Can't tell"]} for t in d.targets]}
+
+    def page(self, side: Side, n: int = 0) -> dict[str, Any]:
+        """The window with the side's filed reports (``campaignWindow``'s spec), at page ``n``. Always as many
+        lines, so its buttons stay where they are."""
+        lines = [x for ln in self.reports(side) or ["Nobody has filed one yet"]
+                 for x in (textwrap.wrap(ln, PAGE_CHARS, subsequent_indent="    ") or [""])]
+        pages = [lines[i:i + PAGE_LINES] for i in range(0, len(lines), PAGE_LINES)]
+        n = min(n, len(pages) - 1)
+
+        def button(label: str, k: int) -> dict[str, Any]:
+            ok = 0 <= k < len(pages)
+            return {"label": label, "key": f"reports:{k}" if ok else "", "ok": ok}
+        return {"title": "Debriefs filed" + (f", page {n + 1} of {len(pages)}" if len(pages) > 1 else ""),
+                "lines": pages[n] + [""] * (PAGE_LINES - len(pages[n])), "width": 600, "line_h": 18,
+                "buttons": [button("Newer", n - 1), button("Older", n + 1)]}
 
     def reports(self, side: Side) -> list[str]:
         """The side's filed reports, newest first, as lines."""

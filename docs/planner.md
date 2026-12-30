@@ -50,7 +50,7 @@ to shoot it down.
   Red's 42 aircraft give about 3–4 aircraft an hour. Players' flights come out of the same stock.
 - **The opening (item 59):** the war's start is planned already. Nothing is airborne at the
   start, but the first 3 hours are planned at once, with no 15-minute lead: the first take-offs
-  within minutes, on the war map and joinable from the start. Support goes first: the AWACS and
+  within minutes, in the briefing room and joinable from the start. Support goes first: the AWACS and
   tankers take off at the start, and the side's *H-hour* is when the last of them is on station;
   no package reaches its target before it, while the CAPs go out ahead. The first hour also flies
   more than an ordinary hour (the opening strike, saved up for): 2 more hours' sorties for an
@@ -128,14 +128,14 @@ here; "cautious" or "offensive" elsewhere), so the same planner can play other k
   supply (the depot and the bridges on its roads, 12 h), or knock out some industry. The goal's targets, and
   recon of them, come first, and the whole package goes on one. A supply goal's depot is struck again without
   waiting for the last result: it's restocked faster than that. All by what the side believes. Its
-  players see it on the war map and in the news, history and flight details ("Part of: ...").
+  players see it in the briefing room and in the news, history and flight details ("Part of: ...").
   Measured offline (Southern Syria, 8 wars, 5 days, before and after): strike sorties about 5 to 22 a day; 21 goals
   done, 2 called off, 1 taken by the army; blue lost about 13 aircraft against 12, red 25 against 15; ground
   held the same. The cost: a CAP over the front 60-70% of the time (80%), an AWACS escorted about half (95%).
 - **Flights** are 2-ships (strikes up to 4), from a squadron with the role and ready aircraft, at
   the squadron's base. Each gets its flight number when it's planned (`Flight.number`): blue a
   callsign of its own among the side's flights still planned or flying (Enfield 1 to Pontiac 9),
-  red a numeric one. The flight is called by it everywhere (status, news, the war map) and its
+  red a numeric one. The flight is called by it everywhere (status, news, the briefing room) and its
   units in DCS have it: Uzi 4 flies as Uzi 4-1 and 4-2 ([air](air.md)).
 - **Route:** takeoff, climb point, an ingress point (IP) 15–20 nm from the target, the target
   with its action (CAS zone, BOMB point, SEAD zone, ORBIT for CAP), an egress point, then land at
@@ -217,8 +217,8 @@ Without this part the AI's sorties change nothing, and the war still stalls.
 - **Flights planned after the rebuild** have no slots until the next one. So at each rebuild the
   planner fixes blue's player-flyable flights for the whole session; the hourly cycle still adds
   AI-only flights and red's.
-- **As built (2026-11-27, `campaign/session.py`; see "The war map" in [server](server.md)):** the
-  players choose on the war map, not an F10 list. The rebuild comes when a flight's lead presses
+- **As built (2026-11-27, `campaign/session.py`; see "The briefing room" in [server](server.md)):** the
+  players choose on the war map (now the briefing room), not an F10 list. The rebuild comes when a flight's lead presses
   **Commit** once everyone has joined (asked 2026-11-27), not at a fixed session start: the mission
   then has a Client group for every committed flight still on the ground. Because the seats are
   known then, a seat nobody took is an AI unit in the same group (the native wingman Run 25 showed

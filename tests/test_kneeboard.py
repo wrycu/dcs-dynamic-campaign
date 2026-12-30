@@ -9,7 +9,7 @@ from campaign import geo, kneeboard, navaids
 from campaign.model import FlightState, Pos, Side, Waypoint
 from campaign.navaids import Airfield, Navaid
 from tests.test_session import SessionTests
-from tests.test_warmap import World
+from tests.test_picture import World
 
 RADIO = """
 	{

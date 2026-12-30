@@ -1,6 +1,6 @@
 """Players' seats in flights, and the times around getting into the jet (campaign/session.py).
 
-Shared by the war map (its buttons) and the session (commit, fly, the deadline).
+Shared by the briefing room (its buttons) and the session (commit, fly, the deadline).
 """
 from __future__ import annotations
 

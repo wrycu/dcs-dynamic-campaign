@@ -5,7 +5,7 @@ import unittest
 from unittest import mock
 
 from campaign.model import FlightState, Side
-from campaign.warmap import Viewer
+from campaign.roster import Viewer
 from tools.damage_test import make
 from tools import debrief_test as dt
 
@@ -57,17 +57,17 @@ class DebriefTestTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([ok for ok, _ in self.said], [None, True, True, True], self.said)
         self.assertIsNone(t.e.debriefs.form("u1"))
         unit = next(p.target_id for p in t.st.packages.values() if p.target_id in t.st.ground_units and p.id.startswith("pkg_blue_debrief"))
-        self.assertEqual(t.e.warmap.intel.believed(Side.BLUE, unit)["vehicles"], 0)
+        self.assertEqual(t.e.roster.intel.believed(Side.BLUE, unit)["vehicles"], 0)
 
     async def test_the_form_is_sent_at_once(self):
         """Not at the next tick: DCS can hold that up for half a minute while it spawns things."""
         e = self.t.e
-        e.warmap.ucids[1], e.warmap.viewers[1] = "u1", Viewer(1, version=50)
-        with mock.patch.object(e.warmap, "hooks_call", mock.AsyncMock()) as hooks:
+        e.roster.ucids[1], e.roster.viewers[1] = "u1", Viewer(1, version=56)
+        with mock.patch.object(e.roster, "hooks_call", mock.AsyncMock()) as hooks:
             self.t.flown({"u1": "Viper"})
             for _ in range(20):
                 await asyncio.sleep(0)
-        specs = [c.args[1]["args"][0] for c in hooks.call_args_list if c.args[1].get("method") == "campaignMap"]
+        specs = [c.args[1]["args"][0] for c in hooks.call_args_list if c.args[1].get("method") == "campaignDebrief"]
         self.assertEqual((specs[-1]["debrief"]["waiting"], specs[-1]["show"]), (2, False))
 
     async def test_it_says_when_the_window_doesnt_open(self):
@@ -75,7 +75,7 @@ class DebriefTestTests(unittest.IsolatedAsyncioTestCase):
             self.t.s.room.inside.add(pid)
         self.t.s.room.enter = enter
         await self.t.seat()
-        self.assertIn((False, "the debrief window didn't open (client script 50?)"), self.said)
+        self.assertIn((False, "the debrief window didn't open (client script 56?)"), self.said)
 
 
 if __name__ == "__main__":

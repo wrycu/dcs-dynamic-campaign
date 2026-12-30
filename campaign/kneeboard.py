@@ -11,8 +11,8 @@ so two flights of one type keep theirs together; the pages themselves only carry
 3. **Route:** take-off, each steerpoint (what it is, magnetic bearing and distance from the last,
    altitude, time; an attack's at ground level), its coordinates, and remarks on where it is.
 4. **Target and threats:** the target, its coordinates, elevation and time on target, the enemy
-   air defence along the route (what blue knows, as the war map shows a selected flight's:
-   campaign/warmap.py), with where it is from the target and its range, and the enemy's fighters:
+   air defence along the route (what blue knows, as the briefing room shows a selected flight's:
+   campaign/picture.py), with where it is from the target and its range, and the enemy's fighters:
    those expected near the route while the flight flies it, and the squadrons that could come up.
 4a. **GPS weapons** (a player Hornet with JSOWs or JDAMs only): each station's pre-planned target
    as the UFC takes it, for the pilot to type in (``gps_aims``: a mission can't preload them).
@@ -41,7 +41,7 @@ from .front_ad import low_places, low_text
 from .ground_spawn import build_ground_spawn
 from .navaids import Airfield
 from .support import Station, station_of, stations, support_flights
-from .warmap import FIGHTER_MISSIONS, KT, Picture, Territory, _dist_to_route, about, hhmm, territory, weather_text
+from .picture import FIGHTER_MISSIONS, KT, Picture, Territory, _dist_to_route, about, hhmm, territory, weather_text
 
 W, H = 768, 1024
 BAND_H = 62                  # the title band
@@ -370,7 +370,7 @@ class Kneeboard:
         self.c = ctx
         self.pic = Picture(ctx.state, ctx.theater, ctx.side, magvar=ctx.magvar, tod_offset=ctx.tod_offset,
                            intel=ctx.intel, god_view=ctx.god_view)
-        self.pic.build()   # the air defence, as the war map knows it (the side's beliefs)
+        self.pic.build()   # the air defence, as the side believes it
         st, th = ctx.state, ctx.theater
         self.own = [th.objectives[o].pos for o, s in st.objectives.items() if s.owner is ctx.side and o in th.objectives]
         self.foe = [th.objectives[o].pos for o, s in st.objectives.items()
@@ -385,7 +385,7 @@ class Kneeboard:
 
     def front_offset(self, p: Pos) -> float:
         """Roughly how far ``p`` is from the front: positive on our side, negative past it (half
-        the difference of the distances to the nearest objective each side holds, as the war map's
+        the difference of the distances to the nearest objective each side holds, as the briefing room's
         territory is drawn)."""
         if not self.own or not self.foe:
             return math.inf
@@ -444,7 +444,7 @@ class Kneeboard:
         return hhmm(t + self.c.tod_offset)
 
     def place(self, p: Pos) -> str:
-        """The nearest town or airbase within PLACE_M (what a pilot finds on a map), else the war map's."""
+        """The nearest town or airbase within PLACE_M (what a pilot finds on a map), else the picture's."""
         best = min((o for o in self.c.theater.objectives.values() if o.type in (ObjectiveType.CITY, ObjectiveType.AIRBASE)),
                    key=lambda o: math.hypot(o.pos.x - p.x, o.pos.y - p.y), default=None)
         if best is not None and math.hypot(best.pos.x - p.x, best.pos.y - p.y) <= PLACE_M:

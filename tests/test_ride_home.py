@@ -5,7 +5,7 @@ from unittest import mock
 
 from campaign import ride as plan_ride, ride_home as rh
 from campaign.model import Pos, Side
-from campaign.warmap import Viewer
+from campaign.roster import Viewer
 from tests import test_rides as tr
 
 
@@ -26,8 +26,8 @@ class RideHomeTests(tr.unittest.IsolatedAsyncioTestCase):
         p = mock.patch.multiple(rh, SETTLE_S=0.01, ROOM_S=0.0, POS_S=0.001, SPAWN_WAIT_S=0.0, CLEAR_S=0.0, FETCH_WAIT_S=0.0, OUT_WAIT_S=0.0)
         p.start()
         self.addCleanup(p.stop)
-        self.e.warmap.viewers[1] = Viewer(1, version=49)
-        self.e.warmap.ucids[1] = "abc"
+        self.e.roster.viewers[1] = Viewer(1, version=49)
+        self.e.roster.ucids[1] = "abc"
         self.s.rides.hellos[1] = 49
         self.s.room.slot = "4"
         self.s.room.send = mock.AsyncMock()
@@ -245,7 +245,7 @@ class RideHomeTests(tr.unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.homes.homes, self.s.rides.rides), ({}, {}))
 
     async def test_an_older_client_script_leaves_the_jet_first(self):
-        self.e.warmap.viewers[1].version = 48
+        self.e.roster.viewers[1].version = 48
         self.ready()
         await self.there()
         self.homes.ask(1)

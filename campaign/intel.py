@@ -44,7 +44,7 @@ from .model import CampaignState, FlightState, GroundRole, GroundUnit, Objective
 log = logging.getLogger(__name__)
 
 NM = 1852.0
-CONTACT_M = 8 * NM         # our formations this close to an enemy one see it (as the war map)
+CONTACT_M = 8 * NM         # our formations this close to an enemy one see it (as picture.py)
 INTEL_CATCHUP_H = 12.0     # a belief goes this long after its last strike or look
 CLAIM_LOW, CLAIM_HIGH = 0.8, 1.8   # a claim is the truth times about this (pilots overclaim)
 PHANTOM_HITS = 0.3         # a strike that killed nothing: the chance its pilots claim hits all the same

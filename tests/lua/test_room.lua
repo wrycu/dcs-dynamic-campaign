@@ -10,7 +10,7 @@ local f = assert(io.open(CLIENT)); local src = f:read("*a"); f:close()
 local a = assert(src:find("-- ---------- Item 41: the briefing room ----------", 1, true))
 local b = assert(src:find("Sim.setUserCallbacks(callbacks)", a, true))
 local events, commands, now, unit, slot = {}, {}, 0, nil, "9"
-local clock, opened, there = 100, 0, true
+local clock, there = 100, true
 local env = setmetatable({
   RPC = { method = {} }, callbacks = { onSimulationStop = function() end },
   os = { clock = function() return clock end }, darkroom = { active = function() return false end },
@@ -26,25 +26,24 @@ local env = setmetatable({
   require = function() return { getEnvTable = function() return { Actions = { iCommandViewCockpitChangeSeat = 1602 } } end } end,
   net = { get_my_player_id = function() return 1 end, get_player_info = function() return slot end },
 }, { __index = _G })
-env.callbacks.onSimulationFrame = function()   -- as auto_open_map
-  if env.auto_open and clock >= env.auto_open then env.auto_open = nil; opened = opened + 1 end
-end
+env.callbacks.onSimulationFrame = function() end
 setfenv(assert(loadstring(src:sub(a, b - 1))), env)()
 env.RPC.method.campaignRoom(1, dofile(MESSAGE))
 for _, e in ipairs(events) do error("client: " .. e) end
 
--- Joining blue: the room asked for, once a mission, and the map only if that comes to nothing.
-local function join(wait)
-  env.auto_open = clock
-  env.callbacks.onSimulationFrame()
-  clock = clock + wait
-  env.callbacks.onSimulationFrame()
+-- Joining blue: a place in the room asked for, once a mission; after that only said that they're back.
+local function join()
+  env.ask_at = clock + 1
+  env.callbacks.onSimulationFrame(); assert(env.ask_at, "too soon")
+  clock = clock + 1
+  for _ = 1, 3 do env.callbacks.onSimulationFrame() end
+  return table.remove(events, 1)
 end
-join(19); assert(#events == 1 and events[1] == "room: joined" and opened == 0, "asked: " .. #events .. " " .. opened)
-clock = clock + 2; env.callbacks.onSimulationFrame(); assert(opened == 1, "the map after all")
-join(0); assert(#events == 1 and opened == 2, "back in spectators: the map, as before")
+assert(join() == "room: joined")
+assert(join() == "room: spectating")
 env.callbacks.onSimulationStop(); there = false
-join(0); assert(#events == 1 and opened == 3, "no room in this mission: the map at once")
+assert(join() == "room: no room")
+assert(#events == 0, "once each time")
 events = {}
 
 -- In the room it leaves the seat alone: DCS doesn't change it in multiplayer (tools/room_install.py).

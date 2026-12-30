@@ -4,12 +4,12 @@ import unittest
 
 from campaign import intel as intel_mod
 from campaign.air_war import AirWar
-from campaign import warmap
+from campaign import picture
 from campaign.intel import Intel
-from campaign.warmap import Picture
+from campaign.picture import Picture
 from campaign.model import FlightState, GroundRole, Pos, Side
 from campaign.settings import server_config
-from tests.test_warmap import World, infos
+from tests.test_picture import World, infos
 
 SA6 = {"Kub 2P25 ln": 4, "Kub 1S91 str": 1, "ZSU-23-4 Shilka": 2}
 
@@ -189,7 +189,7 @@ class IntelTests(unittest.TestCase):
 
 
 class MapTests(unittest.TestCase):
-    """Step 3: the war map draws what the side believes (god view: the truth)."""
+    """Step 3: the picture draws what the side believes (god view: the truth)."""
 
     def setUp(self):
         self.w = World()
@@ -229,7 +229,7 @@ class MapTests(unittest.TestCase):
         icon, ring = self.site_objects(self.picture())
         self.assertEqual(icon["label"], "SA-6")
         self.assertIn("Believed destroyed\nBDA 02:35, 3 h old (recon): destroyed", icon["info"])
-        self.assertEqual((ring["style"], ring["color"], ring["r"]), ("dot", warmap.GREY, round(icon_range(self.site))))
+        self.assertEqual((ring["style"], ring["color"], ring["r"]), ("dot", picture.GREY, round(icon_range(self.site))))
         pic = Picture(self.w.state, self.w.theater, Side.BLUE, intel=self.intel)
         pic.build()
         self.assertEqual(pic.enemy_ad, [])
@@ -245,7 +245,7 @@ class MapTests(unittest.TestCase):
     def test_god_view_draws_the_truth_with_the_belief_in_the_info(self):
         self.kill_the_site()
         spec = self.picture(god_view=True)
-        self.assertIn("GOD VIEW", spec["panel"][0])
+        self.assertIn("GOD VIEW", spec["status"][0])
         self.assertFalse([o for o in spec["objects"] if o["kind"] == "icon" and o["sym"].startswith("sam")])   # dead
         self.site.composition = dict(SA6)    # alive after all
         icon, ring = self.site_objects(self.picture(god_view=True))
@@ -278,7 +278,7 @@ class MapTests(unittest.TestCase):
         self.assertIn("Enemy armour\nabout 30 vehicles\nStruck 02:05 (Colt 4): result unknown", text)
         self.intel.looked(Side.BLUE, "red_tanks", "recon")
         icon = next(o for o in self.picture()["objects"] if o.get("sym") == "tank")
-        self.assertEqual(icon["color"], warmap.GREY)
+        self.assertEqual(icon["color"], picture.GREY)
         self.assertIn("Believed destroyed", icon["info"])
         self.assertNotIn("label", icon)
 
@@ -318,7 +318,7 @@ class MapTests(unittest.TestCase):
         self.intel.strike(Side.BLUE, "red_tanks", "dead1", "Colt 4")
         tanks.composition["T-72B"] = 12
         self.intel.looked(Side.BLUE, "red_tanks", "recon", by="Dodge 6")
-        button = next(b for b in self.picture()["flights"] if b["select"] == "f:bai2")
+        button = next(o for o in self.picture()["objects"] if o.get("select") == "f:bai2")
         self.assertIn("Target: BDA 02:05, 1 min old (recon): 12 vehicles", button["info"])
 
     def test_god_view_setting(self):
@@ -329,7 +329,7 @@ class MapTests(unittest.TestCase):
 
 
 def icon_range(u):
-    return max(warmap.THREAT_RANGE_M.get(t, 0.0) for t in u.composition)
+    return max(picture.THREAT_RANGE_M.get(t, 0.0) for t in u.composition)
 
 
 if __name__ == "__main__":

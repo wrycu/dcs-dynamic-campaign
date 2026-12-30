@@ -16,21 +16,19 @@ else. Without it, players join through the normal slot list.
 RPC methods (server -> this client):
   campaignJoin(spawn)   spawn = the slot screen's fields; pylon_list = [{num, CLSID}] (JSON can't
                         carry sparse numeric keys). userId, nickName and coalition are filled in here.
-  campaignEnter()       net.spawn_player() only: enter a slot the server already gave us (the war
-                        map's Fly button; the map closes).
+  campaignEnter()       net.spawn_player() only: enter a slot the server already gave us (Fly).
   campaignWindow(spec)  show a campaign window (dxgui): spec = { title, lines = [..],
                         buttons = [{key, label, ok}], width, line_h }. Ctrl+Shift+F9 shows or hides it.
-                        Version 42: over the war map; the campaign's history (campaign/history.py).
+                        Version 42: the campaign's history (campaign/history.py).
                         Version 43: the pilot records (campaign/pilots.py).
   campaignWeb(arg)      open a web page in DCS (its Chromium widget): arg = { html =, mode = mount|data|stock }
                         or { url = }.
   campaignRide(spec), campaignRidePos(p), campaignRideEye(eye), campaignRideStop(why)
                         P22: the camera rides in a vehicle the server drives to the jet (see ride_frame).
   campaignRideSoon(s)   version 25: a ride is coming for this player in the next s seconds (0: not):
-                        the map doesn't open by itself meanwhile (Run 34: it opened before the ride).
-  campaignMap(spec)     show the war map (proof P21): a native window with the Mission Editor's map widget,
-                        the server's symbols on it and a side panel. Ctrl+Shift+F8 shows or hides it. See
-                        open_map for the spec.
+                        the debrief window doesn't open by itself meanwhile.
+  campaignDebrief(spec) version 56: the player's debrief form, spec = { debrief =, show = true to open it now }
+                        (see new_debrief)
   campaignNotice(n)     version 33 (backlog item 52, message traffic): a notice at the top of the screen
                         for n.duration seconds, at most NOTICES at once: n = { precedence, station,
                         header, text, duration }
@@ -39,16 +37,14 @@ RPC methods (server -> this client):
   campaignPhoto(spec)   version 37, the host only (backlog item 50, the darkroom): take pictures of
                         targets with DCS's free camera and its own screenshot; see photo_tick
   campaignRoom(m)       version 44 (item 41, the briefing room): what the room's screen shows, written to the
-                        files it reads (campaign/room.py; see room below). Version 45: the first time in a mission the map
-                        would open by itself, the server's asked for a place in the room instead
+                        files it reads (campaign/room.py; see room below). Version 45: on joining blue, the
+                        server's asked for a place in the room
 This client -> server:
   campaignClientHello(version, modules)   on each mission load, so the server knows the script is here;
                         modules (version 31): this PC's Mods/aircraft folders, comma separated.
   campaignClick(key)             a window button (or a page's edQuery "click") was pressed.
   campaignWebEvent(stage, detail)  how the window and web page got on (window, open, created,
-                                   loaded, mount_failed), and the map (map, map_click; version 33:
-                                   map_read when the map comes on screen: its traffic is seen;
-                                   version 36: map_hidden when it's shut).
+                                   loaded, mount_failed); also "debrief", "ride", "room", "photo".
 
 On a server hosted from a player's DCS (MULTIPLAYER > New server), the host is a player too: the
 campaign Hooks and this script then run in the same Lua state, and calls between them skip the
@@ -57,7 +53,7 @@ network (DCS can't send RPC to itself).
 Lua 5.1 (DCS).
 ]]
 
-local VERSION = 55
+local VERSION = 56
 
 local function log_info(msg) log.write("CAMPAIGN-CLIENT", log.INFO, msg) end
 local function log_error(msg) log.write("CAMPAIGN-CLIENT", log.ERROR, msg) end
@@ -82,7 +78,6 @@ end
 -- (Its UI modules, e.g. MultiplayerSelectRole, are not loadable from Hooks: Run 14c.)
 -- Run 14c: works for a mission slot the server moved us into (force_player_slot); for a dynamic
 -- slot, DCS logs spawnLocalPlayer but the player is not put in the jet.
-local close_war_map   -- the war map's own close (below): Fly closes it
 local stop_ride      -- P22's ride to the jet (below): getting in ends it
 -- The ride back's own numbers and functions, in one table: this script is near Lua's 200 locals.
 local HOME = { wait_s = 4.0, jumped_m = 300, near_m = 30, again = 3, again_s = 20 }
@@ -93,7 +88,6 @@ local function enter()
   if clear_strip then pcall(clear_strip) end
   net.spawn_player()
   pcall(function() Sim.setViewPause(false) end)
-  if close_war_map then pcall(close_war_map) end
   log_info("entered: net.spawn_player")
 end
 
@@ -124,8 +118,6 @@ end
 -- tables here rather than .dlg files, so the script stays one file.
 
 local HOTKEY = "Ctrl+Shift+F9"   -- shows or hides the campaign window
-local MAP_HOTKEY = "Ctrl+Shift+F8"   -- shows or hides the war map (P21)
-local toggle_map, close_map      -- defined with the map, below
 local FONT = "PTM75F.ttf"        -- the stock in-mission message font (Scripts/UI/GameInfo.dlg)
 local HEADER = 22                -- title bar height
 
@@ -215,8 +207,8 @@ local function set_shown(on)
 end
 
 -- Run 14k: a window hidden with setVisible(false) no longer gets its hotkey. Run 27: neither did
--- one shrunk to 0x0 (the map's hotkey never fired before the map was open). So both hotkeys live
--- on a window of their own, 1x1 in the corner, transparent and without a cursor, that stays
+-- one shrunk to 0x0. So the hotkey lives
+-- on a window of its own, 1x1 in the corner, transparent and without a cursor, that stays
 -- visible from mission load to the end (as the Scratchpad mod keeps its window).
 local function make_hotkey_window()
   if hotkey_window then return end
@@ -232,13 +224,8 @@ local function make_hotkey_window()
     log_info("hotkey " .. HOTKEY)
     if campaign_window then set_shown(not shown) end
   end)
-  hotkey_window:addHotKeyCallback(MAP_HOTKEY, function()
-    log_info("hotkey " .. MAP_HOTKEY)
-    local ok, err = pcall(toggle_map)
-    if not ok then log_error("map hotkey: " .. tostring(err)) end
-  end)
   hotkey_window:setVisible(true)
-  log_info("hotkeys ready: " .. HOTKEY .. " (window), " .. MAP_HOTKEY .. " (map)")
+  log_info("hotkey ready: " .. HOTKEY .. " (window)")
 end
 
 local function show_window(spec, visible)
@@ -374,328 +361,15 @@ function RPC.method.campaignWeb(sender_id, arg)
   if not ok then close_web() end
 end
 
--- ---------- P21: the war map, a native window with the Mission Editor's map widget ----------
--- GUIMapView is the map Instant Action's editor and the in-game DTC manager use: DCS's own terrain
--- map, zoom and pan, the editor's symbols ("user objects", from its classifier) and its drawing
--- layer (lines and filled shapes, as the editor's draw panel makes). The server sends what to show.
---
--- spec = {
---   title, center = { x, y }, scale (metres across, roughly), mode = "map"|"altitude"|"satellite",
---   keep_view = true      redraw without moving the camera (a refresh)
---   show = false          don't open the window: keep the map for the hotkey, or redraw it in
---                         place if it's open (the server's periodic refresh, and the map sent on
---                         joining); default true
---   panel = { "line", ... }   the side panel's text (before version 35)
---   status = { "line", ... }   (version 35) the panel's top: day, time, war speed, weather
---   tabs = { war = { ... }, support = { ... }, log = { ... } }   (version 35) the panel's tabs'
---                         lines (the Flights tab is the flights below); the client wraps them and
---                         shows what fits. log: the traffic, newest first, "*" not yet seen
---   flights_more = "+3 more in the next 3 h"   (version 35) under the flight buttons
---   detail_scale = metres  the view's width (east-west, measured on the map) at which objects with
---                         detail = true are drawn too (version 8: measured, not getScale: Run 27)
---   (version 6) any object can be in layers: detail = true (drawn zoomed in), groups = { "f:1", ... }
---   (drawn while one of those is selected), or both (either); without either it's always drawn.
---   select = "f:1" on an icon or line: clicking it selects that group (clicking nothing clears it).
---   flights = { { label, select, info, fit = { x0, y0, x1, y1 } }, ... }   (version 7) the panel's
---                         flight buttons: one selects its group, moves the view to the box's middle
---                         and zooms out if the box doesn't fit (never in: Run 27)
---                         (version 9) name, tail, takeoff_in = seconds: the label is
---                         "<name>  T-h:mm:ss  <tail>", counted down here on DCS model time
---   flights_none = "..."  what the flights block says when there are none (one line)
---   packages = { ["f:1"] = "pkg_1", ... }   (version 10) each selectable flight's package: the
---                         list marks the selected flight "> " and its package's other flights "+ "
---   joins = { ["f:1"] = { label, key, ok }, ... }   (version 14) the join button while that flight
---                         is selected: pressing it sends campaignClick(key) ("join:f:1", "leave:f:1");
---                         ok = false greys it out (full, taken off)
---   actions = { ["f:1"] = { label, key, ok, opens_in, ready }, ... }   (version 15) the button under
---                         it for a player seated in that flight: Commit ("commit:f:1", the lead) or
---                         Fly ("fly:f:1"). opens_in = seconds: greyed out until then (counted down
---                         on DCS model time, like takeoff_in), then enabled as ready
---   speeds = { options = { 1, 2, 4, ... }, now = 4, why = "..." }   (version 32) the time buttons,
---                         a row above the map modes: pressing one sends campaignClick("speed:<n>");
---                         now is the war's speed (its button shown [4x], not pressable); why, if
---                         not "", is why it can't go faster (the faster buttons greyed out)
---   speed = 4             (version 32) the war's speed: the countdowns (takeoff_in, opens_in) run
---                         that many times faster than DCS model time
---   god = { on = true }   (version 34) the god view button, beside "Back to the front", when the
---                         server lets players toggle it: pressing it sends campaignClick("god");
---                         on: this player's map shows the truth (item 28)
---   objects = {           all positions in mission metres (x north, y east), colours {r, g, b, a} 0..1
---     { kind = "icon", x, y, sym = SYMBOLS key, color, heading (deg), label, info }
---     { kind = "text", x, y, text, color, fill, size, info }                   (drawing layer)
---     { kind = "line", points = { {x, y}, ... }, color, style = LINE_STYLES key, info }
---     { kind = "area", points, color, fill, style, info }                     (drawing layer)
---     { kind = "ring", x, y, r, color, fill, style, info }                    (drawing layer)
--- (Run 26: the editor's own line symbols, RouteLine and ThreatRangeBorder, didn't show; lines and
--- rings are on the drawing layer.)
---   } }
--- Every step reports to the server (campaignWebEvent "map"), so a probe sees how far it got.
-
-local NM = 1852
-local MAP_PANEL_W = 400    -- version 38: wider, for five tabs
-local MAP_FLIGHTS = 8      -- flight buttons in the panel (the server sends as many: PANEL_FLIGHTS)
--- Version 35: the panel's tabs. Its text is wrapped here (the stock font's size at 14 pt, a guess
--- on the safe side) so a tab shows whole lines and stops where its box does.
-local MAP_TABS = { { "flights", "Flights" }, { "war", "War" }, { "support", "Support" }, { "log", "Traffic" },
-                   { "debrief", "Debrief" } }
-local PANEL_CHAR_PX, PANEL_LINE_PX = 8.5, 17
-local map_tab = "flights"  -- the tab shown (kept across maps)
-local map_rows = nil       -- the panel's layout: { x, pw, content_y, content_h, status_h, info_h }
-local MAP_SPEEDS = 7       -- time buttons (1x to 64x)
-local map_speed_row = nil  -- { x, y, w } of the time buttons' row (map_window_table)
-local map_center_row = nil -- { x, y, w, pad } of the "Back to the front" row (and the god view button)
-local AUTO_OPEN_MAP = true -- open the map when this player takes a blue slot (Run 27 ask)
-local SCALE_NICE = { 1, 2, 5, 10, 20, 25, 50, 100, 200, 500 }   -- scale bar lengths, nm
-local SYMBOLS = {
-  tank = "P0091000001", ifv = "P0091000002", sam_long = "P0091000013", sam_medium = "P0091000012",
-  sam_short = "P0091000011", aaa = "P0091000014", fighter = "P0091000024", helo = "P0091000021",
-  awacs = "P0091000056", tanker = "P0091000064", airbase = "AirdromeClass1", plane = "IAG_PLANE",
-  target = "IAG_TARGET",
-  -- version 4: the campaign server's war map
-  apc = "P0091000004", truck = "P0091000005", artillery = "P0091000006", mlrs = "P0091000007",
-  recon = "P0091000003", hq = "P0091000071", depot = "P0091000072", building = "P0091000076",
-  radar = "P0091000036", farp = "P0091000022", attack = "P0091000025", bomber = "P0091000027",
-  transport = "P0091000029", uav = "P0091000023",
-}
-local DRAW_DIR = "./MissionEditor/data/NewMap/images/draw/"
-local LINE_STYLES = {   -- the editor's line styles: texture, and its height (the line's thickness)
-  solid = { "polyline_solid.png", 8 }, solid2 = { "polyline_Solid2.png", 16 }, dash = { "polyline_dash2.png", 16 },
-  dot = { "polyline_dotted2.png", 16 }, boundary = { "polyline_Bound1.png", 32 },
-  boundary2 = { "polyline_Bound2.png", 32 }, triangle = { "polyline_triangle2.png", 32 },
-  wire = { "polyline_wirefence.png", 32 },
-}
-
-local map_window, map_view, map_spec = nil, nil, nil
--- Version 36: the map off the screen, and the server told (it refreshes an open map every
--- map_live_s, a shut one every map_refresh_s).
-local debrief   -- the debrief window (below)
-local function hide_map()
-  if map_window and map_window:getVisible() then
-    map_window:setVisible(false)
-    pcall(function() to_server("campaignWebEvent", "map_hidden", "") end)
-  end
-end
-local map_stale = false    -- map_spec arrived while the window was hidden: draw it when shown
-local map_info = {}        -- "u<id>" / "d<id>" -> what a click on that object shows
-local map_icons = {}       -- { x, y, info } of each icon, for clicks (our own hit test)
-local map_lines = {}       -- { points, info } of each line with info: routes, the front (Run 27:
-                           -- findDrawObjects doesn't find polylines)
-local map_size = nil       -- the screen size the window was built for
-local map_selected = nil   -- the selected group (a flight: its route's air defence is drawn)
-local map_zoomed = false   -- zoomed in past spec.detail_scale: detail objects are drawn
-local map_vw, map_vh = 1, 1  -- the map view's size, pixels
-local map_flights_t = nil  -- DCS model time when map_spec's flights' takeoff_in were counted from
-local map_tick = 0         -- os.clock() of the last countdown update
-local map_next_id = 2000000
-
-local function map_event(stage, detail)
-  log_info("map: " .. stage .. " " .. tostring(detail))
-  to_server("campaignWebEvent", stage, tostring(detail))
-end
-
-local function nid() map_next_id = map_next_id + 1; return map_next_id end
-
-local function col(c, default)
-  c = type(c) == "table" and c or default or { 1, 1, 1, 1 }
-  return { tonumber(c[1]) or 1, tonumber(c[2]) or 1, tonumber(c[3]) or 1, tonumber(c[4]) or 1 }
-end
-
-local function circle(x, y, r, sides)
-  local pts = {}
-  for i = 0, sides do
-    local a = 2 * math.pi * i / sides
-    pts[#pts + 1] = { x = x + r * math.cos(a), y = y + r * math.sin(a) }
-  end
-  return pts
-end
-
-local function pts_of(list)
-  local out = {}
-  for _, p in ipairs(type(list) == "table" and list or {}) do
-    out[#out + 1] = { x = tonumber(p.x or p[1]) or 0, y = tonumber(p.y or p[2]) or 0 }
-  end
-  return out
-end
-
--- Drawing-layer shapes take points relative to their x, y (me_draw_panel.lua).
-local function draw_shape(objectType, pts, o, closed)
-  local style = LINE_STYLES[o.style or "solid"] or LINE_STYLES.solid
-  local ox, oy = pts[1].x, pts[1].y
-  local rel = {}
-  for i, p in ipairs(pts) do rel[i] = { x = p.x - ox, y = p.y - oy } end
-  local data = { objectType = objectType, points = rel, x = ox, y = oy, thickness = style[2],
-                 file = DRAW_DIR .. style[1], color = col(o.color), closed = closed or false }
-  if objectType == "Polygon" then data.fillColor = col(o.fill, { 0, 0, 0, 0 }) end
-  local id = map_view:createDrawObject(data)
-  map_view:addDrawObject(id, true)
-  if o.info then map_info["d" .. tostring(id)] = o.info end
-end
-
-local function visible(o)
-  if o.detail == nil and o.groups == nil then return true end
-  if o.detail and map_zoomed then return true end
-  if map_selected and type(o.groups) == "table" then
-    for _, g in ipairs(o.groups) do if g == map_selected then return true end end
-  end
-  return false
-end
-
-local function draw_objects(objects)
-  local user, counts, failed = {}, {}, {}
-  local function add_user(obj, info)
-    user[#user + 1] = obj
-    if info then map_info["u" .. tostring(obj.id)] = info end
-  end
-  for _, o in ipairs(objects or {}) do
-    if visible(o) then
-      local ok, err = pcall(function()
-        local k = o.kind
-        if k == "icon" then
-          local c = col(o.color)
-          add_user({ classKey = SYMBOLS[o.sym] or o.sym or SYMBOLS.target, id = nid(), x = o.x, y = o.y,
-                     angle = tonumber(o.heading) or 0, color = c }, o.info or o.label)
-          map_icons[#map_icons + 1] = { x = o.x, y = o.y, info = o.info or o.label, select = o.select }
-          if o.label then   -- Run 26: coloured labels were hard to read; white with a dark outline, as Instant Action
-            add_user({ classKey = "AirdromeCaption", id = nid(), x = o.x, y = o.y, title = tostring(o.label),
-                       color = { 1, 1, 1 }, blurColor = { 0, 0, 0 }, offsetX = 16, offsetY = 0 }, o.info or o.label)
-          end
-        elseif k == "line" then
-          local pts = pts_of(o.points)
-          draw_shape("Polyline", pts, o, false)
-          if o.info then map_lines[#map_lines + 1] = { points = pts, info = o.info, select = o.select } end
-        elseif k == "area" then
-          draw_shape("Polygon", pts_of(o.points), o, true)
-        elseif k == "ring" then
-          draw_shape("Polygon", circle(o.x, o.y, o.r, 48), o, true)
-        elseif k == "text" then
-          local id = map_view:createDrawObject({ objectType = "TextBox", x = o.x, y = o.y, angle = 0,
-            color = col(o.color), text = tostring(o.text or ""), font = "DejaVuLGCSansCondensed.ttf",
-            fontSize = tonumber(o.size) or 14, fillColor = col(o.fill, { 0, 0, 0, 0.5 }), borderThickness = 0 })
-          map_view:addDrawObject(id, true)
-          if o.info then map_info["d" .. tostring(id)] = o.info end
-        else
-          error("unknown kind " .. tostring(k))
-        end
-      end)
-      counts[o.kind or "?"] = (counts[o.kind or "?"] or 0) + (ok and 1 or 0)
-      if not ok then failed[#failed + 1] = tostring(o.kind) .. ": " .. tostring(err) end
-    end
-  end
-  if #user > 0 then map_view:addUserObjects(user) end
-  local parts = {}
-  for k, n in pairs(counts) do parts[#parts + 1] = k .. " " .. n end
-  table.sort(parts)
-  return table.concat(parts, ", "), failed
-end
-
-local function clear_objects()
-  map_info, map_icons, map_lines = {}, {}, {}
-  pcall(function() map_view:clearUserObjects() end)
-  pcall(function() map_view:clearDrawObjects() end)
-end
-
-local tick_flights   -- the flight list's labels (below)
-local show_tab       -- version 35: a panel tab (below)
-local update_join    -- the join button (below)
-
--- Draw map_spec again for the current zoom and selection (a refresh, a click, crossing the zoom).
-local function redraw(why)
-  if not (map_view and map_spec) then return end
-  local t0 = os.clock()
-  clear_objects()
-  local drawn, failed = draw_objects(map_spec.objects)
-  if map_window then map_tick = -1e9; pcall(tick_flights); pcall(update_join) end   -- they follow the selection
-  if why then
-    map_event("map", string.format("%s: drawn in %.0f ms: %s%s", why, (os.clock() - t0) * 1000, drawn,
-                                    #failed > 0 and ("; FAILED " .. table.concat(failed, "; ")) or ""))
-  end
-  return drawn, failed
-end
-
-local function model_time()
-  local ok, t = pcall(function() return Sim.getModelTime() end)
-  return ok and tonumber(t) or nil
-end
-
--- T-0:19:32, as BMS shows the time to take-off (T+ once it's past).
-local function t_minus(dt)
-  local s = math.floor(dt + 0.5)
-  local sign = "-"
-  if s < 0 then sign, s = "+", -s end
-  return string.format("T%s%d:%02d:%02d", sign, math.floor(s / 3600), math.floor(s / 60) % 60, s % 60)
-end
-
--- "> " the selected flight, "+ " a flight of its package, else two spaces.
-local function mark(f)
-  if not map_selected or not f.select then return "   " end
-  if f.select == map_selected then return ">  " end
-  local pk = map_spec and type(map_spec.packages) == "table" and map_spec.packages or {}
-  if pk[map_selected] and pk[map_selected] == pk[f.select] then return "+  " end
-  return "   "
-end
-
--- Campaign seconds since the map's countdowns started: DCS model time times the war's speed.
-local function elapsed(now)
-  return (now - map_flights_t) * (tonumber(map_spec and map_spec.speed) or 1)
-end
-
-local function flight_label(f, now)
-  local text
-  if f.takeoff_in and f.name and map_flights_t and now then
-    text = tostring(f.name) .. "  " .. t_minus(tonumber(f.takeoff_in) - elapsed(now)) .. "  " .. tostring(f.tail or "")
-  else
-    text = tostring(f.label or f.select)
-  end
-  return mark(f) .. text
-end
-
--- Version 35: lines wrapped at words to `chars`, a wrapped line's rest indented under its text.
--- Whole lines only, up to `max_lines` (a line that doesn't fit ends it, "..." after).
-local function fit_text(lines, chars, max_lines)
-  local out, cut = {}, false
-  for _, line in ipairs(lines) do
-    local lead = tostring(line):match("^(%s*)") or ""
-    local hang = lead .. "  "
-    local rows, cur = {}, lead
-    for word in tostring(line):gmatch("%S+") do
-      while #word > chars - #hang do   -- a word longer than a line: cut it
-        if #cur > #lead and cur ~= hang then rows[#rows + 1] = cur; cur = hang end
-        local room = chars - #cur
-        rows[#rows + 1] = cur .. word:sub(1, room)
-        word, cur = word:sub(room + 1), hang
-      end
-      if cur ~= lead and cur ~= hang and #cur + 1 + #word > chars then
-        rows[#rows + 1] = cur
-        cur = hang
-      end
-      cur = (cur == lead or cur == hang) and (cur .. word) or (cur .. " " .. word)
-    end
-    rows[#rows + 1] = cur
-    if #out + #rows > max_lines then cut = true break end
-    for _, r in ipairs(rows) do out[#out + 1] = r end
-  end
-  if cut then
-    if #out >= max_lines then out[#out] = "..." else out[#out + 1] = "..." end
-  end
-  return table.concat(out, "\n")
-end
-
-local function panel_chars() return math.floor((map_rows and map_rows.pw or 320) / PANEL_CHAR_PX) end
-local function panel_fit(lines, h) return fit_text(lines, panel_chars(), math.max(1, math.floor(h / PANEL_LINE_PX))) end
-
--- What was clicked (or the flight's info), wrapped to its box.
-local function set_info(text)
-  local lines = {}
-  for l in (tostring(text or "") .. "\n"):gmatch("([^\n]*)\n") do lines[#lines + 1] = l end
-  map_window.txtInfo:setText(panel_fit(lines, map_rows and map_rows.info_h or 150))
-end
+-- ---------- Item 16: the debrief window ----------
+local debrief   -- the window (new_debrief, made below)
 
 -- BEGIN DEBRIEF
--- Version 40 (item 16): the debrief, a small window of its own. spec.debrief = { id, waiting, head = { ".." },
--- targets = { { ask, answers = { ".." } } } } is the form for the player's first debrief to file ({}: none; no
--- spec.debrief: the server has no debriefs); it comes with every map, shown or not. The window opens by itself
--- once per debrief, when the player is out of the jet (version 50: back in the briefing room, not on the way there), and from the button on the map's Debrief tab. What's chosen
--- is kept here until it's filed, over refreshes (every 3 s) and the window shut.
+-- Version 40: the debrief, a small window of its own. spec.debrief = { id, waiting, head = { ".." },
+-- targets = { { ask, answers = { ".." } } } } is the form for the player's first debrief to file ({}: none). The
+-- window opens by itself once per debrief, when the player is out of the jet (version 50: back in the briefing
+-- room, not on the way there), and from the whiteboard's Utility tab (version 56: spec.show). What's answered
+-- is kept here until it's filed, with the window shut too.
 -- o: spawn(children, w, h) -> window, kill(window), static, bar, pencil (the widget tables: text, a filled strip with its
 --    layer, a button without a face), ring (a pencil circle, or nil), top (the title bar's height),
 --    free() (out of the jet, nothing else on screen), send(text), event(text), json(table)
@@ -795,7 +469,7 @@ local function new_debrief(o)
       for i, m in ipairs(marks) do said[i] = { state = m.state } end
       o.event("debrief: filing " .. id)
       o.send("debrief:" .. o.json({ id = id, marks = said }))
-      win.btnDebFile:setText("...")      -- the server answers with a fresh map
+      win.btnDebFile:setText("...")      -- the server answers with the form as it is now
       win.btnDebFile:setEnabled(false)
     end)
   end
@@ -811,7 +485,7 @@ local function new_debrief(o)
     o.event("debrief: window open")
   end
 
-  -- Each map from the server: the form as it is now.
+  -- From the server: the form as it is now.
   function D.update(spec)
     form = type(spec.debrief) == "table" and spec.debrief or {}
     local new = form.id ~= nil and tostring(form.id) or nil
@@ -835,640 +509,21 @@ local function new_debrief(o)
 end
 -- END DEBRIEF
 
-local function tab_lines(spec, key)
-  local tabs = type(spec.tabs) == "table" and spec.tabs or nil
-  if not tabs then   -- a server before version 35: its one panel text on the War tab
-    return key == "war" and (type(spec.panel) == "table" and spec.panel or {}) or {}
-  end
-  return type(tabs[key]) == "table" and tabs[key] or {}
-end
-
-local function unread_count(spec)
-  local n = 0
-  for _, l in ipairs(tab_lines(spec, "log")) do
-    if tostring(l):sub(1, 1) == "*" then n = n + 1 end
-  end
-  return n
-end
-
--- The panel's flight buttons, from spec.flights: on the Flights tab, then what's below them.
-local function set_flights(spec)
-  local list = type(spec.flights) == "table" and spec.flights or {}
-  local now = model_time()
-  local on = map_tab == "flights"
-  local r = map_rows
-  local y = r.content_y
-  for i = 1, MAP_FLIGHTS do
-    local b, f = map_window["btnFlight" .. i], list[i]
-    if b then
-      local shown = on and f ~= nil and y + 28 <= r.content_y + r.content_h
-      b:setText(f and flight_label(f, now) or "")
-      if shown then
-        pcall(function() b:setBounds(r.x, y, r.pw, 28) end)
-        y = y + 32
-      end
-      b:setVisible(shown)
-    end
-  end
-  local more = #list == 0 and ("No flights for players " .. tostring(spec.flights_none or "now"))
-               or tostring(spec.flights_more or "")
-  map_window.txtFlights:setText(more)
-  pcall(function() map_window.txtFlights:setBounds(r.x, y, r.pw, 22) end)
-  map_window.txtFlights:setVisible(on and more ~= "")
-  if more ~= "" then y = y + 26 end
-  y = y + 6
-  for _, name in ipairs({ "btnJoin", "btnAct" }) do   -- update_join shows them
-    pcall(function() map_window[name]:setBounds(r.x, y, r.pw, 28) end)
-    y = y + 34
-  end
-end
-
--- The tabs: the one shown is greyed out; Traffic counts what's not been seen, Debrief what's to file.
-local function set_tabs(spec)
-  local unread = unread_count(spec)
-  local todo = type(spec.debrief) == "table" and tonumber(spec.debrief.waiting) or 0
-  for i, t in ipairs(MAP_TABS) do
-    local b = map_window["btnTab" .. i]
-    b:setText(t[1] == "log" and unread > 0 and (t[2] .. " " .. unread)
-              or t[1] == "debrief" and todo > 0 and (t[2] .. " " .. todo) or t[2])
-    b:setEnabled(t[1] ~= map_tab)
-  end
-  local status = type(spec.status) == "table" and spec.status or {}
-  map_window.txtStatus:setText(panel_fit(status, map_rows.status_h))
-  local y = map_rows.content_y   -- the Debrief tab: a button for the one to file, then what's been filed
-  local to_file = map_tab == "debrief" and debrief.waiting()
-  map_window.btnDebrief:setVisible(to_file)
-  if to_file then y = y + 38 end
-  local hist = map_tab == "war" and spec.history == true   -- version 42: the war day by day, in a window
-  map_window.btnHistory:setVisible(hist)
-  map_window.btnPilots:setVisible(hist and spec.pilots == true)   -- version 43
-  if hist then y = y + 38 end
-  local h = map_rows.content_y + map_rows.content_h - y
-  pcall(function() map_window.txtTab:setBounds(map_rows.x, y, map_rows.pw, h) end)
-  if map_tab == "flights" then
-    map_window.txtTab:setVisible(false)
-  else
-    local lines = tab_lines(spec, map_tab)
-    if #lines == 0 then
-      lines = { map_tab == "support" and "No AWACS or tankers up" or map_tab == "log" and "No traffic yet"
-                or map_tab == "debrief" and (spec.debrief and "No debriefs filed yet" or "This server keeps no debriefs") or "" }
-    end
-    map_window.txtTab:setText(panel_fit(lines, h))
-    map_window.txtTab:setVisible(true)
-  end
-  set_flights(spec)
-end
-
--- Once a second while the map is open: count the take-offs down.
--- The time buttons (spec.speeds): one per speed across the row, the war's own shown [4x].
-local function set_speeds(spec)
-  local sp = type(spec.speeds) == "table" and spec.speeds or {}
-  local opts = type(sp.options) == "table" and sp.options or {}
-  local n = math.min(#opts, MAP_SPEEDS)
-  local r = map_speed_row
-  for i = 1, MAP_SPEEDS do
-    local b = map_window["btnSpeed" .. i]
-    if i > n or not r then
-      b:setVisible(false)
-    else
-      local w = math.floor((r.w - (n - 1) * r.pad) / n)
-      local s = tonumber(opts[i]) or 1
-      pcall(function() b:setBounds(r.x + (i - 1) * (w + r.pad), r.y, w, 28) end)
-      local now = tonumber(sp.now) == s
-      b:setText(now and ("[" .. s .. "x]") or (s .. "x"))
-      b:setEnabled(not now and (s == 1 or not sp.why or sp.why == ""))
-      b:setVisible(true)
-    end
-  end
-end
-
--- Version 34: the god view button (spec.god) shares the "Back to the front" row, if the server offers it.
-local function set_god(spec)
-  local r, g = map_center_row, type(spec.god) == "table" and spec.god or nil
-  if not r then return end
-  local half = math.floor((r.w - r.pad) / 2)
-  pcall(function() map_window.btnCenter:setBounds(r.x, r.y, g and half or r.w, 28) end)
-  local b = map_window.btnGod
-  if g then
-    pcall(function() b:setBounds(r.x + half + r.pad, r.y, r.w - half - r.pad, 28) end)
-    b:setText(g.on and "God view: ON" or "God view: off")
-    b:setEnabled(true)
-  end
-  b:setVisible(g ~= nil)
-end
-
--- The join button (spec.joins) and the one under it (spec.actions: Commit or Fly), shown while a
--- flight players can fly is selected. A Fly that isn't open yet opens here when its time comes.
-local function action_of(j, now)
-  if type(j) ~= "table" then return nil, false end
-  if j.opens_in and map_flights_t and now and tonumber(j.opens_in) - elapsed(now) <= 0 then
-    return tostring(j.ready or j.label or ""), j.key ~= nil and j.key ~= ""
-  end
-  return tostring(j.label or ""), j.ok == true
-end
-
-local function show_button(b, j, now)
-  local label, ok = action_of(j, now)
-  if not label or map_tab ~= "flights" then b:setVisible(false) return end
-  b:setText(label)
-  b:setEnabled(ok)
-  b:setVisible(true)
-end
-
-update_join = function()
-  if not map_window then return end
-  local joins = map_spec and type(map_spec.joins) == "table" and map_spec.joins or {}
-  local acts = map_spec and type(map_spec.actions) == "table" and map_spec.actions or {}
-  local now = model_time()
-  show_button(map_window.btnJoin, map_selected and joins[map_selected], now)
-  show_button(map_window.btnAct, map_selected and acts[map_selected], now)
-  -- Version 33: the result of the last button pressed for this flight (or for the map: "*").
-  local results = map_spec and type(map_spec.results) == "table" and map_spec.results or {}
-  local r = (map_selected and results[map_selected]) or results["*"]
-  local shown = type(r) == "table" and r.text ~= nil
-  local fail = shown and r.ok == false
-  for name, on in pairs({ txtResultOk = shown and not fail, txtResultFail = fail }) do
-    local t = map_window[name]
-    if t then
-      t:setText(on and fit_text({ tostring(r.text) }, panel_chars(), 2) or "")
-      t:setVisible(on)
-    end
-  end
-end
-
-show_tab = function(key)
-  map_tab = key
-  if map_window and map_spec then
-    pcall(set_tabs, map_spec)
-    pcall(update_join)
-  end
-end
-
-tick_flights = function()
-  if not (map_window and map_spec and map_window:getVisible()) then return end
-  if os.clock() - map_tick < 1 then return end
-  map_tick = os.clock()
-  pcall(update_scale)   -- also after a button's fit or "Back to the front"
-  local list = type(map_spec.flights) == "table" and map_spec.flights or {}
-  local now = model_time()
-  for i = 1, math.min(#list, MAP_FLIGHTS) do
-    local b = map_window["btnFlight" .. i]
-    if b then b:setText(flight_label(list[i], now)) end
-  end
-  local acts = type(map_spec.actions) == "table" and map_spec.actions or {}
-  local a = map_selected and acts[map_selected]
-  if type(a) == "table" and a.opens_in and map_tab == "flights" and map_window.btnAct:getText() ~= "..." then
-    show_button(map_window.btnAct, a, now)   -- Fly opens
-  end
-end
-
--- What the view shows, in map metres: north-south (map x) and east-west (map y). Run 27: the
--- view's scale isn't metres across, so it's measured.
-local function view_span(view)
-  local ax, ay = view:getMapPoint(0, 0)
-  local bx, by = view:getMapPoint(map_vw, map_vh)
-  return math.abs(ax - bx), math.abs(ay - by)
-end
-
-local function is_zoomed(view)
-  local limit = map_spec and tonumber(map_spec.detail_scale)
-  if not limit then return false end
-  local _, ew = view_span(view)
-  return ew <= limit
-end
-
--- Bring the box { x0, y0, x1, y1 } into view: centre on it, zoom out only if it doesn't fit.
-local function bring_into_view(view, box)
-  local x0, y0, x1, y1 = tonumber(box[1]), tonumber(box[2]), tonumber(box[3]), tonumber(box[4])
-  if not (x0 and y0 and x1 and y1) then return end
-  view:setCamera((x0 + x1) / 2, (y0 + y1) / 2)
-  local ns, ew = view_span(view)
-  local need = math.max((x1 - x0) / math.max(ns, 1), (y1 - y0) / math.max(ew, 1)) / 0.85
-  if need > 1 then
-    view:setScale(math.min(4000000, view:getScale() * need))
-    view:setCamera((x0 + x1) / 2, (y0 + y1) / 2)
-  end
-end
-
--- The scale bar: the longest round distance that fits in 220 px at the current zoom.
-local function update_scale()
-  if not (map_window and map_view) then return end
-  local _, ew = view_span(map_view)
-  local mpp = ew / math.max(map_vw, 1)          -- metres per pixel
-  if mpp <= 0 then return end
-  local nm = SCALE_NICE[1]
-  for _, n in ipairs(SCALE_NICE) do
-    if n * NM / mpp <= 220 then nm = n end
-  end
-  local px = math.max(2, math.floor(nm * NM / mpp + 0.5))
-  local x, y = map_window.pnlScale:getBounds()
-  map_window.pnlScale:setBounds(x, y, px, 4)
-  local _, ty, tw, th = map_window.txtScale:getBounds()
-  map_window.txtScale:setBounds(x + px + 8, ty, tw, th)
-  map_window.txtScale:setText(nm .. " nm")
-  local bx, by, _, bh = map_window.pnlScaleBg:getBounds()
-  map_window.pnlScaleBg:setBounds(bx, by, px + 8 + 70 + 16, bh)
-end
-
-local function check_zoom(view)
-  pcall(update_scale)
-  local z = is_zoomed(view)
-  if z ~= map_zoomed then
-    map_zoomed = z
-    redraw(z and "zoomed in" or "zoomed out")
-  end
-end
-
-local function line_near(pts, x, y, r)
-  for i = 2, #pts do
-    local a, b = pts[i - 1], pts[i]
-    local dx, dy = b.x - a.x, b.y - a.y
-    local len2 = dx * dx + dy * dy
-    local t = len2 > 0 and math.max(0, math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / len2)) or 0
-    local px, py = a.x + t * dx, a.y + t * dy
-    if (px - x) ^ 2 + (py - y) ^ 2 <= r * r then return true end
-  end
-  return false
-end
-
--- Mouse: drag (any button) pans, the wheel zooms about the cursor, a click shows what's there.
-local function setup_mouse(view)
-  local state = view:getState()
-  local down, dragged = nil, false
-  function state:onMouseDown(x, y, button) down, dragged = { x = x, y = y }, false end
-  function state:onMouseDrag(dx, dy, button, x, y)
-    if math.abs(dx) + math.abs(dy) > 0 then dragged = true end
-    local cx, cy = view:getCamera()
-    local x0, y0 = view:getMapPoint(0, 0)
-    local x1, y1 = view:getMapPoint(dx, dy)
-    view:setCamera(cx - (x1 - x0), cy - (y1 - y0))
-  end
-  function state:onMouseWheel(x, y, clicks)
-    local mx, my = view:getMapPoint(x, y)
-    local scale = view:getScale() * (clicks > 0 and 0.8 or 1.25) ^ math.abs(clicks)
-    view:setScale(math.max(2000, math.min(4000000, scale)))
-    local mx2, my2 = view:getMapPoint(x, y)
-    local cx, cy = view:getCamera()
-    view:setCamera(cx + mx - mx2, cy + my - my2)
-    check_zoom(view)
-  end
-  function state:onMouseUp(x, y, button)
-    if dragged or not down then return end
-    local mx, my = view:getMapPoint(x, y)
-    -- 14 px in metres. Screen right is map east (y), not map x: Run 26's radius came out as zero.
-    local ex, ey = view:getMapPoint(x + 14, y)
-    local radius = math.sqrt((ex - mx) ^ 2 + (ey - my) ^ 2)
-    local found, best, select = nil, radius, nil
-    for _, i in ipairs(map_icons) do
-      local d = math.sqrt((i.x - mx) ^ 2 + (i.y - my) ^ 2)
-      if d <= best then found, best, select = i.info, d, i.select end
-    end
-    if not found then   -- lines: every one under the cursor (routes overlap near their base)
-      local hits = {}
-      for _, l in ipairs(map_lines) do
-        if line_near(l.points, mx, my, radius * 0.7) and #hits < 3 then
-          hits[#hits + 1] = l.info
-          select = select or l.select    -- the first route's flight
-        end
-      end
-      if #hits > 0 then found = table.concat(hits, "\n\n") end
-    end
-    if not found then
-      for _, id in ipairs(view:findUserObjects(mx, my, radius) or {}) do
-        found = found or map_info["u" .. tostring(id)]
-      end
-    end
-    if not found then
-      for _, id in ipairs(view:findDrawObjects(mx, my, radius) or {}) do
-        found = found or map_info["d" .. tostring(id)]
-      end
-    end
-    local text = found or string.format("Nothing here (%.0f, %.0f).", mx, my)
-    set_info(text)
-    map_event("map_click", text)
-    -- A flight selects its group (its route's air defence); a click on nothing clears it.
-    local sel = select or (found and map_selected) or nil
-    if sel ~= map_selected then
-      map_selected = sel
-      -- One of ours players can join or fly: the Flights tab, where its buttons are.
-      local joins = map_spec and type(map_spec.joins) == "table" and map_spec.joins or {}
-      local acts = map_spec and type(map_spec.actions) == "table" and map_spec.actions or {}
-      if sel and (joins[sel] or acts[sel]) and map_tab ~= "flights" and show_tab then show_tab("flights") end
-      redraw(sel and ("selected " .. sel) or "selection cleared")
-    end
-  end
-end
-
--- The whole screen: the map on the left, the panel on the right. Version 35, top to bottom: the
--- status; the tabs; the tab's content (the Flights tab: the flight buttons, then Join and
--- Commit/Fly under the last); the last button's result; what was clicked; the map's buttons.
-local function map_window_table(W, H)
-  local x0, pad, pw = W - MAP_PANEL_W + 10, 6, MAP_PANEL_W - 20
-  local bw = math.floor((pw - 2 * pad) / 3)
-  local info_h = math.max(150, math.floor(H * 0.2))
-  local speed_y = H - 4 * 34 - 8
-  local buttons_y = speed_y + 34
-  local info_y = speed_y - info_h - 8
-  map_speed_row = { x = x0, y = speed_y, w = pw, pad = pad }
-  map_center_row = { x = x0, y = buttons_y + 34, w = pw, pad = pad }
-  local status_y, status_h = HEADER + 6, 4 * PANEL_LINE_PX + 2
-  local tabs_y = status_y + status_h + 6
-  local content_y = tabs_y + 28 + 10
-  local result_y = info_y - 8 - 2 * PANEL_LINE_PX   -- the buttons' result (spec.results), two lines
-  local content_h = result_y - 8 - content_y
-  map_rows = { x = x0, pw = pw, content_y = content_y, content_h = content_h, status_h = status_h, info_h = info_h }
-  local children = {
-    txtStatus = static(x0, status_y, pw, status_h, "", 14, "0xf0f0f0ff"),
-    txtTab = static(x0, content_y, pw, content_h, "", 14, "0xd0d0d0ff"),
-    -- The scale bar, on the map's bottom-left corner (Run 27): a filled strip as long as the
-    -- distance in its label (update_scale), on a dark backing. Moved above the map view in build_map.
-    pnlScaleBg = bar(12, H - 48, 200, 36, "0x000000a0"),
-    pnlScale = bar(20, H - 32, 100, 4, "0xffffffff"),
-    txtScale = static(128, H - 42, 80, 22, "", 14, "0xffffffff"),
-    txtFlights = static(x0, content_y, pw, 22, "", 14, "0xd0d0d0ff"),
-    txtInfo = static(x0, info_y, pw, info_h, "", 14, "0xffe080ff"),
-    btnModeMap = button(x0, buttons_y, bw, 28, "Map"),
-    btnModeAlt = button(x0 + bw + pad, buttons_y, bw, 28, "Terrain"),
-    btnModeSat = button(x0 + 2 * (bw + pad), buttons_y, bw, 28, "Satellite"),
-    btnCenter = button(x0, buttons_y + 34, pw, 28, "Back to the front"),
-    btnGod = button(x0, buttons_y + 34, pw, 28, "God view"),
-    btnJoin = button(x0, content_y, pw, 28, "Join"),
-    btnAct = button(x0, content_y, pw, 28, "Commit"),
-    txtResultOk = static(x0, result_y, pw, 2 * PANEL_LINE_PX + 2, "", 14, "0x80e080ff"),
-    txtResultFail = static(x0, result_y, pw, 2 * PANEL_LINE_PX + 2, "", 14, "0xff7060ff"),
-    btnCloseMap = button(x0, buttons_y + 68, pw, 28, "Close (" .. MAP_HOTKEY .. ")"),
-  }
-  -- The tabs, as wide as their names (and the counts Traffic and Debrief can have).
-  local chars, tx = {}, x0
-  local all = 0
-  for i, t in ipairs(MAP_TABS) do
-    chars[i] = #t[2] + 2 + ((t[1] == "log" or t[1] == "debrief") and 2 or 0)
-    all = all + chars[i]
-  end
-  for i, t in ipairs(MAP_TABS) do
-    local tw = math.floor((pw - (#MAP_TABS - 1) * pad) * chars[i] / all)
-    children["btnTab" .. i] = button(tx, tabs_y, tw, 28, t[2])
-    tx = tx + tw + pad
-  end
-  children.btnHistory = button(x0, content_y, math.floor((pw - pad) / 2), 28, "Campaign history")
-  children.btnPilots = button(x0 + math.floor((pw + pad) / 2), content_y, math.floor((pw - pad) / 2), 28, "Pilot records")
-  children.btnDebrief = button(x0, content_y, pw, 28, "Fill in your debrief")
-  for i = 1, MAP_FLIGHTS do
-    children["btnFlight" .. i] = button(x0, content_y + (i - 1) * 32, pw, 28, "")
-  end
-  for i = 1, MAP_SPEEDS do   -- laid out by set_speeds, for as many as the server offers
-    children["btnSpeed" .. i] = button(x0, speed_y, 40, 28, "")
-  end
-  return { type = "Window",
-    params = { bounds = { x = 0, y = 0, w = W, h = H }, text = "Campaign", enabled = true, draggable = false,
-               hasCursor = true, modal = false, offscreen = false, overlay = false, buddy = false,
-               resizable = false, clipResizeCursor = false, lockFlow = false, layout = {}, zOrder = 100002 },
-    skin = { params = { name = "windowSkin", headerHeight = HEADER },
-             states = { released = { [1] = { bkg = { center_center = "0x1b2633f2" } } } } },
-    children = children }
-end
-
--- The editor's symbol set, read from its file (me_map_classifier would also load the editor's
--- unit database, me_db_api, for module symbols we don't use).
-local function load_classifier()
-  local f, err = loadfile("./MissionEditor/data/NewMap/classifier.lua")
-  if not f then error("classifier: " .. tostring(err)) end
-  return f(function(s) return s end), "classifier.lua"
-end
-
-local function frame(spec)
-  local c = type(spec.center) == "table" and spec.center or {}
-  if c.x and c.y then map_view:setCamera(tonumber(c.x), tonumber(c.y)) end
-  map_view:setScale(tonumber(spec.scale) or 300000)
-  map_zoomed = is_zoomed(map_view)
-end
-
-close_map = function()
-  if map_window then
-    pcall(function() map_view:destroy() end)
-    pcall(function() map_window:kill() end)
-  end
-  map_window, map_view, map_size = nil, nil, nil
-  map_selected, map_zoomed = nil, false
-end
-
--- Fly: the jet, not the map (it stays for the hotkey).
-close_war_map = function()
-  if map_window then hide_map() end
-end
-
-local function build_map()
-  local Gui = require("dxgui")
-  local GUIMapView = require("GUIMapView")
-  local DialogLoader = require("DialogLoader")
-  local sw, sh = Gui.GetWindowSize()
-  local W, H = sw, sh
-  map_size = { sw, sh }
-  map_event("map", "step window " .. W .. "x" .. H .. " on " .. sw .. "x" .. sh)
-  map_window = DialogLoader.spawnWidget("dialog", map_window_table(W, H), {}, "campaign_map")
-  map_view = GUIMapView.new()
-  map_window:insertWidget(map_view)
-  -- The scale bar's widgets came with the window, under the map view: put them back on top.
-  local ok_s, err_s = pcall(function()
-    for _, k in ipairs({ "pnlScaleBg", "pnlScale", "txtScale" }) do
-      map_window:removeWidget(map_window[k])
-      map_window:insertWidget(map_window[k])
-    end
-  end)
-  map_event("map", "step scale bar " .. (ok_s and "over the map" or ("failed: " .. tostring(err_s))))
-  map_view:setBounds(0, HEADER, W - MAP_PANEL_W, H - HEADER)
-  map_vw, map_vh = W - MAP_PANEL_W, H - HEADER
-  map_view:setBkgColor({ 107 / 255, 175 / 255, 248 / 255 })
-  local classifier, source = load_classifier()
-  map_view:loadClassifier(classifier)
-  map_event("map", "step classifier from " .. source)
-  local theme = "nato"
-  pcall(function() theme = require("Options.Data").getIconsTheme() or theme end)
-  local ok_theme, err_theme = pcall(function() map_view:onIconsThemeChange(theme) end)
-  map_event("map", "step icons theme " .. tostring(theme) .. (ok_theme and "" or (" failed: " .. tostring(err_theme))))
-  pcall(function() map_view:showLayer("MGRS GRID", false) end)
-  pcall(function() map_view:showLayer("GEOGRAPHICAL GRID", false) end)
-  local ok_b, err_b = pcall(function()
-    local Terrain = require("terrain")
-    local sw_b, ne_b = Terrain.GetTerrainConfig("SW_bound"), Terrain.GetTerrainConfig("NE_bound")
-    map_view:setMapBounds(sw_b[1] * 1000, sw_b[3] * 1000, ne_b[1] * 1000, ne_b[3] * 1000)
-  end)
-  map_event("map", "step bounds " .. (ok_b and "set" or ("failed: " .. tostring(err_b))))
-  map_view:initEDTerrainGraphics("./")
-  map_event("map", "step terrain graphics")
-  setup_mouse(map_view)
-
-  local function mode(m) return function()
-    local ok, err = pcall(function() map_view:setMapMode(m) end)
-    map_event("map", "mode " .. m .. (ok and "" or (" failed: " .. tostring(err))))
-  end end
-  map_window.btnModeMap:addChangeCallback(mode("map"))
-  map_window.btnModeAlt:addChangeCallback(mode("altitude"))
-  map_window.btnModeSat:addChangeCallback(mode("satellite"))
-  map_window.btnCenter:addChangeCallback(function()
-    if map_spec then
-      local was = map_zoomed
-      frame(map_spec)
-      if map_zoomed ~= was then redraw("zoomed out") end
-    end
-  end)
-  for i, t in ipairs(MAP_TABS) do
-    map_window["btnTab" .. i]:addChangeCallback(function()
-      map_event("map_click", "tab " .. t[1])
-      show_tab(t[1])
-    end)
-  end
-  map_window.btnHistory:addChangeCallback(function()
-    map_event("map_click", "button history")
-    to_server("campaignClick", "history")
-  end)
-  map_window.btnPilots:addChangeCallback(function()
-    map_event("map_click", "button pilots")
-    to_server("campaignClick", "pilots")
-  end)
-  map_window.btnDebrief:addChangeCallback(function() debrief.open() end)
-  map_window.btnGod:setVisible(false)
-  map_window.btnGod:addChangeCallback(function()
-    map_event("map_click", "button god")
-    to_server("campaignClick", "god")
-    map_window.btnGod:setText("...")   -- the server answers with a fresh map
-    map_window.btnGod:setEnabled(false)
-  end)
-  for i = 1, MAP_FLIGHTS do
-    map_window["btnFlight" .. i]:addChangeCallback(function()
-      local f = map_spec and type(map_spec.flights) == "table" and map_spec.flights[i]
-      if not f then return end
-      set_info(f.info or f.label or "")
-      if type(f.fit) == "table" then bring_into_view(map_view, f.fit) end
-      map_zoomed = is_zoomed(map_view)
-      map_selected = f.select
-      map_event("map_click", tostring(f.label))
-      redraw("selected " .. tostring(f.select))
-    end)
-  end
-  for name, field in pairs({ btnJoin = "joins", btnAct = "actions" }) do
-    local b = map_window[name]
-    b:setVisible(false)
-    b:addChangeCallback(function()
-      local all = map_spec and type(map_spec[field]) == "table" and map_spec[field] or {}
-      local j = map_selected and all[map_selected]
-      local _, ok = action_of(j, model_time())
-      if not ok or not j.key or j.key == "" then return end
-      map_event("map_click", "button " .. tostring(j.key))
-      to_server("campaignClick", tostring(j.key))
-      b:setText("...")       -- the server answers with a fresh map
-      b:setEnabled(false)
-    end)
-  end
-  for i = 1, MAP_SPEEDS do
-    local b = map_window["btnSpeed" .. i]
-    b:setVisible(false)
-    b:addChangeCallback(function()
-      local sp = map_spec and type(map_spec.speeds) == "table" and map_spec.speeds or {}
-      local s = type(sp.options) == "table" and tonumber(sp.options[i])
-      if not s then return end
-      map_event("map_click", "speed " .. s)
-      to_server("campaignClick", "speed:" .. s)
-      b:setText("...")       -- the server answers with a fresh map
-      b:setEnabled(false)
-    end)
-  end
-  map_window.btnCloseMap:addChangeCallback(function() hide_map() end)
-  map_window.onClose = function() hide_map() end
-end
-
--- The screen size changed since the window was built (a resolution change): build it again.
-local function screen_changed()
-  if not map_size then return false end
-  local ok, sw, sh = pcall(function() return require("dxgui").GetWindowSize() end)
-  return ok and (sw ~= map_size[1] or sh ~= map_size[2])
-end
-
-local auto_open = nil      -- os.clock() at which to open the map (a blue slot was just taken)
-local auto_pending = false -- ...but no map had come yet: open the next one that does
-
-local map_read   -- item 52 (below): the map came on screen, its traffic is seen
-
-local function open_map(spec)
-  local t0 = os.clock()
-  local was_shown = map_window ~= nil and map_window:getVisible()
-  if auto_pending and spec.show == false then   -- the first map after taking a blue slot
-    auto_pending = false
-    spec.show = true
-  end
-  if map_window and not map_window:getVisible() and screen_changed() then close_map() end
-  -- show = false and the window isn't on screen: just keep it (the hotkey draws it). A refresh
-  -- while it's hidden costs nothing then.
-  if spec.flights_t == nil then spec.flights_t = model_time() end   -- when its countdowns start
-  if spec.show == false and not (map_window and map_window:getVisible()) then
-    map_spec, map_stale = spec, true
-    map_event("map", "kept for the hotkey (" .. tostring(type(spec.objects) == "table" and #spec.objects or 0) .. " objects)")
-    return
-  end
-  local fresh = map_window == nil
-  if fresh then
-    local ok, err = pcall(build_map)
-    if not ok then
-      map_event("map", "failed building the window: " .. tostring(err))
-      close_map()
-      return
-    end
-  end
-  map_spec = spec
-  pcall(function() map_window:setText(tostring(spec.title or "Campaign")) end)
-  map_flights_t = spec.flights_t
-  set_tabs(spec)
-  pcall(set_speeds, spec)
-  pcall(set_god, spec)
-  local ok_mode, err_mode = pcall(function() map_view:setMapMode(spec.mode or "map") end)
-  if not ok_mode then map_event("map", "mode failed: " .. tostring(err_mode)) end
-  if fresh or not spec.keep_view then frame(spec) end
-  local drawn, failed = redraw()
-  pcall(update_scale)
-  map_stale = false
-  map_window:setVisible(true)
-  if not was_shown and map_read then pcall(map_read) end
-  if update_join then pcall(update_join) end
-  map_event("map", string.format("%s in %.0f ms: %s%s", fresh and "shown" or "redrawn", (os.clock() - t0) * 1000,
-                                  drawn, #failed > 0 and ("; FAILED " .. table.concat(failed, "; ")) or ""))
-end
-
-toggle_map = function()
-  if map_window and not map_window:getVisible() and screen_changed() then
-    close_map()
-  end
-  if map_window and map_window:getVisible() then
-    hide_map()
-  elseif map_spec and (map_stale or not map_window) then
-    -- Draw what came while it was hidden; keep the view the player left, if the window exists.
-    local spec = {}
-    for k, v in pairs(map_spec) do spec[k] = v end
-    spec.show, spec.keep_view = true, map_window ~= nil
-    local ok, err = pcall(open_map, spec)
-    if not ok then map_event("map", "failed: " .. tostring(err)) end
-  elseif map_window then
-    map_window:setVisible(true)
-    if map_read then pcall(map_read) end
-  else
-    log_info("map: nothing from the server yet")
-  end
-end
-
-function RPC.method.campaignMap(sender_id, spec)
+function RPC.method.campaignDebrief(sender_id, spec)
   if not from_server(sender_id) then return end
   spec = type(spec) == "table" and spec or {}
-  local ok_d, err_d = pcall(debrief.update, spec)
-  if not ok_d then map_event("map", "debrief failed: " .. tostring(err_d)) end
-  local ok, err = pcall(open_map, spec)
-  if not ok then map_event("map", "failed: " .. tostring(err)) end
+  local ok, err = pcall(function()
+    debrief.update(spec)
+    if spec.show then debrief.open() end
+  end)
+  if not ok then log_error("debrief: " .. tostring(err)) end
 end
 
 -- ---------- Item 52: message traffic on screen ----------
 -- One column at the top centre, always in the same place: the ride's strip (updated in place), then
--- notices (FLASH: do something now). (Version 34: no MSG light; unread traffic is starred in the
--- war map's traffic log.) Windows
+-- notices (FLASH: do something now). Windows
 -- without a cursor (as the hotkey window), so the cockpit and the ride's camera keep the mouse, in
--- the stock message font on a dark panel, with a bar in the precedence's colour. Above the war map.
+-- the stock message font on a dark panel, with a bar in the precedence's colour.
 -- Each card's height is from its text, wrapped as words (CHAR_PX: the font's width, a guess on
 -- the safe side), so nothing is cut off.
 
@@ -1592,10 +647,6 @@ function RPC.method.campaignStrip(sender_id, s)
   strip = type(s) == "table" and { header = tostring(s.header or s.station or ""), text = tostring(s.text or "") }
           or nil
   redraw("strip")
-end
-
-map_read = function()
-  to_server("campaignWebEvent", "map_read", "")
 end
 
 local function close_traffic()
@@ -2186,8 +1237,6 @@ function RPC.method.campaignRide(sender_id, spec)
            found = false,   -- not looked yet: the first look is always reported
            state = "waiting", next_try = 0, tries = 0,
            frames = 0, held = 0, moved = 0, failed = 0 }
-  auto_open, auto_pending = nil, false
-  pcall(close_map)
   local cam = "n/a"
   local get_fn = export_fn("LoGetCameraPosition")
   if get_fn then
@@ -2226,30 +1275,14 @@ function RPC.method.campaignRideEye(sender_id, eye)
 end
 
 -- A ride to the jet is coming (the server says so when this player connects with a seat in a flight
--- whose Fly is open): the map doesn't open by itself until it starts or `s` seconds pass.
+-- whose Fly is open): the debrief window doesn't open by itself until it starts or `s` seconds pass.
 local ride_soon_until = nil
-local held_open = false      -- the map would have opened by itself, but a ride was coming
-local auto_opened_at = nil   -- os.clock() when the map last opened by itself (auto_open_map)
-local AUTO_CLOSE_S = 10      -- campaignRideSoon this soon after: shut it again (Run 48: it came 0.4 s late)
 
 function RPC.method.campaignRideSoon(sender_id, s)
   if not from_server(sender_id) then return end
   s = tonumber(s) or 0
   ride_soon_until = s > 0 and (os.clock() + s) or nil
-  log_info("ride: " .. (s > 0 and string.format("one is coming (%.0f s): the map stays shut", s) or "none coming"))
-  -- None after all (version 33: its flight went to the AI): the opening it held back happens now.
-  if s <= 0 and held_open and not ride then
-    held_open = false
-    local slot = tostring(net.get_player_info(net.get_my_player_id(), "slot") or "")
-    if slot == "" or slot == "0" then auto_open = os.clock() end
-  end
-  -- It can come just after the map opened by itself (the server knows the jets only once the
-  -- mission is loaded): shut it again. A map the player opened stays.
-  if s > 0 and auto_opened_at and os.clock() - auto_opened_at < AUTO_CLOSE_S and map_window
-     and map_window:getVisible() then
-    hide_map()
-    log_info("map: shut again, a ride is coming")
-  end
+  log_info("ride: " .. (s > 0 and string.format("one is coming (%.0f s)", s) or "none coming"))
 end
 
 function RPC.method.campaignRideStop(sender_id, why)
@@ -2400,7 +1433,10 @@ debrief = new_debrief({
     return not (ride_soon_until and os.clock() < ride_soon_until)
   end,
   send = function(text) to_server("campaignClick", text) end,
-  event = function(text) map_event("map", text) end,
+  event = function(text)
+    log_info(text)
+    to_server("campaignWebEvent", "debrief", text)
+  end,
   json = function(t) return net.lua2json(t) end,
 })
 
@@ -2413,13 +1449,13 @@ function callbacks.onPlayerChangeSlot(id)
   end
 end
 
--- Opening the map by itself (AUTO_OPEN_MAP): when this player's side or slot changes to blue, the
--- map opens once the slot screen has gone. Run 27: the host choosing blue got no
--- onPlayerChangeSlot, only a coalition change, so both are watched here. The host's game is
--- paused while its slot screen is open, so unpaused means it's gone. Only for a blue spectator,
--- never in a jet (Run 28: after Fly, the slot change opened it over the cockpit); getting into
--- an aircraft also cancels an opening that's on its way.
+-- Joining blue: when this player's side or slot changes to a blue spectator, `ask_at` is set once the
+-- slot screen has gone, and the briefing room (below) asks the server for a place. Run 27: the host
+-- choosing blue got no onPlayerChangeSlot, only a coalition change, so both are watched here. The
+-- host's game is paused while its slot screen is open, so unpaused means it's gone. Never in a jet;
+-- getting into one also cancels an ask that's on its way.
 local slot_key, slot_armed, slot_check = nil, false, 0
+local ask_at = nil
 
 local function watch_slot()
   if os.clock() - slot_check < 0.5 then return end
@@ -2429,39 +1465,18 @@ local function watch_slot()
   local slot = tostring(net.get_player_info(me, "slot") or "")
   local key = side .. ":" .. slot
   if key ~= slot_key then
-    log_info("map: now side " .. key)
+    log_info("slot: now side " .. key)
     slot_key = key
-    local in_jet = slot ~= "" and slot ~= "0"
-    slot_armed = side == 2 and not in_jet
-    if in_jet then auto_open, auto_pending = nil, false end
+    slot_armed = side == 2 and (slot == "" or slot == "0")
+    if not slot_armed then ask_at = nil end
   end
   if slot_armed then
     local paused = false
     pcall(function() paused = Sim.getPause() end)
     if not paused then
       slot_armed = false
-      auto_open = os.clock() + 1.0
-      log_info("map: opens in a moment (blue spectator)")
+      ask_at = os.clock() + 1.0
     end
-  end
-end
-
-local function auto_open_map()
-  if not auto_open or os.clock() < auto_open then return end
-  auto_open = nil
-  if ride then return end   -- riding to the jet (P22): the camera is the show
-  if darkroom.active() then return end  -- the darkroom (item 50): the camera is taking pictures
-  if ride_soon_until and os.clock() < ride_soon_until then   -- and it's on its way
-    held_open = true
-    return
-  end
-  held_open = false
-  if map_window and map_window:getVisible() then return end
-  auto_opened_at = os.clock()
-  if map_spec then
-    toggle_map()
-  else
-    auto_pending = true   -- the server's first map isn't here yet
   end
 end
 
@@ -2541,7 +1556,6 @@ local function photo_tick()
       photo_press("iCommandViewFree")
       photo_press("iCommandViewAngleDefault")   -- Run 77: 80 degrees across after this
       if photo.want_info_off then photo.info_off = photo_press("iCommandInfoOnOff") == "iCommandInfoOnOff" end
-      pcall(close_map)
       return photo_start_shot()
     end
     photo.view = nil
@@ -2606,8 +1620,6 @@ function RPC.method.campaignPhoto(sender_id, spec)
   photo = { shots = spec.shots, i = 1, stage = "view", started = os.clock(), taken = 0,
             settle_s = tonumber(spec.settle_s) or 3, first_settle_s = tonumber(spec.first_settle_s) or 6,
             want_info_off = spec.info_bar ~= false }
-  auto_open, auto_pending = nil, false
-  pcall(close_map)
   photo_event({ step = "start", shots = #photo.shots })
   log_info("photo: " .. #photo.shots .. " shots")
 end
@@ -2665,7 +1677,6 @@ function callbacks.onSimulationFrame()
     debrief_failed = true   -- once
     log_error("debrief: " .. tostring(err_d))
   end
-  pcall(tick_flights)
   pcall(tick_notices)
   if ride then
     local ok, err = pcall(ride_tick)
@@ -2674,28 +1685,21 @@ function callbacks.onSimulationFrame()
       ride = nil
     end
   end
-  if AUTO_OPEN_MAP then
-    local ok, err = pcall(watch_slot)
-    if not ok and slot_check >= 0 then
-      log_error("map slot watch: " .. tostring(err))
-      slot_check = math.huge   -- once
-    end
+  local ok_w, err_w = pcall(watch_slot)
+  if not ok_w and slot_check ~= math.huge then
+    log_error("slot watch: " .. tostring(err_w))
+    slot_check = math.huge   -- once
   end
   darkroom.tick()
-  if auto_open then
-    local ok, err = pcall(auto_open_map)
-    if not ok then log_error("map auto open: " .. tostring(err)) end
-  end
 end
 
 function callbacks.onSimulationStop()
   ride = nil
   darkroom.stop()
-  auto_open, auto_pending = nil, false
+  ask_at = nil
   slot_key, slot_armed, slot_check = nil, false, 0
   close_web()
-  close_map()
-  pcall(debrief.close)   -- the next mission's map brings its form again
+  pcall(debrief.close)   -- the server sends the form again in the next mission
   close_traffic()
   if campaign_window then pcall(function() campaign_window:kill() end) end
   if hotkey_window then pcall(function() hotkey_window:kill() end) end
@@ -2706,13 +1710,12 @@ end
 -- The room is the VNAO Ready Room mod, its screen changed by tools/room_install.py to draw what's in two
 -- Lua files beside its scripts: campaign_room_static.lua as it loads, campaign_room_live.lua every
 -- moment. This writes them from campaignRoom({ live =, static = or nil }): data only, numbers and
--- quoted strings, whatever the server sends. On joining blue it asks for the room instead of the map.
+-- quoted strings, whatever the server sends. On joining blue it asks for a place in the room.
 -- In a function of its own for the limit of 200 locals, as the darkroom.
 (function()
   local ROOM = "VNAO_Ready_Room"
   local DIR = lfs.writedir() .. "Mods\\aircraft\\" .. ROOM .. "\\Cockpit\\Scripts\\"
   local failed
-  local ASK_S = 20      -- the server has this long to put the pilot in the room; then the map opens after all
   local asked = false   -- once a mission
 
   local function event(text) pcall(to_server, "campaignWebEvent", "room", text) end
@@ -2788,16 +1791,14 @@ end
     return false
   end
 
-  -- Just joined blue, and the map's about to open by itself: the room instead. If the server doesn't
-  -- (Fly's open: the ride comes; it's away; DCS said no), the map opens when the wait's over. Being put
-  -- in the room's slot cancels it (watch_slot).
-  local function divert()
-    if asked or not auto_open or os.clock() < auto_open or ride or darkroom.active() then return end
+  -- Just joined blue: the server's asked for a place in the room (or the ride comes, if Fly's open). Once a
+  -- mission: after that, back among the spectators, it only says how to get there. "no room": there's none in this
+  -- mission, or its screen isn't set up on this PC.
+  local function ask()
+    if not ask_at or os.clock() < ask_at or ride or darkroom.active() then return end
+    ask_at = nil
+    event(not room_here() and "no room" or asked and "spectating" or "joined")
     asked = true
-    if room_here() then
-      auto_open = os.clock() + ASK_S
-      event("joined")
-    end
   end
 
   local stopped = callbacks.onSimulationStop
@@ -2808,7 +1809,7 @@ end
 
   local frame = callbacks.onSimulationFrame
   function callbacks.onSimulationFrame()
-    pcall(divert)   -- before the map gets to open
+    pcall(ask)
     pcall(clicks)
     frame()
   end

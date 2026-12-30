@@ -12,9 +12,9 @@ from campaign.messages import MESSAGES_VERSION
 from campaign.model import FlightState, SpawnState
 from campaign.seats import FLY_OPEN_S
 from campaign.session import Session
-from campaign.warmap import Viewer
+from campaign.roster import Viewer
 from tests.test_session import FakeEngine
-from tests.test_warmap import World
+from tests.test_picture import World
 
 FAST = dict(AROUND_M=200.0, NEAR_M=60.0, STUCK_GIVE_UP_S=0.05, STUCK_S=0.02, GATHER_S=0.05, DROP_S=0.01, POS_S=0.001, SPAWN_WAIT_S=0.0, SETTLE_POLL_S=0.001, NEWEST_GAP_S=0.0, PARK_S=0.0, ENTER_S=0.0, CLEAR_POLL_S=0.001,
             CLEAR_WAIT_S=0.005, SPOT_WAIT_S=0.0)
@@ -84,7 +84,7 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
         self.debug.start()
         self.e.airbases = {"Base": {"name": "Base", "pos": {"x": 1000.0, "y": 0.0}, "category": 0},
                            "Far": {"name": "Far", "pos": {"x": 90_000.0, "y": 0.0}, "category": 0}}
-        self.e.warmap.session = self.s
+        self.e.roster.session = self.s
         self.f = self.w.flight("bai2", "blue_sq", FlightState.PLANNED, mission="BAI",
                                takeoff=self.w.state.clock + 1800, player=True)
         self.f.callsign, self.f.aircraft, self.f.committed = "Uzi 4", 2, True
@@ -249,7 +249,7 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_fly_rides_to_the_jet(self):
         await self.s.on_mission()
-        self.e.warmap.viewers[1] = Viewer(1, version=24)
+        self.e.roster.viewers[1] = Viewer(1, version=24)
         self.w.state.clock = self.f.takeoff_time - FLY_OPEN_S
         reply = await self.s.fly(1, "abc", "bai2")
         self.assertIn("To Uzi 4-1 by Humvee: front passenger seat", reply)
@@ -275,7 +275,7 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_the_new_client_script_gets_the_strip(self):
         await self.s.on_mission()
-        self.e.warmap.viewers[1] = Viewer(1, version=MESSAGES_VERSION)
+        self.e.roster.viewers[1] = Viewer(1, version=MESSAGES_VERSION)
         self.w.state.clock = self.f.takeoff_time - FLY_OPEN_S
         await self.s.fly(1, "abc", "bai2")
         await self.settle()
@@ -297,8 +297,8 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
         self.w.state.clock = self.f.takeoff_time - FLY_OPEN_S
         replies = {}
         for pid, ucid in ((1, "a"), (2, "b"), (3, "c"), (4, "d")):
-            self.e.warmap.viewers[pid] = Viewer(pid, version=24)
-            self.e.warmap.pilots[ucid] = ucid.upper()
+            self.e.roster.viewers[pid] = Viewer(pid, version=24)
+            self.e.roster.pilots[ucid] = ucid.upper()
             replies[pid] = await self.s.fly(pid, ucid, "bai2")
         self.assertIn("Uzi 4's first ride (for Uzi 4-1 and Uzi 4-2)", replies[1])
         self.assertIn("To Uzi 4-4 by Humvee: back seat, right, Uzi 4's second ride (for Uzi 4-3 and Uzi 4-4)",
@@ -327,7 +327,7 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_waiting_blue_spectators_ride_by_themselves_once_fly_opens(self):
         await self.s.on_mission()
-        self.e.warmap.viewers[1] = Viewer(1, version=24)
+        self.e.roster.viewers[1] = Viewer(1, version=24)
         self.e.dcs_players = [{"id": 1, "ucid": "abc", "side": 0, "slot": ""}]
         await self.s.tick()   # still on the slot screen
         self.assertEqual(self.e.hooks("chat_to"), [])
@@ -376,7 +376,7 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
         self.s.rides.starts.add("Syria", "blue_ab", rides.Pos(700.0, 20.0))
         self.s.rides.starts.add("Syria", "blue_ab", rides.Pos(5000.0, 0.0))
         await self.s.on_mission()
-        self.e.warmap.viewers[1] = Viewer(1, version=24)
+        self.e.roster.viewers[1] = Viewer(1, version=24)
         self.w.state.clock = self.f.takeoff_time - FLY_OPEN_S
         await self.s.fly(1, "abc", "bai2")
         await self.settle()
@@ -384,7 +384,7 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((car["x"], car["y"]), (700.0, 20.0))
 
     async def ride(self):
-        self.e.warmap.viewers[1] = Viewer(1, version=24)
+        self.e.roster.viewers[1] = Viewer(1, version=24)
         self.w.state.clock = self.f.takeoff_time - FLY_OPEN_S
         await self.s.fly(1, "abc", "bai2")
         await self.settle()
@@ -498,7 +498,7 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
             return await orig(op, data)
         self.e.mission_call = call
         await self.s.on_mission()
-        self.e.warmap.viewers[1] = Viewer(1, version=24)
+        self.e.roster.viewers[1] = Viewer(1, version=24)
         self.w.state.clock = self.f.takeoff_time - FLY_OPEN_S
         await self.s.fly(1, "abc", "bai2")
         await self.settle()
@@ -509,7 +509,7 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_stuck_humvee_is_given_up_on_and_the_ride_goes_on(self):
         self.e.stuck = True
         await self.s.on_mission()
-        self.e.warmap.viewers[1] = Viewer(1, version=24)
+        self.e.roster.viewers[1] = Viewer(1, version=24)
         self.w.state.clock = self.f.takeoff_time - FLY_OPEN_S
         await self.s.fly(1, "abc", "bai2")
         with self.assertLogs("campaign", "WARNING") as logs:
@@ -519,8 +519,8 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_the_map_is_kept_shut_for_a_ride_on_its_way(self):
         # Run 34: the map opened by itself before the ride. The hello comes before the mission's jets.
-        self.e.warmap.ucids[1] = "abc"
-        self.e.warmap.ucids[2] = "abc"
+        self.e.roster.ucids[1] = "abc"
+        self.e.roster.ucids[2] = "abc"
         self.w.state.clock = self.f.takeoff_time - FLY_OPEN_S - 30   # Fly opens in 30 s: coming
         self.s.on_player({"kind": "client_hello", "player_id": 1, "version": 25})
         self.s.on_player({"kind": "client_hello", "player_id": 2, "version": 24})   # too old for it
@@ -544,7 +544,7 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
     async def test_told_at_hello_when_the_flight_has_its_slot_already(self):
         # Run 68: the client's hello comes once the session mission is loaded, before the mission's
         # own hello (which reads the jets); the map opens 1 s after the player joins blue.
-        self.e.warmap.ucids[1] = "abc"
+        self.e.roster.ucids[1] = "abc"
         self.f.slots = {1: "41"}
         self.w.state.clock = self.f.takeoff_time - FLY_OPEN_S - 30
         self.s.on_player({"kind": "client_hello", "player_id": 1, "version": 25})
@@ -556,7 +556,7 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
         # 2026-12-07: the save had Pontiac 9's slots from the last session mission; DCS loaded the
         # campaign's own mission. The hold came at hello; the flight went to the AI 6 s later, and
         # the map stayed shut till the hotkey.
-        self.e.warmap.ucids[1] = "abc"
+        self.e.roster.ucids[1] = "abc"
         self.f.slots = {1: "41"}
         self.f.client_group = "Uzi 4 BAI (an older mission)"
         self.w.state.clock = self.f.takeoff_time - FLY_OPEN_S - 30
@@ -578,7 +578,7 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
         # for the bubbles, until their jet is in telemetry, they leave, or the flight takes off.
         await self.s.on_mission()
         self.assertEqual(self.s.rides.waiting_players(), [])          # not connected
-        self.e.warmap.ucids[1] = "abc"
+        self.e.roster.ucids[1] = "abc"
         self.assertEqual(self.s.rides.waiting_players(),
                          [{"name": "WAITING Uzi 4-1", "waiting": True, "pos": {"x": 1000.0, "y": 0.0}, "early": True}])
         data = self.s.rides.inject({"players": [{"name": "someone", "pos": {"x": 5.0, "y": 5.0}}], "groups": []})
@@ -594,12 +594,12 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.s.rides.waiting_players(), [])
         self.s.rides.slot_of[1] = ""
         self.f.spawn, self.f.state = SpawnState.AGGREGATED, FlightState.PLANNED
-        self.e.warmap.on_player({"kind": "player_disconnect", "player_id": 1}, lambda c: None)
+        self.e.roster.on_player({"kind": "player_disconnect", "player_id": 1}, lambda c: None)
         self.assertEqual(self.s.rides.waiting_players(), [])          # gone
 
     async def test_an_old_client_script_goes_straight_in(self):
         await self.s.on_mission()
-        self.e.warmap.viewers[1] = Viewer(1, version=23)
+        self.e.roster.viewers[1] = Viewer(1, version=23)
         self.w.state.clock = self.f.takeoff_time - FLY_OPEN_S
         self.assertEqual(await self.s.fly(1, "abc", "bai2"), "Into Uzi 4-1: BAI, take-off 02:35")
         self.assertEqual(len(self.e.hooks("force_slot")), 1)
@@ -608,7 +608,7 @@ class RideTests(unittest.IsolatedAsyncioTestCase):
         self.e.settings.server.ride_to_jet = False
         await self.s.on_mission()
         self.assertEqual(self.mission("spawn_static"), [])
-        self.e.warmap.viewers[1] = Viewer(1, version=24)
+        self.e.roster.viewers[1] = Viewer(1, version=24)
         self.w.state.clock = self.f.takeoff_time - FLY_OPEN_S
         self.assertEqual(await self.s.fly(1, "abc", "bai2"), "Into Uzi 4-1: BAI, take-off 02:35")
 

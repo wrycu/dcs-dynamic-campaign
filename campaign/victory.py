@@ -11,7 +11,7 @@ the war for it:
 ``Victory`` is an Engine system: it checks after each step of the war, and once a side has won it
 keeps the result (saved). The server then stops the war (campaign/server.py: the clock holds, so
 nothing moves, fights or is planned, and players can't join or commit flights), says so to
-everyone, and the war map and Status show the summary. The next campaign is ``--new``.
+everyone, and the briefing room and Status show the summary. The next campaign is ``--new``.
 A scenario without ``[victory]`` never ends.
 """
 from __future__ import annotations

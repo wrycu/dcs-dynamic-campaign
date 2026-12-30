@@ -8,7 +8,7 @@ from campaign.model import FlightState, Pos, SpawnState
 from campaign.parking import Size, Stand
 from campaign.session import Session
 from tests.test_rides import FAST, RideEngine
-from tests.test_warmap import World
+from tests.test_picture import World
 
 
 def spot(term, x, y, kind=104):
@@ -59,7 +59,7 @@ class DressingTests(unittest.IsolatedAsyncioTestCase):
         self.s.rides.dcs_dir = Path("/nonexistent")
         self.e.airbases = {"Base": {"name": "Base", "id": 7, "pos": {"x": 1000.0, "y": 0.0}, "category": 0}}
         self.e.dcs_airbase = lambda base_id: "Base"
-        self.e.warmap.session = self.s
+        self.e.roster.session = self.s
         self.f = self.w.flight("bai2", "blue_sq", FlightState.PLANNED, mission="BAI",
                                takeoff=self.w.state.clock + 1800, player=True)
         self.f.callsign, self.f.aircraft, self.f.committed = "Uzi 4", 2, True

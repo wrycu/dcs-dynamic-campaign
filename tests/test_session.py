@@ -14,8 +14,9 @@ from campaign.seats import FLY_OPEN_S, LATE_S, free_seats
 from campaign.session import Session, client_group, mission_now
 from campaign.settings import ServerConfig
 from campaign.messages import Messenger
-from campaign.warmap import WarMap
-from tests.test_warmap import World
+from campaign.picture import Picture
+from campaign.roster import Roster
+from tests.test_picture import World
 
 TAKEOFF = Takeoff(airdrome_id=12, pos=Pos(0, -60_000), elev_m=400,
                   parking=[(31, Pos(10, -60_010)), (32, Pos(20, -60_020))])
@@ -32,11 +33,11 @@ class FakeEngine:
         self.tasks = []
         self.client_groups = []
         self.air = AirSpawner(self.state, self.mission_call)
-        self.warmap = WarMap(self.state, w.theater, self.hooks_call)
-        self.warmap.pilots["abc"] = "Viper"
+        self.roster = Roster(self.state, w.theater, self.hooks_call)
+        self.roster.pilots["abc"] = "Viper"
         self.messages = Messenger(self.hooks_call, self.mission_call, lambda: self.state.clock,
                                   background=self.background)
-        self.warmap.wire(self.messages)
+        self.roster.wire(self.messages)
         self.force_ok = True
 
     async def mission_call(self, op, data):
@@ -180,7 +181,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.w = World()
         self.e = FakeEngine(self.w)
         self.s = Session(self.e)
-        self.e.warmap.session = self.s
+        self.e.roster.session = self.s
         self.f = self.w.flight("bai2", "blue_sq", FlightState.PLANNED, mission="BAI",
                                takeoff=self.w.state.clock + 1800, player=True)
         self.f.callsign = "Uzi 4"
@@ -427,7 +428,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.f.state, self.f.committed, self.f.mid_air, self.f.slots), (FlightState.PLANNED, True, True, {1: "41"}))
         self.assertEqual(self.w.state.squadrons["blue_sq"].aircraft_ready, self.ready)     # its jets aren't home
         self.assertNotIn("bai2", self.s.rides.jets)                                        # no Humvee to a jet in the air
-        self.e.warmap.ucids[1] = "abc"
+        self.e.roster.ucids[1] = "abc"
         self.e.said.clear()
         await self.s.tell_back(1)
         text = str(self.e.calls[-1])
@@ -509,24 +510,22 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.s.on_player({"kind": "player_slot", "ucid": "thief", "slot": "41"})   # held: not theirs
         self.assertEqual(self.f.player_seats[1], "abc")
 
-    async def test_the_map_buttons(self):
-        m = self.e.warmap
+    async def test_the_boards_buttons(self):
+        m = self.e.roster
         m.ucids[1] = "abc"
-        spec = m.spec(show=True, keep_view=False, player_id=1)
-        self.assertEqual(spec["actions"]["f:bai2"],
+        def pic():
+            return Picture(self.e.state, m.th, me="abc")
+        self.assertEqual(pic().action_button(self.f),
                          {"label": "Commit Uzi 4 (restarts the mission)", "key": "commit:f:bai2", "ok": True})
         await self.loaded()
-        spec = m.spec(show=True, keep_view=False, player_id=1)
-        self.assertEqual(spec["actions"]["f:bai2"], {"label": "Fly Uzi 4-1 from 02:15", "key": "fly:f:bai2", "ok": False,
-                                                     "opens_in": 600, "ready": "Fly Uzi 4-1"})
-        self.assertEqual(spec["joins"]["f:bai2"]["label"], "Leave Uzi 4 (you're Uzi 4-1)")
-        info = next(b for b in spec["flights"] if b["select"] == "f:bai2")["info"]
+        self.assertEqual(pic().action_button(self.f), {"label": "Fly Uzi 4-1 from 02:15", "key": "fly:f:bai2", "ok": False})
+        self.assertEqual(pic().join_button(self.f)["label"], "Leave Uzi 4 (you're Uzi 4-1)")
+        info = next(o["info"] for o in pic().build()["objects"] if o.get("select") == "f:bai2")
         self.assertIn("1 of 2 seats taken, committed", info)
         self.assertIn("AI: Uzi 4-2", info)
         # A wingman who isn't the lead waits for the lead's commit.
         self.f.committed, self.f.player_seats = False, {1: "lead", 2: "abc"}
-        spec = m.spec(show=True, keep_view=False, player_id=1)
-        self.assertEqual(spec["actions"]["f:bai2"], {"label": "Waiting for Uzi 4-1 to commit", "key": "", "ok": False})
+        self.assertEqual(pic().action_button(self.f), {"label": "Waiting for Uzi 4-1 to commit", "key": "", "ok": False})
 
 
 if __name__ == "__main__":

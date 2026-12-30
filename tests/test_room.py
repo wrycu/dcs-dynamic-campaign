@@ -12,12 +12,14 @@ from types import SimpleNamespace
 from campaign import payloads, room, seats
 from campaign.geography import Geography, WaterGrid
 from campaign.intel import Intel
+from campaign.debrief import DEBRIEF_VERSION
+from campaign.messages import Message, Precedence, Station
 from campaign.model import Battle, FlightState, GroundRole, Pos, Side, Squadron, Waypoint
 from campaign.room import BriefingRoom, View, choose_view, clip, dots, live_picture, static_picture
 from campaign.settings import server_config
-from campaign.warmap import NM, Picture, territory
+from campaign.picture import NM, Picture, territory
 from tests.test_session import FakeEngine
-from tests.test_warmap import World
+from tests.test_picture import World
 from tools import room_install
 from tools.build_test_missions import lua_value
 
@@ -122,7 +124,7 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(len(live_picture(pic, spec, self.view)["symbols"]["battle"]), 2)
 
     def test_names_do_not_run_into_each_other(self):
-        from tests.test_warmap import obj
+        from tests.test_picture import obj
         from campaign.model import ObjectiveState, ObjectiveType
         for i in range(6):   # airbases 1 km apart, as round Damascus
             self.w.theater.objectives[f"ab{i}"] = obj(f"ab{i}", i * K, -60 * K, ObjectiveType.AIRBASE)
@@ -571,7 +573,7 @@ class ScreenTests(unittest.TestCase):
                 self.assertAlmostEqual(bar[2] - bar[0], at(0, nm * NM)[0] - at(0, 0)[0], places=3)
                 self.assertGreater(bar[2] - bar[0], 0.1)
 
-    def test_air_defence_rings_as_on_the_war_map(self):
+    def test_air_defence_rings(self):
         w = self.w
         view = View(Pos(0, 0), 100 * NM)
         w.unit("sa2", Side.RED, 0, 40 * K, {"S_75M_Volhov": 6, "SNR_75V": 1}, GroundRole.SAM)
@@ -765,7 +767,7 @@ class RoomEngine(FakeEngine):
         self.settings.server.briefing_room = True
         self.scenario = None
         self.now = 0.0
-        self.warmap.clock = lambda: self.now
+        self.roster.clock = lambda: self.now
         self.session = SimpleNamespace(rides=SimpleNamespace(slot_of={}))
 
     players: list = []
@@ -790,9 +792,9 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         self.r.on_mission({"Briefing room": [{"id": "44", "skill": "Client"}]})
 
     def hello(self, version):
-        from campaign.warmap import Viewer
-        self.e.warmap.viewers[7] = Viewer(7, version=version)
-        self.e.warmap.ucids[7] = "abc"
+        from campaign.roster import Viewer
+        self.e.roster.viewers[7] = Viewer(7, version=version)
+        self.e.roster.ucids[7] = "abc"
 
     async def test_sent_often_only_to_those_inside(self):
         await self.r.tick()
@@ -820,7 +822,7 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_click_on_the_board(self):
         w = self.e.w
         f = w.flight("uzi", "blue_sq", FlightState.PLANNED, takeoff=w.state.clock + 3600, player=True)
-        self.e.warmap.session = self.e.session
+        self.e.roster.session = self.e.session
         self.e.session.room = self.r
         async def nothing():
             pass
@@ -846,8 +848,6 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         await go()
         self.assertEqual(self.r.sub[7], "overview")
         self.assertTrue(self.r.answered(7))        # why not
-        maps = [d["args"][0] for _, op, d in self.e.calls if op == "client_rpc" and d["method"] == "campaignMap"]
-        self.assertTrue(maps and not any(m.get("show") for m in maps))   # the war map doesn't open over the room
         self.e.now += room.ANSWER_S + 1
         self.assertEqual(self.r.answered(7), "")
         f.pylons = None
@@ -913,8 +913,9 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_ones_own_tab_and_what_is_new_on_the_other(self):
         self.r.on_player({"kind": "player_slot", "player_id": 7, "slot": "44"})
-        wm = self.e.warmap
-        wm.add_news("east town has fallen")
+        def news(text):
+            self.e.messages._log(Message(Precedence.ROUTINE, Station.WING, text))
+        news("East town has fallen")
 
         async def tabs(key=None):
             if key:
@@ -928,12 +929,51 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         n, name, text = await tabs()              # open to start with
         self.assertEqual((n, name), (1, "NEWS"))
         self.assertTrue(any("East town has fallen" in t for t in text))
-        wm.add_news("a bridge is down")           # read as it comes, with the tab open
+        news("A bridge is down")           # read as it comes, with the tab open
         await tabs()
         self.assertEqual((await tabs("tab:packages"))[:2], (2, "NEWS"))
-        wm.add_news("another")
+        news("Another")
         self.assertEqual((await tabs())[:2], (2, "NEWS (1)"))
         self.assertEqual((await tabs("tab:nonsense"))[0], 2)
+
+    async def test_the_campaign_log(self):
+        """The history, the records and the debriefs, in windows of their own, from the utility tab."""
+        page = lambda title: SimpleNamespace(page=lambda *a, **kw: {"title": title})
+        roster = self.e.roster
+        roster.history, roster.records = page("history"), page("records")
+        roster.debriefs = SimpleNamespace(page=lambda *a: {"title": "filed"}, waiting=lambda ucid: [1, 2],
+                                          form=lambda ucid: {"id": "x"})
+        roster.session, self.e.session.room = self.e.session, self.r
+        self.hello(DEBRIEF_VERSION)
+        self.r.on_player({"kind": "player_slot", "player_id": 7, "slot": "44"})
+
+        async def click(key):
+            self.r.on_player({"kind": "client_click", "player_id": 7, "key": f"room:{key}"})
+            tasks, self.e.tasks = self.e.tasks, []
+            await asyncio.gather(*tasks)
+            return [(d["method"], d["args"][0]) for _, op, d in self.e.calls if op == "client_rpc"][-1]
+        method, message = await click("tab:utility")
+        self.assertIn(("campaignDebrief", {"debrief": {"id": "x"}, "show": False}),      # as they came in
+                      [(d["method"], d["args"][0]) for _, op, d in self.e.calls if op == "client_rpc"])
+        self.assertIn("> File your debrief (2 waiting)", message["live"]["text"])
+        for key, title in (("history", "history"), ("pilots", "records"), ("reports", "filed")):
+            self.assertEqual(await click(f"log:{key}"), ("campaignWindow", {"title": title}))
+        self.assertEqual(await click("log:debrief"), ("campaignDebrief", {"debrief": {"id": "x"}, "show": True}))
+        roster.debriefs.waiting = lambda ucid: []
+        self.assertIn("You have no debrief to file", (await click("log:debrief"))[1]["live"]["text"])
+        self.assertIn("  No debrief to file", self.r.message(7)["live"]["text"])
+
+    async def test_told_why_theres_no_room(self):
+        async def said(detail):
+            self.r.on_player({"kind": "client_web", "player_id": 7, "stage": "room", "detail": detail})
+            tasks, self.e.tasks = self.e.tasks, []
+            await asyncio.gather(*tasks)
+            return [d["args"][0]["text"] for _, op, d in self.e.calls if op == "client_rpc" and d["method"] == "campaignNotice"][-1]
+        self.assertIn("tools/room_install.py", await said("no room"))     # it's this PC
+        self.assertIn("-room", await said("spectating"))
+        self.r.slot = None
+        self.assertIsNone(self.r.for_mission("Caucasus"))
+        self.assertIn("no spot for it on Caucasus", await said("no room"))
 
     async def test_the_utility_tab(self):
         """2026-12-29: no way to speed the war up from the room, with a flight 45 minutes off."""
@@ -951,13 +991,13 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
                     return f"The war stays at real time: {self.why}"
                 self.speed = n
                 return f"War at {n}x ({who})"
-        wm = self.e.warmap
+        roster = self.e.roster
         tc = Time()
-        wm.time_control, wm.god_toggle, wm.session = tc, True, self.e.session
+        roster.time_control, roster.god_toggle, roster.session = tc, True, self.e.session
         self.e.session.room = self.r
         self.hello(room.ROOM_VERSION)
         for pid in (7, 8):
-            wm.viewers[pid] = wm.viewers[7]
+            roster.viewers[pid] = roster.viewers[7]
             self.r.on_player({"kind": "player_slot", "player_id": pid, "slot": "44"})
         async def click(key):
             self.r.on_player({"kind": "client_click", "player_id": 7, "ucid": "abc", "name": "Tex", "key": f"room:{key}"})
@@ -967,7 +1007,7 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
             return self.r.message(7)["live"]
         keys = lambda live: [b["k"] for b in live["buttons"] if "k" in b]
         live = await click("tab:utility")
-        self.assertEqual((live["tab"], keys(live)), (5, ["speed:2", "speed:4", "speed:8", "speed:16", "god:switch"]))
+        self.assertEqual((live["tab"], keys(live)), (5, ["speed:2", "speed:4", "speed:8", "speed:16", "god:switch", "log:history", "log:pilots", "log:reports"]))
         n = len(self.e.rpcs())
         live = await click("speed:16")
         self.assertEqual((tc.speed, len(self.e.rpcs()) - n), (16, 2))      # on everyone's board at once
@@ -975,14 +1015,12 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("War at 16x (Tex)", live["text"])
         self.assertIn("speed:1", keys(live))
         live = await click("god:switch")
-        self.assertTrue(wm.god_for(7))
-        self.assertFalse(wm.god_for_ucid("another"))
+        self.assertTrue(roster.god_for(7))
+        self.assertFalse(roster.god_for_ucid("another"))
         self.assertIn("> Turn it off", live["text"])
-        maps = [d["args"][0] for _, op, d in self.e.calls if op == "client_rpc" and d["method"] == "campaignMap"]
-        self.assertTrue(maps and not any(m.get("show") for m in maps))     # the war map doesn't open over the room
-        tc.speed, tc.why, wm.god_toggle = 1, "Fly is open for Uzi", False
+        tc.speed, tc.why, roster.god_toggle = 1, "Fly is open for Uzi", False
         live = self.r.message(7)["live"]
-        self.assertEqual(keys(live), [])
+        self.assertEqual(keys(live), ["log:history", "log:pilots", "log:reports"])
         self.assertIn(" Real time for now: Fly is open for Uzi", live["text"])
         self.assertLessEqual(len(live["text"]), room.LINES)
         live = await click("speed:nonsense")
@@ -991,7 +1029,7 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
     async def test_the_weather_tab(self):
         import datetime as dt
         from campaign.weather import CampaignWeather, climate_for
-        w, wm = self.e.w, self.e.warmap
+        w, roster = self.e.w, self.e.roster
         w.flight("uzi", "blue_sq", FlightState.PLANNED, takeoff=w.state.clock + 3600, player=True)
         self.r.on_player({"kind": "player_slot", "player_id": 7, "slot": "44"})
         self.r.tab[7] = "weather"
@@ -1004,9 +1042,9 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("QNH 29.92" in t for t in text), text)
         self.assertTrue(any(t.startswith(f" {w.theater.objectives[base].name}: 31, wind") for t in text), text)
         self.assertFalse(any("HOURS" in t for t in text))
-        wm.wx = CampaignWeather(climate_for("Syria"), 3)
-        wm.wx.set_epoch({"Year": 2016, "Month": 1, "Day": 10}, 0.0)
-        wm.wx.advance(0.0, w.state.clock)
+        roster.wx = CampaignWeather(climate_for("Syria"), 3)
+        roster.wx.set_epoch({"Year": 2016, "Month": 1, "Day": 10}, 0.0)
+        roster.wx.advance(0.0, w.state.clock)
         text = self.r.message(7)["live"]["text"]
         self.assertIn("NEXT 12 HOURS", text)
         self.assertLessEqual(len(text), room.LINES)
@@ -1015,10 +1053,10 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any("visibility" in t.lower() or t.startswith("Later") for t in text), text)
 
     async def test_the_zoom_is_everyones_and_a_click_on_an_aircraft_ones_own(self):
-        from campaign.warmap import Viewer
+        from campaign.roster import Viewer
         w = self.e.w
         w.flight("uzi", "blue_sq", FlightState.ENROUTE, Pos(10 * K, -30 * K))
-        self.e.warmap.viewers[8] = Viewer(8, version=room.ROOM_VERSION)
+        self.e.roster.viewers[8] = Viewer(8, version=room.ROOM_VERSION)
         for pid in (7, 8):
             self.r.on_player({"kind": "player_slot", "player_id": pid, "slot": "44"})
         await self.r.tick()
@@ -1130,8 +1168,8 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(BriefingRoom.is_ours({"kind": "birth", "unit": jet}))
         self.assertFalse(BriefingRoom.is_ours({"kind": "menu_select", "key": "status"}))
 
-    def test_off_unless_asked_for(self):
-        self.assertFalse(server_config({}).briefing_room)
+    def test_only_where_it_can_be(self):
+        self.assertTrue(server_config({"briefing_room": False, "map_live_s": 3}).briefing_room)   # no settings any more
         from campaign.settings import saved_games
         from tools.build_test_missions import SAVED_GAMES
         self.assertEqual(saved_games(server_config({})), SAVED_GAMES)

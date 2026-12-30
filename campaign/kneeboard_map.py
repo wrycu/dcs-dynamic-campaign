@@ -3,7 +3,7 @@ plain map of the area, north up.
 
 Drawn from the campaign's own data, no imagery: land, the sea (DCS's water grid) and lakes, rivers,
 borders and main roads (campaign/geography.py, the theater's road links), enemy-held ground shaded
-with the front line (as the war map draws it), towns and airbases, and the enemy air defence's
+with the front line (as the briefing room draws it), towns and airbases, and the enemy air defence's
 rings near the routes. The package's other flights are thin coloured lines with their callsigns;
 the flight's own route is thick, its steerpoints numbered as on the route page. A leg two or more
 flights share is dashed in each one's colour in turn, so none hides another.
@@ -161,7 +161,7 @@ def map_page(kb: Kneeboard, f: Flight) -> bytes:
 
     # Air defence near the routes.
     route_pts = [p for p, _, _ in own] + [p for _, plan in routes for p, _, _ in plan]
-    from .warmap import _dist_to_route
+    from .picture import _dist_to_route
     for u, name, rng, _icon in kb.pic.enemy_ad:
         if not fr.inside(u.pos, rng) or _dist_to_route(u.pos, [p for p, _, _ in own]) > rng + SAM_NEAR_M \
                 and all(_dist_to_route(u.pos, [p for p, _, _ in plan]) > rng + SAM_NEAR_M for _, plan in routes):

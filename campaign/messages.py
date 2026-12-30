@@ -4,12 +4,13 @@ Every message is traffic from someone in the world (its ``Station``: OPS, CREW, 
 SERVER), with a military ``Precedence`` that says where it goes:
 
 - FLASH, do something now: a notice on screen for ``NOTICE_S`` (client script ``campaignNotice``);
-- IMMEDIATE, about you, now: updated in place, by its ``key``: ``STRIP`` is the ride's strip
-  (``campaignStrip``), any other key a war map button's result line (``results_for``, in the map's
-  spec); without a key, a notice;
-- PRIORITY, your flight or package: the traffic log, starred while the pilot hasn't seen it
-  (opening the war map: ``mark_read``); the MSG light that lit for it is gone (client script 34);
+- IMMEDIATE, about you, now: a notice too, but not kept; with the key ``STRIP``, the ride's strip
+  (``campaignStrip``), updated in place;
+- PRIORITY, your flight or package: the traffic log;
 - ROUTINE, the war: the traffic log.
+
+The traffic log is on the briefing room's whiteboard (its News tab, which counts what the pilot hasn't
+seen: ``mark_read``).
 
 That's for players whose client script has it (``MESSAGES_VERSION``). Without it (or with an
 older one), a message to one player goes to the chat (``> OPS: ...``), as before item 52. A
@@ -39,7 +40,6 @@ MESSAGES_VERSION = 33    # the client script's first version with notices and th
 NOTICE_S = 6             # a notice's seconds on screen
 NATIVE_S = 15            # a message's seconds in DCS's message area
 LOG_KEPT = 200           # traffic log entries kept (all sides and pilots)
-TRAFFIC_SHOWN = 8        # a player's traffic in the war map's panel
 STRIP = "strip"          # the key of the ride's strip
 
 
@@ -55,7 +55,7 @@ class Station(Enum):
     CREW = "CREW"        # the ride's driver
     INTEL = "INTEL"      # the enemy
     WING = "WING"        # campaign news
-    SERVER = "SERVER"    # outside the war: restarts, the war map's hints
+    SERVER = "SERVER"    # outside the war: restarts
 
 
 @dataclass
@@ -66,7 +66,6 @@ class Message:
     players: tuple[int, ...] = ()    # to these players (DCS player ids); none: to ``side``
     side: Side | None = None         # to a side; None (and no players): everyone
     key: str = ""                    # updated in place: a newer one with this key replaces it
-    ok: bool = True                  # a button's result: False shows as a failure
     duration: int = NATIVE_S         # in DCS's message area
 
 
@@ -117,7 +116,6 @@ class Messenger:
     entries: deque[Entry] = field(default_factory=lambda: deque(maxlen=LOG_KEPT))
     seq: int = 0
     read: dict[str, int] = field(default_factory=dict)     # ucid -> the last seq they've seen
-    results: dict[int, dict[str, Message]] = field(default_factory=dict)   # player -> key -> result
 
     # ---------- System ----------
 
@@ -130,8 +128,7 @@ class Messenger:
         self.read = {str(k): int(v) for k, v in (data.get("read") or {}).items()}
 
     def on_hello(self, hello, new_run: bool) -> None:
-        if new_run:
-            self.results.clear()   # a new mission: new player ids
+        pass
 
     def on_event(self, data: dict[str, Any]) -> None:
         pass
@@ -143,7 +140,7 @@ class Messenger:
         pass
 
     def tod_now(self, t: float) -> str:
-        """``tod``, as wired at the time it's asked (the war map's, once a mission's time is known)."""
+        """``tod``, as wired at the time it's asked (the roster's, once a mission's time is known)."""
         return self.tod(t)
 
     # ---------- sending ----------
@@ -203,16 +200,14 @@ class Messenger:
         ucid = self.ucid_of(pid) or ""
         if ucid:
             self._log(m, ucid)
-        if m.precedence is Precedence.IMMEDIATE and m.key and m.key != STRIP:
-            self.results.setdefault(pid, {})[m.key] = m
         if not script:
             await self._chat(m, pid)
             return
         if self.to_chat:
             await self._chat(m, pid)
-        if m.precedence is Precedence.FLASH or (m.precedence is Precedence.IMMEDIATE and not m.key):
+        if m.precedence is Precedence.FLASH or (m.precedence is Precedence.IMMEDIATE and m.key != STRIP):
             await self._rpc(pid, "campaignNotice", self.notice(m))
-        elif m.precedence is Precedence.IMMEDIATE and m.key == STRIP:
+        elif m.precedence is Precedence.IMMEDIATE:
             await self._rpc(pid, "campaignStrip", {"station": m.station.value, "header": self.header(m),
                                                     "text": m.text})
 
@@ -252,38 +247,25 @@ class Messenger:
         if self.has_script(pid):
             await self._rpc(pid, "campaignStrip", None)
 
-    # ---------- a player's view (the war map's spec) ----------
+    # ---------- a player's view (the briefing room's whiteboard) ----------
 
     def traffic(self, pid: int) -> list[Entry]:
         ucid, side = self.ucid_of(pid), self.side_of(pid)
         return [e for e in self.entries if e.for_(ucid, side)]
 
-    def traffic_for(self, pid: int, n: int = TRAFFIC_SHOWN) -> list[dict[str, Any]]:
+    def traffic_for(self, pid: int, n: int = LOG_KEPT) -> list[dict[str, Any]]:
         """The player's traffic, newest first: ``{precedence, station, time, header, text, unread}``."""
         seen = self.read.get(self.ucid_of(pid) or "", 0)
         return [{"precedence": e.precedence.value, "station": e.station.value, "time": self.tod(e.t),
                  "header": self.header(e, e.t), "text": e.text, "unread": e.seq > seen}
                 for e in reversed(self.traffic(pid)[-n:])]
 
-    def panel_lines(self, pid: int, n: int = TRAFFIC_SHOWN, chars: int = 60) -> list[str]:
-        """The war map panel's TRAFFIC block: ``* 08:03L OPS: ...`` (``*``: not seen yet), newest first."""
-        out = []
-        for t in self.traffic_for(pid, n):
-            flash = "FLASH " if t["precedence"] == Precedence.FLASH.value else ""
-            line = f"{'*' if t['unread'] else ' '} {t['time']}L {flash}{t['station']}: {t['text']}"
-            out.append(line if len(line) <= chars else line[:chars - 3] + "...")
-        return out
-
-    def results_for(self, pid: int) -> dict[str, dict[str, Any]]:
-        """The war map's button results for the player: key -> ``{text, ok}``."""
-        return {k: {"text": m.text, "ok": m.ok} for k, m in self.results.get(pid, {}).items()}
-
     def unread(self, pid: int) -> int:
         seen = self.read.get(self.ucid_of(pid) or "", 0)
-        return sum(1 for e in self.traffic(pid) if e.precedence is Precedence.PRIORITY and e.seq > seen)
+        return sum(1 for e in self.traffic(pid) if e.seq > seen)
 
-    async def mark_read(self, pid: int) -> None:
-        """The player opened the war map: their traffic is seen (its stars go)."""
+    def mark_read(self, pid: int) -> None:
+        """The player has had their traffic in front of them."""
         ucid = self.ucid_of(pid)
         if not ucid:
             return

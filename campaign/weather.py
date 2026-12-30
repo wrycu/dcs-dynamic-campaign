@@ -12,13 +12,13 @@ What it gives:
 - ``patch(when)``: the table the mission patcher merges into a session mission's ``weather``
   (tools/miz/patch_mission.lua), static weather as the Mission Editor writes it;
 - ``summary(when)``: the same in the shape the mission bridge's ``query mission`` reports it, for
-  the kneeboard and taxi pages built with that mission, and the war map;
-- ``text()`` and ``forecast()``: the weather now and to come, for the war map's panel.
+  the kneeboard and taxi pages built with that mission, and the briefing room;
+- ``text()`` and ``forecast()``: the weather now and to come, for the whiteboard.
 
 ``when`` is the campaign's date and time (``calendar``): the temperature follows it. The calendar
 is the campaign's (the server's ``Engine.calendar``; kept here, so it's saved with the weather): the
 first mission's date and time of day at campaign time 0 (``set_epoch``). Session missions start at
-it, and the war map's times of day are its.
+it, and the players' times of day are its.
 
 It doesn't touch the war yet: the planner and the air war fly in any weather (a follow-up).
 """
@@ -164,7 +164,7 @@ class CampaignWeather:
     # ---------- the calendar ----------
 
     def set_epoch(self, date: dict[str, Any], tod_offset: float) -> None:
-        """The loaded mission's ``date`` and the war map's ``tod_offset`` (campaign time + it = the
+        """The loaded mission's ``date`` and the roster's ``tod_offset`` (campaign time + it = the
         time of day, seconds from that date's midnight): the calendar."""
         try:
             midnight = dt.datetime(int(date["Year"]), int(date["Month"]), int(date["Day"]))
@@ -288,8 +288,8 @@ class CampaignWeather:
                 "wind_8000": w["at8000"]}
 
     def text(self, when: dt.datetime | None) -> str:
-        """The weather now in a line (as the war map words a mission's)."""
-        from .warmap import weather_text
+        """The weather now in a line (worded as a mission's)."""
+        from .picture import weather_text
         return weather_text(self.summary(when))
 
     def forecast(self, t: float, hours: float = 12.0) -> list[tuple[float, str]]:

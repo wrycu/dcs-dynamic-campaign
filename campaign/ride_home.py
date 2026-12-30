@@ -117,8 +117,8 @@ class RidesHome:
     def send(self, unit: str, dcs_group: str, ucid: str | None, kind: str, pos: Pos, heading: float, airbase: str, side: Side,
              way_in: list[Pos] | None = None, parked: list[Pos] | None = None) -> bool:
         """Its player's ride sets off to meet it at ``pos``, its stand. False: there's none for them."""
-        wm = self.e.warmap
-        pid = next((p for p, u in wm.ucids.items() if ucid and u == ucid), None) if wm is not None else None
+        roster = self.e.roster
+        pid = next((p for p, u in roster.ucids.items() if ucid and u == ucid), None) if roster is not None else None
         if pid is None or unit in self.homes or not self.can(pid):
             return False
         ride = Ride("", f"Ride home {unit}", key=f"{KEY}{unit}", label=f"{unit}'s ride back", boarding=False)
@@ -349,7 +349,7 @@ class RidesHome:
         return True
 
     def _keeps_jet(self, pid: int) -> bool:
-        v = self.e.warmap.viewers.get(pid)
+        v = self.e.roster.viewers.get(pid)
         try:
             return v is not None and int(v.version or 0) >= IN_JET_VERSION
         except (TypeError, ValueError):

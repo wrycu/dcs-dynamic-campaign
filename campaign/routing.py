@@ -79,7 +79,7 @@ class Threats:
 
 
 class Ground:
-    """Whose ground each point is, as the war map shades it (campaign/warmap.py ``territory``): the
+    """Whose ground each point is, as the briefing room's map shades it (campaign/picture.py ``territory``): the
     side holding the nearest objective. ``depth`` is how far behind the front a point is: half the
     difference of its distances to the enemy's nearest objective and ours (exact between two),
     negative over the enemy's ground. Worked out once per ``GROUND_CELL_M`` cell, at its middle."""

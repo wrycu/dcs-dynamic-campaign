@@ -1,6 +1,6 @@
 """Players into their jets: the session mission (backlog item 2; decided 2026-11-27).
 
-1. **Join** (the war map): players take seats in a player flight (``Flight.player_seats``).
+1. **Join** (in the briefing room): players take seats in a player flight (``Flight.player_seats``).
 2. **Commit:** the flight's lead presses it once everyone is in. The server builds the session
    mission: the template (``[server] mission_template``) with a Client group for every committed
    flight still on the ground. Seats with a player are Client slots, the rest AI in the same group
@@ -58,7 +58,7 @@ from .departures import Departures
 from .traffic import Traffic
 from .ride_home import RidesHome
 from .dressing import Dressing
-from .warmap import Picture
+from .picture import Picture
 from .wrecks import Wrecks
 from .rides import Rides
 from .room import BriefingRoom
@@ -242,12 +242,12 @@ class Session:
         return self.e.state
 
     def tod(self, t: float) -> str:
-        wm = self.e.warmap
-        return _hhmm(t + (wm.tod_offset if wm is not None else 0.0))
+        roster = self.e.roster
+        return _hhmm(t + (roster.tod_offset if roster is not None else 0.0))
 
     def pilot(self, ucid: str | None) -> str:
-        wm = self.e.warmap
-        return (wm.pilots.get(ucid) if wm is not None and ucid else None) or "a player"
+        roster = self.e.roster
+        return (roster.pilots.get(ucid) if roster is not None and ucid else None) or "a player"
 
     def committed(self) -> list[Flight]:
         return [f for f in self.st.flights.values() if f.committed]
@@ -517,16 +517,16 @@ class Session:
         route first; the front cut to what the type's cartridge holds. None if it can't be worked
         out; never raises (the cartridge goes without)."""
         th = getattr(self.e.scenario, "theater", None) if hasattr(self.e, "scenario") else None
-        wm = self.e.warmap
+        roster = self.e.roster
         if th is None:
             return None
         try:
             side = self.st.squadrons[f.squadron_id].side
-            pic = Picture(self.st, th, side, intel=getattr(wm, "intel", None), god_view=self.god_view(f),
-                          terrain=wm.terrain() if wm is not None else None)
+            pic = Picture(self.st, th, side, intel=getattr(roster, "intel", None), god_view=self.god_view(f),
+                          terrain=roster.terrain() if roster is not None else None)
             pic.build()
             route = ([base] if base is not None else []) + [wp.pos for wp in f.waypoints]
-            front = wm.terrain().front if wm is not None else []
+            front = roster.terrain().front if roster is not None else []
             if aircraft_type == VIPER:
                 lines = sa_page.flot(front, route, lines=sa_page.VIPER_FRONT_LINES, points=sa_page.VIPER_FRONT_POINTS)
             else:
@@ -540,11 +540,11 @@ class Session:
 
     def god_view(self, f: Flight) -> bool:
         """The flight's kneeboards show the truth (item 28) if any of its players has god view on."""
-        wm = self.e.warmap
-        if wm is None or not hasattr(wm, "god_for_ucid"):
+        roster = self.e.roster
+        if roster is None or not hasattr(roster, "god_for_ucid"):
             return False
         seated = [u for u in f.player_seats.values() if u]
-        return any(wm.god_for_ucid(u) for u in seated) if seated else wm.god_for_ucid(None)
+        return any(roster.god_for_ucid(u) for u in seated) if seated else roster.god_for_ucid(None)
 
     def geography(self) -> Geography | None:
         """The map's borders, rivers, lakes and sea, for the kneeboard (loaded once)."""
@@ -594,9 +594,9 @@ class Session:
             from tools.extract_theater import DCS_DIR
             ctx = kneeboard.Context(
                 self.st, th, theatre or "Syria", magvar=float(getattr(self.e.scenario, "magvar", 0.0) or 0.0),
-                tod_offset=self.e.warmap.tod_offset if self.e.warmap is not None else 0.0,
+                tod_offset=self.e.roster.tod_offset if self.e.roster is not None else 0.0,
                 airbases=getattr(self.e, "airbases", {}) or {}, weather=self.mission_weather(), taxi=taxi,
-                intel=getattr(self.e.warmap, "intel", None), god_view=self.god_view(f),
+                intel=getattr(self.e.roster, "intel", None), god_view=self.god_view(f),
                 navaids=await asyncio.to_thread(navaids.load, self.rides.dcs_dir or DCS_DIR, theatre or "Syria"),
                 geography=await asyncio.to_thread(self.geography))
             kb = await asyncio.to_thread(kneeboard.Kneeboard, ctx)
@@ -709,7 +709,7 @@ class Session:
 
     async def tell_back(self, pid: int) -> None:
         """A player whose flight DCS stopped under is back: how they get back in."""
-        ucid = self.e.warmap.ucids.get(pid) if self.e.warmap is not None else None
+        ucid = self.e.roster.ucids.get(pid) if self.e.roster is not None else None
         for f in self.committed():
             seat = seat_of(f, ucid) if ucid else None
             if f.resume is None or f.state is not FlightState.PLANNED or seat not in f.slots:
@@ -811,8 +811,8 @@ class Session:
                 if s_ is not None:
                     leave_seat(other, s_)
             f.player_seats[seat] = ucid
-            if self.e.warmap is not None and data.get("name"):
-                self.e.warmap.pilots[ucid] = str(data["name"])
+            if self.e.roster is not None and data.get("name"):
+                self.e.roster.pilots[ucid] = str(data["name"])
             log.info("SESSION %s took %s from the slot list", data.get("name") or ucid, seat_name(f, seat))
             self.e.background(self.push_rules())
             return
@@ -845,8 +845,8 @@ class Session:
         await self.push_rules()
 
     async def _reply(self, player_id: int, key: str, text: str) -> None:
-        """A failure after the click: the line under the war map's buttons (the chat without it)."""
+        """A failure after the click: on the whiteboard, or a notice."""
         try:
-            await self.e.warmap.result_later(player_id, key, text, ok=False)
+            await self.e.roster.result(player_id, text, ok=False)
         except (BridgeError, asyncio.TimeoutError) as e:
             log.warning("SESSION reply failed: %s", e)

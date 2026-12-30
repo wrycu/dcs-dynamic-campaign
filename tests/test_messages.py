@@ -68,23 +68,15 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(self.c.chats(), [(3, "> CREW: Colt 4's ride → Colt 4-2 (Smith) 0.6 nm")])
         self.assertEqual(self.m.entries, type(self.m.entries)([], maxlen=LOG_KEPT))   # not in the log
 
-    def test_a_buttons_result_is_kept_for_the_map(self):
-        run(self.m.send(Message(P.IMMEDIATE, S.OPS, "Committing Colt 4...", players=(1,), key="act:f:1")))
-        run(self.m.send(Message(P.IMMEDIATE, S.OPS, "Commit failed: no jets", players=(1,), key="act:f:1", ok=False)))
-        self.assertEqual(self.m.results_for(1), {"act:f:1": {"text": "Commit failed: no jets", "ok": False}})
-        self.assertEqual(self.c.rpcs(1), [])
-        self.m.on_hello(None, new_run=True)   # a new mission: new player ids
-        self.assertEqual(self.m.results_for(1), {})
-
-    def test_priority_is_starred_in_the_log_until_the_map_is_opened(self):
+    def test_priority_is_unread_until_the_news_is_looked_at(self):
         run(self.m.send(Message(P.PRIORITY, S.OPS, "Your ride to Colt 4-1 comes at 08:00", players=(1,))))
         run(self.m.send(Message(P.ROUTINE, S.WING, "Colt 4 is committed", side=Side.BLUE)))
-        self.assertEqual(self.m.unread(1), 1)
-        self.assertEqual(self.c.rpcs(1), [])                # no MSG light (client script 34)
+        self.assertEqual(self.m.unread(1), 2)
+        self.assertEqual(self.c.rpcs(1), [])
         traffic = self.m.traffic_for(1)
         self.assertEqual([t["text"] for t in traffic], ["Colt 4 is committed", "Your ride to Colt 4-1 comes at 08:00"])
         self.assertEqual(traffic[1]["header"], "PRIORITY · OPS · 08:03L")
-        run(self.m.mark_read(1))
+        self.m.mark_read(1)
         self.assertEqual(self.m.unread(1), 0)
         self.assertFalse(any(t["unread"] for t in self.m.traffic_for(1)))
 
@@ -120,7 +112,7 @@ class RoutingTests(unittest.TestCase):
 
     def test_the_log_survives_a_save(self):
         run(self.m.send(Message(P.PRIORITY, S.OPS, "for 1", players=(1,))))
-        run(self.m.mark_read(1))
+        self.m.mark_read(1)
         run(self.m.send(Message(P.ROUTINE, S.WING, "news", side=Side.BLUE)))
         again = messenger(Calls())
         again.restore(self.m.export())
@@ -135,118 +127,46 @@ class RoutingTests(unittest.TestCase):
         self.assertEqual(len(self.m.entries), 2)   # still in each pilot's log
 
 
-class WarMapTests(unittest.TestCase):
-    """The war map with message traffic (client version 33)."""
-
-    def setUp(self):
-        from campaign.warmap import Viewer, WarMap
-        from tests.test_warmap import World
-        self.c = Calls()
-        w = World()
-        self.wm = WarMap(w.state, w.theater, self.c.hook)
-        self.m = messenger(self.c)
-        self.m.version_of = lambda pid: v.version if (v := self.wm.viewers.get(pid)) else None
-        self.wm.messages = self.m
-        self.wm.viewers[1] = Viewer(1, version=MESSAGES_VERSION)
-        self.wm.viewers[2] = Viewer(2, version=MESSAGES_VERSION - 1)
-        self.wm.add_news("battle at Tafas")
-        run(self.m.send(Message(P.PRIORITY, S.OPS, "Your ride comes at 08:00", players=(1,))))
-        run(self.m.send(Message(P.FLASH, S.SERVER, "The mission restarts in 15 s")))
-        run(self.m.send(Message(P.IMMEDIATE, S.OPS, "Commit failed: no jets", players=(1,), key="f:1", ok=False)))
-
-    def test_traffic_replaces_news_for_the_new_script(self):
-        new = self.wm.spec(show=True, keep_view=False, player_id=1)
-        panel = new["panel"]
-        traffic = panel[panel.index("TRAFFIC") + 1:]
-        self.assertEqual(traffic[:2], ["* 08:03L FLASH SERVER: The mission restarts in 15 s",
-                                       "* 08:03L OPS: Your ride comes at 08:00"])
-        self.assertNotIn("NEWS", panel)
-        self.assertEqual(new["results"], {"f:1": {"text": "Commit failed: no jets", "ok": False}})
-        old = self.wm.spec(show=True, keep_view=False, player_id=2)
-        self.assertIn("NEWS", old["panel"])
-        self.assertNotIn("TRAFFIC", old["panel"])
-        self.assertNotIn("results", old)
-
-    def test_the_traffic_tab_has_it_whole(self):
-        long = "Ford 9 back: claims 1 launcher or radar destroyed at Al-Dumayr, and more besides"
-        run(self.m.send(Message(P.ROUTINE, S.WING, long)))
-        spec = self.wm.spec(show=True, keep_view=False, player_id=1)
-        log = spec["tabs"]["log"]
-        self.assertEqual(log[0], f"* 08:03L WING: {long}")            # not cut: the client wraps it
-        self.assertTrue(log[1].startswith("* 08:03L FLASH SERVER"))
-        cut = [l for l in spec["panel"] if "Ford 9" in l][0]          # the one-text panel still cuts it
-        self.assertTrue(cut.endswith("..."))
-
-    def test_opening_the_map_reads_the_traffic(self):
-        tasks = []
-        self.assertTrue(self.wm.on_player({"kind": "client_web", "player_id": 1, "stage": "map_read"}, tasks.append))
-        run(tasks[0])
-        self.assertEqual(self.m.unread(1), 0)
-        panel = self.wm.spec(show=True, keep_view=False, player_id=1)["panel"]
-        self.assertIn("  08:03L OPS: Your ride comes at 08:00", panel)
-
-    def test_loading_in_sends_no_msg_light(self):
-        self.c.hooks.clear()
-        run(self.wm._hello(1))
-        self.assertNotIn("campaignMsgLight", [m for m, _ in self.c.rpcs(1)])
-
-
 class CallSiteTests(unittest.TestCase):
     """Step 3: the campaign's messages go through the Messenger."""
 
     def setUp(self):
-        from campaign.warmap import Viewer, WarMap
-        from tests.test_warmap import World
+        from campaign.roster import Roster, Viewer
+        from tests.test_picture import World
         from campaign.model import FlightState
         self.c = Calls()
         self.w = World()
-        self.wm = WarMap(self.w.state, self.w.theater, self.c.hook)
-        self.wm.wire(Messenger(self.c.hook, self.c.miss, lambda: self.w.state.clock))
-        self.wm.viewers[1] = Viewer(1, version=MESSAGES_VERSION)
-        self.wm.viewers[2] = Viewer(2, version=MESSAGES_VERSION - 1)
+        self.roster = Roster(self.w.state, self.w.theater, self.c.hook)
+        self.roster.wire(Messenger(self.c.hook, self.c.miss, lambda: self.w.state.clock))
+        self.roster.viewers[1] = Viewer(1, version=MESSAGES_VERSION)
+        self.roster.viewers[2] = Viewer(2, version=MESSAGES_VERSION - 1)
         self.w.flight("bai2", "blue_sq", FlightState.PLANNED, mission="BAI", takeoff=self.w.state.clock + 1800,
                       player=True)
 
-    def click(self, pid, key):
-        tasks = []
-        self.wm.on_player({"kind": "client_click", "player_id": pid, "ucid": f"u{pid}", "name": f"P{pid}",
-                           "key": key}, tasks.append)
-        for t in tasks:
-            run(t)
+    def test_a_result_outside_the_room_is_a_notice(self):
+        run(self.roster.result(1, "Commit failed: no jets", ok=False))
+        run(self.roster.result(2, "Commit failed: no jets", ok=False))      # an older script: the chat
+        self.assertEqual([(m, a["precedence"], a["text"]) for m, a in self.c.rpcs(1)],
+                         [("campaignNotice", "flash", "Commit failed: no jets")])
+        self.assertEqual(self.c.chats(), [(2, "> OPS: Commit failed: no jets")])
 
-    def last_spec(self, pid):
-        return [a for m, a in self.c.rpcs(pid) if m == "campaignMap"][-1]
+    def test_a_reply_shows_and_isnt_kept(self):
+        run(self.roster.reply(1, "Leave your jet first"))
+        self.assertEqual([m for m, _ in self.c.rpcs(1)], ["campaignNotice"])
+        self.assertEqual(self.roster.news(1), [])
 
-    def test_a_join_answers_under_the_button(self):
-        self.click(1, "join:f:bai2")
-        self.assertEqual(self.c.chats(), [])
-        self.assertEqual(self.last_spec(1)["results"]["f:bai2"]["ok"], True)
-        self.assertIn("You're BAI2-1", self.last_spec(1)["results"]["f:bai2"]["text"])
-        self.click(1, "commit:f:bai2")   # no session here: it can't
-        self.assertEqual(self.last_spec(1)["results"]["f:bai2"],
-                         {"text": "Getting into the jet isn't available on this server", "ok": False})
-
-    def test_an_older_script_still_gets_the_chat(self):
-        self.click(2, "join:f:bai2")
-        self.assertEqual(len(self.c.chats()), 1)
-        self.assertTrue(self.c.chats()[0][1].startswith("> OPS: You're BAI2-1"))
-
-    def test_a_late_failure_refreshes_the_map(self):
-        run(self.wm.result_later(1, "f:bai2", "Commit failed: no jets", ok=False))
-        self.assertEqual(self.last_spec(1)["results"]["f:bai2"], {"text": "Commit failed: no jets", "ok": False})
-        self.assertFalse(self.last_spec(1)["show"])
-
-    def test_the_hint_is_traffic_not_chat(self):
-        self.wm.ucids[1] = "u1"   # player_connect
-        run(self.wm._hello(1))
-        run(self.wm._hello(1))
-        self.assertEqual(self.c.chats(), [])
-        hints = [e for e in self.wm.messages.entries if e.key == "hint"]
-        self.assertEqual(len(hints), 1)   # once, however often they load in
+    def test_the_news_is_the_players_traffic(self):
+        self.roster.ucids[1] = "u1"
+        self.roster.tod_offset = 3600
+        send = self.roster.messages.send
+        run(send(Message(P.ROUTINE, S.WING, "Coalition takes East Town")))
+        run(send(Message(P.PRIORITY, S.OPS, "Colt 4: debrief waiting", players=(1,))))
+        run(send(Message(P.ROUTINE, S.INTEL, "theirs", side=Side.RED)))
+        self.assertEqual(self.roster.news(1), ["03:05 Coalition takes East Town", "03:05 OPS: Colt 4: debrief waiting"])
 
     def test_fly_with_the_ride_goes_to_the_strip(self):
-        run(self.wm._answer(1, "fly", "bai2", "To BAI2-1 by Humvee: front passenger seat"))
-        run(self.wm._answer(1, "fly", "bai2", "Fly opens at 02:15"))
+        run(self.roster._answer(1, "fly", "To BAI2-1 by Humvee: front passenger seat"))
+        run(self.roster._answer(1, "fly", "Fly opens at 02:15"))
         self.assertEqual([m for m, _ in self.c.rpcs(1)], ["campaignStrip", "campaignNotice"])
         self.assertEqual(self.c.rpcs(1)[1][1]["precedence"], "flash")
 
@@ -257,37 +177,30 @@ class ClientScriptTests(unittest.TestCase):
         lua = (Path(__file__).resolve().parents[1] / "lua" / "client" / "campaign_client.lua").read_text()
         import re
         from campaign.room import ROOM_VERSION
-        from campaign.warmap import GOD_VERSION, LIVE_VERSION, TABS_VERSION
+        from campaign.debrief import DEBRIEF_VERSION
         version = int(re.search(r"^local VERSION = (\d+)$", lua, re.M).group(1))
         from campaign.darkroom import CLIENT_VERSION as PHOTO_VERSION
-        self.assertEqual(version, ROOM_VERSION + 11)        # the latest: F7 goes the shorter way to the Humvee
+        self.assertEqual(version, DEBRIEF_VERSION)      # the latest: no war map window
+        self.assertGreater(version, ROOM_VERSION)
         self.assertLessEqual(PHOTO_VERSION, version)    # the darkroom's photos (item 50)
-        self.assertGreater(PHOTO_VERSION, LIVE_VERSION)  # then: says when the map is shut
-        self.assertGreater(LIVE_VERSION, TABS_VERSION)
-        self.assertGreater(TABS_VERSION, GOD_VERSION)
-        self.assertIn('"map_hidden"', lua)
-        for key in ("spec.status", "spec.tabs", "spec.flights_more"):
-            self.assertIn(key, lua)
         self.assertGreaterEqual(version, MESSAGES_VERSION)
-        self.assertIn('to_server("campaignClick", "god")', lua)
-        for method in ("campaignNotice", "campaignStrip"):
+        for method in ("campaignNotice", "campaignStrip", "campaignDebrief", "campaignWindow", "campaignRoom"):
             self.assertIn(f"function RPC.method.{method}(", lua)
-        self.assertNotIn("campaignMsgLight", lua)           # dropped in version 34
-        self.assertIn('"map_read"', lua)
-        self.assertIn("map_spec.results", lua)
+        self.assertNotIn("campaignMap", lua)
+        self.assertNotIn("GUIMapView", lua)
 
 
 class EngineTests(unittest.TestCase):
-    def test_the_engine_has_a_messenger_wired_to_the_war_map(self):
+    def test_the_engine_has_a_messenger_wired_to_the_roster(self):
         from campaign.persist import dumps, loads
         from campaign.server import Engine, load_scenario
-        from campaign.warmap import Viewer
+        from campaign.roster import Viewer
         from tests.test_server import FakeMission, settings
         e = Engine(settings(), load_scenario("southern_syria"), mission_call=FakeMission().call)
         self.assertIn(e.messages, e.systems)
-        e.warmap.viewers[7] = Viewer(7, version=MESSAGES_VERSION)
-        e.warmap.ucids[7] = "u7"
-        e.warmap.tod_offset = 6 * 3600
+        e.roster.viewers[7] = Viewer(7, version=MESSAGES_VERSION)
+        e.roster.ucids[7] = "u7"
+        e.roster.tod_offset = 6 * 3600
         self.assertTrue(e.messages.has_script(7))
         self.assertFalse(e.messages.has_script(8))
         self.assertEqual((e.messages.ucid_of(7), e.messages.side_of(7), list(e.messages.viewers())),
@@ -295,7 +208,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(e.messages.header(Message(P.ROUTINE, S.WING, "x"), 3600), "ROUTINE · WING · 07:00L")
         e.messages._log(Message(P.ROUTINE, S.WING, "kept"))
         e.news("battle at Tafas")   # no event loop: only logged
-        self.assertIs(e.warmap.messages, e.messages)
+        self.assertIs(e.roster.messages, e.messages)
         snap = loads(dumps(e.snapshot()))
         self.assertEqual([x["text"] for x in snap.extra["systems"]["messages"]["entries"]],
                          ["kept", "Battle at Tafas"])

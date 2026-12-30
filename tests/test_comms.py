@@ -11,7 +11,7 @@ from campaign import airframes, comms
 from campaign.model import FlightState, Package, Pos, Side, SideState, Waypoint
 from campaign.navaids import Airfield
 from tests.test_patch_mission import TEMPLATE_MISSION
-from tests.test_warmap import World
+from tests.test_picture import World
 from tools.build_test_missions import build
 
 

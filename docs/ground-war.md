@@ -77,7 +77,7 @@ end: battles ringed, moving formations with a line to where they're going) and `
   round, or can't get there; one on a cut road turns back to where it set off and goes round
   (a supply column on it is lost). The planner strikes the bridges on the enemy's marching
   formations' roads and its supply roads (defending: only those on its marching roads over its
-  own ground). The war map shows each bridge down. Offline, 96 h of Southern Syria: red planned
+  own ground). The briefing room's map shows each bridge down. Offline, 96 h of Southern Syria: red planned
   a few bridge strikes on blue's approach and blue's CAP shot them all down.
 - **Depots** (item 44): a strike on an army depot destroys some of its stock
   (`ObjectiveState.stores["supply"]`), which restocks over about two days. The planner strikes

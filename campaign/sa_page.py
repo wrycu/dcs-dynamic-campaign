@@ -1,5 +1,5 @@
 """What goes on a jet's SA page at spawn: the enemy's air defence and the front line, as the
-flight's side knows them (the war map's ``Picture``: the side's beliefs, item 28).
+flight's side knows them (``Picture``: the side's beliefs, item 28).
 
 The Hornet takes them from the cartridge the session mission loads for each of its players
 (campaign/session.py): up to ``HORNET_MAX_MEZ`` threat rings, the ones whose rings come closest
@@ -16,12 +16,12 @@ from typing import Any
 from .dtc import (HORNET_FLOT_POINTS, HORNET_MAX_FLOT, HORNET_MAX_MEZ, VIPER_LINE_POINTS, VIPER_MAX_LINES,
                   VIPER_MAX_THREATS, MezThreat, ViperThreat)
 from .model import Pos
-from .warmap import _dist_to_route, _simplify
+from .picture import _dist_to_route, _simplify
 
 NM = 1852.0
 FLOT_REACH_M = 100 * NM      # the front this close to the route goes on the SA page
 
-# Our system names (warmap.sam_name) -> the Hornet's MEZ_THRTS_defs name and label.
+# Our system names (picture.sam_name) -> the Hornet's MEZ_THRTS_defs name and label.
 HORNET_MEZ_TYPES = {
     "SA-2": ("SAM SA-2 'Guideline'", "2"), "SA-3": ("SAM SA-3 'Goa'", "3"), "SA-5": ("SAM SA-5 'Gammon'", "5"),
     "SA-6": ("SAM SA-6 'Gainful'", "6"), "SA-8": ("SAM SA-8 'Gecko'", "8"), "SA-9": ("SAM SA-9 'Gaskin'", "9"),

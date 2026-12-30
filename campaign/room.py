@@ -1,16 +1,16 @@
 """The briefing room (backlog item 41): a 3D room in DCS with the war on its screen.
 
 The room is the VNAO Ready Room mod (README.md, Credits), changed on the player's PC by
-tools/room_install.py so its screen draws a live map. ``[server] briefing_room`` puts one in every
-mission the server builds. A player takes its slot from the slot list or types ``-room``; their client
+tools/room_install.py so its screen draws a live map. There's one in every
+mission the server builds: it's where players see the war, join flights and brief. A player takes its slot from the slot list or types ``-room``; their client
 script (version ROOM_VERSION) writes what this module sends to the files the screen reads:
 
 - ``static``: what's drawn as the room loads: land by holder, water, borders, roads, the front,
   airbases and towns. Sent when it changes; seen at the next visit.
 - ``live``: units, flights, air defence, the player's flight's route, and the text on the whiteboard.
-  Every ``map_live_s`` while they're in the room, so it moves.
+  Every ``LIVE_S`` while they're in the room, so it moves.
 
-Both come from the war map's picture (warmap.Picture): what the player's side believes. The view
+Both come from the side's picture of the war (picture.Picture): what the player's side believes. The view
 (which part of the war) is chosen as a mission loads and stays for that mission, so both agree.
 
 Screen coordinates: metres from the middle of the screen (SCREEN), all of it map. The text is on the
@@ -28,7 +28,6 @@ import logging
 import math
 import textwrap
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .bridge import BridgeError
@@ -37,6 +36,7 @@ from .combat import SAM_LAUNCHERS, radar_types
 from .flight_spawn import ATTACK_RADIUS_M
 from .geography import Geography, load_geography
 from .kneeboard import runway_in_use, short_type, weather_lines
+from .messages import Precedence
 from .model import Flight, FlightState, GroundRole, ObjectiveType, Pos, Side, SpawnState
 from .payloads import STATIONS as STATIONS_BY_TYPE
 from .payloads import KIND_NAMES, allowed, can_change, dcs_payload, kind, options, picture, pylons_of, station_list, store_label, store_name
@@ -45,7 +45,7 @@ from .settings import saved_games
 from .seats import FLY_OPEN_S, free_seats, grow_block, seat_name, seat_of
 from .support import RECEIVER_KIND, racetrack, stations
 from .theater import theater_dir
-from .warmap import DONE, MARGIN_M, NM, PANEL_AHEAD_S, SUPPORT_AHEAD_S, TRACK_HALF_M, TYPE_WORD, WP_WORD, YELLOW, Picture, about, few, hhmm, sam_name, t_minus, target_point, territory
+from .picture import DONE, MARGIN_M, NM, PANEL_AHEAD_S, SUPPORT_AHEAD_S, TRACK_HALF_M, TYPE_WORD, WP_WORD, YELLOW, Picture, about, few, hhmm, sam_name, t_minus, target_point, territory
 
 if TYPE_CHECKING:
     from .server import Engine
@@ -53,6 +53,8 @@ if TYPE_CHECKING:
 log = logging.getLogger("campaign")
 
 ROOM_VERSION = 44            # the client script that has the briefing room
+LIVE_S, AWAY_S = 3.0, 30.0   # real seconds between updates for a player in the room (the war moves once per telemetry, every 3 s), and for the others,
+                             # who could walk in from the slot list
 ROOM_TYPE = "VNAO_Ready_Room"
 GROUP = "Briefing room"
 # Where the room stands: flat open ground, well behind the front (x, y, elevation in metres). Syria: the grass
@@ -85,7 +87,7 @@ POOL = {"ground_blue": 50, "ground_red": 50, "sam_blue": 16, "sam_red": 30, "air
 PICK_NONE = "none"
 NOSE = (0.015, 0.021)        # dots ahead of an aircraft, the way it's heading
 LABELS = 60
-DETAIL_MORE = 1.5            # the screen is bigger than the war map: this much wider a view still has room for every ring
+DETAIL_MORE = 1.5            # this much wider a view than the picture's detail_scale still has room for every ring
 RINGS = 60                   # air defence sites whose reach can be shown
 SCALE_NM = (1, 2, 5, 10, 20, 25, 50, 100)
 SCALE_MAX = 0.35             # the scale bar's length at most
@@ -268,7 +270,7 @@ def _water(view: View, g: Geography) -> list[float]:
 
 
 def ground(pic: Picture, view: View) -> Any:
-    """Who holds the ground, as far as the screen shows: the war map's stops MARGIN_M past the last objective."""
+    """Who holds the ground, as far as the screen shows: the picture's stops MARGIN_M past the last objective."""
     if not pic.terrain:
         return pic.terrain
     half_x, half_y = view.box[3] / view.k, view.box[2] / view.k
@@ -285,7 +287,7 @@ def ground(pic: Picture, view: View) -> Any:
 
 
 def ring_slots(spec: dict[str, Any], view: View, slots: dict[tuple[Any, ...], int]) -> list[int]:
-    """The reach of air defence, as the war map shows it: long range sites always, the others on the player's
+    """The reach of air defence, as the side knows it: long range sites always, the others on the player's
     route (their flight's group) or once zoomed in. The rings are drawn as the room loads and only switched on and off then, so each
     gets a number that lasts the mission (``slots``). Returns the numbers of ``spec``'s rings, each with its flights."""
     for o in spec["objects"]:
@@ -302,7 +304,7 @@ def _ring_key(o: dict[str, Any], view: View) -> tuple[Any, ...]:
 
 
 def scale_bar(view: View) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """The longest round distance that fits, at the bottom left, and its label (as on the war map)."""
+    """The longest round distance that fits, at the bottom left, and its label."""
     nm = max((n for n in SCALE_NM if n * NM * view.k <= SCALE_MAX), default=SCALE_NM[0])
     long, u, v = nm * NM * view.k, -SCREEN[0] / 2 + 0.04, -SCREEN[1] / 2 + 0.04
     rect = lambda *r: [round(x, 4) for x in r]
@@ -386,7 +388,7 @@ def name_half(name: str, big: Any) -> float:
 
 
 def _kind(o: dict[str, Any]) -> str | None:
-    """The screen's kind of symbol for a war map icon (its colour tells the side), or None."""
+    """The screen's kind of symbol for an icon (its colour tells the side), or None."""
     r, _, b = o["color"][:3]
     if r == b:   # grey: believed out of action
         return None
@@ -448,7 +450,7 @@ def live_picture(pic: Picture, spec: dict[str, Any], base: View, answer: str = "
                  zoom: int = ZOOM_START, center: Pos | None = None, picked: str | None = None,
                  board: "Board | None" = None) -> dict[str, Any]:
     """What moves: ``symbols`` (kind -> u, v, flat), ``labels`` and the ``text`` for the whiteboard with its ``buttons``, from
-    the picture's war map ``spec`` (Picture.build), and what can be clicked on the map (``cells``). ``rings``: the ones
+    the picture's ``spec`` (Picture.build), and what can be clicked on the map (``cells``). ``rings``: the ones
     to show, of ``slots`` (ring_slots). Labels keep clear of each other and of the ``names`` already on the map (each
     zoom's). ``zoom`` and ``center``: what it shows of what's drawn of the ``base`` view; ``pan`` moves that.
     ``board``: what the player has on the whiteboard, ``picked`` the flight they've clicked. That one's route is the
@@ -521,7 +523,7 @@ def live_picture(pic: Picture, spec: dict[str, Any], base: View, answer: str = "
     others = group or package_mates(pic, main)
     if mine is not None and mine is not main and mine not in others:
         route(pic._plan(mine), "own", OWN_DOTS)
-    for f in others:   # yellow, as on the war map
+    for f in others:   # yellow
         plan = pic._plan(f)
         route(plan, "mate", min(MATE_EACH, MATE_DOTS // len(others)))
         at = target_point(plan)
@@ -611,6 +613,7 @@ class Board:
     speed: int = 1                                           # why it can't go faster now
     held: str = ""
     god_toggle: bool = False     # the player may switch god view
+    to_file: int = 0             # debriefs they have waiting
 
 
 def objective(pic: Picture, pkg: Any) -> str:
@@ -726,7 +729,7 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", bo
         _utility(pic, board, add)
     elif board.tab == "news":
         add("THE WAR")
-        for ln in spec["tabs"]["war"]:
+        for ln in spec["war"]:
             add(ln, " ")
         out += ["", "LATEST"]
         for ln in pic.news[::-1]:
@@ -788,7 +791,7 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", bo
 
 
 def _utility(pic: Picture, board: Board, add: Any) -> None:
-    """How fast the war runs, for everyone, and the player's own god view."""
+    """How fast the war runs, for everyone, the player's own god view, and the windows with the campaign's records."""
     add("WAR SPEED (for everyone)")
     if len(board.speeds) == 1:
         add("Fast time is off on this server", " ")
@@ -812,6 +815,15 @@ def _utility(pic: Picture, board: Board, add: Any) -> None:
         add(f"> {words}", "", {"ok": True, "key": "god:switch", "label": words})
     else:
         add("It can't be switched on this server", " ")
+    add("")
+    add("CAMPAIGN LOG (each opens a window)")
+    for key, words in (("history", "History, day by day"), ("pilots", "Pilot records"), ("reports", "Debriefs filed")):
+        add(f"> {words}", "", {"ok": True, "key": f"log:{key}", "label": f"Open: {words.lower()}"})
+    if board.to_file:
+        words = "File your debrief" + (f" ({board.to_file} waiting)" if board.to_file > 1 else "")
+        add(f"> {words}", "", {"ok": True, "key": "log:debrief", "label": words})
+    else:
+        add("  No debrief to file", "", None, GREY)
 
 
 def _flight_target(pic: Picture, f: Any) -> str:
@@ -892,7 +904,7 @@ UNIT_LINES = 7      # a target's types, one on a line; more than that run on
 
 
 def _units(pic: Picture, units: list[Any], add: Any) -> None:
-    """What's in these enemy formations, as well as the war map tells it: a rough number of vehicles, and which
+    """What's in these enemy formations, as well as the side knows it: a rough number of vehicles, and which
     types, the most first. In god view the truth: how many of each. Of one struck lately, what the side believes."""
     count: dict[str, int] = {}
     left = 0
@@ -937,7 +949,7 @@ def _radars(pic: Picture, u: Any) -> list[str]:
 
 
 def _site(pic: Picture, u: Any, add: Any, sead: bool = False) -> None:
-    """A SAM site, as well as the war map tells it: which radars it has, roughly how many launchers, whether its radar's up.
+    """A SAM site, as well as the side knows it: which radars it has, roughly how many launchers, whether its radar's up.
     For a SEAD flight without the launchers: the radars are what it's there to shoot at."""
     _, _, up, weapons, n, modelled = pic.site_state(u)
     if not modelled or (pic.god and not sead):
@@ -956,7 +968,7 @@ def _site(pic: Picture, u: Any, add: Any, sead: bool = False) -> None:
 
 
 def _target(pic: Picture, f: Any, add: Any) -> None:
-    """What the flight's to attack, as well as the war map tells it: roughly, or in god view exactly."""
+    """What the flight's to attack, as well as the side knows it: roughly, or in god view exactly."""
     st, pkg = pic.st, pic.st.packages.get(f.package_id)
     wp = next((w for w in f.waypoints if w.action in ("CAS", "BOMB", "SEAD", "DEAD", "RECON")), None)
     if pkg is None or wp is None:
@@ -1167,6 +1179,7 @@ class BriefingRoom:
         self.homes: Any = None              # the rides back from the jets (campaign/ride_home.py): set by the Session
         self.busy = False
         self.warned = False
+        self.missing = ""                  # why this mission has none
         self.measured = False               # the ground under it, this mission
         self.slots: dict[tuple[Any, ...], int] = {}     # air defence rings' numbers (ring_slots), this mission
         self.names: list[list[dict[str, Any]]] | None = None   # what's written on the map as it's drawn, each zoom's
@@ -1177,7 +1190,6 @@ class BriefingRoom:
         self.menu: dict[int, tuple[str, str, int]] = {}   # player -> Board.menu, for the flight that's shown
         self.sub: dict[int, str] = {}                   # player -> the details tab's own tab
         self.open: dict[int, str] = {}                  # player -> the package that's open on it
-        self.read: dict[int, int] = {}                  # player -> the news they've had in front of them (WarMap.news_total)
 
     @property
     def on(self) -> bool:
@@ -1195,8 +1207,8 @@ class BriefingRoom:
         why = f"no spot for it on {theater_map}" if spot is None else f"the mod isn't in {mod}" if not mod.is_dir() else ""
         if why:
             if not self.warned:
-                log.warning("ROOM no briefing room: %s", why)
-            self.warned = True
+                log.error("ROOM no briefing room: %s. Players can't join flights without it (docs/server.md, The briefing room)", why)
+            self.warned, self.missing = True, why
             return None
         return {"name": GROUP, "type": ROOM_TYPE, "x": spot[0], "y": spot[1], "alt": spot[2]}
 
@@ -1250,6 +1262,7 @@ class BriefingRoom:
                     log.info("ROOM player %s is in (slot %s)", pid, data.get("slot"))
                 self.inside.add(pid)
                 self.sent_live.pop(pid, None)
+                self.e.background(self.e.roster._safe(self.e.roster.send_debrief(pid)))
             elif pid in self.inside:
                 self.inside.discard(pid)
                 log.info("ROOM player %s has left", pid)
@@ -1262,7 +1275,6 @@ class BriefingRoom:
             self.sub.pop(pid, None)
             self.menu.pop(pid, None)
             self.open.pop(pid, None)
-            self.read.pop(pid, None)
         elif kind == "client_web" and data.get("stage") == "room":
             log.info("ROOM player %s: %s", pid, data.get("detail"))
             if data.get("detail") == "joined":
@@ -1270,12 +1282,16 @@ class BriefingRoom:
                     self.waiting.add(pid)
                 else:
                     self.e.background(self.joined(pid))
+            elif data.get("detail") == "no room":
+                self.e.background(self.e.roster._safe(self.no_room(pid)))
+            elif data.get("detail") == "spectating":
+                self.e.background(self.e.roster._safe(self.e.roster.reply(pid, "Type -room to go to the briefing room")))
         elif kind == "client_click" and str(data.get("key") or "").startswith("room:"):
             what, _, gid = str(data["key"]).removeprefix("room:").partition(":")
             if pid in self.inside and what in CLICKS and gid.startswith("f:"):
                 self.e.background(self.click(pid, data, what, gid.removeprefix("f:")))
             elif pid in self.inside and what in ("stn", "kind", "page", "load", "stock"):
-                self.e.background(self.e.warmap._safe(self.rearm(pid, what, gid)))
+                self.e.background(self.e.roster._safe(self.rearm(pid, what, gid)))
             elif pid in self.inside and (what == "tab" and gid in TABS or what == "sub" and gid in SUBS or what == "pkg"):
                 {"tab": self.tab, "sub": self.sub, "pkg": self.open}[what][pid] = gid
                 if what == "pkg" or (gid == "yours" and self.seated(pid)):
@@ -1284,46 +1300,45 @@ class BriefingRoom:
                 if gid == "yours" and (own := self.seated(pid)) is not None:
                     self.open[pid] = own.package_id
                 log.info("ROOM player %s: %s %s", pid, what, gid)
-                self.e.background(self.e.warmap._safe(self.send(pid)))
-            elif pid in self.inside and what in ("speed", "god") and self.e.warmap is not None:
-                self.e.background(self.e.warmap._safe(self.utility(pid, data, what, gid)))
+                self.e.background(self.e.roster._safe(self.send(pid)))
+            elif pid in self.inside and what in ("speed", "god", "log") and self.e.roster is not None:
+                self.e.background(self.e.roster._safe(self.utility(pid, data, what, gid)))
             elif pid in self.inside and what in ("zoom", "pan", "pick"):
                 self.e.background(self.look(pid, what, gid))
         elif kind == "chat_command" and str(data.get("text") or "").lower().split()[:1] == ["room"]:
             self.e.background(self.enter(pid))
 
     async def click(self, pid: int, data: dict[str, Any], what: str, flight_id: str) -> None:
-        """A line of the whiteboard clicked: the war map's button of that name, the answer on the board."""
-        wm = self.e.warmap
-        if wm is None:
+        """A line of the whiteboard clicked: the answer on the board."""
+        roster = self.e.roster
+        if roster is None:
             return
-        if data.get("ucid"):
-            wm.ucids[pid] = str(data["ucid"])
-            if data.get("name"):
-                wm.pilots[str(data["ucid"])] = str(data["name"])
+        roster.known(pid, data)
         log.info("ROOM player %s clicks %s %s", pid, what, flight_id)
-        await wm._safe(wm._join(pid, what, flight_id, show=False))
+        await roster._safe(roster.click(pid, what, flight_id))
         f = self.e.state.flights.get(flight_id)
-        if what == "join" and f is not None and wm.ucids.get(pid) and seat_of(f, wm.ucids[pid]) is not None:
+        if what == "join" and f is not None and roster.ucids.get(pid) and seat_of(f, roster.ucids[pid]) is not None:
             self.picked.pop(pid, None)       # their own now, whichever they were looking at
             self.open[pid] = f.package_id
             self.menu.pop(pid, None)
             self.sub[pid] = "yours"          # who's in it, and Commit
         if pid in self.inside and self.has_script(pid):
-            await wm._safe(self.send(pid))   # now, not at the next tick
+            await roster._safe(self.send(pid))   # now, not at the next tick
 
     async def utility(self, pid: int, data: dict[str, Any], what: str, arg: str) -> None:
-        """The utility tab: the war's speed (every board shows it) or the player's own god view, as the war map's buttons."""
-        wm = self.e.warmap
-        if data.get("ucid"):
-            wm.ucids[pid] = str(data["ucid"])
-            if data.get("name"):
-                wm.pilots[str(data["ucid"])] = str(data["name"])
+        """The utility tab: the war's speed (every board shows it) or the player's own god view,
+        or a window with the campaign's history, records or debriefs."""
+        roster = self.e.roster
+        roster.known(pid, data)
         log.info("ROOM player %s: %s %s", pid, what, arg)
-        await (wm._speed(pid, arg, show=False) if what == "speed" else wm._god(pid, show=False))
+        if what == "log":
+            window = {"history": roster._history, "pilots": roster._records, "reports": roster._reports}.get(arg)
+            await (window(pid, "") if window is not None else roster.open_debrief(pid))
+            return
+        await (roster._speed(pid, arg) if what == "speed" else roster._god(pid))
         for p in sorted(self.inside) if what == "speed" else [pid]:
             if p in self.inside and self.has_script(p):
-                await wm._safe(self.send(p))
+                await roster._safe(self.send(p))
 
     async def rearm(self, pid: int, what: str, arg: str) -> None:
         """On the loadout tab: a station clicked (what fits there), a kind of store, the next page, or a store to load
@@ -1335,7 +1350,7 @@ class BriefingRoom:
         t = st.squadrons[f.squadron_id].aircraft_type
         station, kind_, page = self.menu.get(pid) or ("", "", 0)
         changed = False
-        why = rearm_refused(f, t, self.e.warmap.ucids.get(pid))
+        why = rearm_refused(f, t, self.e.roster.ucids.get(pid))
         if why:
             self.menu.pop(pid, None)
             self.answer(pid, why)
@@ -1374,14 +1389,14 @@ class BriefingRoom:
 
     def seated(self, pid: int) -> Any:
         """The flight they have a seat in, or None."""
-        ucid = self.e.warmap.ucids.get(pid)
+        ucid = self.e.roster.ucids.get(pid)
         return next((f for f in self.e.state.flights.values() if ucid and seat_of(f, ucid) is not None), None)
 
     async def look(self, pid: int, what: str, arg: str) -> None:
         """A flight clicked, on the map or the whiteboard (its route and details, for who clicked it), or the map's zoom and move
         buttons (for everyone)."""
-        wm = self.e.warmap
-        if wm is None or self.view is None:
+        roster = self.e.roster
+        if roster is None or self.view is None:
             return
         if what == "pick":
             self.picked.pop(pid, None)
@@ -1406,53 +1421,59 @@ class BriefingRoom:
         log.info("ROOM player %s: %s %s", pid, what, arg)
         for p in [pid] if what == "pick" else sorted(self.inside):
             if self.has_script(p):
-                await wm._safe(self.send(p))
+                await roster._safe(self.send(p))
 
     def answer(self, pid: int, text: str) -> None:
         """What a player's button came to (Commit, a Join refused ...): on the whiteboard for a while. Not
         that they've joined: YOUR FLIGHT, which opens, shows it."""
         f = self.seated(pid)
-        if f is not None and text.startswith(f"You're {seat_name(f, seat_of(f, self.e.warmap.ucids.get(pid)))}: "):
+        if f is not None and text.startswith(f"You're {seat_name(f, seat_of(f, self.e.roster.ucids.get(pid)))}: "):
             self.answers.pop(pid, None)
         elif pid in self.inside:
-            self.answers[pid] = (text, self.e.warmap.clock() + ANSWER_S)
+            self.answers[pid] = (text, self.e.roster.clock() + ANSWER_S)
 
     async def tell_flight(self, f: Flight, text: str) -> None:
         """On the whiteboard of each of the flight's players in here, as an answer."""
-        wm = self.e.warmap
+        roster = self.e.roster
         for p in sorted(self.inside):
             if self.seated(p) is f:
                 self.answer(p, text)
                 if self.has_script(p):
-                    await wm._safe(self.send(p))
+                    await roster._safe(self.send(p))
 
     def answered(self, pid: int) -> str:
         text, until = self.answers.get(pid, ("", 0.0))
-        return text if self.e.warmap.clock() < until else ""
+        return text if self.e.roster.clock() < until else ""
 
     async def joined(self, pid: int) -> None:
-        """Just joined blue, the first time in this mission: into the room, where the map would have opened
+        """Just joined blue, the first time in this mission: into the room
         (the client script asks, version 45). Not with their ride due: that takes them to their jet."""
-        ucid = self.e.warmap.ucids.get(pid) if self.e.warmap is not None else None
+        ucid = self.e.roster.ucids.get(pid) if self.e.roster is not None else None
         rides = self.e.session.rides
         for f in self.e.state.flights.values():
             if ucid and f.committed and ucid in f.player_seats.values() and f.state is FlightState.PLANNED \
                     and not f.mid_air and f.spawn is not SpawnState.SPAWNED and self.e.state.clock >= f.takeoff_time - FLY_OPEN_S \
                     and rides.can_ride(pid):
                 log.info("ROOM player %s: Fly is open for %s, so the ride instead", pid, f.callsign)
-                await self.e.warmap.reply(pid, f"Fly is open for {f.callsign}: your Humvee is on its way. "
+                await self.e.roster.reply(pid, f"Fly is open for {f.callsign}: your Humvee is on its way. "
                                                "Getting the airfield ready can take up to a minute.")
                 return
         await self.enter(pid)
 
+    async def no_room(self, pid: int) -> None:
+        """Their DCS sees no room it can show: tell them what's missing."""
+        await self.e.roster.reply(pid, f"This mission has no briefing room: {self.missing or 'it was built without one'}" if self.slot is None else
+                                  "The campaign is played from its briefing room, and your PC has no screen for it: run "
+                                  "tools/room_install.py (see the README) and restart DCS", Precedence.FLASH)
+
     async def enter(self, pid: int) -> None:
         """``-room``: a blue spectator into the room."""
-        wm = self.e.warmap
+        roster = self.e.roster
         if self.slot is None:
-            await wm.reply(pid, "There's no briefing room in this mission")
+            await self.no_room(pid)
             return
         if not self.has_script(pid):
-            await wm.reply(pid, f"The briefing room needs client script {ROOM_VERSION}")
+            await roster.reply(pid, f"The briefing room needs client script {ROOM_VERSION}")
             return
         if pid in self.inside:
             return
@@ -1465,12 +1486,12 @@ class BriefingRoom:
             if self.homes is not None and self.homes.ask(pid):   # home, on its stand: the ride back
                 return
             home = self.homes is not None and self.homes.landed(pid)
-            await wm.reply(pid, "Park and shut down first: the Humvee takes you from there" if home else "Leave your jet first")
+            await roster.reply(pid, "Park and shut down first: the Humvee takes you from there" if home else "Leave your jet first")
             return
         await self.send(pid)   # what the screen loads with
         try:
             if not await self.sit(pid, self.slot):     # the first seat: a chair facing the screen (room_install)
-                await wm.reply(pid, "DCS didn't let you into the briefing room: pick blue first, or take its slot there")
+                await roster.reply(pid, "DCS didn't let you into the briefing room: pick blue first, or take its slot there")
                 return
         except (BridgeError, asyncio.TimeoutError) as e:
             log.warning("ROOM moving player %s in failed: %s", pid, e)
@@ -1517,7 +1538,7 @@ class BriefingRoom:
                      alt, h[0], min(h[1:] or h), max(h[1:] or h))
 
     def has_script(self, pid: int) -> bool:
-        v = self.e.warmap.viewers.get(pid)
+        v = self.e.roster.viewers.get(pid)
         try:
             return v is not None and int(v.version or 0) >= ROOM_VERSION
         except (TypeError, ValueError):
@@ -1526,22 +1547,22 @@ class BriefingRoom:
     # ----- the screen -----
 
     def picture(self, pid: int) -> tuple[Picture, dict[str, Any]]:
-        """The player's war map picture (their beliefs, their flight), and its spec."""
-        wm = self.e.warmap
-        pic = Picture(wm.st, wm.th, wm.side, magvar=wm.magvar, title=wm.title, news=wm.news, side_names=wm.side_names,
-                      terrain=wm.terrain(), tod_offset=wm.tod_offset, weather=wm.wx_text() or wm.weather,
-                      forecast=wm.forecast_text(), me=wm.ucids.get(pid), pilots=wm.pilots, flyable=wm.flyable(pid),
-                      max_flight=wm.max_flight, intel=wm.intel, god_view=wm.god_for(pid), every=True,
-                      ended=wm.victory.summary() if wm.victory is not None else None)
+        """The war as the player sees it (their side's beliefs, their flight), and what it built."""
+        roster = self.e.roster
+        pic = Picture(roster.st, roster.th, roster.side, magvar=roster.magvar, news=roster.news(pid), side_names=roster.side_names,
+                      terrain=roster.terrain(), tod_offset=roster.tod_offset, weather=roster.wx_text() or roster.weather,
+                      forecast=roster.forecast_text(), me=roster.ucids.get(pid), pilots=roster.pilots, flyable=roster.flyable(pid),
+                      max_flight=roster.max_flight, intel=roster.intel, god_view=roster.god_for(pid),
+                      ended=roster.victory.summary() if roster.victory is not None else None)
         return pic, pic.build()
 
     def weather(self, pic: Picture) -> list[str]:
         """The weather tab: the campaign's weather now (the next mission's), the runways in use where the player's flight
         or the ones they can join take off, and what's coming."""
-        wm = self.e.warmap
-        wx = wm.wx if wm.wx is not None and wm.wx.epoch is not None and wm.wx.step >= 0 else None
+        roster = self.e.roster
+        wx = roster.wx if roster.wx is not None and roster.wx.epoch is not None and roster.wx.step >= 0 else None
         now = wx.summary(wx.calendar(pic.st.clock)) if wx is not None else getattr(self.e, "weather", None)
-        lines = weather_lines(now, wm.magvar)
+        lines = weather_lines(now, roster.magvar)
         if not lines:
             return []
         out = ["NOW"] + [f" {ln}" for ln in lines]
@@ -1551,7 +1572,7 @@ class BriefingRoom:
         for base in dict.fromkeys(pic.st.squadrons[f.squadron_id].base_id for f in flights):
             o = pic.th.objectives.get(base)
             ab = (getattr(self.e, "airbases", None) or {}).get(o.dcs_airbase or base) if o is not None else None
-            rwy = runway_in_use(ab, now, wm.magvar) if ab else None
+            rwy = runway_in_use(ab, now, roster.magvar) if ab else None
             if rwy is not None:
                 rows.append(f" {o.name}: {rwy[0]}, {rwy[1]}")
         if rows:
@@ -1583,23 +1604,24 @@ class BriefingRoom:
                 self.names = [z["names"] for z in self.drawn[1]["zooms"]]
             out["static"] = self.drawn[1]
             self.sent_static[pid] = key
-        wm = self.e.warmap
+        roster = self.e.roster
         tab = self.tab.get(pid, TABS[0])
-        if tab == "news" and pid in self.inside:
-            self.read[pid] = wm.news_total
-        tc = wm.time_control
-        unread = min(wm.news_total - self.read.get(pid, 0), len(wm.news))
+        if tab == "news" and pid in self.inside and roster.messages is not None:
+            roster.messages.mark_read(pid)
+        tc = roster.time_control
+        unread = min(roster.messages.unread(pid), len(pic.news)) if roster.messages is not None else 0
         out["live"] = live_picture(pic, spec, self.view, self.answered(pid), self.slots, self.names,
                                    self.zoom, self.center, self.picked.get(pid),
                                    Board(tab, self.open.get(pid, ""), unread, self.weather(pic) if tab == "weather" else [],
                                          self.sub.get(pid, "overview"), self.menu.get(pid),
                                          *((tc.speeds(), tc.speed, tc.speed_block()) if tc is not None else ([1], 1, "")),
-                                         god_toggle=wm.god_toggle))
+                                         god_toggle=roster.god_toggle,
+                                         to_file=len(roster.debriefs.waiting(roster.ucids.get(pid))) if roster.debriefs is not None else 0))
         return out
 
     async def send(self, pid: int) -> None:
         msg = self.message(pid)
-        self.sent_live[pid] = self.e.warmap.clock()
+        self.sent_live[pid] = self.e.roster.clock()
         try:
             await self.e.hooks_call("client_rpc", {"player_id": pid, "method": "campaignRoom", "args": [msg]})
         except (BridgeError, asyncio.TimeoutError):
@@ -1610,16 +1632,14 @@ class BriefingRoom:
                      len(json.dumps(msg, separators=(",", ":"))) / 1000)
 
     async def tick(self) -> None:
-        """Every ``map_live_s`` for the players in the room, ``map_refresh_s`` for the others who
-        could walk in from the slot list."""
-        if self.slot is None or self.busy or self.e.warmap is None:
+        """Every ``LIVE_S`` for the players in the room, ``AWAY_S`` for the others."""
+        if self.slot is None or self.busy or self.e.roster is None:
             return
-        cfg = self.e.settings.server
-        now = self.e.warmap.clock()
+        now = self.e.roster.clock()
         self.busy = True
         try:
-            for pid in list(self.e.warmap.viewers):
-                every = cfg.map_live_s if pid in self.inside else cfg.map_refresh_s
+            for pid in list(self.e.roster.viewers):
+                every = LIVE_S if pid in self.inside else AWAY_S
                 if self.has_script(pid) and now - self.sent_live.get(pid, -math.inf) >= every - TICK_SLACK_S:
                     try:
                         await self.send(pid)

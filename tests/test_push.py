@@ -11,7 +11,7 @@ from campaign.persist import dumps, loads
 from campaign.planner import STRIKE_APART_S, Task
 from campaign.push import HOLD_S, WAIT_S, rv_index
 from campaign.server import Engine, load_scenario
-from campaign.warmap import Picture
+from campaign.picture import Picture
 from tests import test_air_war
 from tests.test_server import FakeMission, settings
 

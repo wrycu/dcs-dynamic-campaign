@@ -6,7 +6,7 @@ who holds which objective, the squadrons, and the ground order of battle. The gr
 and counterattacks. Both sides' planners (campaign/planner.py) plan flights from it, and the air war
 (campaign/air_war.py) resolves those not in DCS. On the campaign server, formations and flights
 spawn around players like any others, and Status shows the front, the battles and the next flights.
-Players with the client script also get the war map (campaign/warmap.py).
+Players see it from the briefing room (campaign/room.py).
 """
 from __future__ import annotations
 

@@ -4,7 +4,7 @@ When a lead commits a strike, BAI, SEAD or DEAD flight (campaign/session.py), an
 renders (a server hosted from DCS, its client script version 37 or later), the session mission is
 built as usual, and then, before it loads:
 
-1. **The target.** Where the flight attacks (the war map's ``own_target``), its run-in (the leg into
+1. **The target.** Where the flight attacks (``Picture.own_target``), its run-in (the leg into
    the attack steerpoint) and its time on target. A ground formation's vehicles are laid out as the
    spawner will put them (``build_ground_spawn``: seeded, so the same spots); a strike's target is
    the aim point among the terrain's own buildings.
@@ -43,7 +43,7 @@ from .catalog import COUNTRY_FOR_SIDE
 from .ground_spawn import build_ground_spawn
 from .model import Flight, Pos, Side
 from .settings import saved_games
-from .warmap import Picture
+from .picture import Picture
 
 if TYPE_CHECKING:
     from .server import Engine
@@ -297,7 +297,7 @@ class Darkroom:
         st = self.e.state
         side = st.squadrons[f.squadron_id].side
         enemy = Side.RED if side is Side.BLUE else Side.BLUE
-        pic = Picture(st, th, side, intel=getattr(self.e.warmap, "intel", None))
+        pic = Picture(st, th, side, intel=getattr(self.e.roster, "intel", None))
         pkg = st.packages.get(f.package_id)
         got = pic.own_target(f, pkg)
         if got is None:

@@ -185,8 +185,8 @@ def what_happened(o: ObjectiveDef, os_: Any) -> str:
 def hit_news(e: Any, owner: Side, text: str) -> None:
     """News of damage done in DCS to something of ``owner``'s. The enemy's is only logged: the players
     learn it from a debrief or recon (campaign/intel.py), unless the server's in god view."""
-    wm = getattr(e, "warmap", None)
-    if owner is getattr(wm, "side", Side.BLUE) or getattr(wm, "god_view", False):
+    roster = getattr(e, "roster", None)
+    if owner is getattr(roster, "side", Side.BLUE) or getattr(roster, "god_view", False):
         e.news(text)
     else:
         log.info("NEWS held back (the enemy's): %s", text)
@@ -361,7 +361,7 @@ class Damage:
                 return
             if not os_.feature_damage:
                 self.done.add(oid)   # nothing from before to put back; it's already down in this mission
-            intel = getattr(getattr(self.e, "warmap", None), "intel", None)
+            intel = getattr(getattr(self.e, "roster", None), "intel", None)
             if intel is not None and os_.owner in (Side.BLUE, Side.RED):   # before the damage; DCS may not say whose hit
                 intel.hit(Side.RED if os_.owner is Side.BLUE else Side.BLUE, oid)
             fresh = destroy(self.st, self.objs, oid, feat.id)
@@ -378,7 +378,7 @@ class Damage:
         """A campaign flight's hit there: a strike on the objective for its side's intel. Before the
         damage is done, if it can be: what the side knew is taken then."""
         f = self.flight_of(by)
-        intel = getattr(getattr(self.e, "warmap", None), "intel", None)
+        intel = getattr(getattr(self.e, "roster", None), "intel", None)
         sq = self.st.squadrons.get(f.squadron_id) if f is not None else None
         os_ = self.st.objectives.get(oid)
         if intel is None or sq is None or os_ is None or sq.side is os_.owner:

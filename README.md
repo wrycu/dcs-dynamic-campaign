@@ -3,7 +3,7 @@
 A dynamic campaign for DCS World in the style of Falcon BMS: co-op players on blue against an AI red side, in a war
 that carries on between missions. The engine is Python; thin Lua scripts connect it to DCS.
 
-**Contents:** [Players](#for-players) · [Server operators](#for-server-operators) · [The 3D briefing room](#the-3d-briefing-room-optional) ·
+**Contents:** [Players](#for-players) · [Server operators](#for-server-operators) · [The 3D briefing room](#the-3d-briefing-room) ·
 [More documentation](#more-documentation) · [Credits](#credits)
 
 The project is still in development.
@@ -14,7 +14,8 @@ The project is still in development.
 
 1. Download [`campaign_client.lua`](lua/client/campaign_client.lua) (on GitHub: open it, then "Download raw file")
 2. Put it in `Saved Games\DCS\Scripts\Hooks`, in your Windows user folder. Make the `Scripts` and `Hooks` folders if they aren't there
-3. Restart DCS
+3. Set up [the 3D briefing room](#the-3d-briefing-room), which you play from
+4. Restart DCS
 
 The script does nothing in single player. To remove it, delete the file.
 
@@ -26,6 +27,7 @@ only inside that PC, so don't open that port to the internet.
 **You need**
 
 - DCS World with the Syria map
+- [The 3D briefing room](#the-3d-briefing-room)'s mod, set up on this PC
 - [uv](https://docs.astral.sh/uv/getting-started/installation/), which manages Python and dependencies
 
 **Set up (once)**
@@ -69,11 +71,11 @@ Ground gives players the way to the runway as text. To hear it, and ask it by vo
 server, open `config\campaign.toml`, set `srs = "127.0.0.1"` (or its address, if it's on another PC), and start the campaign server again. What players can
 say: [docs/comms.md](docs/comms.md). More: [docs/server.md](docs/server.md#grounds-voice).
 
-## The 3D briefing room (optional)
+## The 3D briefing room
 
-A ready room inside DCS, with the war on its projector screen and a whiteboard to pick flights and loadouts on. It needs the
+Everyone plays from a ready room inside DCS, with the war on its projector screen and a whiteboard to pick flights and loadouts on. It needs the
 [VNAO Ready Room](https://www.digitalcombatsimulator.com/en/files/3310351) mod, **with our changes, on the server's PC and on every player's**. A player
-without the mod can't join a server that uses the room. So far only the hosting player has used it: other players joining it hasn't been tested.
+without the mod can't join. So far only the hosting player has used it: other players joining it hasn't been tested.
 
 **On each PC**
 
@@ -99,7 +101,7 @@ The packages are in `pyproject.toml`: `uv add NAME`, or `uv add --group dev NAME
 
 ### VNAO Ready Room
 
-The 3D briefing room (in development, optional) is **not our work**. It's the
+The 3D briefing room (in development) is **not our work**. It's the
 [VNAO Ready Room](https://www.digitalcombatsimulator.com/en/files/3310351) mod by **Particleman, VNAO Simulations**
 ([forum thread](https://forum.dcs.world/topic/186044-vnao-vr-ready-room-mod)), which we took and modified. The room, its
 3D model, textures, sounds, seats, flight model and slide screen are all theirs.

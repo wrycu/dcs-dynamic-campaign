@@ -14,7 +14,7 @@ from campaign import darkroom as dr
 from campaign.model import FlightState, GroundRole, Pos, Side, Waypoint
 from campaign.session import Session
 from tests.test_session import FakeEngine
-from tests.test_warmap import World
+from tests.test_picture import World
 
 
 class GeometryTests(unittest.TestCase):

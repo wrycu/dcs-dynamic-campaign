@@ -24,6 +24,8 @@ flak at the front (8), a battle that reacts to the players (68). Suggested next:
 - A JTAC on diverts, on a frequency of their own, with OPS handing the flight over to them (67; the user, 2026-12-30).
 
 **Built, to be seen in DCS**
+- The war map window (Ctrl+Shift+F8) is gone and the briefing room is required (41; the user, 2026-12-30): confirmed in DCS 2026-12-30. Entries below that say "the war map" are from before: what it showed is in
+  the briefing room, its history, pilot records and debriefs on the Utility tab. Its code is now `campaign/picture.py` and `campaign/roster.py`. Steps in [testing](testing-in-dcs.md), the last section.
 - SEAD flights list the site's radars, not its launchers, and DEAD flights both (71; 2026-12-30), in the briefing room and on the Hornet's GPS weapons page.
 - DCS's own AWACS keeps quiet while SkyEye is its voice (72): confirmed in DCS 2026-12-30, its datalink too.
 - The A-10C II's channels, written as the Mission Editor does (72): confirmed in DCS 2026-12-30.

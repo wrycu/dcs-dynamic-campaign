@@ -102,7 +102,7 @@ Roughly in this order; proofs gate their items.
 13. **17** Running the war without DCS (mostly done by P7 and D1), **18** full server operation.
 14. **34** Squadron life, stats page, time-lapse replay.
 15. ~~**36** AWACS calls~~ (dropped 2026-12-07).
-16. **4** Overview inside DCS (P21: a native map window; P14's browser doesn't run under Proton). The war map from campaign state is built (`campaign/warmap.py`, docs/server.md); Run 27 tries it.
+16. **4** Overview inside DCS (P21: a native map window; P14's browser doesn't run under Proton). The war map from campaign state was built (Run 27) and removed on 2026-12-30: the briefing room took its place.
 
 ## Phase 5: long tail
 

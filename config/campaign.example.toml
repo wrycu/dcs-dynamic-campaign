@@ -10,8 +10,6 @@ autosave_s = 30           # save this often (real time) while anything changes
 status_s = 60             # print a status line this often (real time)
 slot_sides = [0, 2]       # sides players may take: 0 spectators, 1 red, 2 blue (PvE: blue only)
 player_start = "hot"      # players' flights start on the ramp "hot" (engines running) or "cold"
-map_refresh_s = 30        # the war map (players with the client script) is redrawn this often
-map_live_s = 3            # ...and this often while it's open on their screen (client script 36); faster gains nothing: the war moves every 3 s
 # Every mission the server builds (a new campaign's, Commit's session missions, the catch-up to
 # the campaign's time) starts from this base mission (docs/server.md, "The base mission") and goes
 # in this folder. "": data/missions/campaign-base-<map>.miz and Missions/campaign-dev in Saved Games.
@@ -31,7 +29,7 @@ squadron_statics = 12
 # player is within this many nm of it; nothing there while nobody is. 0: only the committed flights'
 # squadrons.
 parked_nm = 40
-# The war map's time buttons: the war runs up to this many times real time while nobody's in DCS
+# The time buttons on the briefing room's whiteboard: the war runs up to this many times real time while nobody's in DCS
 # (it drops to real time when someone is, or when Fly opens for a flight with players). 1: no fast time.
 max_speed = 16
 # Ground crew and equipment round the flight's jets and the squadron's parked ones (with the ride).
@@ -48,19 +46,15 @@ armed_stand_ins = true
 # A player flight that's full grows by a jet for each player who joins it, up to this many jets
 # (from its squadron's spare ones); it shrinks back as they leave, until it's committed.
 max_flight_size = 4
-# Campaign messages go on screen and on the war map for players with the client script, and to
+# Campaign messages go on screen and on the briefing room's whiteboard for players with the client script, and to
 # the chat for those without it. true: to the chat for everyone too.
 messages_to_chat = false
-# The war map and kneeboards show the enemy's struck targets as they really are. false: as your
+# The briefing room and kneeboards show the enemy's struck targets as they really are. false: as your
 # side believes (struck targets "result unknown" until recon or ground contact reports).
 god_view = false
-# A "God view" button on the war map switches it for each player, on their own map and their
-# flight's kneeboards (client script 34). god_view is where everyone starts.
+# A button on the whiteboard's Utility tab switches it for each player, on their own map and their
+# flight's kneeboards. god_view is where everyone starts.
 god_view_toggle = true
-# A 3D briefing room with the war on its screen, in every mission the server builds: take its slot, or
-# type -room as a blue spectator. Needs the VNAO Ready Room mod changed by tools/room_install.py, on the
-# server and on every player's PC (a player without the mod can't join). docs/server.md, "The briefing room".
-briefing_room = true
 # GROUND's voice over SRS, on the airfield's tower frequency: your SRS server's address, "127.0.0.1" when it's on this PC (":5002"
 # after it for another port). "": only the text. The first start with it downloads the voice. docs/server.md, "GROUND's voice".
 srs = ""

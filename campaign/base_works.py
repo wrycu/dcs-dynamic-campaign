@@ -387,7 +387,7 @@ class BaseWorks:
         airbase = next((ab for ab, laid in self.laid.items()
                         if name in laid.types or name in self.scenery_stock.get(ab, {})), None)
         killer = parse_dcs_name((data.get("killer") or {}).get("name"))
-        intel = getattr(getattr(self.e, "warmap", None), "intel", None)
+        intel = getattr(getattr(self.e, "roster", None), "intel", None)
         if airbase is None or killer is None or killer.prefix != PREFIX_FLIGHT or intel is None:
             return
         f = self.st.flights.get(killer.model_id)

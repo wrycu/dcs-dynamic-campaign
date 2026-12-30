@@ -744,10 +744,10 @@ class Desk:
     async def _say(self, f: Flight, text: str, seconds: int, log_it: bool = True, who: str = "OPS", key: str = "divert") -> None:
         """On the group's screens for as long as it takes to read and write down, and in its pilots' traffic."""
         await self._call("message", {"audience": f"group:{f.client_group}", "text": f"{who}: {text}", "duration": seconds, "clear": True})
-        if log_it and self.e.warmap is not None:
+        if log_it and self.e.roster is not None:
             from .messages import Message, Precedence, Station
             seats = {u for u in f.player_seats.values() if u}
-            pids = tuple(p for p, u in self.e.warmap.ucids.items() if u in seats and self.e.messages.has_script(p))
+            pids = tuple(p for p, u in self.e.roster.ucids.items() if u in seats and self.e.messages.has_script(p))
             if pids:    # without the client script it'd be a second copy, in the chat
                 await self.e.messages.send(Message(Precedence.PRIORITY, Station.OPS, " ".join(((f"{who}: " if who != "OPS" else "") + text).split("\n")), players=pids,
                                                    key=f"{key}:{f.id}"))

@@ -1,20 +1,13 @@
 """Proof P17: target imagery from DCS itself (backlog items 29 and 50). Standalone; delete when done.
 
-Spawns a made-up red SA-6 battery (a radar, four launchers) near Khalkhalah and answers two questions:
-
-(a) **The war map's satellite view as a target picture.** ``-sat`` opens the war map window (the
-    client script's ``campaignMap``) in Satellite mode, zoomed on the battery, with the buildings
-    round it (their footprints, from the mission bridge), the battery's vehicles filled in and
-    numbered, the run-in from the IP, a north arrow and a scale bar drawn over DCS's own imagery.
-    How far in does it zoom, are the drawings sharp, and do the footprints sit on the buildings?
-
-(b) **Photos from the host's own DCS.** ``-photo`` asks lua/devtools/photo_probe.lua (copy it into
-    Saved Games/DCS/Scripts/Hooks/) to put the free camera (F11) at each of a few shots (straight
-    down north up, straight down along the run-in, 1.5 nm out on the run-in, 1 nm off to the side), wait for it to hold,
-    and press DCS's "Make Screenshot". The probe then finds each screenshot and draws the vehicles,
-    their numbers, the run-in, north and a scale on it, from the camera it put there. DCS can't
-    tell us its field of view, so the drawing assumes one (--fov); ``--overlay DIR --fov 60,70,80``
-    redraws the last run's photos offline at other guesses, to find the one that lines up.
+Spawns a made-up red SA-6 battery (a radar, four launchers) near Khalkhalah for photos from the host's own DCS.
+``-photo`` asks lua/devtools/photo_probe.lua (copy it into Saved Games/DCS/Scripts/Hooks/) to put the free
+camera (F11) at each of a few shots (straight down north up, straight down along the run-in, 1.5 nm out on the
+run-in, 1 nm off to the side), wait for it to hold, and press DCS's "Make Screenshot". The probe then finds each
+screenshot and draws the vehicles, their numbers, the run-in, north and a scale on it, from the camera it put
+there. DCS can't tell us its field of view, so the drawing assumes one (--fov); ``--overlay DIR --fov 60,70,80``
+redraws the last run's photos offline at other guesses, to find the one that lines up. (Its other question, the
+war map window's satellite view, went with that window.)
 
     python3 -m tools.target_photo_probe [--at N E] [--heading DEG] [--fov 70]
     python3 -m tools.target_photo_probe --overlay build/target_photos --fov 60,65,70,75,80
@@ -22,10 +15,9 @@ Spawns a made-up red SA-6 battery (a radar, four launchers) near Khalkhalah and 
 Host campaign-dev/campaign-p20.miz from your DCS (MULTIPLAYER > New server), stay a spectator,
 and type in chat:
 
-    -sat [nm] [satellite|map|altitude]   (a): the target view, nm across (default 1.5)
-    -keys            (b): does this DCS have the commands (screenshot, F11, zoom reset)?
-    -place [s]       (b): put the camera at each shot and hold it s seconds (3), no screenshots
-    -photo [s]       (b): the same, with a screenshot of each
+    -keys            does this DCS have the commands (screenshot, F11, zoom reset)?
+    -place [s]       put the camera at each shot and hold it s seconds (3), no screenshots
+    -photo [s]       the same, with a screenshot of each
     -at N E          move the battery to N nm north, E nm east of Khalkhalah (respawned)
     -hdg DEG         the run-in heading (true)
     -help            this list
@@ -63,7 +55,7 @@ RADAR, LAUNCHER = "Kub 1S91 str", "Kub 2P25 ln"
 LAUNCHER_RING_M = 120.0
 IP_NM = 8.0
 
-# Map colours (0..1) for (a), and pixel colours for (b).
+# Pixel colours.
 RED, YELLOW, WHITE, CYAN = [1.0, 0.25, 0.2, 1.0], [1.0, 0.85, 0.2, 1.0], [1.0, 1.0, 1.0, 1.0], [0.3, 0.9, 1.0, 1.0]
 P_RED, P_YELLOW, P_WHITE = (255, 60, 50), (255, 215, 50), (255, 255, 255)
 
@@ -144,7 +136,7 @@ class Target:
         return out
 
 
-# ---------- (b) the drawing on a photo ----------
+# ---------- the drawing on a photo ----------
 
 def font(size: int) -> Any:
     for name in ("DejaVuSans-Bold.ttf", "LiberationSans-Bold.ttf"):
@@ -380,59 +372,7 @@ class Probe:
                 keep.append(o)
         t.buildings = [fp.corners for fp in footprints(keep, self.boxes) if fp.corners][:600]
 
-    # ----- (a) the satellite target view -----
-
-    def target_view(self, across_nm: float, mode: str) -> dict[str, Any]:
-        t = self.target
-        c = t.center
-        half = across_nm * NM / 2
-
-        def at(dn: float, de: float) -> dict[str, float]:
-            return {"x": c.x + dn, "y": c.y + de}
-
-        objects: list[dict[str, Any]] = []
-        for corners in t.buildings:
-            if all(abs(p.x - c.x) < half * 1.4 and abs(p.y - c.y) < half * 1.4 for p in corners):
-                objects.append({"kind": "area", "points": [{"x": p.x, "y": p.y} for p in corners],
-                                "color": WHITE, "fill": [1, 1, 1, 0.12], "style": "solid"})
-        for u in t.units:
-            objects.append({"kind": "area", "points": [{"x": x, "y": y} for x, y in u["corners"]],
-                            "color": RED, "fill": [1, 0.25, 0.2, 0.6], "style": "solid"})
-            objects.append({"kind": "text", "x": u["pos"][0] + 25, "y": u["pos"][1] + 25, "text": str(u["n"]),
-                            "color": YELLOW, "size": 16,
-                            "info": f"{u['n']}: {u['type']} ({u['label']})"})
-        objects.append({"kind": "ring", "x": c.x, "y": c.y, "r": LAUNCHER_RING_M + 40, "color": YELLOW,
-                        "style": "dash", "info": "SA-6 battery (made up by the probe)"})
-        # The run-in: from the edge of the view to just short of the battery, an arrowhead at the end.
-        n, e = heading_vec(t.heading)
-        start, end = 0.9 * half, 200.0
-        a, b = at(-n * start, -e * start), at(-n * end, -e * end)
-        head = []
-        for s in (-1, 1):
-            hn, he = heading_vec(t.heading + 180 + s * 28)
-            head.append([b, at(-n * end + hn * 0.06 * half, -e * end + he * 0.06 * half)])
-        objects.append({"kind": "line", "points": [a, b], "color": WHITE, "style": "solid2",
-                        "info": f"Run-in {t.heading:03.0f} true, from the IP {IP_NM:g} nm out"})
-        for h in head:
-            objects.append({"kind": "line", "points": h, "color": WHITE, "style": "solid2"})
-        objects.append({"kind": "text", **a, "text": f"RUN-IN {t.heading:03.0f}T", "color": WHITE, "size": 14})
-        # North arrow in the top right, scale bar bottom left (a quarter of the view, in nm).
-        objects.append({"kind": "line", "points": [at(0.20 * half, 0.80 * half), at(0.42 * half, 0.80 * half)],
-                        "color": CYAN, "style": "solid2"})
-        objects.append({"kind": "text", **at(0.48 * half, 0.78 * half), "text": "N", "color": CYAN, "size": 18})
-        bar_nm = 0.25 if across_nm <= 2 else (0.5 if across_nm <= 4 else 1.0)
-        y0 = -0.8 * half
-        objects.append({"kind": "line", "points": [at(-0.8 * half, y0), at(-0.8 * half, y0 + bar_nm * NM)],
-                        "color": CYAN, "style": "solid2"})
-        objects.append({"kind": "text", **at(-0.72 * half, y0), "text": f"{bar_nm:g} nm", "color": CYAN, "size": 14})
-        panel = ["TARGET: SA-6 battery (probe)", "",
-                 *(f"  {u['n']}  {u['label']}  {u['type']}" for u in t.units), "",
-                 f"Run-in {t.heading:03.0f} T from the IP, {IP_NM:g} nm",
-                 f"Ground {t.ground / FT:.0f} ft", "", f"View {across_nm:g} nm across, {mode}"]
-        return {"title": "Target: SA-6 battery", "center": {"x": c.x, "y": c.y}, "scale": across_nm * NM,
-                "mode": mode, "panel": panel, "objects": objects}
-
-    # ----- (b) photos -----
+    # ----- photos -----
 
     async def take(self, capture: bool, settle_s: float) -> None:
         self.shots = self.target.shots()
@@ -498,14 +438,8 @@ class Probe:
         cmd, rest = words[0].lower(), words[1:]
         try:
             if cmd == "help":
-                await self.reply(pid, "-sat [nm] [satellite|map|altitude] | -keys | -place [s] | -photo [s] | "
+                await self.reply(pid, "-keys | -place [s] | -photo [s] | "
                                       "-at N E | -hdg DEG")
-            elif cmd == "sat":
-                nm = float(rest[0]) if rest else 1.5
-                mode = rest[1].lower() if len(rest) > 1 else "satellite"
-                spec = self.target_view(nm, mode)
-                await self.client("campaignMap", spec)
-                await self.reply(pid, f"target view sent: {nm:g} nm across, {mode}, {len(spec['objects'])} objects")
             elif cmd == "keys":
                 await self.client("campaignPhoto", {"keys": True})
                 await self.reply(pid, "asked; see the PHOTO line in the probe's output")

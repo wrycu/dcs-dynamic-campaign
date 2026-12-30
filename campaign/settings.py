@@ -6,6 +6,7 @@ silently fall back to a default.
 """
 from __future__ import annotations
 
+import logging
 import re
 import tomllib
 from dataclasses import dataclass, field, replace
@@ -14,6 +15,8 @@ from typing import Any
 
 from . import airframes
 from .bubble import NM, BubbleConfig
+
+log = logging.getLogger("campaign")
 
 # TOML key in [bubble] -> (BubbleConfig field, multiplier to engine units)
 BUBBLE_KEYS: dict[str, tuple[str, float]] = {
@@ -86,8 +89,6 @@ class ServerConfig:
     status_s: float = 60.0          # real seconds between status lines on the console
     slot_sides: list[int] = field(default_factory=lambda: [0, 2])   # spectators and blue (PvE)
     player_start: str = "hot"       # players' flights start on the ramp "hot" (engines running) or "cold"
-    map_refresh_s: float = 30.0     # real seconds between war map refreshes (players with the client script)
-    map_live_s: float = 3.0         # ...while it's on their screen (client script 36: it says when it's shut); the war moves once per telemetry (3 s)
     # DCS's Saved Games folder on this PC (the one with Logs and Missions). "": the usual place (tools/build_test_missions.py).
     saved_games: str = ""
     # The session mission (campaign/session.py), built when a flight lead commits: from this
@@ -112,7 +113,7 @@ class ServerConfig:
     # nm of it, gone again once they're all 10 nm further off (dressing.PARKED_OUT_M). 0: only the
     # committed flights' squadrons, round their jets.
     parked_nm: float = 40.0
-    # The war map's time buttons go up to this many times real time (1: no fast time). The war runs
+    # The time buttons (the whiteboard's utility tab) go up to this many times real time (1: no fast time). The war runs
     # fast only while nobody's in DCS; it drops to real time when someone is, or when Fly opens for a
     # flight with players in it (server.py: speed_block).
     max_speed: int = 16
@@ -145,15 +146,15 @@ class ServerConfig:
     # Every campaign message also goes to the chat (campaign/messages.py), for servers whose players
     # don't use the client script; otherwise only for those without it.
     messages_to_chat: bool = False
-    # The war map and the kneeboards show the true state of the enemy's struck targets instead of
+    # The briefing room and the kneeboards show the true state of the enemy's struck targets instead of
     # what the players' side believes (item 28, campaign/intel.py): testing, or a server that wants it.
     god_view: bool = False
-    # Each player can switch god view on and off for themselves (the war map's button, client script
-    # version 34); god_view is where everyone starts.
+    # Each player can switch god view on and off for themselves (the whiteboard's
+    # utility tab); god_view is where everyone starts.
     god_view_toggle: bool = False
-    # A 3D briefing room with the war on its screen in every mission (campaign/room.py, item 41): needs
-    # the VNAO Ready Room mod, changed by tools/room_install.py, on the server and on every player's PC.
-    briefing_room: bool = False
+    # Not in the file: the campaign's played from its briefing room (campaign/room.py). Only a staged test
+    # that puts its pilot straight into a jet builds missions without it.
+    briefing_room: bool = True
     # GROUND's voice on the airfield's tower frequency (campaign/radio.py, item 66): the SRS server's address,
     # "127.0.0.1" or with a port, "127.0.0.1:5002". "": no radio, only the text. And the voice, one of Piper's.
     srs: str = ""
@@ -174,10 +175,6 @@ class ServerConfig:
             raise ValueError("port must be 1-65535")
         if self.autosave_s <= 0 or self.status_s <= 0:
             raise ValueError("autosave_s and status_s must be positive")
-        if self.map_refresh_s < 5:
-            raise ValueError("map_refresh_s must be at least 5")
-        if not 2 <= self.map_live_s <= self.map_refresh_s:
-            raise ValueError("map_live_s must be at least 2 and at most map_refresh_s")
         if not self.slot_sides or any(s not in (0, 1, 2) for s in self.slot_sides):
             raise ValueError("slot_sides must list sides 0 (spectators), 1 (red) or 2 (blue)")
         if not 5 <= self.ride_kmh <= 80:
@@ -200,12 +197,15 @@ class ServerConfig:
             raise ValueError(f"player_start must be one of {', '.join(PLAYER_STARTS)}")
 
 
+# Gone since the briefing room took the war map window's place: still allowed in a file, and ignored.
+RETIRED = {"map_refresh_s", "map_live_s", "briefing_room"}
+
 SERVER_TYPES: dict[str, type | tuple[type, ...]] = {
     "host": str, "port": int, "save": str, "autosave_s": (int, float), "status_s": (int, float), "slot_sides": list,
-    "player_start": str, "map_refresh_s": (int, float), "map_live_s": (int, float), "saved_games": str, "mission_template": str, "missions_dir": str,
+    "player_start": str, "saved_games": str, "mission_template": str, "missions_dir": str,
     "ride_to_jet": bool, "ride_kmh": (int, float), "darkroom": bool, "darkroom_fov": (int, float), "squadron_statics": int, "ground_crew": bool, "crew_nm": (int, float), "base_works": bool, "field_camps": bool, "depot_yards": bool, "vehicle_wrecks": bool, "supply_convoys": bool, "armed_stand_ins": bool,
     "max_flight_size": int, "parked_nm": (int, float), "max_speed": int, "messages_to_chat": bool,
-    "god_view": bool, "god_view_toggle": bool, "see_all": bool, "air_start": str, "briefing_room": bool, "srs": str, "srs_voice": str, "awacs_voice": bool, "srs_awacs_password": str,
+    "god_view": bool, "god_view_toggle": bool, "see_all": bool, "air_start": str, "srs": str, "srs_voice": str, "awacs_voice": bool, "srs_awacs_password": str,
 }
 
 
@@ -217,6 +217,9 @@ def saved_games(cfg: Any) -> Path:
 
 def server_config(section: dict[str, Any], base: ServerConfig | None = None) -> ServerConfig:
     """Apply a ``[server]`` table on top of ``base`` (default: ServerConfig())."""
+    if old := RETIRED & set(section):
+        log.warning("[server] %s: not a setting any more, take it out of the file", ", ".join(sorted(old)))
+        section = {k: v for k, v in section.items() if k not in RETIRED}
     unknown = set(section) - set(SERVER_TYPES)
     if unknown:
         raise SettingsError(f"unknown [server] settings: {', '.join(sorted(unknown))}; "

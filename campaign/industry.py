@@ -24,7 +24,7 @@ POWER_M = 60_000.0
 POWER = (ObjectiveType.POWER_PLANT, ObjectiveType.SUBSTATION)
 FUEL = (ObjectiveType.REFINERY, ObjectiveType.FUEL_DEPOT)
 
-# What each does, for the war map.
+# What each does, for the players.
 DOES = {
     ObjectiveType.FACTORY: "Makes new vehicles",
     ObjectiveType.REFINERY: "Supplies airfields' fuel",

@@ -14,7 +14,7 @@ defence is).
 The moving formations have gun trucks and short range SAM vehicles of their own (campaign/templates.py): soldiers on
 foot would slow a whole column to their pace.
 
-Players are told in general, as they'd be: the kneeboard and a flight's details on the war map name the places at the front near its
+Players are told in general, as they'd be: the kneeboard and a flight's details in the briefing room name the places at the front near its
 route, not which have missiles. A MANPADS seen fired is reported to everybody (``launch_text``).
 """
 from __future__ import annotations

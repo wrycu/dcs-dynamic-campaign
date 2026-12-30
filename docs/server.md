@@ -53,7 +53,7 @@ Each telemetry report (every 3 s) runs one tick, in this order:
 
 1. **Inputs:** telemetry updates positions and players. Events are applied as they arrive.
 2. **Clock:** the campaign clock advances by the DCS model time since the last tick, times the
-   war map's speed (fast time, below). A paused mission stops the war; time acceleration speeds
+   war's speed (fast time, below). A paused mission stops the war; time acceleration speeds
    it up (D1). After a stall, at most 120 s of DCS time is applied at once (and 300 s of campaign
    time in fast time).
 3. **War:** each system's `advance(t0, t1)`. Flights that aren't in DCS fly their routes. Not
@@ -115,12 +115,12 @@ with the campaign's weather at that moment, as static weather (clouds and base, 
 surface, 2,000 m and 8,000 m, temperature, QNH, visibility, fog). The kneeboard and taxi pages
 built with it use it too (the runway in use is from its wind). It moves on every 3 h of campaign
 time, from the map's climate (Syria: fronts and rain from November to April, clear summers); its
-calendar is the first mission's date and time. The war map's panel shows it, and its next
+calendar is the first mission's date and time. The briefing room's Weather tab shows it, and its next
 changes in the coming 12 h. It doesn't touch the AI war yet.
 
 **The calendar.** The campaign has one calendar: the first mission's date and time of day at
 campaign time 0, saved (with the weather). Session missions start at it (so fast time's lead is
-in them by itself), and the war map's and kneeboards' times of day are its. **A mission that
+in them by itself), and the briefing room's and kneeboards' times of day are its. **A mission that
 comes up at another time** (the template after a server restart, or any mission more than
 15 min off the campaign's clock) is replaced as it connects: the server builds a session mission
 at the campaign's date, time and weather, with the committed flights' jets, announces it (FLASH)
@@ -174,8 +174,8 @@ A scenario's `[victory]` ([scenarios](scenarios.md#how-the-war-ends)) says how i
   DCS stays there, and players can fly on, but nothing they do counts for a war that's over.
 - **Everyone's told:** a FLASH message (DCS's message area too), and the log's `CAMPAIGN OVER`
   line with the summary.
-- **The summary:** at the top of the war map's panel ("CAMPAIGN OVER: SYRIA WINS ON DAY 31") and
-  its War tab (why, objectives held against the start, armies left, aircraft lost), and in Status.
+- **The summary:** on the briefing room's whiteboard ("CAMPAIGN OVER: SYRIA WINS ON DAY 31") and
+  its News tab (why, objectives held against the start, armies left, aircraft lost), and in Status.
   Until then Status says what ends the war and how close it is.
 - **Saved:** the result is in the save (`systems.victory`), so a restarted server stays at the
   end. The next campaign: restart the server with `--new` (the old save is kept as `<save>.1`).
@@ -204,45 +204,27 @@ bearing and range from the player to each. Use `build/campaign-smoke.miz`;
 `python3 -m campaign.scenarios.khalkhalah DTC_DIR` writes a test cartridge. Steps: Run 15 in
 [testing in DCS](testing-in-dcs.md).
 
-## The war map
+## The briefing room
 
-Players with the opt-in client script (`lua/client/campaign_client.lua`, version 16; 32 for the time buttons, 34 for the god view button, 35 for the panel's tabs, 36 for live refresh, 40 for debriefs, 42 for the campaign history) get the war
-in a full-screen native DCS window with the Mission Editor's map (proof P21), built by `campaign/warmap.py`
-for scenarios with a map layer (`southern_syria`). On loading in, a player's script says hello
-and the server sends the map hidden: **Ctrl+Shift+F8** shows or hides it; `-map` in chat sends it
-and opens it. It's refreshed every `map_refresh_s` for everyone who has it: in place if it's
-open (the view stays where the player left it), and kept for the hotkey if it isn't. While it's
-on a player's screen it's refreshed every `map_live_s` (3 s: the war moves once per telemetry report, every 3 s) instead, so flights move on it
-(client script 36, which tells the server when the map is shut). The `MAP`
-lines in the log say what was sent (objects, size, build time) and how each client got on.
-
-The panel beside the map (client script 35): the day, time, war speed and weather at the top,
-then four tabs: **Flights** (the players' flights taking off in the next 3 h, as buttons, with
-Join and Commit/Fly under them), **War** (objectives held, battles, contacts), **Support** (AWACS
-and tankers: frequencies, TACAN, levels) and **Traffic** (the message log, newest first; the tab
-counts what's not been seen). The client wraps the text and shows what fits. Below the tabs: the
-last button's result, then what was clicked on the map. Selecting a flight players can join or
-fly switches to Flights. Older scripts get the panel as one text.
-
-### The briefing room
+The campaign is played from it: there's no other way to see the war, join a flight, commit or fly. (The war map window it replaced, Ctrl+Shift+F8, was
+removed on 2026-12-30.) Players need the client script (`lua/client/campaign_client.lua`, version 56) as well as the mod.
 
 A 3D room in DCS with the war on its screen (item 41, `campaign/room.py`): the map (who holds what, the front, water, roads,
 airbases) with units, flights and air defence moving on it, as your side believes them, and on the whiteboard left of it your
-flight's briefing, or the flights to join. On in `config/campaign.example.toml`; without the mod on the server's PC, missions have no room. It needs the VNAO Ready Room mod ([credits](../README.md#credits)) **on the server and on every
+flight's briefing, or the flights to join. Without the mod on the server's PC, missions have no room, and the server's log says so as an error. It needs the VNAO Ready Room mod ([credits](../README.md#credits)) **on the server and on every
 player's PC**; a player without it can't join a mission that has the room. So far it's only been built for the host, on Syria.
 
 1. Install the mod in `Saved Games/DCS/Mods/aircraft`, then `python3 -m tools.room_install` (with DCS closed; `--undo` puts the mod back).
-   Client script 47. After an update of ours, run it again and restart DCS.
-2. `briefing_room = true` in `[server]`, as it comes. The room is in the missions the server builds from then on.
-3. Join blue. The first time in each mission you go straight into the room, where the war map would have opened by itself (unless your
-   flight's Fly is open: then the ride comes). If that fails, the map opens after 20 s. Back in spectators, `-room` or the "Briefing room"
+   After an update of ours, run it again and restart DCS. The room is in every mission the server builds.
+2. Join blue. The first time in each mission you go straight into the room (unless your
+   flight's Fly is open: then the ride comes). If that can't be, a notice says why. Back in spectators, `-room` or the "Briefing room"
    slot takes you in again. You sit in the middle of the front row, facing
    the screen: it's the room's pilot seat.
-4. The whiteboard has the campaign's day and time at the top and five tabs to click, each player's own. **News**, open to start with: the war so far, and what's happened since the
-   server started, the latest first; while it's shut its tab counts what's new. **Packages**: those with flights to join, each with what it's for; click one to
+3. The whiteboard has the campaign's day and time at the top and five tabs to click, each player's own. **News**, open to start with: the war so far, and your message traffic (the war's
+   news, intel, and OPS's messages to you), the latest first; while it's shut its tab counts what's new. **Packages**: those with flights to join, each with what it's for; click one to
    see its flights (the AI's too) and all their routes on the map. **Details**: click a flight, on the board or on the map, and this tab opens
    with three tabs of its own: **Overview** (what the package is for, when the flight departs, the package's flights with who's in each,
-   and the AWACS and tankers up at the time; `(AI)`: a seat without a player, which the AI flies. Click one to join it, which takes you to Your flight; yours is green, and a click on it leaves it) and **Your flight** (its seats and who's in them, and its target, as well as the war map tells it: roughly how many vehicles or launchers and which types, and what's known of a strike on it; in god view exactly how many of each; it also
+   and the AWACS and tankers up at the time; `(AI)`: a seat without a player, which the AI flies. Click one to join it, which takes you to Your flight; yours is green, and a click on it leaves it) and **Your flight** (its seats and who's in them, and its target, as well as your side knows it: roughly how many vehicles or launchers and which types, and what's known of a strike on it; in god view exactly how many of each; it also
    takes you back to your own after looking at another). **Loadout** shows what each jet of the flight is to carry, with the jet from the front, laid out as DCS's rearm window (seen from the front, station 1 on the right)
    with its own pictures, which the installer converts from your DCS; what you change in DCS's rearm window isn't shown. Until the flight is committed, the first player in it can
    change the loadout, for all its jets: right-click a station (left works too), then pick from what DCS lets on it (`data/stations.json`),
@@ -250,14 +232,14 @@ player's PC**; a player without it can't join a mission that has the room. So fa
    it back. It goes into the session mission and the kneeboard; a flight the AI ends up flying carries the planned one. The button to commit or fly is at the bottom centre, with the time to take-off; its route is the main one on the map. The Packages tab takes you back.
    Opened by hand it shows the package that's open, else your own flight, else it asks you to select a package. **Weather**: now (the campaign's, as the next mission is built with), the runways in use where
    you'd take off, and the next 12 hours. **Utility**: the war's speed, for everyone ([fast time](#fast-time)), and your own god view, if the
-   server lets you switch it (`god_view_toggle`).
+   server lets you switch it (`god_view_toggle`); and buttons that open the [history](#campaign-history), the [pilot records](#pilot-records)
+   and the [debriefs](#debriefs) in windows of their own.
    Grey flights are the AI's and ones your DCS doesn't have the module for (a package is grey if that goes for all its players' flights): you can look
    at them, not join.
-   Yellow lines on the whiteboard can be clicked. Join, Commit (its lead), Fly once it's open, and Leave do what
-   the war map's buttons do, and the answer shows at the bottom of the board for 30 s (not after joining: Your flight shows that). Ctrl+Shift+F8 still opens the war map there. Fly goes straight
-   to the jet, without the ride.
+   Yellow lines on the whiteboard can be clicked. Join, Commit (its lead), Fly once it's open, and Leave
+   answer at the bottom of the board for 30 s (not after joining: Your flight shows that).
 
-The map shows what the war map does: a scale bar (bottom left), aircraft with their callsign and two dots ahead of them
+The map shows a scale bar (bottom left), aircraft with their callsign and two dots ahead of them
 the way they're heading, battles, bridges down, depots (small boxes), factories and power plants (crosses), and the
 reach of long range SAMs. Once you're in a flight: its route in white with a time at each waypoint, its target, the reach of every site along
 it, and the other flights of its package in yellow with their time on target. The whiteboard names the package, or says there's no
@@ -266,10 +248,10 @@ other flight in it.
 - **Click an aircraft of ours** to see its route in white (a tanker's or AWACS's track, with its radio), its package in yellow, and its details on the
   Details tab. Your own flight's route is green meanwhile. Only you see that. Click it again to go back; with several in one place each click goes on to the next.
 - **The buttons at the bottom right** zoom in and out (four steps) and move the map, **for everyone in the room**. Zooming in centres on the aircraft
-  you've clicked. Closest in, every known air defence site's reach shows, as on the war map.
-- A site found after you entered gets its ring the next time you enter. Ground units and bases can't be clicked: for their details there's still the war map.
+  you've clicked. Closest in, every known air defence site's reach shows.
+- A site found after you entered gets its ring the next time you enter. Ground units and bases can't be clicked.
 
-What moves is refreshed every `map_live_s`. The clock on the whiteboard has seconds, so you can see that it is; the units move at the war's pace, so slowly in real time. The ground, the front and the airbases are drawn as you enter: after a capture, leave
+What moves is refreshed every 3 s, as often as the war moves. The clock on the whiteboard has seconds, so you can see that it is; the units move at the war's pace, so slowly in real time. The ground, the front and the airbases are drawn as you enter: after a capture, leave
 and come back to see them. Which part of the map it shows is chosen as a mission loads: the committed flights' routes and
 the fighting. Being in the room doesn't count as being in the war: nothing spawns for you, and fast time works.
 `python3 -m tools.room_preview ["Enfield 7"]` draws the whiteboard and the screen from the save to `build/room.png`, without DCS.
@@ -277,7 +259,7 @@ the fighting. Being in the room doesn't count as being in the war: nothing spawn
 ### Packages push together
 
 A package of more than one flight meets at its rendezvous (RV) and leaves it together (`campaign/push.py`, backlog item 46; the
-rules are in the [planner](planner.md)'s section 3). The push time and the flight's height in the hold are on the kneeboard (package and route pages; the package page has the others' heights too), the time also on the war map and
+rules are in the [planner](planner.md)'s section 3). The push time and the flight's height in the hold are on the kneeboard (package and route pages; the package page has the others' heights too), the time also in the briefing room and
 the whiteboard (`PUSH 14:35` at the RV), and in the flight's details. AI flights circle at the RV until theirs. Players hold as they like:
 OPS says "push" when it's time, and tells them when the package waits for somebody (them included), with the new time, or
 goes without them. The kneeboard keeps the first times. `tools/push_test.py` shows it in DCS: [testing](testing-in-dcs.md), last section.
@@ -406,7 +388,7 @@ it has: many sorties see none.
 **Players are asked.** OPS says on their screens what it is, the bearing (magnetic) and distance from the jet, the coordinates (a grid for the A-10C) with
 the elevation, and whether known SAM sites reach the way there. Anyone in the flight answers in the radio menu, **F10 > Other > Divert**: Accept, Decline or Say
 again. Declining, or no answer in 3 minutes, sends the next best flight, and costs nothing. After accepting, Say again gives where it is
-now, and Give it back returns the flight to its plan. The new target is on the war map, marked on the F10 map for the flight, and what the
+now, and Give it back returns the flight to its plan. The new target is on the briefing room's map, marked on the F10 map for the flight, and what the
 debrief asks about. The jet's own waypoints and the kneeboard stay as they were: DCS can't change them in the air. No client script is needed.
 
 With [SRS](#grounds-voice) on, OPS asks by voice too, on the flight's own frequency (its FLIGHT preset), and takes the answer there
@@ -418,13 +400,13 @@ client list from when it asks till the tasking's over. `OPS hears` in the log sa
 ### Debriefs
 
 When your sortie is over (you've landed, been shot down or left the jet), a PRIORITY message says your debrief is
-waiting. A small **Debrief** window (client script 40; since 52 a clipboard at the bottom right, the answers circled in pencil) opens by itself once you're back in the briefing room (client script 50), not on the ride there, or
+waiting. A small **Debrief** window (client script 56: a clipboard at the bottom right, the answers circled in pencil) opens by itself once you're back in the briefing room, not on the ride there, or
 once you're out of the jet if you're a spectator; "Later" shuts it, and
-the war map's Debrief tab (it counts what you have to file) opens it again. It asks about each target your flight was
+**File your debrief** on the whiteboard's Utility tab (it counts what you have to file) opens it again. It asks about each target your flight was
 given. For vehicles, SAM sites, depots and industry: how much did you destroy (all,
 some, none)? For a runway: closed, damaged or open; for a bridge: down, damaged or standing. Or "can't tell". A flight
 given no target (a CAP) has no debrief. It fills in your flight, its times and its losses, and never says how the attack went. Anything can be
-left blank; it waits until you file it, in a later mission too. The tab shows your side's filed reports.
+left blank; it waits until you file it, in a later mission too. **Debriefs filed**, beside it, shows your side's reports.
 
 - **The side believes the state you report,** right or wrong ("BDA ...: all destroyed (pilot report, Colt 4)"), until recon,
   ground contact or the target itself says otherwise. "Some" and "Damaged" count as still working. "Can't tell" or nothing
@@ -434,8 +416,8 @@ left blank; it waits until you file it, in a later mission too. The tab shows yo
 
 ### Campaign history
 
-The war map's War tab has a **Campaign history** button (client script 42): a window with the war day by day,
-"Earlier", "Later" and "Latest" to page through it. Days are campaign days, as the map's status has them. Each has the
+**History** on the whiteboard's Utility tab opens a window with the war day by day,
+"Earlier", "Later" and "Latest" to page through it. Days are campaign days, as on the whiteboard. Ctrl+Shift+F9 hides and shows the window. Each has the
 objectives held and how that changed, your side's losses and vehicles left, and what happened:
 
 - objectives changing hands and attacks that failed;
@@ -448,7 +430,7 @@ campaign from before this has its history from the day it's next loaded.
 
 ### Pilot records
 
-Beside the history button, **Pilot records** (client script 43) opens your own record: sorties, hours in the air, landings,
+Below it, **Pilot records** opens your own record: sorties, hours in the air, landings,
 jets lost, air-to-air kills by type and targets given, then each sortie, newest first. "Next pilot" goes through the
 others who have flown, "Everyone" has a line for each.
 
@@ -464,13 +446,11 @@ has them from the next sortie on.
 
 ### Fast time
 
-On the briefing room's **Utility** tab, and as a row of buttons on the war map, above the map modes (client script version 32): **1x, 2x,
-4x, 8x, 16x** (up to `[server] max_speed`; 1 hides them). Anyone on the map can press one; it's
-one war, so it's announced to everyone ("War at 8x (Tim)") and every map refreshes. The panel's
-clock line shows `WAR 8x`, and the take-off and Fly countdowns run that much faster.
+On the briefing room's **Utility** tab: **1x, 2x, 4x, 8x, 16x** (up to `[server] max_speed`; 1 hides them). Anyone in the room can click one; it's
+one war, so it's announced to everyone ("War at 8x (Tim)"). The whiteboard's clock line shows `WAR 8x`.
 - **Only while nothing of the war is in DCS:** no bubble observer, i.e. no player in a unit, none
   on the ride, no ghost. Players whose Fly isn't open yet don't count, committed or not: the war round their base leaves DCS meanwhile. Then every flight and formation is the engine's, so
-  nothing in DCS has to keep up. Otherwise the faster buttons are greyed out and the panel says
+  nothing in DCS has to keep up. Otherwise the faster buttons are greyed out and the board says
   why ("Real time: Tim is in DCS").
 - **Back to 1x by itself** when someone gets into DCS, or when Fly opens (20 min before take-off)
   for a flight with players seated in it: "skip to my flight". For a committed one it's 2 min earlier, and the mission is loaded again at
@@ -522,11 +502,11 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
   routes or kneeboards; a site believed working is drawn as a threat even if it's dead. A
   formation believed destroyed is grey. A flight's details add its package target's BDA
   (`Target: struck ...`), and so does its kneeboard's target page. With god view the map and
-  kneeboards show the truth, the panel says `GOD VIEW`, and the beliefs are in the details
+  kneeboards show the truth, the whiteboard says `GOD VIEW`, and the beliefs are in the details
   (`Blue believes: ...`). God view shows the whole enemy too: every formation (name, order,
   strength, morale, supply), every air defence site (zoomed in, exact), every flight in the air
-  (callsign, type, mission, target) and its squadrons at their airbases. `god_view` is where everyone starts; with `god_view_toggle` a **God
-  view** button beside "Back to the front" (client script version 34) switches it for that player
+  (callsign, type, mission, target) and its squadrons at their airbases. `god_view` is where everyone starts; with `god_view_toggle` a button
+  on the whiteboard's Utility tab switches it for that player
   alone (kept by ucid until the server restarts), on their map and on the kneeboards of a flight
   they're seated in (if any of its players has it on).
 - **Results aren't news:** damage done in DCS to something of the enemy's (a bridge, runway, site, stores, parked
@@ -557,7 +537,7 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
     as `campaign-session-a.miz` / `-b.miz` in turn. Refused while any player is in a jet (the
     reload would take it away). Once committed, only its Client seats can be joined.
   - **The Hornet's SA page** (campaign/sa_page.py): each player's cartridge also carries the
-    enemy's air defence as their side believes it (as on the war map: a site believed unable to
+    enemy's air defence as their side believes it (as on the briefing room's map: a site believed unable to
     fire is left out; god view, the truth) as MEZ threat rings, the 40 whose rings come closest
     to the flight's route first, each with DCS's type and label ("6", "SAM SA-6 'Gainful'") and
     our range for it; and the front within 100 nm of the route as the FLOT (up to 3 lines of 7
@@ -580,7 +560,7 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
     chat asks the host to pick Spectators. The screenshots end up in the save's `darkroom/` folder.
   - **Fly** (`Fly Uzi 4-1 from 08:00`, greyed out until 20 min before take-off): the server moves
     the player into their slot (`force_player_slot`; they must be blue, spectators are fine) and
-    the client script puts them in the cockpit, closing the map. Without the client script, take
+    the client script puts them in the cockpit. Without the client script, take
     the slot from the slot list: the Hooks refuse a seat before it opens and a seat held for
     someone else; a free seat is anyone's, and taking it makes it theirs.
   - **The ride to the jet** (`ride_to_jet`, client script version 24 or later; campaign/rides.py):
@@ -610,9 +590,8 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
     500 ft), and changing a saved mark's text to anything else removes that one. You can delete
     your own marks afterwards: the saved starts stay. They're kept in `data/ride_starts.json`
     (theatre, then airbase), which is meant to be committed with the rest of the data.
-    The map doesn't open by itself for a player whose ride is coming (client script 25: the server
-    says so as they connect). Nobody has to press anything: after the reload, a committed player who picks blue
-    spectators waits on the map (the "briefing room"; chat says when the ride comes) and is
+    Nobody has to press anything: after the reload, a committed player who's a blue
+    spectator is told when the ride comes and is
     boarded by themselves when Fly opens, 20 min before take-off; Fly does the same by hand, from the 3D briefing room
     too (since 2026-12-27: they're moved to spectators, then into the Humvee; nobody is taken out of the room unasked). The
     first of a flight starts its ride: a Humvee at the start, the player's view in its passenger seat. It waits 15 s for the
@@ -627,11 +606,6 @@ What blue sees ("plausible intel": what a real side would know, not all the engi
     the jets back (the flight waits for them again); leaving in the air counts as coming home.
   - **Deadline:** nobody in by 10 min after take-off, or a loaded mission without the flight's
     group: it goes to the AI (its slots close, its seats empty) and flies as any other flight.
-- **Opens by itself** when the player becomes a blue spectator, about a second after the slot
-  screen has gone (or as soon as the first map arrives); for the host, once the slot screen is
-  closed (its game is paused until then). Never in a jet (version 16, after Run 28: Fly's move into
-  the cockpit opened it there), and getting into one cancels an opening on its way.
-  `AUTO_OPEN_MAP` in the client script.
 
 ## Settings
 
@@ -647,8 +621,6 @@ doesn't have gets the default below (all of them, without the file), so after an
 | `autosave_s` | `30` | Real seconds between saves. |
 | `status_s` | `60` | Real seconds between console status lines. |
 | `slot_sides` | `[0, 2]` | Sides players may take: 0 spectators, 1 red, 2 blue. |
-| `map_refresh_s` | `30` | Real seconds between war map refreshes (at least 5). |
-| `map_live_s` | `3` | Real seconds between war map refreshes while it's open on a player's screen (client script 36); 2 to `map_refresh_s`. |
 | `saved_games` | `""` | DCS's Saved Games folder on this PC, the one with `Logs` and `Missions` in it. `""`: on Windows `Saved Games\DCS` in your user folder. |
 | `mission_template` | `""` | The .miz the session mission is built from (it needs a player aircraft to copy). `""`: `a2a.miz` in Saved Games' Missions, as the test missions. |
 | `missions_dir` | `""` | Where the session mission is written; must be under Saved Games' Missions, where the Hooks load it from. `""`: `Missions/campaign-dev`. |
@@ -661,13 +633,12 @@ doesn't have gets the default below (all of them, without the file), so after an
 | `supply_convoys` | `true` | Formations more than 10 km from their supply get it by road in supply columns of trucks, every 6 h: in DCS near players, and targets (item 44). |
 | `darkroom` | `true` | After a strike, BAI, SEAD or DEAD flight is committed, the host's DCS photographs its target in a darkroom mission for a kneeboard page (item 50; client script 37 on the host). |
 | `darkroom_fov` | `80` | The darkroom camera's field of view across the screen, in degrees, for drawing on the photos (Run 77: 80 after DCS's zoom reset). |
-| `briefing_room` | `true` in `config/campaign.example.toml` (`false` if your file doesn't have it) | A 3D briefing room in every mission: see [the briefing room](#the-briefing-room). Every player needs the mod. |
 | `srs` | `""` | The SRS server's address, `127.0.0.1` or with a port, `127.0.0.1:5002`: [GROUND's voice](#grounds-voice). `""`: only the text. |
 | `srs_voice` | `en_US-joe-medium` | The voice, one of [Piper's](https://rhasspy.github.io/piper-samples); downloaded to `build/voices`. |
 | `awacs_voice` | `false` | [The AWACS's voice](#the-awacss-voice) over SRS. |
 | `srs_awacs_password` | `""` | For it, only if the SRS server has coalition security on: its External AWACS Mode password for blue. |
-| `god_view` | `false` | The war map and kneeboards show the enemy's struck targets as they are, not as blue believes them (item 28). With `god_view_toggle`, where each player starts. |
-| `god_view_toggle` | `false` | A God view button on the war map (client script 34) and on the briefing room's Utility tab switches god view for each player. |
+| `god_view` | `false` | The briefing room and kneeboards show the enemy's struck targets as they are, not as blue believes them (item 28). With `god_view_toggle`, where each player starts. |
+| `god_view_toggle` | `false` | A button on the briefing room's Utility tab switches god view for each player. |
 
 ### Players' squadrons
 

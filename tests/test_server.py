@@ -440,7 +440,7 @@ class MissionCallTests(unittest.IsolatedAsyncioTestCase):
 
 
 class FastTimeTests(unittest.IsolatedAsyncioTestCase):
-    """The war map's time buttons (Engine.set_speed): fast only while nothing of the war is in DCS."""
+    """The time buttons (Engine.set_speed): fast only while nothing of the war is in DCS."""
     make, connect, report = EngineTests.make, EngineTests.connect, EngineTests.report
 
     async def said(self):

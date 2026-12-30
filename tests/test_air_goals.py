@@ -8,7 +8,7 @@ from campaign.model import (AirGoal, CampaignState, Feature, FlightState, Object
                             Squadron, Waypoint)
 from campaign.persist import decode, encode
 from campaign.planner import SLOT_S, Planner, Task
-from campaign.warmap import Picture
+from campaign.picture import Picture
 from tests import test_air_war
 from tests.test_air_war import KM, obj
 

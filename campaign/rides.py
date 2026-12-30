@@ -310,8 +310,8 @@ class Rides:
     def can_ride(self, pid: int) -> bool:
         if not getattr(self.e.settings.server, "ride_to_jet", False):
             return False
-        wm = self.e.warmap
-        v = wm.viewers.get(pid) if wm is not None else None
+        roster = self.e.roster
+        v = roster.viewers.get(pid) if roster is not None else None
         try:
             return v is not None and v.version is not None and int(v.version) >= RIDE_VERSION
         except (TypeError, ValueError):
@@ -331,12 +331,12 @@ class Rides:
         counts instead. ``early``: Fly isn't open yet, so they don't hold the war at real time (Engine.speed_block).
         Not before: in Run 70 the player's slot was a jet DCS never put them in (no
         module), and from the moment the ride let go nobody counted, and the bubbles emptied DCS."""
-        wm = self.e.warmap
+        roster = self.e.roster
         back = [{"name": f"WAITING {h.ride.group}", "waiting": True, "pos": {"x": h.ride.pos.x, "y": h.ride.pos.y}}
                 for h in (self.home.homes.values() if self.home is not None else ()) if h.boarded and h.ride.pos]   # on their way back
-        if wm is None or not self.jets:
+        if roster is None or not self.jets:
             return back
-        online = {ucid: pid for pid, ucid in wm.ucids.items() if ucid}
+        online = {ucid: pid for pid, ucid in roster.ucids.items() if ucid}
         out = []
         for fid, jets in self.jets.items():
             f = self.st.flights.get(fid)
@@ -1009,14 +1009,13 @@ class Rides:
     # ----- boarding -----
 
     async def ride_soon(self, pid: int, flights: list[Flight]) -> None:
-        """Tell a player's client script their ride is coming, so the map doesn't open by itself first
+        """Tell a player's client script their ride is coming, so the debrief window doesn't open over it
         (Run 34): they have a seat in a flight here with a ride to come, however far off its Fly is
-        (Run 43: committed 10 min before Fly, the map opened as they joined). Held until Fly opens
-        and SOON_HOLD_S more; the hotkey still opens it."""
+        (Run 43: committed 10 min before Fly). Held until Fly opens and SOON_HOLD_S more."""
         if self.hellos.get(pid, 0) < SOON_VERSION or not getattr(self.e.settings.server, "ride_to_jet", False):
             return
-        wm = self.e.warmap
-        ucid = wm.ucids.get(pid) if wm is not None else None
+        roster = self.e.roster
+        ucid = roster.ucids.get(pid) if roster is not None else None
         if not ucid:
             return
         for f in flights:
@@ -1026,7 +1025,7 @@ class Rides:
                     and f.spawn is not SpawnState.SPAWNED
                     and ucid in f.player_seats.values() and (f.id, ucid) not in self.boarded):
                 hold = max(0.0, f.takeoff_time - FLY_OPEN_S - self.st.clock) + SOON_HOLD_S
-                log.info("RIDE player %s: a ride is coming (%s): the map stays shut (%.0f s at most)", pid,
+                log.info("RIDE player %s: a ride is coming (%s; %.0f s at most)", pid,
                          f.callsign, hold)
                 self.held[pid] = f.id
                 await self.rpc(pid, "campaignRideSoon", hold)
@@ -1034,9 +1033,9 @@ class Rides:
 
     async def unhold(self, pid: int) -> None:
         """No ride after all (its flight went to the AI: the save's seat, a mission without its jets):
-        the map isn't kept shut for it (client script: opens it if it was waiting to)."""
+        the debrief window isn't held back for it."""
         if self.held.pop(pid, None) is not None:
-            log.info("RIDE player %s: no ride coming after all: the map may open", pid)
+            log.info("RIDE player %s: no ride coming after all", pid)
             await self.rpc(pid, "campaignRideSoon", 0)
 
     async def auto_board(self, flights: list[Flight], opens_at: Callable[[Flight], float],
@@ -1082,7 +1081,7 @@ class Rides:
                 if (f.id, ucid) not in self.told:
                     self.told.add((f.id, ucid))
                     await self.reply(pid, f"Your ride to {seat_name(f, seat)} comes at {tod(opens)}, 20 min before "
-                                          "take-off. Stay a blue spectator; the map's yours till then.",
+                                          "take-off. Stay a blue spectator, or type -room for the briefing room.",
                                      Precedence.PRIORITY, Station.OPS)
                 continue
             self.boarded.add((f.id, ucid))
@@ -1288,8 +1287,8 @@ class Rides:
         log.info("RIDE %s done", r.group)
 
     def name_of(self, ucid: str | None) -> str:
-        wm = self.e.warmap
-        return (wm.pilots.get(ucid) if wm is not None and ucid else None) or "a player"
+        roster = self.e.roster
+        return (roster.pilots.get(ucid) if roster is not None and ucid else None) or "a player"
 
     def stop_name(self, r: Ride, f: Flight, j: RideJet) -> str:
         """``Colt 4-1 (Wrycu)``: who's for that jet: its rider, the player whose seat it is, or AI."""

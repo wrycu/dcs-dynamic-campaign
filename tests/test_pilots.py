@@ -6,7 +6,7 @@ import unittest
 from campaign import pilots as mod
 from campaign.model import FlightState, Side
 from campaign.pilots import PilotRecords
-from campaign.warmap import Viewer, WarMap
+from campaign.roster import Roster
 from tests.test_debrief import Base as DebriefBase
 
 
@@ -244,18 +244,15 @@ class PageTests(Base):
         self.assertGreater(n, 3)
 
 
-class MapTests(Base):
-    async def test_the_button_and_the_window(self):
+class WindowTests(Base):
+    async def test_the_window(self):
         calls, tasks = [], []
 
         async def hooks(op, data):
             calls.append(data)
             return {}
-        m = WarMap(self.st, self.w.theater, hooks)
+        m = Roster(self.st, self.w.theater, hooks)
         m.records = self.p
-        m.viewers = {1: Viewer(1, version=43), 2: Viewer(2, version=42)}
-        self.assertTrue(m.spec(show=True, keep_view=True, player_id=1)["pilots"])
-        self.assertNotIn("pilots", m.spec(show=True, keep_view=True, player_id=2))
         self.up()
         for key in ("pilots", "pilots:all:0"):
             self.assertTrue(m.on_player({"kind": "client_click", "player_id": 1, "ucid": "abc", "key": key}, tasks.append))

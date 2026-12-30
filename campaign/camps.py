@@ -340,7 +340,7 @@ class Camps:
         name = str((data.get("victim") or {}).get("name") or "")
         camp = self.camp_of(name)
         killer = parse_dcs_name((data.get("killer") or {}).get("name"))
-        intel = getattr(getattr(self.e, "warmap", None), "intel", None)
+        intel = getattr(getattr(self.e, "roster", None), "intel", None)
         if camp is None or killer is None or killer.prefix != PREFIX_FLIGHT or intel is None:
             return
         f = self.st.flights.get(killer.model_id)

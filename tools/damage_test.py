@@ -403,7 +403,7 @@ class DamageTest:
             self.say(f"{o.name}: {len(feats) - len(left)} of {aimed} buildings destroyed, working at "
                      f"{self.function(o.id):.0%}", len(left) < len(feats))
         now = industry.vehicles(self.st, self.objs, Side.BLUE)
-        self.say(f"our new vehicles: {rate:.0%} of the usual before, {now:.0%} now. Click both sites on the war map", now < rate)
+        self.say(f"our new vehicles: {rate:.0%} of the usual before, {now:.0%} now.", now < rate)
 
     async def next(self) -> None:
         self.say("the next mission loads in 15 s")

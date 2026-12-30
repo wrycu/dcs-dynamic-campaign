@@ -24,7 +24,7 @@ from campaign.seats import free_seats
 from campaign.server import AIRBASES_CACHE
 from campaign.settings import ServerConfig
 from campaign.theater import load_theater, theater_dir
-from campaign.warmap import Picture, territory
+from campaign.picture import Picture, territory
 from tests.test_room import run_screen
 from tools import room_install
 from tools.extract_payloads import DEFAULT_DCS
@@ -86,6 +86,7 @@ def main() -> None:
     ap.add_argument("--tab", choices=room.TABS, default="packages", help="of the whiteboard")
     ap.add_argument("--news", action="append", default=[], help="news to show (the save has none), the oldest first")
     ap.add_argument("--weather", action="append", default=[], help="a line for the weather tab (the server's, not in the save)")
+    ap.add_argument("--to-file", type=int, default=0, help="debriefs waiting, for the utility tab")
     ap.add_argument("--station", help="of the loadout tab: its number, to list what fits there")
     ap.add_argument("--kind", default="", help="with --station: this kind of store")
     ap.add_argument("--god", action="store_true", help="in god view")
@@ -115,7 +116,7 @@ def main() -> None:
         if theirs is None or not (free := free_seats(theirs)):
             ap.error(f"no free seat for {who}")
         theirs.player_seats[free[0]] = who
-    pic = Picture(st, th, Side.BLUE, magvar=sd.magvar, side_names=getattr(sd, "side_names", None) or {}, me=me, news=args.news, every=True, god_view=args.god,
+    pic = Picture(st, th, Side.BLUE, magvar=sd.magvar, side_names=getattr(sd, "side_names", None) or {}, me=me, news=args.news, god_view=args.god,
                   pilots={who: who for who in args.others} | {"preview": args.name},
                   flyable={s.aircraft_type for s in st.squadrons.values()} - set(args.lacks) if args.lacks else None,
                   tod_offset=off, terrain=territory(held[Side.BLUE], held[Side.RED]))
@@ -134,13 +135,14 @@ def main() -> None:
     live = room.live_picture(pic, spec, view, "", slots, [z["names"] for z in static["zooms"]],
                              args.zoom, center, picked,
                              room.Board(args.tab, opened, len(args.news), args.weather, args.sub,
-                                        (args.station, args.kind, 0) if args.station else None))
+                                        (args.station, args.kind, 0) if args.station else None,
+                                        speeds=[1, 2, 4, 8, 16], god_toggle=True, to_file=args.to_file))
     t3 = time.perf_counter()
     lines = run_screen({"live": live, "static": static})
     args.out.parent.mkdir(parents=True, exist_ok=True)
     draw(lines, args.out)
     kb = {k: len(json.dumps(v, separators=(",", ":"))) / 1000 for k, v in (("live", live), ("static", static))}
-    print(f"{args.out}: {lines[-1]}; live {kb['live']:.0f} kB in {(t3 - t2) * 1000:.0f} ms (the war map's picture "
+    print(f"{args.out}: {lines[-1]}; live {kb['live']:.0f} kB in {(t3 - t2) * 1000:.0f} ms (the picture "
           f"{(t1 - t0) * 1000:.0f} ms before it), static {kb['static']:.0f} kB in {(t2 - t1) * 1000:.0f} ms")
     print("symbols:", {k: len(v) // 2 for k, v in live["symbols"].items()}, "labels:", len(live["labels"]))
 

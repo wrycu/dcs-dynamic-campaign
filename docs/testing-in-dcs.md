@@ -3175,3 +3175,14 @@ The same test (`tools.home_test --fly`), once you're down and off the runway: F1
 3. In a campaign, on your stand near a base with AI flights leaving. **Look for:** "ready to taxi" as they start to move, "rolling" on the take-off run.
 
 The log has `TRAFFIC` for each call due, and `RADIO` for each said.
+
+## Without the war map: everything from the briefing room (backlog item 41)
+Client script 56: copy `lua/client/campaign_client.lua` into `Saved Games/DCS/Scripts/Hooks` and restart DCS. Then the usual server and host.
+1. Join blue. **Expect:** straight into the briefing room. Ctrl+Shift+F8 does nothing.
+2. **News** tab: the war's news, with messages to you marked `OPS:`. Its tab counts what came while another was open.
+3. **Utility** tab: History, Pilot records and Debriefs filed each open a window over the room; its buttons page through; Close, or Ctrl+Shift+F9.
+4. Join a flight, Commit; after the restart, back in the room. Fly once it's open: the ride, then the jet.
+5. Fly, land, and leave the jet. **Expect:** the debrief window in the briefing room. "Later", then "File your debrief" on the Utility tab opens it again; file it: the answer is on the whiteboard, and it's under Debriefs filed.
+6. Pick spectators, then blue again without a slot. **Expect:** a notice that `-room` takes you back, and it does.
+
+**Confirmed in DCS by the user (2026-12-30).**

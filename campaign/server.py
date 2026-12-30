@@ -18,7 +18,7 @@ Each telemetry report (every 3 s) runs one tick, always in this order:
    (not once the war is over, item 19: the clock holds and nothing moves);
 4. planning: each system's ``tick()``;
 5. bubbles: flights recovered or aborted, flights and formations put into or taken out of DCS;
-6. scenario: its ``tick()`` (displays and the like), and the war map's refresh (campaign/warmap.py);
+6. scenario: its ``tick()`` (displays and the like);
 7. save, when ``autosave_s`` has passed and something changed.
 A tick that is still running when the next report arrives makes that report skip its tick;
 the clock catches up on the next one, up to ``MAX_STEP_S`` at once.
@@ -67,7 +67,8 @@ from .victory import Result
 from . import comms as comms_mod
 from .weather import CampaignWeather, climate_for
 from .room import BriefingRoom
-from .warmap import Picture, WarMap
+from .picture import Picture
+from .roster import Roster
 
 log = logging.getLogger("campaign")
 
@@ -115,7 +116,7 @@ class Scenario:
     magvar = 0.0       # magnetic variation on the map, degrees east: bearings shown to pilots are magnetic
     home = ""          # the airbase ghost bearings (--ghost BRG/NM) are measured from
     theater: Theater | None = None   # the map layer, if the scenario uses one (squadron bases are objective ids)
-    title = ""         # shown on the war map
+    title = ""         # the campaign's name
     side_names: dict = {}   # Side -> what players call it, e.g. "Coalition"
     announce = False   # also show flight and formation changes as DCS messages (test scenarios)
     start = None       # the war's first date and time (a datetime): the campaign's calendar; None: the first mission's
@@ -181,7 +182,7 @@ class WarClock:
 
     def step(self, t: float) -> float:
         """DCS model time since the last step (at most MAX_STEP_S); the engine multiplies it by the
-        war map's speed."""
+        war's speed."""
         if self.last_t is None or t < self.last_t:
             self.last_t = t
             return 0.0
@@ -222,7 +223,7 @@ class Engine:
         self.air_bubble.prepare = self.prepare_flight
         self.air_bubble.on_held = self.held_flight
         self.systems: list[System] = scenario.systems(self)
-        # Message traffic (campaign/messages.py, backlog item 52): the war map's players wired in below.
+        # Message traffic (campaign/messages.py, backlog item 52): the players wired in below.
         self.messages = Messenger(self.hooks_call, self.mission_call, self.now, to_chat=settings.server.messages_to_chat,
                                   background=self.background)
         self.systems.append(self.messages)
@@ -233,7 +234,7 @@ class Engine:
         theatre = scenario.theater_map or "Syria"
         self.comms = comms_mod.Comms(self.state, towers=lambda: comms_mod.map_towers(theatre))
         self.systems.append(self.comms)
-        # What the players say they saw (campaign/debrief.py, item 16), on the war map.
+        # What the players say they saw (campaign/debrief.py, item 16), in the briefing room.
         self.debriefs = Debriefs(self.state, intel=next((s for s in self.systems if s.name == "intel"), None),
                                  tell=self.tell_pilot, name_of=self.target_name, tod=self.messages.tod_now,
                                  air_start=lambda: bool(settings.server.air_start))
@@ -289,7 +290,7 @@ class Engine:
         self.model_t: float | None = None       # DCS model time of the latest telemetry
         self.exits: dict[str, Flight] = {}      # flights that reached an EXIT waypoint, for the next tick
         self.tick_lock = asyncio.Lock()
-        # Fast time (the war map's time buttons): the speed asked for, and how far the campaign clock
+        # Fast time (the whiteboard's time buttons): the speed asked for, and how far the campaign clock
         # has run ahead of DCS's since this mission run started (the next session mission starts that
         # much later, catching DCS's sun up: session.mission_now).
         self.speed = 1
@@ -309,60 +310,55 @@ class Engine:
         self.tasks: set[asyncio.Task[Any]] = set()
         self.autosave = Autosave(save_path, self.snapshot) if save_path else None
         self.last_save = time.monotonic()
-        # The players' war map, for those with the client script: needs the scenario's map layer.
-        self.warmap = WarMap(self.state, scenario.theater, self.hooks_call, magvar=scenario.magvar,
-                             title=scenario.title or scenario.name, side_names=dict(scenario.side_names),
-                             refresh_s=settings.server.map_refresh_s, live_s=settings.server.map_live_s,
+        # The players, their seats and what they see: needs the scenario's map layer.
+        self.roster = Roster(self.state, scenario.theater, self.hooks_call, magvar=scenario.magvar,
+                             side_names=dict(scenario.side_names),
                              max_flight=settings.server.max_flight_size) if scenario.theater else None
-        # Players into their jets (Commit and Fly on the war map): the session mission.
+        # Players into their jets (Commit and Fly in the briefing room): the session mission.
         self.radio = CampaignRadio(settings.server.srs, settings.server.srs_voice, VOICES)
         self.skyeye = SkyEye(self, SKYEYE, SKYEYE_LOG)      # the voice of blue's AWACS
-        self.session = Session(self) if self.warmap is not None else None
-        if self.warmap is not None:
-            self.warmap.session = self.session
-            self.warmap.time_control = self
-            self.warmap.wire(self.messages)
-            # Item 28: the map draws the side's beliefs (or, god_view, the truth).
-            self.warmap.intel = next((s for s in self.systems if s.name == "intel"), None)
-            self.warmap.god_view = settings.server.god_view
-            self.warmap.god_toggle = settings.server.god_view_toggle
-            self.warmap.debriefs = self.debriefs
-            self.warmap.history = self.history
-            self.warmap.records = self.pilots
-            self.warmap.victory = self.victory
-            self.warmap.wx = self.wx
+        self.session = Session(self) if self.roster is not None else None
+        if self.roster is not None:
+            self.roster.session = self.session
+            self.roster.time_control = self
+            self.roster.wire(self.messages)
+            # Item 28: players see the side's beliefs (or, god_view, the truth).
+            self.roster.intel = next((s for s in self.systems if s.name == "intel"), None)
+            self.roster.god_view = settings.server.god_view
+            self.roster.god_toggle = settings.server.god_view_toggle
+            self.roster.debriefs = self.debriefs
+            self.roster.history = self.history
+            self.roster.records = self.pilots
+            self.roster.victory = self.victory
+            self.roster.wx = self.wx
 
     def news(self, text: str) -> None:
-        """War news (battles, captures): on the war map's panel (NEWS for older client scripts, the
-        traffic log for those with message traffic, item 52)."""
-        if self.warmap is not None:
-            self.warmap.add_news(text)
+        """War news (battles, captures): in the players' message traffic, the whiteboard's News tab."""
         self.messages.post(Message(Precedence.ROUTINE, Station.WING, text[:1].upper() + text[1:]))
 
     def tell_pilot(self, ucid: str, text: str) -> None:
         """PRIORITY OPS to one player, if they're connected (their debrief is waiting)."""
-        pids = tuple(pid for pid, u in self.warmap.ucids.items() if u == ucid) if self.warmap is not None else ()
+        pids = tuple(pid for pid, u in self.roster.ucids.items() if u == ucid) if self.roster is not None else ()
         if not pids:
             return
-        if not any(self.warmap.has_debriefs(pid) for pid in pids):
+        if not any(self.roster.has_debriefs(pid) for pid in pids):
             text += f" (it needs the campaign client script, version {DEBRIEF_VERSION})"
-        for pid in pids:   # their form comes with the map: now, not when a tick gets to it (2026-12-28: 38 s, DCS busy spawning)
-            if pid in self.warmap.viewers:
-                self.background(self.warmap._safe(self.warmap.send(pid, show=False, keep_view=True)))
+        for pid in pids:
+            self.background(self.roster._safe(self.roster.send_debrief(pid)))
         self.messages.post(Message(Precedence.PRIORITY, Station.OPS, text, players=pids))
 
     def target_name(self, f: Flight) -> str:
-        """A blue flight's target as the war map calls it."""
-        if self.warmap is None:
+        """A blue flight's target as the briefing room calls it."""
+        if self.roster is None:
             return ""
         pkg = self.state.packages.get(f.package_id)
-        own = Picture(self.state, self.warmap.th, self.warmap.side).own_target(f, pkg)
+        own = Picture(self.state, self.roster.th, self.roster.side).own_target(f, pkg)
         return own[1] if own else ""
 
     def intel_report(self, side: Side, kind: str, text: str) -> None:
         """Intel for the side's players (campaign/intel.py): a strike flight back with its claims
         (ROUTINE WING), a BDA (PRIORITY INTEL: the traffic log, and DCS's message area)."""
-        if self.warmap is not None and side is self.warmap.side:
+        if self.roster is not None and side is self.roster.side:
             bda = kind == "bda"
             self.messages.post(Message(Precedence.PRIORITY if bda else Precedence.ROUTINE,
                                        Station.INTEL if bda else Station.WING, text, side=side))
@@ -370,8 +366,7 @@ class Engine:
     def air_goal(self, side: Side, text: str) -> None:
         """A side's air goal set or over (campaign/air_goals.py): in its history, and its players' news."""
         self.history.goal(side, text)
-        if self.warmap is not None and side is self.warmap.side:
-            self.warmap.add_news(text)
+        if self.roster is not None and side is self.roster.side:
             self.messages.post(Message(Precedence.PRIORITY, Station.OPS, text, side=side))
 
     @property
@@ -381,15 +376,12 @@ class Engine:
 
     def war_over(self, result: Result) -> None:
         """A side has won (the ``Victory`` system's ``on_end``): back to real time, everyone told,
-        the war map's summary up, and saved."""
+        the summary up on the whiteboard, and saved."""
         self.speed = 1
         lines = self.victory.summary() if self.victory is not None else [result.why]
         log.info("CAMPAIGN OVER %s: %s", self.clock_text(), " | ".join(lines))
         log.info("The next campaign: restart the server with --new (this save is kept as <save>.1)")
         self.messages.post(Message(Precedence.FLASH, Station.SERVER, ". ".join(lines[:2]), duration=60))
-        if self.warmap is not None:
-            self.warmap.add_news(". ".join(lines[:2]))
-            self.warmap.refresh_all()
         self.save_if_due(force=True)
 
     # ---------- time and DCS ----------
@@ -579,17 +571,17 @@ class Engine:
                 log.info("scenario %s set up: %s", self.scenario.name, self.summary())
             await self.scenario.on_mission(self, new_run)
             off_by = None
-            try:   # time of day and weather for the war map; an older mission bridge may not answer
+            try:   # time of day and weather for the players; an older mission bridge may not answer
                 info = await self.mission_call("query", {"what": "mission"})
                 if isinstance(info, dict):
-                    if self.warmap is not None:
-                        self.warmap.set_mission(info, self.state.clock - self.ahead_s)
+                    if self.roster is not None:
+                        self.roster.set_mission(info, self.state.clock - self.ahead_s)
                     self.weather = info.get("weather") if isinstance(info.get("weather"), dict) else None
                     if self.wx.epoch is None and isinstance(info.get("abs"), (int, float)):
                         # The campaign's calendar: the first mission's date and time at campaign time 0.
                         self.wx.set_epoch(info.get("date") or {}, float(info["abs"]) - (self.state.clock - self.ahead_s))
-                    if self.warmap is not None and self.wx.tod_offset() is not None:
-                        self.warmap.tod_offset = self.wx.tod_offset()   # times of day are the campaign's
+                    if self.roster is not None and self.wx.tod_offset() is not None:
+                        self.roster.tod_offset = self.wx.tod_offset()   # times of day are the campaign's
                     off_by = self.time_off(info) if new_run else None
                     other = self.not_ours(info)
                     if not other and new_run and self.first_lacks_jets and self.session is not None \
@@ -722,7 +714,7 @@ class Engine:
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps({"airbases": self.airbases, "weather": self.weather,
-                                        "tod_offset": self.warmap.tod_offset if self.warmap is not None else 0.0}))
+                                        "tod_offset": self.roster.tod_offset if self.roster is not None else 0.0}))
         except (OSError, TypeError, ValueError) as e:
             log.warning("airbases not cached (%s): %s", path, e)
 
@@ -789,8 +781,8 @@ class Engine:
             self.session.on_player(data)
         self.debriefs.on_player(data)
         self.pilots.on_player(data)
-        if self.warmap is not None:
-            self.warmap.on_player(data, self.background)
+        if self.roster is not None:
+            self.roster.on_player(data, self.background)
 
     # ---------- the tick ----------
 
@@ -825,15 +817,13 @@ class Engine:
             await self._guard(self.ground.tick(), "ground bubble")
             # 6-7
             await self._guard(self.scenario.tick(self), "scenario")
-            if self.warmap is not None:
-                await self._guard(self.warmap.tick(), "war map")
             await self._guard(self.skyeye.tick(), "skyeye")
             self.save_if_due()
 
     # ---------- fast time ----------
 
     def speeds(self) -> list[int]:
-        """The war map's time buttons: 1x and doublings up to ``[server] max_speed``."""
+        """The time buttons: 1x and doublings up to ``[server] max_speed``."""
         out, n = [1], 2
         while n <= self.settings.server.max_speed:
             out.append(n)
@@ -876,7 +866,7 @@ class Engine:
         self.background(self.session.catch_up(self.calendar()))
 
     def set_speed(self, n: int, who: str = "", why: str = "") -> str:
-        """The war at ``n`` times real time (a war map button), or back to 1 (``why``). The reply."""
+        """The war at ``n`` times real time (a button on the whiteboard), or back to 1 (``why``). The reply."""
         if n not in self.speeds():
             return f"The war runs at {', '.join(f'{s}x' for s in self.speeds())}"
         if n > 1 and (block := self.speed_block()):
@@ -888,8 +878,6 @@ class Engine:
                 "War at real time" + (f": {why}" if why else f" ({who})" if who else ""))
         log.info("TIME %s", text)
         self.messages.post(Message(Precedence.PRIORITY, Station.SERVER, text, duration=10))
-        if self.warmap is not None:
-            self.warmap.refresh_all()
         return text
 
     async def _guard(self, coro, what: str) -> None:

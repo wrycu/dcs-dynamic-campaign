@@ -8,10 +8,11 @@ from campaign.model import FlightState, GroundRole, Side
 from campaign.persist import dumps, loads
 from campaign.scenario_file import ScenarioError, build_state
 from campaign.victory import Start, Victory, WinRule
-from campaign.warmap import WarMap
+from campaign.roster import Roster
 from tests.test_scenario_file import THEATER, TOML, Geography, load
 from tests import test_server
-from tests.test_warmap import Hooks, World
+from tests.test_picture import World
+from tests.test_roster import Hooks
 
 DAY = 86400.0
 
@@ -146,7 +147,7 @@ class EndTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Syria wins: hold out 30 days (day 1 now)", e.status_text())
 
 
-class WarMapEndTests(unittest.IsolatedAsyncioTestCase):
+class RosterEndTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.w = World()
         self.w.state.objectives["east_town"].owner = Side.BLUE
@@ -156,18 +157,17 @@ class WarMapEndTests(unittest.IsolatedAsyncioTestCase):
     def test_the_panel_shows_the_summary_and_no_flights(self):
         self.w.flight("bai2", "blue_sq", FlightState.PLANNED, mission="BAI", takeoff=self.w.state.clock + 1800,
                       player=True)
-        self.assertEqual(len(self.w.picture()["flights"]), 1)
+        self.assertEqual(self.w.picture()["flights_none"], "none in the next 3 h")
         self.v.check(self.w.state.clock)
         spec = self.w.picture(ended=self.v.summary())
         self.assertEqual(spec["status"][0], "CAMPAIGN OVER: COALITION WINS ON DAY 2")
-        self.assertEqual(spec["tabs"]["war"][0], "Coalition holds East Town")
-        self.assertEqual(spec["flights"], [])
+        self.assertEqual(spec["war"][0], "Coalition holds East Town")
         self.assertEqual(spec["flights_none"], "none: the war is over")
 
     def test_nobody_joins_a_flight(self):
         f = self.w.flight("bai2", "blue_sq", FlightState.PLANNED, mission="BAI", takeoff=self.w.state.clock + 1800,
                           player=True)
-        m = WarMap(self.w.state, self.w.theater, Hooks())
+        m = Roster(self.w.state, self.w.theater, Hooks())
         m.victory = self.v
         m.ucids[3] = "abc"
         self.assertTrue(m.join(3, "join", "bai2").startswith("You're BAI2-1"))

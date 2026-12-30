@@ -165,7 +165,7 @@ class CampsTests(unittest.IsolatedAsyncioTestCase):
         self.e.air_bubble.observers = [Observer(Pos(10_000, 0))]
         await self.tick()
         struck, strike = [], SimpleNamespace(hits=False)
-        self.e.warmap = SimpleNamespace(intel=SimpleNamespace(strike=lambda *a: struck.append(a) or strike))
+        self.e.roster = SimpleNamespace(intel=SimpleNamespace(strike=lambda *a: struck.append(a) or strike))
         self.e.state.flights = {"f1": SimpleNamespace(id="f1", squadron_id="sq", callsign="Colt 4")}
         self.e.state.squadrons = {"sq": SimpleNamespace(side=Side.BLUE)}
         name = next(iter(self.c.camps[self.u.id].names))

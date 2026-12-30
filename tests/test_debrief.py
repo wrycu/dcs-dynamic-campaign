@@ -7,8 +7,9 @@ from campaign import debrief as mod
 from campaign.debrief import Debriefs
 from campaign.intel import Intel
 from campaign.model import FlightState, GroundRole, Side, Waypoint
-from campaign.warmap import Picture, Viewer, WarMap
-from tests.test_warmap import World
+from campaign.picture import Picture
+from campaign.roster import Roster, Viewer
+from tests.test_picture import World
 
 SA6 = {"Kub 2P25 ln": 4, "Kub 1S91 str": 1}
 
@@ -65,7 +66,7 @@ class SortieTests(Base):
         self.later()
         self.ev("land")
         self.ev("player_leave_unit")
-        self.assertEqual(self.told, [("abc", "Colt 4: debrief waiting (also on the war map's Debrief tab)")])
+        self.assertEqual(self.told, [("abc", "Colt 4: debrief waiting (also on the briefing room's UTILITY tab)")])
         form = self.d.form("abc")
         self.assertEqual((form["id"], form["waiting"], len(form["targets"])), ("dead1", 1, 1))
         self.assertRegex("\n".join(form["head"]), r"^Colt 4-1 DEAD\ntook off \d\d:\d\dL, landed \d\d:\d\dL$")
@@ -260,30 +261,44 @@ class ReportTests(Base):
         self.assertFalse(self.report("destroyed")[0])         # filed already
 
 
-class MapTests(Base):
-    async def test_the_tab_and_the_file_button(self):
+class WindowTests(Base):
+    async def test_the_form_and_the_file_button(self):
         calls, tasks = [], []
 
         async def hooks(op, data):
             calls.append(data)
             return {}
-        m = WarMap(self.st, self.w.theater, hooks)
+        m = Roster(self.st, self.w.theater, hooks)
         m.debriefs = self.d
         m.ucids = {1: "abc", 2: "def"}
         m.viewers = {1: Viewer(1, version=mod.DEBRIEF_VERSION), 2: Viewer(2, version=mod.DEBRIEF_VERSION - 1)}
-        self.assertEqual(m.spec(show=True, keep_view=True, player_id=1)["debrief"], {})
+        await m.send_debrief(1)
         self.up()
         self.ev("land")
-        self.assertEqual(m.spec(show=True, keep_view=True, player_id=1)["debrief"]["waiting"], 1)
-        self.assertNotIn("debrief", m.spec(show=True, keep_view=True, player_id=2))   # an older script
+        await m.send_debrief(1)
+        await m.send_debrief(2)                        # an older script: nothing
+        self.assertEqual([(c["player_id"], c["method"], c["args"][0]["debrief"].get("waiting"), c["args"][0]["show"]) for c in calls],
+                         [(1, "campaignDebrief", None, False), (1, "campaignDebrief", 1, False)])
+        await m.open_debrief(1)                        # the whiteboard's button
+        self.assertTrue(calls[-1]["args"][0]["show"])
         text = json.dumps({"id": "dead1", "marks": [{"state": "destroyed"}]})
         self.assertTrue(m.on_player({"kind": "client_click", "player_id": 1, "ucid": "abc", "key": "debrief:" + text},
                                     lambda c: tasks.append(c)))
         await asyncio.gather(*tasks)
-        spec = calls[-1]["args"][0]
-        self.assertEqual(spec["debrief"], {})
-        self.assertFalse(spec["show"])                 # a shut map stays shut
-        self.assertIn("all destroyed", "\n".join(spec["tabs"]["debrief"]))
+        self.assertEqual(calls[-1]["args"][0], {"debrief": {}, "show": False})
+        m.on_player({"kind": "client_click", "player_id": 1, "key": "reports"}, tasks.append)
+        await tasks[-1]
+        self.assertEqual((calls[-1]["method"], calls[-1]["args"][0]["title"]), ("campaignWindow", "Debriefs filed"))
+        self.assertIn("all destroyed", "\n".join(calls[-1]["args"][0]["lines"]))
+
+    def test_the_filed_ones_page_by_page(self):
+        self.d.reports = lambda side: [f"line {i}" for i in range(40)]
+        first, last = self.d.page(Side.BLUE), self.d.page(Side.BLUE, 9)
+        self.assertEqual((first["title"], first["lines"][0]), ("Debriefs filed, page 1 of 3", "line 0"))
+        self.assertEqual([(b["key"], b["ok"]) for b in first["buttons"]], [("", False), ("reports:1", True)])
+        self.assertEqual((last["lines"][:5], len(last["lines"])), (["line 36", "line 37", "line 38", "line 39", ""], mod.PAGE_LINES))
+        self.d.reports = lambda side: []
+        self.assertEqual(self.d.page(Side.BLUE)["lines"][0], "Nobody has filed one yet")
 
 
 class EngineTests(unittest.IsolatedAsyncioTestCase):
@@ -295,17 +310,16 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         async def call(op, data):
             return {}
         e = Engine(load_settings(None), make(), mission_call=call, hooks_call=call)
-        self.assertIs(e.warmap.debriefs, e.debriefs)
-        self.assertIs(e.debriefs.intel, e.warmap.intel)
-        self.assertEqual(e.warmap.intel.debriefed("x"), False)
+        self.assertIs(e.roster.debriefs, e.debriefs)
+        self.assertIs(e.debriefs.intel, e.roster.intel)
+        self.assertEqual(e.roster.intel.debriefed("x"), False)
         self.assertIn("debriefs", e.snapshot().extra["systems"])
-        e.warmap.ucids[3] = "abc"
-        e.warmap.viewers[3] = Viewer(3, sent=1e9)
-        e.tell_pilot("abc", "Colt 4: debrief waiting on the war map")
+        e.roster.ucids[3] = "abc"
+        e.roster.viewers[3] = Viewer(3)
+        e.tell_pilot("abc", "Colt 4: debrief waiting")
         await asyncio.gather(*e.tasks)
-        self.assertIn("version 40", e.messages.entries[-1].text)   # they have no client script
+        self.assertIn("version 56", e.messages.entries[-1].text)   # they have no client script
         self.assertEqual(e.messages.entries[-1].ucid, "abc")
-        self.assertLess(e.warmap.viewers[3].sent, 1e9)             # the form has gone out, without a tick
 
 
 if __name__ == "__main__":

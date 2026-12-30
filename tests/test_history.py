@@ -8,8 +8,8 @@ from campaign.history import History
 from campaign.intel import Intel
 from campaign.model import Battle, Feature, GroundRole, Side
 from campaign.victory import DAY_S, Victory, WinRule
-from campaign.warmap import Viewer, WarMap
-from tests.test_warmap import World
+from campaign.roster import Roster
+from tests.test_picture import World
 
 NAMES = {Side.BLUE: "Coalition", Side.RED: "Syria"}
 
@@ -152,18 +152,15 @@ class HistoryTests(Base):
         self.assertIn("Syria: 20 vehicles", self.text())
 
 
-class MapTests(Base):
-    async def test_the_button_and_the_window(self):
+class WindowTests(Base):
+    async def test_the_window(self):
         calls, tasks = [], []
 
         async def hooks(op, data):
             calls.append(data)
             return {}
-        m = WarMap(self.st, self.w.theater, hooks)
+        m = Roster(self.st, self.w.theater, hooks)
         m.history = self.h
-        m.viewers = {1: Viewer(1, version=42), 2: Viewer(2, version=41)}
-        self.assertTrue(m.spec(show=True, keep_view=True, player_id=1)["history"])
-        self.assertNotIn("history", m.spec(show=True, keep_view=True, player_id=2))
         for key in ("history", "history:1:0", "history:x:y"):
             self.assertTrue(m.on_player({"kind": "client_click", "player_id": 1, "ucid": "abc", "key": key}, tasks.append))
         await asyncio.gather(*tasks)

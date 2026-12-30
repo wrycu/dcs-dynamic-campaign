@@ -33,7 +33,7 @@ TEMPLATE_GROUP = "Client template"
 AIRBASES_CACHE = ROOT / "build" / "cache" / "airbases"   # the server's (campaign/server.py), from its last run
 
 # Mission-forced options (decided 2026-12-13): no labels, and the F10 map shows only allies (the
-# side's own picture is the war map). ``labels``: 0 none (the options' list: none, full,
+# side's own picture is the briefing room's). ``labels``: 0 none (the options' list: none, full,
 # abbreviated, dot only, neutral dot).
 FORCED_OPTIONS: dict[str, Any] = {"labels": 0, "optionsView": "optview_onlyallies"}
 # Test aid ([server] see_all, --see-all): the F10 map shows everything, both sides, statics too,

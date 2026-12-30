@@ -5,9 +5,9 @@ import unittest
 from campaign import sa_page
 from campaign.model import FlightState, GroundRole, Pos, Side
 from campaign.session import client_group
-from campaign.warmap import Picture
+from campaign.picture import Picture
 from tests.test_session import TAKEOFF
-from tests.test_warmap import World
+from tests.test_picture import World
 
 NM = 1852.0
 SA6 = {"Kub 2P25 ln": 4, "Kub 1S91 str": 1}

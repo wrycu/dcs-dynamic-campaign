@@ -1,9 +1,8 @@
-"""The players' war map: the campaign drawn in DCS's own map widget (proof P21, made real).
+"""The war as one side sees it: what the briefing room's map and whiteboard (campaign/room.py) and the
+kneeboards draw, and what a flight's target is called.
 
-The opt-in client script (lua/client/campaign_client.lua) opens a native window with the map the
-Mission Editor uses and draws what the server sends (``campaignMap``; see the spec in the client
-script). This module builds that spec from the campaign state, as one side knows it ("plausible
-intel": what a real side would know, not everything the engine knows):
+``Picture`` builds it from the campaign state, as that side knows it ("plausible intel": what a real
+side would know, not everything the engine knows):
 
 - who holds which objective: known to everyone, shaded as territory (each point of the map belongs
   to the side holding the nearest objective), with the front line where the two meet;
@@ -26,34 +25,24 @@ intel": what a real side would know, not everything the engine knows):
   assessed, then the last BDA and its age; a site believed unable to fire grey and dotted, and no
   threat on the routes. ``god_view``: the truth, with the beliefs in the info, and the whole
   enemy: every formation, air defence site and flight in the air, and its squadrons, exactly.
-
-``WarMap`` keeps track of the players who have the client script, sends them the map when they
-load in (hidden: Ctrl+Shift+F8 shows it) and on ``-map`` in chat, and refreshes it while the war
-moves. Players without the script keep the F10 menu and messages.
 """
 from __future__ import annotations
 
-import asyncio
-import json
 import logging
 import math
-import time
-from collections import deque
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Iterable
+from typing import Any, Iterable
 
 from . import air_goals, damage, industry
-from . import messages as msg
 from .bubble import strength
-from .catalog import THREAT_RANGE_M, flight_cruise_ms, flyable_types, module_for, threat_range
+from .catalog import THREAT_RANGE_M, flight_cruise_ms, module_for, threat_range
 from .combat import SAM_LAUNCHERS, sam_class
-from .debrief import DEBRIEF_VERSION
 from .front_ad import low_places, low_text
 from .intel import STORES, Intel
 from .model import (CampaignState, Flight, FlightState, GroundOrder, GroundRole, GroundUnit, ObjectiveType, Pos,
-                    Side, SpawnState, Theater, Waypoint)
-from .seats import FLY_OPEN_S, MAX_FLIGHT, free_seats, grow, grow_block, leave_seat, seat_name, seat_of
-from .support import Station, racetrack, stations
+                    Side, Theater, Waypoint)
+from .seats import FLY_OPEN_S, MAX_FLIGHT, free_seats, grow_block, seat_name, seat_of
+from .support import racetrack, stations
 
 log = logging.getLogger("campaign")
 
@@ -65,30 +54,16 @@ SIMPLIFY_M = 0.3 * NM      # front line points closer than this to a straight li
 CONTACT_M = 8 * NM         # enemy formations this close to our ground are seen
 RADAR_M = 80 * NM          # enemy flights this close to an airbase we hold are seen
 AWACS_M = 150 * NM         # ...or this close to our airborne AWACS
-# A button's answer that says it worked (item 52: the result line's colour); the rest are why not.
-ANSWER_OK = ("You've left", "You're ", "Committing ", "Into ", "To ", "Fly is open")
-RIDING = ("To ", "You're on the ride")   # Fly's answer when the ride takes them
 LORAD = {"SA-2", "SA-5", "SA-10", "SA-20", "Patriot"}   # long range SAMs: always drawn
 LONG_SAM_M = 15_000        # the enemy's SAM sites reaching this far radiate: known (drawn zoomed in)
 DETAIL_SCALE_M = 40 * NM   # zoomed in to this (metres across) or closer: every known site
 SEAD_FIND_M = 5_000        # a SEAD flight's target: the enemy SAM site this close to its SEAD waypoint
 ROUTE_MARGIN_M = 3 * NM    # a selected flight shows the enemy's air defence within its reach of the route, plus this
-PANEL_AHEAD_S = 3 * 3600   # the panel lists our players' flights taking off within this...
-PANEL_FLIGHTS = 8          # ...the first few, as buttons that select them
+PANEL_AHEAD_S = 3 * 3600   # our players' flights taking off within this can be looked at
 SUPPORT_AHEAD_S = 3600     # our AWACS and tanker tracks manned now or within this
 TRACK_HALF_M = 2.5 * NM    # a track's oval, drawn: half its width
 TIMED_ACTIONS = ("ORBIT", "CAS", "SEAD", "DEAD", "BOMB")   # waypoint actions that hold the flight there a while
 WP_WORD = {"CAS": "TGT", "BOMB": "TGT", "SEAD": "TGT", "DEAD": "TGT", "RECON": "TGT", "ORBIT": "STN", "LAND": "LAND"}
-NEWS_CHARS = 60
-GOD_VERSION = 34           # the client script with the god view button (item 28)
-HISTORY_VERSION = 42       # the client script with the War tab's history button (and its window)
-PILOTS_VERSION = 43        # ...and the pilot records' beside it
-TABS_VERSION = 35          # the client script whose panel has tabs (spec status, tabs, flights_more)
-LIVE_VERSION = 36          # the client script that says when the map is shut (map_hidden): live refresh while open
-OLD_TRAFFIC = 8            # traffic in the one-text panel (before TABS_VERSION)
-TAB_TRAFFIC = 20           # in the Log tab (the client shows what fits)
-NEWS_KEPT = 30   # for the briefing room; the war map shows the last...
-NEWS_SHOWN = 8
 
 AIRBORNE = {FlightState.TAXI, FlightState.ENROUTE, FlightState.ON_STATION, FlightState.EGRESS}
 DONE = {FlightState.LANDED, FlightState.LOST}
@@ -453,14 +428,6 @@ def _dist_to_route(p: Pos, route: list[Pos]) -> float:
     return best
 
 
-def _bounds(pts: list[Pos]) -> dict[str, Any]:
-    """{"fit": [x0, y0, x1, y1]}: the box the client brings into view (empty without points)."""
-    if not pts:
-        return {}
-    return {"fit": [round(min(p.x for p in pts)), round(min(p.y for p in pts)),
-                    round(max(p.x for p in pts)), round(max(p.y for p in pts))]}
-
-
 def _hmm(s: float) -> str:
     s = max(0, int(s))
     return f"{s // 3600}:{s // 60 % 60:02d}"
@@ -511,28 +478,24 @@ def flight_kind(f: Flight, aircraft_type: str) -> str:
 
 
 class Picture:
-    """The war as ``side`` knows it, as a ``campaignMap`` spec."""
+    """The war as ``side`` knows it."""
 
     def __init__(self, state: CampaignState, theater: Theater, side: Side = Side.BLUE, *, magvar: float = 0.0,
-                 title: str = "Campaign", news: Iterable[str] = (), side_names: dict[Side, str] | None = None,
+                 news: Iterable[str] = (), side_names: dict[Side, str] | None = None,
                  terrain: Territory | None = None, tod_offset: float = 0.0, weather: str = "",
                  me: str | None = None, pilots: dict[str, str] | None = None,
                  flyable: set[str] | None = None, max_flight: int = MAX_FLIGHT,
-                 traffic: list[str] | None = None, intel: Any = None, god_view: bool = False,
-                 ended: list[str] | None = None, forecast: str = "", every: bool = False) -> None:
-        # Every coming flight and its package can be selected, not only those with a button (the briefing room).
-        self.every = every
+                 intel: Any = None, god_view: bool = False,
+                 ended: list[str] | None = None, forecast: str = "") -> None:
         self.st, self.th, self.side, self.magvar = state, theater, side, magvar
         # Item 28: the side's beliefs about the enemy targets it struck (campaign/intel.py ``Intel``),
         # drawn instead of the truth; god_view: the truth, with the beliefs in the info.
         self.intel, self.god = intel, god_view
-        # Item 19: the war is over: its summary (campaign/victory.py), at the top of the panel; no flights.
+        # Item 19: the war is over: its summary (campaign/victory.py), over the whiteboard's text; no flights.
         self.ended = ended or []
         self.max_flight = max_flight  # player flights grow to this many jets for their players
         self.enemy = enemy_of(side)
-        self.title = title
-        self.news = list(news)
-        self.traffic = traffic        # item 52: the viewer's message traffic (replaces NEWS), if their script shows it
+        self.news = list(news)        # the viewer's, the oldest first
         self.names = side_names or {}
         self.terrain = terrain
         self.off = tod_offset      # campaign clock + this = DCS time of day (seconds since the mission date's midnight)
@@ -543,10 +506,6 @@ class Picture:
         self.flyable = flyable        # the unit types the viewer's DCS can fly (None: not known)
         self.objects: list[dict[str, Any]] = []
         self.enemy_ad: list[tuple[GroundUnit, str, float, dict[str, Any]]] = []
-        self.flight_buttons: list[dict[str, Any]] = []
-        self.packages: dict[str, str] = {}      # selectable flight's group -> its package
-        self.joins: dict[str, dict[str, Any]] = {}   # selectable flight's group -> its join button
-        self.actions: dict[str, dict[str, Any]] = {}  # ... -> its commit or fly button (seated players)
 
     # ----- helpers -----
 
@@ -666,7 +625,10 @@ class Picture:
 
     # ----- the picture -----
 
-    def build(self, center: Pos | None = None, scale: float | None = None) -> dict[str, Any]:
+    def build(self) -> dict[str, Any]:
+        """``objects`` (areas, lines, icons, rings, texts; ``groups``: the flights, ``f:<id>``, whose route they
+        belong to; ``detail``: only from nearer than ``detail_scale``, metres across), ``status`` and ``war``:
+        lines for the whiteboard, and ``flights_none``: what it says without coming flights."""
         st = self.st
         ours_ground = [self.opos(o) for o in self.held(self.side)] + \
             [u.pos for u in st.ground_units.values() if u.side is self.side and strength(u) > 0]
@@ -685,23 +647,13 @@ class Picture:
         self._air_defence(ours_ground)
         seen = self._formations(ours_ground)
         self._battles()
-        support = self._support()
-        flights = self._flights()
+        self._support()
+        self._flights()
         # A site only shown on a route that's on nobody's route isn't sent.
         self.objects = [o for o in self.objects if o.get("groups") != [] or o.get("detail")]
-        sec = self._sections(seen, flights, support)
-        spec = {"title": self.title, "mode": "map", "panel": self._panel(sec),
-                # Client version TABS_VERSION: the status above the tabs, and the tabs' text.
-                "status": sec["status"], "tabs": {k: sec[k] for k in ("war", "support", "log")},
-                "flights_more": sec["more"],
-                "objects": self.objects, "detail_scale": round(DETAIL_SCALE_M), "flights": self.flight_buttons,
-                "packages": self.packages, "joins": self.joins, "actions": self.actions,
+        return {"objects": self.objects, "detail_scale": round(DETAIL_SCALE_M), "status": self._status(),
+                "war": self._war(seen),
                 "flights_none": "none: the war is over" if self.ended else f"none in the next {PANEL_AHEAD_S // 3600} h"}
-        c = center or self._centre()
-        if c is not None:
-            spec["center"] = xy(c)
-        spec["scale"] = round(scale or 140 * NM)
-        return spec
 
     def _centre(self) -> Pos | None:
         """The middle of the battles, else of the front, else of our ground."""
@@ -951,10 +903,10 @@ class Picture:
             self.objects.append({"kind": "text", "x": round(o.pos.x + 2.5 * NM), "y": round(o.pos.y + 2 * NM),
                                  "text": f"Battle of {o.name}", "color": YELLOW, "size": 13, "info": info})
 
-    def _flights(self) -> list[Flight]:
+    def _flights(self) -> None:
         """Our flights in the air, the enemy's in radar cover, and our flights' plans (drawn while one
         is selected: its route in white with times, its package's other flights in yellow, its target
-        and the air defence along the way). Returns our players' coming flights, for the panel."""
+        and the air defence along the way)."""
         st = self.st
         radars = [self.opos(oid) for oid in self.held(self.side)
                   if self.th.objectives[oid].type is ObjectiveType.AIRBASE]
@@ -968,16 +920,10 @@ class Picture:
         ours = [f for f in live if st.squadrons[f.squadron_id].side is self.side]
         coming = [] if self.ended else \
             [f for f in ours if f.player_preferred and f.takeoff_time <= st.clock + PANEL_AHEAD_S]
-        buttons = coming[:PANEL_FLIGHTS]
-        # The flights one can select: the panel's, and ours in the air (their symbols).
-        selectable = {f.id for f in buttons} | {f.id for f in ours if f.state in AIRBORNE and f.pos is not None}
-        if self.every:
-            going = {f.package_id for f in coming}
-            selectable |= {f.id for f in ours if f.package_id in going}
+        # The flights one can select: all of the packages with players' flights to come, and ours in the air.
+        going = {f.package_id for f in coming}
+        selectable = {f.id for f in ours if f.package_id in going or f in coming or (f.state in AIRBORNE and f.pos is not None)}
         infos: dict[str, str] = {}
-        self.packages = {f"f:{f.id}": f.package_id for f in ours if f.id in selectable}
-        self.joins = {f"f:{f.id}": j for f in ours if f.id in selectable and (j := self.join_button(f))}
-        self.actions = {f"f:{f.id}": a for f in ours if f.id in selectable and (a := self.action_button(f))}
         for f in ours:
             sq = st.squadrons[f.squadron_id]
             pkg = st.packages.get(f.package_id)
@@ -1018,21 +964,6 @@ class Picture:
                     self.objects.append({"kind": "text", **xy(Pos(at[0].x - 1.5 * NM, at[0].y + 0.8 * NM)),
                                          "color": YELLOW, "size": 12, "groups": list(groups),
                                          "text": f"{f.callsign} {f.mission} {hhmm(at[1] + self.off)}"})
-        for f in buttons:
-            plan_pts = [p for p, _, _ in self._plan(f)]
-            taken = sum(1 for v in f.player_seats.values() if v)
-            name, tail = f"{f.callsign}  {f.mission}", f"{taken}/{f.aircraft} seats"
-            button = {"select": f"f:{f.id}", "info": infos[f.id], "name": name, "tail": tail, **_bounds(plan_pts)}
-            if f.mid_air:
-                when = "waiting in the air"
-            elif f.state is FlightState.PLANNED:
-                # Counted down by the client between refreshes, on DCS model time (as the campaign clock).
-                button["takeoff_in"] = round(f.takeoff_time - st.clock)
-                when = t_minus(f.takeoff_time - st.clock)
-            else:
-                when = f.state.name.lower().replace("_", " ")
-            button["label"] = f"{name}  {when}  {tail}"
-            self.flight_buttons.append(button)
         for f in live:
             if f.state not in AIRBORNE or f.pos is None:
                 continue
@@ -1059,11 +990,10 @@ class Picture:
                                      "color": SIDE_COLOR[sq.side], **xy(f.pos), "heading": round(hdg),
                                      "info": f"Enemy {flight_kind(f, sq.aircraft_type)}, {about(f.aircraft) if f.aircraft > 3 else f.aircraft}"
                                              f"\nHeading {self.mag(hdg)}{alt}"})
-        return coming
 
-    def _support(self) -> list[Station]:
+    def _support(self) -> None:
         """Our AWACS and tanker tracks manned now or soon: a dashed oval each, with its callsign and
-        radio; returned for the panel."""
+        radio."""
         now = self.st.clock
         out = stations(self.st, self.side, now, now + SUPPORT_AHEAD_S)
         for s in out:
@@ -1078,7 +1008,6 @@ class Picture:
                                  "color": SIDE_COLOR[self.side], "style": "dash", "info": info})
             self.objects.append({"kind": "text", **xy(Pos(s.center.x, s.center.y)), "color": SIDE_COLOR[self.side],
                                  "size": 12, "text": f"{s.flight.callsign} {s.radio()}"})
-        return out
 
     def _plan(self, f: Flight) -> list[tuple[Pos, float, Waypoint | None]]:
         """The flight's plan: its airbase at take-off, then each waypoint with its time (its own time on
@@ -1147,7 +1076,7 @@ class Picture:
         return self.flyable is None or self.type_of(f) in self.flyable
 
     def join_button(self, f: Flight) -> dict[str, Any] | None:
-        """The panel's join button for a selected flight: {label, key, ok}; None if players can't fly it."""
+        """The join button for a flight: {label, key, ok}; None if players can't fly it."""
         if not f.player_preferred:
             return None
         gid = f"f:{f.id}"
@@ -1170,8 +1099,7 @@ class Picture:
     def action_button(self, f: Flight) -> dict[str, Any] | None:
         """The second button, for a player seated in the selected flight: Commit (its lead, once
         everyone's in: builds the session mission) or, once committed, Fly (from FLY_OPEN_S before
-        take-off: into the seat's jet). {label, key, ok}; Fly before it opens also has opens_in
-        (seconds, counted down by the client) and ready (the label once open)."""
+        take-off: into the seat's jet). {label, key, ok}."""
         seat = seat_of(f, self.me) if f.player_preferred else None
         if seat is None:
             return None
@@ -1193,12 +1121,11 @@ class Picture:
             return {"label": f"{me} has no jet in this mission", "key": "", "ok": False}
         opens = f.takeoff_time - FLY_OPEN_S - self.st.clock
         if opens > 0:
-            return {"label": f"Fly {me} from {hhmm(f.takeoff_time - FLY_OPEN_S + self.off)}", "key": f"fly:{gid}",
-                    "ok": False, "opens_in": round(opens), "ready": f"Fly {me}"}
+            return {"label": f"Fly {me} from {hhmm(f.takeoff_time - FLY_OPEN_S + self.off)}", "key": f"fly:{gid}", "ok": False}
         return {"label": f"Fly {me}" + (" (in the air, where DCS stopped)" if f.mid_air else ""), "key": f"fly:{gid}", "ok": True}
 
-    def _sections(self, seen: int, coming: list[Flight], support: list[Station] | None = None) -> dict[str, Any]:
-        """The side panel's parts: the status at its top, then a tab each (client version TABS_VERSION)."""
+    def _status(self) -> list[str]:
+        """The day and time, god view, and the weather; first of all how the war ended."""
         st = self.st
         # The campaign's day; the time of day as DCS has it.
         status = [f"Day {int(st.clock) // 86400 + 1}  {hhmm(st.clock + self.off)}" + ("   GOD VIEW" if self.god else "")]
@@ -1208,6 +1135,11 @@ class Picture:
             status.append(self.weather[:1].upper() + self.weather[1:])
         if self.forecast:
             status.append(self.forecast)
+        return status
+
+    def _war(self, seen: int) -> list[str]:
+        """Who holds what, the battles, the enemy in contact (``seen``: so many formations) and the air goal."""
+        st = self.st
         war = list(self.ended[1:]) + ([""] if self.ended else []) + [f"{self.name(Side.BLUE)} {len(self.held(Side.BLUE))} objectives, "
                f"{self.name(Side.RED)} {len(self.held(Side.RED))}"]
         battles = sorted(st.battles.values(), key=lambda b: -b.hours)
@@ -1222,533 +1154,4 @@ class Picture:
             war.append(f"{seen} enemy formations in contact")
         if goal := self.goal_line():
             war.append(goal)
-        sup = []
-        for s in support or ():
-            when = "" if s.t0 <= st.clock else f", from {hhmm(s.t0 + self.off)}"
-            esc = ""
-            if s.mission == "AWACS":
-                now_esc = s.escorts_between(st.clock, st.clock)
-                esc = f", escort {now_esc[0].flight.callsign}" if now_esc else ", no escort"
-            sup.append(f"{s.flight.callsign} {s.short}: {s.radio()}, {s.flight_level()}{when}{esc}")
-        more = len(coming) - PANEL_FLIGHTS
-        if self.traffic is not None:
-            log = list(self.traffic)
-        else:
-            log = list(self.news[::-1][:NEWS_SHOWN])
-        return {"status": status, "war": war, "support": sup, "log": log,
-                "more": f"+{more} more in the next {PANEL_AHEAD_S // 3600} h" if more > 0 else ""}
-
-    def _panel(self, sec: dict[str, Any]) -> list[str]:
-        """The side panel as one text (client scripts before TABS_VERSION)."""
-        lines = list(sec["status"]) + ["", "FRONT"] + [f"  {w}" for w in sec["war"]]
-        if sec["support"]:
-            lines += ["", "SUPPORT"] + [f"  {s}" for s in sec["support"]]
-        # Our players' flights are buttons below this text (spec "flights"); more than fit are counted here.
-        if sec["more"]:
-            n = sec["more"].split()[0][1:]
-            lines += ["", f"UPCOMING FLIGHTS: {n} more in the next {PANEL_AHEAD_S // 3600} h (below: the first)"]
-        if self.traffic is not None:
-            if self.traffic:
-                lines += ["", "TRAFFIC"] + [t if len(t) <= NEWS_CHARS else t[:NEWS_CHARS - 3] + "..."
-                                            for t in self.traffic[:OLD_TRAFFIC]]
-        elif self.news:
-            lines += ["", "NEWS"] + [f"  {n if len(n) <= NEWS_CHARS else n[:NEWS_CHARS - 3] + '...'}"
-                                     for n in self.news[-6:][::-1]]
-        return lines
-
-
-# ---------- sending it ----------
-
-HookCall = Callable[[str, dict[str, Any]], Awaitable[Any]]
-
-
-@dataclass
-class Viewer:
-    player_id: int
-    version: int | None = None
-    sent: float = 0.0          # real time of the last map sent
-    ucid: str | None = None    # from player_connect or a click: their seat in a flight
-    modules: list[str] | None = None   # their DCS's Mods/aircraft folders (client script 31), if said
-    open: bool = False         # the map is on their screen (map_read .. map_hidden, client script LIVE_VERSION)
-
-
-class WarMap:
-    """Sends the war map to players with the client script (see the module docstring)."""
-
-    def __init__(self, state: CampaignState, theater: Theater, hooks_call: HookCall, *, side: Side = Side.BLUE,
-                 magvar: float = 0.0, title: str = "Campaign", side_names: dict[Side, str] | None = None,
-                 refresh_s: float = 30.0, live_s: float = 3.0, clock: Callable[[], float] = time.monotonic,
-                 max_flight: int = MAX_FLIGHT) -> None:
-        self.st, self.th, self.hooks_call = state, theater, hooks_call
-        self.max_flight = max_flight   # player flights grow to this many jets for their players
-        self.side, self.magvar, self.title = side, magvar, title
-        self.side_names = side_names or {}
-        self.refresh_s = refresh_s
-        self.live_s = live_s      # the refresh while a player has the map open (client script LIVE_VERSION)
-        self.clock = clock
-        self.viewers: dict[int, Viewer] = {}
-        self.news: deque[str] = deque(maxlen=NEWS_KEPT)
-        self.news_total = 0                 # since the server started: how much of it is new to someone
-        self._terrain: tuple[tuple, Territory] | None = None
-        self._sending = False
-        self.last_bytes = 0
-        self.last_build_ms = 0.0
-        self.tod_offset = 0.0     # campaign clock -> DCS time of day (set_mission)
-        self.weather = ""
-        self.ucids: dict[int, str] = {}     # player id -> ucid (player_connect, clicks)
-        self.pilots: dict[str, str] = {}    # ucid -> name
-        # Commit and Fly (campaign/session.py); set by the server. Without it they answer "not here".
-        self.session: Any = None
-        # Fast time (the server's Engine: speeds, speed, speed_block, set_speed); without it no time buttons.
-        self.time_control: Any = None
-        # Message traffic (campaign/messages.py, item 52); set by the server. Without it the panel shows NEWS.
-        self.messages: Any = None
-        # Item 28: the side's beliefs (campaign/intel.py), drawn instead of the truth; set by the
-        # server. god_view ([server] god_view): the truth, the beliefs only in the info; everyone's
-        # to start with. god_toggle ([server] god_view_toggle): each player can switch theirs with
-        # the map's god view button (client script GOD_VERSION), kept by ucid in ``gods``.
-        self.intel: Any = None
-        self.god_view = False
-        self.god_toggle = False
-        self.gods: dict[str, bool] = {}
-        # Item 16: the players' debriefs (campaign/debrief.py); set by the server. Without it no Debrief tab.
-        self.debriefs: Any = None
-        # Item 16: the war day by day (campaign/history.py); set by the server. Without it no history button.
-        self.history: Any = None
-        # Item 16: what each player has flown (campaign/pilots.py); set by the server.
-        self.records: Any = None
-        # Item 19: how the war ends (campaign/victory.py ``Victory``); set by the server. Once it's
-        # over, the panel shows its summary and nobody can join a flight.
-        self.victory: Any = None
-        # Item 12: the campaign's weather (campaign/weather.py); set by the server. The panel shows
-        # it (what a mission built now gets) and its forecast; without it, the loaded mission's.
-        self.wx: Any = None
-
-    def wire(self, m: Any) -> None:
-        """Message traffic (a ``messages.Messenger``) for this map's players: their client script
-        versions, ucids and side come from here."""
-        m.tod = lambda t: hhmm(t + self.tod_offset)
-        m.version_of = lambda pid: v.version if (v := self.viewers.get(pid)) else None
-        m.ucid_of = self.ucids.get
-        m.side_of = lambda pid: self.side   # the war map is its side's
-        m.viewers = lambda: list(self.viewers)
-        self.messages = m
-
-    def set_mission(self, info: dict[str, Any], clock_now: float) -> None:
-        """The loaded mission's time and weather (the mission bridge's ``query mission``), on each
-        mission connect: the map gives times of day as DCS has them, and the weather."""
-        abs_t = info.get("abs")
-        if isinstance(abs_t, (int, float)):
-            self.tod_offset = float(abs_t) - clock_now
-        self.weather = weather_text(info.get("weather") if isinstance(info.get("weather"), dict) else None)
-        log.info("MAP mission time of day %s, weather: %s", hhmm(clock_now + self.tod_offset), self.weather or "?")
-
-    def wx_text(self) -> str:
-        """The campaign's weather now, if it has one and knows the date."""
-        if self.wx is None or self.wx.epoch is None or self.wx.step < 0:
-            return ""
-        return self.wx.text(self.wx.calendar(self.st.clock))
-
-    def forecast_text(self) -> str:
-        """The next changes in the campaign's weather: "Later: broken clouds from 15:00, ..."."""
-        if self.wx is None or self.wx.epoch is None or self.wx.step < 0:
-            return ""
-        changes = self.wx.forecast(self.st.clock, hours=12)[:2]
-        if not changes:
-            return "Later: no change in the next 12 h"
-        return "Later: " + ", then ".join(f"{words} from {hhmm(t + self.tod_offset)}" for t, words in changes)
-
-    def add_news(self, text: str) -> None:
-        self.news_total += 1
-        self.news.append(f"{hhmm(self.st.clock + self.tod_offset)} {text[:1].upper()}{text[1:]}")
-
-    def terrain(self) -> Territory:
-        """Recomputed only when an objective changes hands."""
-        key = tuple(sorted((oid, o.owner.name) for oid, o in self.st.objectives.items()))
-        if self._terrain is None or self._terrain[0] != key:
-            pos = self.th.objectives
-            self._terrain = (key, territory(
-                [pos[o].pos for o, s in self.st.objectives.items() if s.owner is Side.BLUE and o in pos],
-                [pos[o].pos for o, s in self.st.objectives.items() if s.owner is Side.RED and o in pos]))
-        return self._terrain[1]
-
-    def spec(self, *, show: bool, keep_view: bool, player_id: int | None = None) -> dict[str, Any]:
-        t0 = time.perf_counter()
-        msgs = self.messages if player_id is not None and self.messages is not None \
-            and self.messages.has_script(player_id) else None
-        spec = Picture(self.st, self.th, self.side, magvar=self.magvar, title=self.title, news=self.news,
-                       side_names=self.side_names, terrain=self.terrain(), tod_offset=self.tod_offset,
-                       weather=self.wx_text() or self.weather,
-                       forecast=self.forecast_text(), me=self.ucids.get(player_id) if player_id is not None else None,
-                       pilots=self.pilots, flyable=self.flyable(player_id), max_flight=self.max_flight,
-                       traffic=msgs.panel_lines(player_id, TAB_TRAFFIC, chars=10_000) if msgs else None, intel=self.intel,
-                       god_view=self.god_for(player_id),
-                       ended=self.victory.summary() if self.victory is not None else None).build()
-        if self.god_toggle and self.intel is not None and player_id is not None:
-            v = self.viewers.get(player_id)
-            if v is not None and (v.version or 0) >= GOD_VERSION:
-                spec["god"] = {"on": self.god_for(player_id)}
-        if msgs:   # item 52, client version 33: the buttons' results (a flight's select, or "*")
-            spec["results"] = msgs.results_for(player_id)
-        if self.debriefs is not None and self.has_debriefs(player_id):   # item 16: the form, and what's been filed
-            spec["tabs"]["debrief"] = self.debriefs.reports(self.side)
-            spec["debrief"] = self.debriefs.form(self.ucids.get(player_id)) or {}
-        v = self.viewers.get(player_id) if player_id is not None else None
-        if self.history is not None and v is not None and (v.version or 0) >= HISTORY_VERSION:
-            spec["history"] = True
-        if self.records is not None and v is not None and (v.version or 0) >= PILOTS_VERSION:
-            spec["pilots"] = True
-        spec["show"] = show
-        spec["keep_view"] = keep_view
-        tc = self.time_control
-        if tc is not None and len(tc.speeds()) > 1:
-            # The time buttons (client version 32): the speeds, the one it's at, and why it can't go
-            # faster now. The client counts its countdowns down that many times faster.
-            why = tc.speed_block()
-            spec["speeds"] = {"options": tc.speeds(), "now": tc.speed, "why": why}
-            spec["speed"] = tc.speed
-            for key in ("panel", "status"):
-                panel = spec.get(key) or [""]
-                if tc.speed > 1:
-                    panel[0] += f"   WAR {tc.speed}x"
-                elif why:
-                    panel.insert(1, f"Real time: {why}")
-                spec[key] = panel
-        self.last_build_ms = (time.perf_counter() - t0) * 1000
-        return spec
-
-    def has_debriefs(self, player_id: int | None) -> bool:
-        """The player's client script has the debrief window."""
-        v = self.viewers.get(player_id) if player_id is not None else None
-        return v is not None and (v.version or 0) >= DEBRIEF_VERSION
-
-    async def _debrief(self, player_id: int, text: str) -> None:
-        """The debrief window's File button: the player's report, as JSON."""
-        try:
-            data = json.loads(text)
-        except ValueError:
-            data = None
-        ok, answer = self.debriefs.file(self.ucids.get(player_id), data) if self.debriefs is not None \
-            else (False, "Debriefs aren't kept on this server")
-        await self.result(player_id, "*", answer, ok=ok)
-        await self.send(player_id, show=False, keep_view=True)   # the map stays shut if it is
-
-    async def _history(self, player_id: int, where: str) -> None:
-        """The history window, at ``<day>:<part>`` (its buttons) or the latest day ("")."""
-        if self.history is None:
-            return
-        day, _, part = where.partition(":")
-        page = self.history.page(self.side, int(day) if day.isdigit() else None, int(part) if part.isdigit() else 0,
-                                 truth=self.god_for(player_id))
-        await self.hooks_call("client_rpc", {"player_id": player_id, "method": "campaignWindow", "args": [page]})
-
-    async def _records(self, player_id: int, where: str) -> None:
-        """The pilot records' window, at ``where`` (campaign/pilots.py ``page``)."""
-        if self.records is None:
-            return
-        page = self.records.page(self.side, self.ucids.get(player_id), where)
-        await self.hooks_call("client_rpc", {"player_id": player_id, "method": "campaignWindow", "args": [page]})
-
-    @staticmethod
-    def is_open(v: Viewer) -> bool:
-        """The map is on the viewer's screen: only a client script that says when it's shut is believed."""
-        return v.open and (v.version or 0) >= LIVE_VERSION
-
-    def god_key(self, player_id: int) -> str:
-        return self.ucids.get(player_id) or f"#{player_id}"
-
-    def god_for(self, player_id: int | None) -> bool:
-        """Whether this player's map shows the truth (god view)."""
-        if player_id is None or not self.god_toggle:
-            return self.god_view
-        return self.gods.get(self.god_key(player_id), self.god_view)
-
-    def god_for_ucid(self, ucid: str | None) -> bool:
-        """The same for a seated player (their flight's kneeboards)."""
-        if not ucid or not self.god_toggle:
-            return self.god_view
-        return self.gods.get(ucid, self.god_view)
-
-    async def _god(self, player_id: int, show: bool = True) -> None:
-        """The god view button: this player's map switches between the truth and the side's beliefs.
-        ``show``: as _join's."""
-        if not self.god_toggle:
-            await self.result(player_id, "*", "God view can't be switched on this server", ok=False,
-                              station=msg.Station.SERVER)
-            return
-        on = not self.god_for(player_id)
-        self.gods[self.god_key(player_id)] = on
-        log.info("MAP player %s: god view %s", player_id, "on" if on else "off")
-        text = "God view on: the map shows the truth" if on else "God view off: the map shows what we believe"
-        self._on_board(player_id, text)
-        await self.result(player_id, "*", text, ok=True, station=msg.Station.SERVER)
-        await self.send(player_id, show=show, keep_view=True)
-
-    def flyable(self, player_id: int | None) -> set[str] | None:
-        """The unit types a player's DCS can fly, from their client script's hello (None: not known)."""
-        v = self.viewers.get(player_id) if player_id is not None else None
-        return flyable_types(v.modules) if v is not None and v.modules is not None else None
-
-    async def send(self, player_id: int, *, show: bool, keep_view: bool) -> None:
-        spec = self.spec(show=show, keep_view=keep_view, player_id=player_id)
-        self.last_bytes = len(json.dumps(spec, separators=(",", ":")))
-        await self.hooks_call("client_rpc", {"player_id": player_id, "method": "campaignMap", "args": [spec]})
-        v = self.viewers.setdefault(player_id, Viewer(player_id))
-        v.sent = self.clock()
-        log.info("MAP sent to player %s (%s, %d objects, %.0f kB, built in %.0f ms)", player_id,
-                 "shown" if show else "refresh", len(spec["objects"]), self.last_bytes / 1000, self.last_build_ms)
-
-    def refresh_all(self) -> None:
-        """Every viewer's map on the next tick (the war's speed changed)."""
-        for v in self.viewers.values():
-            v.sent = -math.inf
-
-    async def reply(self, player_id: int, text: str, precedence: msg.Precedence = msg.Precedence.ROUTINE,
-                    station: msg.Station = msg.Station.SERVER, key: str = "", ok: bool = True) -> None:
-        """To one player: message traffic (item 52), or the chat without it."""
-        if self.messages is None:
-            await self.hooks_call("chat_to", {"player_id": player_id, "text": "> " + text})
-            return
-        await self.messages.send(msg.Message(precedence, station, text, players=(player_id,), key=key, ok=ok))
-
-    async def result(self, player_id: int, key: str, text: str, ok: bool,
-                     station: msg.Station = msg.Station.OPS) -> None:
-        """A button's result (``key``: the flight's ``f:<id>``, or ``*``): the line under the war
-        map's buttons, the chat without the client script."""
-        await self.reply(player_id, text, msg.Precedence.IMMEDIATE, station, key=key, ok=ok)
-
-    async def result_later(self, player_id: int, key: str, text: str, ok: bool) -> None:
-        """A result that comes after the click (a commit that failed): the map refreshed with it."""
-        self._on_board(player_id, text)
-        await self.result(player_id, key, text, ok)
-        if self.messages is not None and self.messages.has_script(player_id):
-            await self.send(player_id, show=False, keep_view=True)
-
-    def _on_board(self, player_id: int, text: str) -> None:
-        """An answer, for the briefing room's whiteboard too if they're in it."""
-        room = getattr(self.session, "room", None)
-        if room is not None:
-            room.answer(player_id, text)
-
-    # ----- events from the Hooks (``player`` messages) -----
-
-    def on_player(self, data: dict[str, Any], background: Callable[[Awaitable[Any]], None]) -> bool:
-        """Handles what's for the war map; True if it was."""
-        kind = data.get("kind")
-        pid = data.get("player_id")
-        if not isinstance(pid, int):
-            return False
-        if kind == "client_hello":
-            mods = data.get("modules")
-            mods = [m for m in str(mods).split(",") if m] if isinstance(mods, str) else None
-            self.viewers[pid] = Viewer(pid, version=data.get("version"), modules=mods)
-            log.info("MAP player %s has the client script (version %s)%s", pid, data.get("version"),
-                     f"; modules: {', '.join(mods) or 'none'}" if mods is not None else "")
-            background(self._safe(self._hello(pid)))
-            return True
-        if kind == "client_web" and data.get("stage") == "map_read":   # the map came on screen (item 52)
-            if pid in self.viewers:
-                self.viewers[pid].open = True
-            if self.messages is not None:
-                background(self._safe(self.messages.mark_read(pid)))
-            return True
-        if kind == "client_web" and data.get("stage") == "map_hidden":   # shut (client script LIVE_VERSION)
-            if pid in self.viewers:
-                self.viewers[pid].open = False
-            return True
-        if kind == "client_web" and str(data.get("stage", "")).startswith("map"):
-            log.info("MAP player %s: %s", pid, str(data.get("detail") or "").replace("\n", " | "))
-            return True
-        if kind == "player_connect" and data.get("ucid"):
-            self.ucids[pid] = str(data["ucid"])
-            if data.get("name"):
-                self.pilots[str(data["ucid"])] = str(data["name"])
-            return False
-        if kind == "player_disconnect":
-            self.viewers.pop(pid, None)
-            self.ucids.pop(pid, None)   # only connected players (Rides.waiting_players counts on it)
-            return False
-        if kind == "client_click" and str(data.get("key", "")).startswith(("join:", "leave:", "commit:", "fly:")):
-            if data.get("ucid"):
-                self.ucids[pid] = str(data["ucid"])
-                if data.get("name"):
-                    self.pilots[str(data["ucid"])] = str(data["name"])
-            what, _, gid = str(data["key"]).partition(":")
-            background(self._safe(self._join(pid, what, gid.removeprefix("f:"))))
-            return True
-        if kind == "client_click" and str(data.get("key", "")).startswith("debrief:"):
-            if data.get("ucid"):
-                self.ucids[pid] = str(data["ucid"])
-            background(self._safe(self._debrief(pid, str(data["key"]).partition(":")[2])))
-            return True
-        if kind == "client_click" and str(data.get("key", "")).partition(":")[0] == "history":
-            if data.get("ucid"):
-                self.ucids[pid] = str(data["ucid"])
-            background(self._safe(self._history(pid, str(data["key"]).partition(":")[2])))
-            return True
-        if kind == "client_click" and str(data.get("key", "")).partition(":")[0] == "pilots":
-            if data.get("ucid"):
-                self.ucids[pid] = str(data["ucid"])
-            background(self._safe(self._records(pid, str(data["key"]).partition(":")[2])))
-            return True
-        if kind == "client_click" and str(data.get("key", "")) == "god":
-            if data.get("ucid"):
-                self.ucids[pid] = str(data["ucid"])
-            background(self._safe(self._god(pid)))
-            return True
-        if kind == "client_click" and str(data.get("key", "")).startswith("speed:"):
-            if data.get("ucid") and data.get("name"):
-                self.ucids[pid] = str(data["ucid"])
-                self.pilots[str(data["ucid"])] = str(data["name"])
-            background(self._safe(self._speed(pid, str(data["key"]).partition(":")[2])))
-            return True
-        if kind == "chat_command":
-            words = str(data.get("text") or "").lower().split()
-            if words[:1] == ["map"]:
-                background(self._safe(self._command(pid, words[1:])))
-                return True
-        return False
-
-    async def _hello(self, pid: int) -> None:
-        await self.send(pid, show=False, keep_view=False)
-        await self.reply(pid, "War map ready: Ctrl+Shift+F8 shows or hides it (or type -map)", key="hint")
-
-    async def _command(self, pid: int, rest: list[str]) -> None:
-        known = pid in self.viewers   # said hello since the server started
-        await self.send(pid, show=True, keep_view=False)
-        if not known:   # maybe the server restarted since; maybe no client script: say what it needs
-            await self.reply(pid, "War map sent: Ctrl+Shift+F8 shows or hides it. Nothing showing? It needs the "
-                                  "campaign client script; F10 > Other > Campaign > Status works without it",
-                             key="hint")
-
-    def join(self, player_id: int, what: str, flight_id: str) -> str:
-        """A player takes a seat in a player flight ("join") or gives it up ("leave"). Returns the
-        reply. The seat is theirs (Flight.player_seats); its lead's Commit and their own Fly get
-        them into the jet (campaign/session.py). Once committed, only its Client seats can be joined."""
-        ucid = self.ucids.get(player_id)
-        f = self.st.flights.get(flight_id)
-        sq = self.st.squadrons.get(f.squadron_id) if f else None
-        if ucid is None:
-            return "Can't tell who you are yet: try again in a moment"
-        if f is None or sq is None or sq.side is not self.side or not f.player_preferred:
-            return "That flight isn't one players can fly"
-        if what != "leave" and self.victory is not None and self.victory.over:
-            return "The war is over: no more flights"
-        if what == "leave":
-            seat = seat_of(f, ucid)
-            if seat is None:
-                return f"You aren't in {f.callsign}"
-            if f.spawn is SpawnState.SPAWNED and f.committed:
-                return f"{f.callsign} is in DCS: leave your jet instead"
-            size = f.aircraft
-            leave_seat(f, seat)
-            log.info("MAP player %s (%s) leaves %s-%d%s", player_id, self.pilots.get(ucid, ucid), f.callsign, seat,
-                     f" (back to {f.aircraft} jets)" if f.aircraft < size else "")
-            return f"You've left {f.callsign}" + (f": it's back to {f.aircraft} jets" if f.aircraft < size else "")
-        if seat_of(f, ucid) is not None:
-            return f"You're already {f.callsign}-{seat_of(f, ucid)}"
-        can = self.flyable(player_id)
-        if can is not None and sq.aircraft_type not in can:
-            return f"{f.callsign} flies the {sq.aircraft_type}: your DCS doesn't have the {module_for(sq.aircraft_type)} module"
-        if f.state is not FlightState.PLANNED:
-            return f"{f.callsign} has taken off"
-        free = free_seats(f)
-        if not free:
-            why = grow_block(self.st, f, self.max_flight)
-            if why:
-                return why
-        left = []
-        for other in self.st.flights.values():   # one flight at a time
-            s_ = seat_of(other, ucid)
-            if s_ is not None:
-                leave_seat(other, s_)
-                left.append(other.callsign)
-        added = not free
-        if added:
-            free = [grow(f)]
-        f.player_seats[free[0]] = ucid
-        log.info("MAP player %s (%s) joins %s-%d%s%s", player_id, self.pilots.get(ucid, ucid), f.callsign, free[0],
-                 f" (a jet added: {f.aircraft} now)" if added else "", f" (left {', '.join(left)})" if left else "")
-        if f.committed:
-            nxt = f"Fly opens at {hhmm(f.takeoff_time - FLY_OPEN_S + self.tod_offset)}"
-        elif free[0] == 1:
-            nxt = "You lead it: press Commit once everyone's in (it restarts the mission with your jets)"
-        else:
-            nxt = f"{seat_name(f, 1)} commits once everyone's in"
-        return (f"You're {seat_name(f, free[0])}: {f.mission}, take-off {hhmm(f.takeoff_time + self.tod_offset)} "
-                f"({t_minus(f.takeoff_time - self.st.clock)})" + (f", a {f.aircraft}-ship now" if added else "") +
-                (f". You've left {', '.join(left)}" if left else "") +
-                f". {nxt}")
-
-    async def _join(self, player_id: int, what: str, flight_id: str, show: bool = True) -> None:
-        """A Join, Leave, Commit or Fly click. ``show``: the map opens with the answer (not in the briefing
-        room, which has it on its whiteboard)."""
-        f = self.st.flights.get(flight_id)
-        sq = self.st.squadrons.get(f.squadron_id) if f else None
-        can = self.flyable(player_id)
-        if what in ("commit", "fly") and sq is not None and can is not None and sq.aircraft_type not in can:
-            text = (f"{f.callsign} flies the {sq.aircraft_type}: your DCS doesn't have the "
-                    f"{module_for(sq.aircraft_type)} module. Leave it and join another flight")
-            self._on_board(player_id, text)
-            await self.result(player_id, f"f:{flight_id}", text, ok=False)
-            await self.send(player_id, show=show, keep_view=True)
-            return
-        if what in ("commit", "fly"):
-            if self.session is None:
-                text = "Getting into the jet isn't available on this server"
-            elif what == "commit":
-                text = self.session.commit(player_id, self.ucids.get(player_id), flight_id)
-            else:
-                text = await self.session.fly(player_id, self.ucids.get(player_id), flight_id)
-        else:
-            text = self.join(player_id, what, flight_id)
-            if self.session is not None:
-                await self.session.seats_changed()
-        await self._answer(player_id, what, flight_id, text)
-        # The buttons and seats as they are now; not opened over the cockpit after Fly.
-        await self.send(player_id, show=show and what != "fly", keep_view=True)
-
-    async def _answer(self, player_id: int, what: str, flight_id: str, text: str) -> None:
-        """A Join, Leave, Commit or Fly click's answer: the line under the buttons; Fly's, as the
-        map goes, the ride's strip (the ride took them) or a notice."""
-        ok = text.startswith(ANSWER_OK)
-        self._on_board(player_id, text)
-        if what != "fly":
-            await self.result(player_id, f"f:{flight_id}", text, ok)
-        elif text.startswith(RIDING):
-            await self.reply(player_id, text, msg.Precedence.IMMEDIATE, msg.Station.CREW, key=msg.STRIP)
-        else:
-            await self.reply(player_id, text, msg.Precedence.IMMEDIATE if ok else msg.Precedence.FLASH)
-
-    async def _speed(self, player_id: int, n: str, show: bool = True) -> None:
-        """A time button: the war at that speed (Engine.set_speed announces it to everyone). ``show``: as _join's."""
-        if self.time_control is None or not n.isdigit():
-            return
-        text = self.time_control.set_speed(int(n), who=self.pilots.get(self.ucids.get(player_id, ""), ""))
-        self._on_board(player_id, text)
-        if not text.startswith(("War at", "War back")):
-            await self.result(player_id, "*", text, ok=False, station=msg.Station.SERVER)
-        await self.send(player_id, show=show, keep_view=True)
-
-    async def _safe(self, coro: Awaitable[Any]) -> None:
-        try:
-            await coro
-        except Exception as e:  # noqa: BLE001 - a map that fails must not stop the server
-            log.warning("war map: %s", e)
-
-    async def tick(self) -> None:
-        """Refresh each viewer's map every ``refresh_s`` (hidden maps too: the hotkey shows the latest),
-        every ``live_s`` while it's on their screen, so flights move on it."""
-        if self._sending:
-            return
-        now = self.clock()
-        due = [v for v in self.viewers.values() if now - v.sent >= (self.live_s if self.is_open(v) else self.refresh_s)]
-        if not due:
-            return
-        self._sending = True
-        try:
-            for v in due:
-                await self._safe(self.send(v.player_id, show=False, keep_view=True))
-                v.sent = now   # also after a failure: try again next period, not every tick
-        finally:
-            self._sending = False
+        return war
