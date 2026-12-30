@@ -343,6 +343,16 @@ SAM_RADARS: dict[str, tuple[str, ...]] = {
     "SA-11": ("SA-11 Buk SR 9S18M1", "SA-11 Buk LN 9A310M1"), "SA-10": ("S-300PS 40B6M tr",),
     "Hawk": ("Hawk tr",),
 }
+# Every radar vehicle a site has, those it can't fire without first, then the search radars: a SEAD flight's targets.
+# An SA-8's and an SA-11's launchers have one each too (``radar_types``).
+SITE_RADARS = ("SNR_75V", "snr s-125 tr", "Kub 1S91 str", "S-300PS 40B6M tr", "Hawk tr",
+               "p-19 s-125 sr", "SA-11 Buk SR 9S18M1", "S-300PS 40B6MD sr", "S-300PS 64H6E sr", "Hawk sr", "Hawk cwar")
+
+
+def radar_types(composition: dict[str, int]) -> list[str]:
+    """The DCS types with a radar in a site (however many are left of each), in ``SITE_RADARS``'s order, then launchers with their own."""
+    own = {t for cls in SAM_RADARS.values() for t in cls if t in SAM_LAUNCHERS}
+    return [t for t in SITE_RADARS if t in composition] + sorted(t for t in composition if t in own)
 
 
 def sam_class(composition: dict[str, int]) -> str | None:

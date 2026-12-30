@@ -3161,7 +3161,7 @@ DCS as the host; `uv run python -m tools.awacs_test`. Its mission replaces yours
 4. Fly on. **Listen for:** a threat call by itself inside 25 nm, for you and not for AI flights.
 5. "Magic, (your callsign), picture". 6. Out of the jet for 5 minutes: it leaves SRS's client list.
 
-7. (To do, 2026-12-30) DCS's own AWACS says nothing: no calls but SkyEye's, and its contacts are still on the datalink. 8. (To do) Channel 2 of both the A-10C's UHF radios is the AWACS's frequency.
+7. DCS's own AWACS says nothing: no calls but SkyEye's, and its contacts are still on the datalink. 8. Channel 2 of both the A-10C's UHF radios is the AWACS's frequency.
 
 `SKYEYE` lines in `build/awacs_test.log`; what it heard and said in `build/logs/skyeye.log`.
 

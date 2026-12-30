@@ -200,6 +200,14 @@ class GpsPageTests(unittest.TestCase):
             self.assertIn(p, kb.ground_points(self.f))               # with its elevation asked for
         self.assertIn("6_gps", " ".join(kb.pages(self.f, "FA-18C_hornet")))
 
+    def test_a_sead_pairs_all_go_to_the_radars(self):
+        kb = self.dead()
+        self.f.mission = "SEAD"
+        self.w.state.ground_units["sa6"].composition = {"S_75M_Volhov": 6, "SNR_75V": 1, "p-19 s-125 sr": 1}
+        aims = kb.gps_aims(self.f)
+        self.assertEqual({w for *_, w, _ in aims}, {"radar"})
+        self.assertEqual(len({(p.x, p.y) for *_, p in aims}), 2)
+
     def test_a_strike_aims_every_station_at_its_target(self):
         self.f.loadout = self.DEAD
         kb = kneeboard.Kneeboard(self.ctx)

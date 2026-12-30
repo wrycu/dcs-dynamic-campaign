@@ -311,10 +311,26 @@ class ScreenTests(unittest.TestCase):
         exact = ["  9x T-72B tank", "  3x Ural truck"]
         self.assertEqual(shown("BAI", "CAS", "tanks", here), ["Target: enemy armour near East Town"] + units)
         self.assertEqual(shown("CAS", "CAS", "east_town", here), ["Target: enemy forces at East Town"] + units)   # not the SAM
-        self.assertEqual(shown("DEAD", "DEAD", "sam", Pos(0, 20 * K), site="sam")[1:], ["  3 or 4 launchers", "  Radar active"])
+        self.assertEqual(shown("DEAD", "DEAD", "sam", Pos(0, 20 * K), site="sam")[1:], ["  SA-6 radar", "  3 or 4 launchers", "  Radar active"])
         self.assertEqual(shown("BAI", "CAS", "tanks", here, god=True)[1:], exact)      # god view: the truth
         self.assertEqual(shown("DEAD", "DEAD", "sam", Pos(0, 20 * K), god=True, site="sam")[1:],
                          ["  4x SA-6 launcher", "  1x SA-6 radar"])
+        # A SEAD flight's targets are the radars.
+        at = Pos(0, 20 * K)
+        self.assertEqual(shown("SEAD", "SEAD", "sam", at, site="sam")[1:], ["  SA-6 radar", "  Radar active"])
+        self.assertEqual(shown("SEAD", "SEAD", "sam", at, god=True, site="sam")[1:], ["  1x SA-6 radar", "  Radar active"])
+        sam = w.state.ground_units["sam"]
+        was, sam.composition = sam.composition, {"S_75M_Volhov": 6, "SNR_75V": 1, "p-19 s-125 sr": 1}
+        self.assertEqual(shown("SEAD", "SEAD", "sam", at, site="sam")[1:], ["  SA-2 tracking radar", "  P-19 search radar", "  Radar active"])
+        sam.composition = {"SA-11 Buk LN 9A310M1": 4, "SA-11 Buk SR 9S18M1": 1}
+        self.assertEqual(shown("SEAD", "SEAD", "sam", at, site="sam")[1:3], ["  SA-11 search radar", "  Radar on each launcher"])
+        sam.composition, sam.full_composition = was, dict(was)
+        seen = Intel(w.state, w.theater)
+        seen.strike(Side.BLUE, "sam", "ford", "FORD")
+        sam.composition = {"Kub 2P25 ln": 4, "Kub 1S91 str": 0}
+        got = shown("SEAD", "SEAD", "sam", at, seen, site="sam")     # its result unknown: not given away
+        self.assertEqual(got[1:3], ["  SA-6 radar", "  Radar active"])
+        sam.composition = was
         self.assertIn("SA-6 site", shown("SEAD", "SEAD", "tanks", Pos(0, 18 * K), radius_m=5 * K)[0])
         self.assertIn("no SAM site known", shown("SEAD", "SEAD", "tanks", Pos(0, 90 * K), radius_m=5 * K)[0])
         self.assertEqual(shown("CAP", "ORBIT", "front", here), ["Target: none on the ground"])

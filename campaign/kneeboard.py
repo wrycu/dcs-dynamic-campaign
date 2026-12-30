@@ -36,7 +36,7 @@ from . import comms, geo, navaids, payloads
 from .geography import Geography, Ring
 from .model import CampaignState, Flight, FlightState, GroundRole, ObjectiveType, Pos, Side, Theater, Waypoint
 from .catalog import RECEIVER_KIND
-from .combat import SAM_LAUNCHERS, SAM_RADARS, sam_class
+from .combat import SAM_LAUNCHERS, SAM_RADARS, radar_types, sam_class
 from .front_ad import low_places, low_text
 from .ground_spawn import build_ground_spawn
 from .navaids import Airfield
@@ -550,8 +550,8 @@ class Kneeboard:
         """A player Hornet's JSOWs and JDAMs: (jet, station, aim, where) for each station carrying one. A
         mission can't preload their pre-planned targets (DCS 2.9.31: nothing fills the editor's
         ``dataCartridge.PP``, the cartridge's GPS waypoints only go to the jet's waypoints), so the
-        pilot types them in from this page. A SEAD or DEAD flight's stations go one to each of the
-        site's radars and launchers where they stand in DCS (ground_spawn), the radars first; any
+        pilot types them in from this page. A SEAD flight's stations go one to each of the site's
+        radars where they stand in DCS (ground_spawn), a DEAD flight's to its radars, then its launchers; any
         other attack's all go to its target. Jet 2 carries on down the list where jet 1 stops (an SA-6's
         radar and 4 launchers take 5 of a pair's 8 JSOWs, then the radar and launchers again)."""
         sq = self.c.state.squadrons.get(f.squadron_id)
@@ -574,7 +574,10 @@ class Kneeboard:
         if site is not None:
             radars = set(SAM_RADARS.get(sam_class(site.composition) or "", ()))
             units = build_ground_spawn(site).data["group"]["units"]
-            for kind, word in ((radars, "radar"), (set(SAM_LAUNCHERS), "launcher")):
+            kinds = ((radars, "radar"), (set(SAM_LAUNCHERS), "launcher"))
+            if f.mission == "SEAD":
+                kinds = tuple(({t}, "radar") for t in radar_types(site.composition))
+            for kind, word in kinds:
                 aims += [(word, Pos(u["x"], u["y"])) for u in units if u["type"] in kind]
         if not aims:
             aims = [(what or f.mission, pos)]

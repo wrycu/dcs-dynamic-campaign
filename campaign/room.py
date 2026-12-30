@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, Any
 
 from .bridge import BridgeError
 from .bubble import strength
+from .combat import SAM_LAUNCHERS, radar_types
 from .flight_spawn import ATTACK_RADIUS_M
 from .geography import Geography, load_geography
 from .kneeboard import runway_in_use, short_type, weather_lines
@@ -882,6 +883,8 @@ UNIT_NAME = {
     "5p73 s-125 ln": "SA-3 launcher", "snr s-125 tr": "SA-3 tracking radar", "p-19 s-125 sr": "P-19 search radar",
     "Kub 2P25 ln": "SA-6 launcher", "Kub 1S91 str": "SA-6 radar", "SA-11 Buk LN 9A310M1": "SA-11 launcher",
     "SA-11 Buk SR 9S18M1": "SA-11 search radar", "SA-11 Buk CC 9S470M1": "SA-11 command post",
+    "S-300PS 40B6M tr": "SA-10 tracking radar", "S-300PS 40B6MD sr": "SA-10 low-level search radar", "S-300PS 64H6E sr": "SA-10 search radar",
+    "Hawk tr": "Hawk tracking radar", "Hawk sr": "Hawk search radar", "Hawk cwar": "Hawk low-level search radar",
     "1L13 EWR": "1L13 early warning radar", "Infantry AK": "infantry", "Paratrooper AKS-74": "infantry",
     "Soldier RPG": "infantry (RPG)",
 }
@@ -921,18 +924,32 @@ def _units(pic: Picture, units: list[Any], add: Any) -> None:
             add(ln, "  ")
 
 
-def _site(pic: Picture, u: Any, add: Any) -> None:
-    """A SAM site, as the war map tells it: roughly how many launchers, whether its radar's up."""
+def _radars(pic: Picture, u: Any) -> list[str]:
+    """Which radars a SAM site has: in god view how many are left, else the types."""
+    b = pic.believed(u.id)
+    there = u.composition if b is None else u.full_composition or {}      # not what's really left
+    out = []
+    for t in radar_types(there):
+        if there[t] > 0:
+            name = "radar on each launcher" if t in SAM_LAUNCHERS else UNIT_NAME.get(t, t)
+            out.append(f"{there[t]}x {name}" if pic.god and t not in SAM_LAUNCHERS else name[0].upper() + name[1:])
+    return out
+
+
+def _site(pic: Picture, u: Any, add: Any, sead: bool = False) -> None:
+    """A SAM site, as well as the war map tells it: which radars it has, roughly how many launchers, whether its radar's up.
+    For a SEAD flight without the launchers: the radars are what it's there to shoot at."""
     _, _, up, weapons, n, modelled = pic.site_state(u)
-    if pic.god or not modelled:
+    if not modelled or (pic.god and not sead):
         _units(pic, [u], add)
         return
     if n == 0:
-        add("Believed destroyed", "  ")
+        add("Destroyed" if pic.god else "Believed destroyed", "  ")
     else:
-        add(f"{few(weapons).capitalize()} launchers", "  ")
+        for line in _radars(pic, u) + ([] if sead else [f"{few(weapons).capitalize()} launchers"]):
+            add(line, "  ")
         if n < 0.75 * (u.full or strength(u)):
-            add("Reported damaged", "  ")
+            add("Damaged" if pic.god else "Reported damaged", "  ")
         add("Radar active" if up else "Radar down", "  ")
     for ln in pic.bda_lines(u.id):
         add(ln, "  ")
@@ -961,7 +978,7 @@ def _target(pic: Picture, f: Any, add: Any) -> None:
         for u in sites[:2]:
             near = pic.near(u.pos)
             add(f"Target: {sam_name(u, whole=True)} site" + (f" near {near}" if near else ""))
-            _site(pic, u, add)
+            _site(pic, u, add, sead=f.mission == "SEAD")
         return
     if target is not None:
         near = pic.near(target.pos)

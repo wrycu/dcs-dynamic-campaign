@@ -21,12 +21,12 @@ flak at the front (8), a battle that reacts to the players (68). Suggested next:
 - Between flights: squadron life (34). On the radio: SRS (66), perhaps with the JTAC's voice.
 
 **Asked for, not started**
-- SEAD flights list the site's radars, not its launchers (71).
 - A JTAC on diverts, on a frequency of their own, with OPS handing the flight over to them (67; the user, 2026-12-30).
 
 **Built, to be seen in DCS**
-- DCS's own AWACS keeps quiet while SkyEye is its voice (72; 2026-12-30): `tools/awacs_test.py`; its datalink should stay.
-- The A-10C II's channels, now written as the Mission Editor does (72; 2026-12-30): channel 2 should be the AWACS's frequency.
+- SEAD flights list the site's radars, not its launchers, and DEAD flights both (71; 2026-12-30), in the briefing room and on the Hornet's GPS weapons page.
+- DCS's own AWACS keeps quiet while SkyEye is its voice (72): confirmed in DCS 2026-12-30, its datalink too.
+- The A-10C II's channels, written as the Mission Editor does (72): confirmed in DCS 2026-12-30.
 - GROUND's way out to the runway, as text (66): confirmed in DCS 2026-12-29. Its voice over SRS: heard in DCS. Listening: understood the user's voice in DCS (2026-12-29; not yet with several players). The way home on the radio too: confirmed 2026-12-30.
 - SkyEye as our AWACS's voice (72): confirmed in DCS 2026-12-30 (`tools/awacs_test.py`). Left: terrain that hides low flyers, put off by the user the same day.
 - Diverts by voice (24, 66): confirmed in DCS 2026-12-30 (`tools/divert_test.py`).
@@ -2108,14 +2108,14 @@ dropped by the user (41), then asked for after all (2026-12-28).
 
 ## 71. SEAD flights list the radars (asked for 2026-12-29)
 
-A SEAD flight's target should list the site's radars, not its launchers: the radars are what it's there to shoot at. Not started.
+A SEAD flight's target lists the site's radars, not its launchers: the radars are what it's there to shoot at. **Built 2026-12-30, to be seen in DCS:**
 
-- **Where:** the briefing room's Your flight tab says "A few launchers" for SEAD and DEAD alike (`_site` in campaign/room.py). Check the other
-  places a SEAD flight reads its target: the war map's site details (`site_state` in campaign/warmap.py) and the kneeboard's target
-  page, which has the radars first and then the launchers (campaign/kneeboard.py).
-- **What's there to use:** `SAM_RADARS` (campaign/combat.py) has the radar types. As with the launchers, only what the side believes, roughly;
-  god view has the truth. "Radar active" / "Radar down" stays.
-- **To decide:** which radars to name (search, track), and whether DEAD, whose target is the whole site, lists both.
+- **The briefing room's Your flight tab** (`_site` in campaign/room.py): each radar by name, the tracking radar first ("SA-2 tracking radar", "P-19 search radar"), then
+  "Radar active" or "Radar down". An SA-8's and SA-11's launchers have their own: "Radar on each launcher". As with the launchers, only what the side believes; god view
+  has the truth.
+- **The kneeboard's GPS weapons page** (Hornet with JSOWs or JDAMs): a SEAD flight's go to the radars only.
+- **DEAD,** whose target is the whole site, lists both: the radars, then roughly how many launchers (the user, 2026-12-30). Its GPS weapons page had both already.
+- **As before:** the war map's site details, which aren't any one flight's.
 
 ## 72. SkyEye as our AWACS (asked for 2026-12-29)
 
@@ -2133,10 +2133,10 @@ Left: terrain hides nothing (low flyers should be; put off by the user, 2026-12-
 First try in DCS (2026-12-30): SkyEye never started. An AWACS put in DCS near its own airfield was taken for one going home (`_track_route`, `campaign/air.py`), so none
 was on station; that went for anything with an orbit. Fixed, and confirmed the same day. From the same test, for later:
 - **DCS's own AWACS talked too,** on the same frequency. Now DCS's AI option "Silence" (7) is on for every AWACS of blue's in DCS while SkyEye runs, and off when it
-  doesn't (`SkyEye._hush`). To be seen: that it does silence an AWACS, and that the datalink stays. If not: its group on another frequency than SkyEye's.
+  doesn't (`SkyEye._hush`). Confirmed in DCS 2026-12-30, with the datalink still there.
 - **The channels in the jet (A-10C II) weren't the plan's frequencies** (channel 2, the AWACS's). The mission file had them right. One thing in it differed from
   what the Mission Editor writes: the ARC-210 had names for our 5 channels of 25, the ARC-164 had some and should have none. Now as the editor's (2026-12-30), for every
-  jet; that this was the cause is a guess, to be seen in DCS. If not: does the ARC-210 fall back on its own presets (channel 2: 124.000)?
+  jet; confirmed in DCS the same day.
 
 ## Minor improvements
 
