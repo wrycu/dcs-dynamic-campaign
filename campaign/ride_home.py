@@ -119,7 +119,11 @@ class RidesHome:
         """Its player's ride sets off to meet it at ``pos``, its stand. False: there's none for them."""
         roster = self.e.roster
         pid = next((p for p, u in roster.ucids.items() if ucid and u == ucid), None) if roster is not None else None
-        if pid is None or unit in self.homes or not self.can(pid):
+        if unit in self.homes:
+            return False
+        if pid is None or not self.can(pid):
+            log.info("RIDE HOME %s: none: %s", unit, "its player isn't on the server" if pid is None else
+                     f"player {pid} can't have one (client script, [server] ride_to_jet, or no room in this mission)")
             return False
         ride = Ride("", f"Ride home {unit}", key=f"{KEY}{unit}", label=f"{unit}'s ride back", boarding=False)
         h = Home(RideJet(0, unit, None, kind, pos, heading), dcs_group, pid, ucid, airbase, side, ride)

@@ -247,6 +247,13 @@ class Roster:
 
     # ----- events from the Hooks (``player`` messages) -----
 
+    def _is(self, pid: int, ucid: str) -> None:
+        """Player ``pid`` is ``ucid``, and nobody else is: a dedicated server is a player too, with the account it's logged in with, which can
+        be one of its players' (2026-12-31: the ride back was looked up for the server)."""
+        for other in [p for p, u in self.ucids.items() if u == ucid and p != pid]:
+            del self.ucids[other]
+        self.ucids[pid] = ucid
+
     def on_player(self, data: dict[str, Any], background: Callable[[Awaitable[Any]], None]) -> bool:
         """Who's here, and the clicks in the campaign's windows; True if it was one of those."""
         kind = data.get("kind")
@@ -265,7 +272,7 @@ class Roster:
             log.info("DEBRIEF player %s: %s", pid, data.get("detail"))
             return True
         if kind == "player_connect" and data.get("ucid"):
-            self.ucids[pid] = str(data["ucid"])
+            self._is(pid, str(data["ucid"]))
             if data.get("name"):
                 self.pilots[str(data["ucid"])] = str(data["name"])
             return False
@@ -286,7 +293,7 @@ class Roster:
     def known(self, pid: int, data: dict[str, Any]) -> None:
         """Who a click is from."""
         if data.get("ucid"):
-            self.ucids[pid] = str(data["ucid"])
+            self._is(pid, str(data["ucid"]))
             if data.get("name"):
                 self.pilots[str(data["ucid"])] = str(data["name"])
 

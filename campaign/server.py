@@ -44,6 +44,7 @@ from .air_bubble import AIRBORNE, MAX_STEP_S, AirBubble
 from .seats import FLY_OPEN_S, LATE_S
 from .bridge import Bridge, BridgeError, Connection
 from .bubble import NM, attack_targets, strength
+from .darkroom import HOST_ID
 from .debrief import DEBRIEF_VERSION, Debriefs
 from .diverts import Desk, Diverts
 from .history import History
@@ -650,6 +651,9 @@ class Engine:
         for p in found:
             if not isinstance(p, dict) or not isinstance(p.get("id"), int) or not p.get("ucid"):
                 continue
+            if p["id"] == HOST_ID and (not p.get("side") and p.get("script") is None
+                                       or any(q.get("ucid") == p["ucid"] for q in found if isinstance(q, dict) and q is not p)):
+                continue   # a dedicated server itself: nobody's there, and its account can be a player's
             who = {"player_id": p["id"], "ucid": p["ucid"], "name": p.get("name")}
             if self.roster is not None and self.roster.ucids.get(p["id"]) != p["ucid"]:
                 self.on_player({"kind": "player_connect", **who})

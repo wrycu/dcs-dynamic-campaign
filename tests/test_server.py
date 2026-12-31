@@ -308,13 +308,21 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         up = {"hooks"}
         e.bridge = SimpleNamespace(connected=lambda src: str(getattr(src, "value", src)) in up)
         await e.recall_players()                 # the Hooks first: no mission yet, so slots mean nothing
-        self.assertEqual((e.roster.ucids, e.roster.pilots["abc"]), ({1: "srv", 7: "abc"}, "Viper"))
+        self.assertEqual((e.roster.ucids, e.roster.pilots["abc"]), ({7: "abc"}, "Viper"))      # not the dedicated server itself
         self.assertEqual((sorted(e.roster.viewers), e.session.rides.hellos), ([7], {7: 56}))
         self.assertEqual((e.session.rides.slot_of, e.told_players), ({}, False))
         up.add("mission")
         e.session.room.slot = "44"
         await e.recall_players()
         self.assertEqual((e.session.rides.slot_of, e.session.room.inside, e.told_players), ({7: "44"}, {7}, True))
+        # 2026-12-31: the server's logged in with the account of one of its players, client script and all
+        players[0].update(ucid="abc", script=57)
+        await e.recall_players()
+        self.assertEqual(e.roster.ucids, {7: "abc"})
+        # a player who hosts from DCS, not in a slot yet
+        players[:] = [{"id": 1, "ucid": "host", "name": "Host", "side": 0, "slot": "", "script": 57}]
+        await e.recall_players()
+        self.assertEqual(e.roster.ucids, {7: "abc", 1: "host"})
         await asyncio.gather(*e.tasks, return_exceptions=True)
 
     async def test_a_big_message_to_a_player_goes_in_pieces(self):

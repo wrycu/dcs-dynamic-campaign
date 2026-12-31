@@ -24,6 +24,14 @@ class Hooks:
 
 
 class RosterTests(unittest.IsolatedAsyncioTestCase):
+    def test_an_account_is_one_player(self):
+        """2026-12-31: a dedicated server, player 1, with the account of the player on it."""
+        for pid in (1, 2):
+            self.map.on_player({"kind": "player_connect", "player_id": pid, "ucid": "abc", "name": "Tex"}, self.bg)
+        self.assertEqual(self.map.ucids, {2: "abc"})
+        self.map.on_player({"kind": "player_disconnect", "player_id": 1}, self.bg)
+        self.assertEqual(self.map.ucids, {2: "abc"})
+
     def setUp(self):
         self.w = World()
         self.hooks = Hooks()
