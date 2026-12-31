@@ -50,6 +50,7 @@ from .history import History
 from .pilots import PilotRecords
 from .flight_spawn import Takeoff
 from .ghosts import Ghosts
+from .parts import PARTS_VERSION, parts
 from .parking import FIGHTER_SPOTS, Size, Stand, pick_together, size_from, stands_from, usable_spots
 from .messages import Message, Messenger, Precedence, Station
 from .model import CampaignState, Flight, FlightState, GroundRole, GroundUnit, Pos, Side, SpawnState, Squadron, Theater
@@ -410,6 +411,15 @@ class Engine:
         return await self.bridge.call(Src.MISSION, op, data, timeout=timeout)
 
     async def hooks_call(self, op: str, data: dict[str, Any]) -> Any:
+        if op == "client_rpc":   # a big one in pieces (campaign/parts.py)
+            v = self.roster.viewers.get(data.get("player_id")) if self.roster is not None else None
+            cut = parts(data) if v is not None and int(v.version or 0) >= PARTS_VERSION else [data]
+            if len(cut) > 1:
+                await asyncio.gather(*(self._hooks(op, d) for d in cut))
+                return None
+        return await self._hooks(op, data)
+
+    async def _hooks(self, op: str, data: dict[str, Any]) -> Any:
         if self._hooks_call:
             return await self._hooks_call(op, data)
         if self.bridge is None:

@@ -212,7 +212,7 @@ bearing and range from the player to each. Use `build/campaign-smoke.miz`;
 ## The briefing room
 
 The campaign is played from it: there's no other way to see the war, join a flight, commit or fly. (The war map window it replaced, Ctrl+Shift+F8, was
-removed on 2026-12-30.) Players need the client script (`lua/client/campaign_client.lua`, version 56) as well as the mod.
+removed on 2026-12-30.) Players need the client script (`lua/client/campaign_client.lua`, version 57) as well as the mod.
 
 A 3D room in DCS with the war on its screen (item 41, `campaign/room.py`): the map (who holds what, the front, water, roads,
 airbases) with units, flights and air defence moving on it, as your side believes them, and on the whiteboard left of it your

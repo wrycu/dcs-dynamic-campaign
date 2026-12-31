@@ -26,6 +26,7 @@ import hashlib
 import json
 import logging
 import math
+import time
 import textwrap
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -52,7 +53,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("campaign")
 
-ROOM_VERSION = 44            # the client script that has the briefing room
+ROOM_VERSION = 57            # the client script that has the briefing room, its map in pieces (campaign/parts.py)
+MAP_WAIT_S = 10.0            # for a player's PC to say it has the map, before they go in: it's only read as the room loads
 LIVE_S, AWAY_S = 3.0, 30.0   # real seconds between updates for a player in the room (the war moves once per telemetry, every 3 s), and for the others,
                              # who could walk in from the slot list
 ROOM_TYPE = "VNAO_Ready_Room"
@@ -1173,6 +1175,7 @@ class BriefingRoom:
         self.view: View | None = None
         self.geography: Geography | None = None
         self.sent_static: dict[int, str] = {}   # player -> what their static files hold
+        self.has_map: set[int] = set()          # the players whose PC said it has the last one sent
         self.sent_live: dict[int, float] = {}
         self.answers: dict[int, tuple[str, float]] = {}   # player -> their last click's answer, and until when
         self.waiting: set[int] = set()      # joined blue before the mission's slots were known
@@ -1277,7 +1280,9 @@ class BriefingRoom:
             self.open.pop(pid, None)
         elif kind == "client_web" and data.get("stage") == "room":
             log.info("ROOM player %s: %s", pid, data.get("detail"))
-            if data.get("detail") == "joined":
+            if data.get("detail") == "map":
+                self.has_map.add(pid)
+            elif data.get("detail") == "joined":
                 if self.slot is None:
                     self.waiting.add(pid)
                 else:
@@ -1489,6 +1494,9 @@ class BriefingRoom:
             await roster.reply(pid, "Park and shut down first: the Humvee takes you from there" if home else "Leave your jet first")
             return
         await self.send(pid)   # what the screen loads with
+        await self.map_there(pid)
+        if pid in self.inside:   # meanwhile, from the slot list
+            return
         try:
             if not await self.sit(pid, self.slot):     # the first seat: a chair facing the screen (room_install)
                 await roster.reply(pid, "DCS didn't let you into the briefing room: pick blue first, or take its slot there")
@@ -1497,6 +1505,16 @@ class BriefingRoom:
             log.warning("ROOM moving player %s in failed: %s", pid, e)
             return
         await self.measure()
+
+    async def map_there(self, pid: int) -> None:
+        """Wait until the player's PC has the map. If it doesn't come they go in all the same, and it's sent again."""
+        until = time.monotonic() + MAP_WAIT_S
+        while pid not in self.has_map and time.monotonic() < until:
+            await asyncio.sleep(0.1)
+        if pid not in self.has_map:
+            log.warning("ROOM player %s's PC hasn't said it has the map after %.0f s: their screen may be empty or old. "
+                        "Sending it again, for the next time they go in", pid, MAP_WAIT_S)
+            self.sent_static.pop(pid, None)
 
     async def slot_of(self, pid: int) -> str:
         """The player's slot as DCS has it now: the rides' own note can be the last mission's."""
@@ -1604,6 +1622,7 @@ class BriefingRoom:
                 self.names = [z["names"] for z in self.drawn[1]["zooms"]]
             out["static"] = self.drawn[1]
             self.sent_static[pid] = key
+            self.has_map.discard(pid)
         roster = self.e.roster
         tab = self.tab.get(pid, TABS[0])
         if tab == "news" and pid in self.inside and roster.messages is not None:

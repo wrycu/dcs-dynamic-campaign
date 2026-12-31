@@ -182,11 +182,12 @@ class ClientScriptTests(unittest.TestCase):
         from campaign.debrief import DEBRIEF_VERSION
         version = int(re.search(r"^local VERSION = (\d+)$", lua, re.M).group(1))
         from campaign.darkroom import CLIENT_VERSION as PHOTO_VERSION
-        self.assertEqual(version, DEBRIEF_VERSION)      # the latest: no war map window
-        self.assertGreater(version, ROOM_VERSION)
+        from campaign.parts import PARTS_VERSION
+        self.assertEqual((ROOM_VERSION, PARTS_VERSION), (version, version))   # the latest: the room's map in pieces
+        self.assertGreaterEqual(version, DEBRIEF_VERSION)
         self.assertLessEqual(PHOTO_VERSION, version)    # the darkroom's photos (item 50)
         self.assertGreaterEqual(version, MESSAGES_VERSION)
-        for method in ("campaignNotice", "campaignStrip", "campaignDebrief", "campaignWindow", "campaignRoom"):
+        for method in ("campaignNotice", "campaignStrip", "campaignDebrief", "campaignWindow", "campaignRoom", "campaignPart"):
             self.assertIn(f"function RPC.method.{method}(", lua)
         self.assertNotIn("campaignMap", lua)
         self.assertNotIn("GUIMapView", lua)

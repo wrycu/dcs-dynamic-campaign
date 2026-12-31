@@ -38,7 +38,9 @@ RPC methods (server -> this client):
                         targets with DCS's free camera and its own screenshot; see photo_tick
   campaignRoom(m)       version 44 (item 41, the briefing room): what the room's screen shows, written to the
                         files it reads (campaign/room.py; see room below). Version 45: on joining blue, the
-                        server's asked for a place in the room
+                        server's asked for a place in the room. Version 57: says when it has the map
+  campaignPart(p)       version 57: a piece of a message too big for DCS's RPC (campaign/parts.py), p = { id, part,
+                        parts, method, text }: once all are here, the method's called with the arguments in the text
 This client -> server:
   campaignClientHello(version, modules)   on each mission load, so the server knows the script is here;
                         modules (version 31): this PC's Mods/aircraft folders, comma separated.
@@ -53,7 +55,7 @@ network (DCS can't send RPC to itself).
 Lua 5.1 (DCS).
 ]]
 
-local VERSION = 56
+local VERSION = 57
 
 local function log_info(msg) log.write("CAMPAIGN-CLIENT", log.INFO, msg) end
 local function log_error(msg) log.write("CAMPAIGN-CLIENT", log.ERROR, msg) end
@@ -1750,12 +1752,32 @@ end
       if not lfs.attributes(DIR .. "campaign_room_page.lua") then
         error("the ready room mod isn't set up here (tools/room_install.py)")
       end
-      if m.static then save("campaign_room_static.lua", "CAMPAIGN_ROOM_STATIC", m.static) end
+      if m.static then
+        save("campaign_room_static.lua", "CAMPAIGN_ROOM_STATIC", m.static)
+        event("map")   -- the server lets the player in once it's here
+      end
       if m.live then save("campaign_room_live.lua", "CAMPAIGN_ROOM_LIVE", m.live) end
     end)
     err = not ok and tostring(err) or nil
     if err and err ~= failed then log_error("room: " .. err); event(err) end   -- once
     failed = err
+  end
+
+  -- A piece of a big message, in any order. A message that never gets complete goes once newer ones have come.
+  local coming = {}
+  function RPC.method.campaignPart(sender_id, p)
+    if not from_server(sender_id) or type(p) ~= "table" then return end
+    local id, part, parts, method = tonumber(p.id), tonumber(p.part), tonumber(p.parts), tostring(p.method)
+    if not id or not part or not parts or parts > 1000 or method == "campaignPart" then return end
+    local m = coming[id] or { have = 0 }
+    coming[id] = m
+    if not m[part] then m[part], m.have = tostring(p.text or ""), m.have + 1 end
+    if m.have < parts then return end
+    coming[id] = nil
+    for old in pairs(coming) do if old < id - 20 then coming[old] = nil end end
+    local ok, args = pcall(net.json2lua, table.concat(m, "", 1, parts))
+    if not ok or type(args) ~= "table" then log_error(method .. ": can't read its " .. parts .. " pieces: " .. tostring(args)); return end
+    if RPC.method[method] then RPC.method[method](sender_id, unpack(args)) end
   end
 
   -- A click on the room's whiteboard: its Lua leaves the line's key in a file (campaign_room_device.lua).

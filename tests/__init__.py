@@ -34,3 +34,9 @@ def over_the_network(op, data):
                 look(x, f"{where}[{i}]")
     if op == "client_rpc":
         look(data.get("args"), data["method"])
+
+
+# No player's PC answers here that it has the briefing room's map: don't wait for it.
+from campaign import room as _room
+
+_room.MAP_WAIT_S = 0.0

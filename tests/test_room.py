@@ -1,4 +1,5 @@
 import asyncio
+import json
 import math
 import re
 import shutil
@@ -6,18 +7,19 @@ import struct
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 from types import SimpleNamespace
 
 from campaign import payloads, room, seats
 from campaign.geography import Geography, WaterGrid
 from campaign.intel import Intel
-from campaign.debrief import DEBRIEF_VERSION
 from campaign.messages import Message, Precedence, Station
 from campaign.model import Battle, FlightState, GroundRole, Pos, Side, Squadron, Waypoint
 from campaign.room import BriefingRoom, View, choose_view, clip, dots, live_picture, static_picture
 from campaign.settings import server_config
 from campaign.picture import NM, Picture, territory
+from campaign.parts import parts
 from tests import over_the_network
 from tests.test_session import FakeEngine
 from tests.test_picture import World
@@ -820,6 +822,28 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         self.r.on_player({"kind": "player_slot", "player_id": 7, "slot": "12"})
         self.assertEqual(self.r.inside, set())
 
+    async def test_in_once_their_pc_has_the_map(self):
+        """2026-12-31, a remote player: the map never came, the room loaded without it, and nothing said so."""
+        with mock.patch.object(room, "MAP_WAIT_S", 5.0):
+            going = asyncio.ensure_future(self.r.enter(7))
+            await asyncio.sleep(0.15)
+            self.assertIn("static", self.e.rpcs()[0])
+            self.assertNotIn("force_slot", [op for _, op, _ in self.e.calls])
+            self.r.on_player({"kind": "client_web", "player_id": 7, "stage": "room", "detail": "map"})
+            await asyncio.wait_for(going, 2)
+        self.assertIn("force_slot", [op for _, op, _ in self.e.calls])
+        await self.r.send(7)
+        self.assertNotIn("static", self.e.rpcs()[-1])
+        # one whose PC doesn't say: in all the same, logged, and the map sent again
+        self.r.has_map.clear()
+        self.r.inside.clear()
+        self.e.players = []
+        with self.assertLogs("campaign", "WARNING") as logs:
+            await self.r.enter(7)
+        self.assertIn("hasn't said it has the map", "".join(logs.output))
+        await self.r.send(7)
+        self.assertIn("static", self.e.rpcs()[-1])
+
     async def test_a_click_on_the_board(self):
         w = self.e.w
         f = w.flight("uzi", "blue_sq", FlightState.PLANNED, takeoff=w.state.clock + 3600, player=True)
@@ -945,7 +969,7 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         roster.debriefs = SimpleNamespace(page=lambda *a: {"title": "filed"}, waiting=lambda ucid: [1, 2],
                                           form=lambda ucid: {"id": "x"})
         roster.session, self.e.session.room = self.e.session, self.r
-        self.hello(DEBRIEF_VERSION)
+        self.hello(room.ROOM_VERSION)
         self.r.on_player({"kind": "player_slot", "player_id": 7, "slot": "44"})
 
         async def click(key):
@@ -1283,7 +1307,8 @@ def run_screen(message, client=ROOT / "lua/client/campaign_client.lua"):
         for name in room_install.OURS:
             shutil.copy(ROOT / "lua/room" / name, scripts)
         msg = Path(tmp) / "message.lua"
-        msg.write_text("return " + lua_value(message))
+        cut = [d["args"][0] for d in parts({"player_id": 7, "method": "campaignRoom", "args": [message]}) if d["method"] == "campaignPart"]
+        msg.write_text("return " + lua_value(message) + ", " + lua_value({"json": json.dumps([message], separators=(",", ":")), "cut": cut[::-1]}))
         r = subprocess.run([LUAJIT, str(ROOT / "tests/lua/test_room.lua"), tmp, str(msg), str(client)],
                            capture_output=True, text=True, timeout=30)
         if r.returncode:

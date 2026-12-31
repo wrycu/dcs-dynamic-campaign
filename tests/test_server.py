@@ -1,4 +1,5 @@
 import asyncio
+import json
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -315,6 +316,27 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         await e.recall_players()
         self.assertEqual((e.session.rides.slot_of, e.session.room.inside, e.told_players), ({7: "44"}, {7}, True))
         await asyncio.gather(*e.tasks, return_exceptions=True)
+
+    async def test_a_big_message_to_a_player_goes_in_pieces(self):
+        from campaign.parts import PART, PARTS_VERSION
+        from campaign.roster import Viewer
+        sent = []
+
+        async def hooks_call(op, data):
+            sent.append((op, data))
+            return {}
+        e = Engine(settings(), load_scenario("southern_syria"), mission_call=FakeMission().call, hooks_call=hooks_call)
+        e.roster.viewers = {7: Viewer(7, version=PARTS_VERSION), 8: Viewer(8, version=PARTS_VERSION - 1)}
+        big = {"map": 'a "quoted" \\ \u00e9\n' * PART}
+        for pid, args in ((7, [{"live": 1}]), (8, [big]), (7, [big])):
+            await e.hooks_call("client_rpc", {"player_id": pid, "method": "campaignRoom", "args": args})
+        self.assertEqual([d["method"] for _, d in sent[:2]], ["campaignRoom"] * 2)      # small; and a script that can't
+        cut = [d["args"][0] for _, d in sent[2:]]
+        self.assertEqual({(d["player_id"], d["method"]) for _, d in sent[2:]}, {(7, "campaignPart")})
+        self.assertEqual([(p["part"], p["parts"], p["method"]) for p in cut], [(i, len(cut), "campaignRoom") for i in range(1, len(cut) + 1)])
+        self.assertLessEqual(max(len(p["text"]) for p in cut), PART)
+        self.assertEqual(len({p["id"] for p in cut}), 1)
+        self.assertEqual(json.loads("".join(p["text"] for p in cut)), [big])
 
     async def test_a_crash_under_players_gets_a_mission_with_their_jets(self):
         e = self.make()

@@ -26,7 +26,7 @@ class RideHomeTests(tr.unittest.IsolatedAsyncioTestCase):
         p = mock.patch.multiple(rh, SETTLE_S=0.01, ROOM_S=0.0, POS_S=0.001, SPAWN_WAIT_S=0.0, CLEAR_S=0.0, FETCH_WAIT_S=0.0, OUT_WAIT_S=0.0)
         p.start()
         self.addCleanup(p.stop)
-        self.e.roster.viewers[1] = Viewer(1, version=49)
+        self.e.roster.viewers[1] = Viewer(1, version=57)
         self.e.roster.ucids[1] = "abc"
         self.s.rides.hellos[1] = 49
         self.s.room.slot = "4"
@@ -245,7 +245,9 @@ class RideHomeTests(tr.unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.homes.homes, self.s.rides.rides), ({}, {}))
 
     async def test_an_older_client_script_leaves_the_jet_first(self):
-        self.e.roster.viewers[1].version = 48
+        p = mock.patch.object(rh, "IN_JET_VERSION", 58)   # every script with the room is newer than the real one
+        p.start()
+        self.addCleanup(p.stop)
         self.ready()
         await self.there()
         self.homes.ask(1)

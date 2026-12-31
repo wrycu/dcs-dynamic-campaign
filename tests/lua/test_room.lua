@@ -28,7 +28,16 @@ local env = setmetatable({
 }, { __index = _G })
 env.callbacks.onSimulationFrame = function() end
 setfenv(assert(loadstring(src:sub(a, b - 1))), env)()
-env.RPC.method.campaignRoom(1, dofile(MESSAGE))
+local message, big = dofile(MESSAGE)
+if #big.cut == 0 then env.RPC.method.campaignRoom(1, message) end
+env.net.json2lua = function(s) assert(s == big.json, "not the text that was sent"); return { message } end
+env.RPC.method.campaignPart(1, { id = 1, part = 1, parts = 2, method = "campaignRoom", text = "[" })   -- never completed
+for i, p in ipairs(big.cut) do   -- a big message, its pieces in any order
+  assert(#events == 0, "before all its pieces are here")
+  env.RPC.method.campaignPart(1, p)
+  if i == 1 then env.RPC.method.campaignPart(1, p) end   -- twice: once is enough
+end
+if message.static then assert(table.remove(events, 1) == "room: map") end
 for _, e in ipairs(events) do error("client: " .. e) end
 
 -- Joining blue: a place in the room asked for, once a mission; after that only said that they're back.
