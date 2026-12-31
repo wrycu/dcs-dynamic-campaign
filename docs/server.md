@@ -629,6 +629,7 @@ doesn't have gets the default below (all of them, without the file), so after an
 | `status_s` | `60` | Real seconds between console status lines. |
 | `slot_sides` | `[0, 2]` | Sides players may take: 0 spectators, 1 red, 2 blue. |
 | `saved_games` | `""` | DCS's Saved Games folder on this PC, the one with `Logs` and `Missions` in it. `""`: on Windows `Saved Games\DCS` in your user folder. |
+| `dcs_dir` | `""` | DCS's own folder on this PC, with the map installed. `""`: `C:\Program Files\Eagle Dynamics\DCS World`, or `DCS World Server` there. Taxi routes, scenery and the towers' and navaids' frequencies are read from it; the server warns as it starts if the map isn't there. |
 | `mission_template` | `""` | The .miz the session mission is built from (it needs a player aircraft to copy). `""`: `a2a.miz` in Saved Games' Missions, as the test missions. |
 | `missions_dir` | `""` | Where the session mission is written; must be under Saved Games' Missions, where the Hooks load it from. `""`: `Missions/campaign-dev`. |
 

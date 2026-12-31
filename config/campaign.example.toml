@@ -16,6 +16,9 @@ player_start = "hot"      # players' flights start on the ramp "hot" (engines ru
 # DCS's Saved Games folder on this PC (the one with Logs and Missions in it). "": the usual one, on Windows
 # Saved Games\DCS in your user folder. In '...', so \ needs nothing special: 'D:\Saved Games\DCS.dcs_serverrelease'
 saved_games = ""
+# DCS's own folder on this PC, with the Syria map in it: taxi routes and radio frequencies are read from there. "": the usual one,
+# C:\Program Files\Eagle Dynamics\DCS World (or DCS World Server). In '...' too: 'D:\DCS World Server'
+dcs_dir = ""
 mission_template = ""
 missions_dir = ""
 # Fly as a ride in a Humvee from beside the base's tower to the flight's jets (client script 24 or

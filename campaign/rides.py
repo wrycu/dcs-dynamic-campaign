@@ -287,7 +287,8 @@ class Rides:
         self.served: dict[str, dict[str, bool]] | None = None   # map/airbase -> its stands, and whether a ride has a proper start for them
         self.served_path = SERVED_PATH
         self.ways: dict[str, tuple[int, int]] = {}  # drawn on the F10 map: a ride -> its first line's id, and how many
-        self.dcs_dir: Path | None = None             # the DCS install (taxiway files); None: tools' default
+        where = getattr(engine.settings.server, "dcs_dir", "")
+        self.dcs_dir: Path | None = Path(where).expanduser() if where else None    # the DCS install (taxiway files); None: tools' default
         self.boxes: dict[str, list[float]] | None = None   # scenery models' sizes (campaign/model_boxes.py)
         self.starts_path: Path = STARTS_PATH          # the mapped starts (tests use their own)
         self.roads_dir: Path = roadnet.CACHE_DIR      # DCS's roads, cached (tools/extract_roads.py; tests: none)
@@ -945,6 +946,9 @@ class Rides:
             f = self.st.flights.get(fid)
             if f is None or f.state not in (FlightState.PLANNED, FlightState.TAXI):
                 if f is not None:
+                    if f.state in (FlightState.ENROUTE, FlightState.ON_STATION) and any(
+                            r.flight_id == fid and self.aboard(r) for r in self.rides.values()):
+                        continue    # its first ones are off, others are still on their way to their jets
                     self.done_with(f)
                 else:
                     self.jets.pop(fid, None)
@@ -1095,6 +1099,11 @@ class Rides:
         if self.waiting.get(ucid) != why:
             self.waiting[ucid] = why
             log.info("RIDE player %s: %s", ucid, why)
+
+    @staticmethod
+    def aboard(r: Ride) -> list[Rider]:
+        """Its riders still on the way."""
+        return [x for x in r.riders.values() if not x.dropped]
 
     def comes(self, pid: int, f: Flight, seat: int) -> bool:
         """There's a place on a ride to that seat's jet for this player, once they're out of the room."""

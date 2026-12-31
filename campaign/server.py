@@ -61,7 +61,7 @@ from .radio import CampaignRadio
 from .skyeye import SkyEye
 from .reactions import Reactions
 from .session import Session
-from .settings import Settings, SettingsError, load_settings
+from .settings import Settings, SettingsError, dcs_dir, load_settings
 from .wrecks import clear_of
 from .spawner import GroundSpawner
 from .victory import Result
@@ -233,7 +233,7 @@ class Engine:
         self.systems.append(self.wx)
         # Blue's radio frequencies (campaign/comms.py): each flight, package and support track its own.
         theatre = scenario.theater_map or "Syria"
-        self.comms = comms_mod.Comms(self.state, towers=lambda: comms_mod.map_towers(theatre))
+        self.comms = comms_mod.Comms(self.state, towers=lambda: comms_mod.map_towers(theatre, dcs_dir(settings.server)))
         self.systems.append(self.comms)
         # What the players say they saw (campaign/debrief.py, item 16), in the briefing room.
         self.debriefs = Debriefs(self.state, intel=next((s for s in self.systems if s.name == "intel"), None),
@@ -324,6 +324,11 @@ class Engine:
         self.radio = CampaignRadio(settings.server.srs, settings.server.srs_voice, VOICES)
         self.skyeye = SkyEye(self, SKYEYE, SKYEYE_LOG)      # the voice of blue's AWACS
         self.session = Session(self) if self.roster is not None else None
+        terrain = dcs_dir(settings.server) / "Mods" / "terrains" / (getattr(scenario, "theater_map", "") or "Syria")
+        if not terrain.is_dir():
+            log.warning("no %s: set [server] dcs_dir to DCS's own folder. Without it there are no taxi routes, no Ground, and no "
+                        "towers' or navaids' frequencies", terrain)
+        self.told_players = False       # who was on the server already when the engine started (``recall_players``)
         if self.roster is not None:
             self.roster.session = self.session
             self.roster.time_control = self
@@ -548,6 +553,7 @@ class Engine:
             if self.session is not None:   # the sides, and the committed flights' seats
                 self.session._rules_sent = None
                 await self.session.push_rules()
+                await self.recall_players()
                 return
             try:
                 await self.hooks_call("slot_rules", {"allowed_sides": self.settings.server.slot_sides})
@@ -608,6 +614,8 @@ class Engine:
                 self.caught_up = False
             if self.session is not None:
                 await self.session.on_mission()
+                if not new_run or not self.told_players:   # their slots mean something once the mission's seats are known
+                    await self.recall_players()
             if self.ghosts:
                 for line in self.ghosts.place(self.airbase_pos, self.scenario.home, self.scenario.magvar):
                     log.info(line)
@@ -617,6 +625,28 @@ class Engine:
         except (BridgeError, asyncio.TimeoutError) as e:
             log.error("mission setup failed: %s", e)
         self.save_if_due(force=True)
+
+    async def recall_players(self) -> None:
+        """Who's on the server, with which client script and in which slot, as if they'd just come: the engine (started again
+        mid-mission, or reconnected) missed it, and the client script only says hello as a mission loads."""
+        if self.bridge is None or not self.bridge.connected(Src.HOOKS):
+            return
+        try:
+            found = as_list(await self.hooks_call("players", {}))
+        except (BridgeError, asyncio.TimeoutError) as e:
+            log.warning("PLAYERS can't be listed: %s", e)
+            return
+        self.told_players = self.told_players or self.bridge.connected(Src.MISSION)
+        for p in found:
+            if not isinstance(p, dict) or not isinstance(p.get("id"), int) or not p.get("ucid"):
+                continue
+            who = {"player_id": p["id"], "ucid": p["ucid"], "name": p.get("name")}
+            if self.roster is not None and self.roster.ucids.get(p["id"]) != p["ucid"]:
+                self.on_player({"kind": "player_connect", **who})
+            if p.get("script") is not None and self.roster is not None and p["id"] not in self.roster.viewers:
+                self.on_player({"kind": "client_hello", "player_id": p["id"], "version": p["script"], "modules": p.get("modules")})
+            if p.get("slot") and self.session is not None and self.bridge.connected(Src.MISSION):
+                self.session.on_player({"kind": "player_slot", **who, "side": p.get("side"), "slot": p["slot"]})
 
     def interrupted(self) -> None:
         """DCS stopped (a crash, say) with players in their jets: nobody told us they got out. Their flights wait for them

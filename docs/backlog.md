@@ -11,6 +11,9 @@ gaps live in each area's "Not done yet" section ([air](air.md#not-done-yet),
 What's left, in short; the details are in each item below. Doubtful entries were checked against the
 code on that date. Update this list when an item is built, seen in DCS or added.
 
+**Dedicated servers and more than one player (audit, 2026-12-30):** findings, what's fixed and what to check in DCS are in [the audit](audit-multiplayer.md). Open and
+blocking: a second player can't get into the briefing room, and everyone in it is put out when seat 1 leaves.
+
 **Next (2026-12-28):** the flight itself. Built: diverts (24), packages that push together (46), an ending on the ground (70), MANPADS and light
 flak at the front (8), a battle that reacts to the players (68). Suggested next: a JTAC for CAS (67), air defences that react as a network (23).
 
@@ -37,7 +40,7 @@ flak at the front (8), a battle that reacts to the players (68). Suggested next:
   calls and AI flights holding and pushing on the package's frequency (66): confirmed in DCS 2026-12-30 (`tools/push_test.py`, `tools/battle_test.py`).
 - A Viper flight's own frequency on VHF, COMM 2 (the user, 2026-12-30): `tools/push_test.py --jet F-16C_50`, steps in [testing](testing-in-dcs.md), the last section.
 - The package's AI flights in a fight, on its frequency (66; 2026-12-30, `campaign/package_calls.py`): magnum, engaging and fox, SAM launches with a chance (the
-  user's idea), losses: confirmed in DCS 2026-12-30. Then the engaging call's details, and warnings of enemy aircraft's missiles, to be seen in DCS. `tools/push_test.py`, steps in [testing](testing-in-dcs.md), the last section.
+  user's idea), losses: confirmed in DCS 2026-12-30, with the engaging call's details, warnings of enemy aircraft's missiles, and wingmen warning each other (settings). `tools/push_test.py`, steps in [testing](testing-in-dcs.md), the last section.
 - The Phantom's and the JF-17's radios, put off by the user 2026-12-30: the
   Phantom has one UHF radio and a receiver (AUX, 265-284.9 MHz); the JF-17's two radios share one list of channels.
 - Crash recovery (18) and the Humvee ride from the briefing room (41): steps in [testing](testing-in-dcs.md) (put off by the user 2026-12-27).

@@ -41,7 +41,7 @@ from .front_ad import low_places, low_text
 from .intel import STORES, Intel
 from .model import (CampaignState, Flight, FlightState, GroundOrder, GroundRole, GroundUnit, ObjectiveType, Pos,
                     Side, Theater, Waypoint)
-from .seats import FLY_OPEN_S, MAX_FLIGHT, free_seats, grow_block, seat_name, seat_of
+from .seats import CAN_GET_IN, FLY_OPEN_S, MAX_FLIGHT, free_seats, grow_block, seat_name, seat_of
 from .support import racetrack, stations
 
 log = logging.getLogger("campaign")
@@ -1105,7 +1105,7 @@ class Picture:
             return None
         gid = f"f:{f.id}"
         me = seat_name(f, seat)
-        if f.state not in (FlightState.PLANNED, FlightState.TAXI):
+        if f.state not in CAN_GET_IN or not f.committed and f.state is not FlightState.PLANNED:
             return {"label": f"{f.callsign} has taken off", "key": "", "ok": False}
         if not f.committed:
             if f.state is not FlightState.PLANNED:

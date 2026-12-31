@@ -91,6 +91,8 @@ class ServerConfig:
     player_start: str = "hot"       # players' flights start on the ramp "hot" (engines running) or "cold"
     # DCS's Saved Games folder on this PC (the one with Logs and Missions). "": the usual place (tools/build_test_missions.py).
     saved_games: str = ""
+    # DCS's own folder on this PC, with the map in it: taxiways, scenery and radio frequencies are read from there. "": the usual place.
+    dcs_dir: str = ""
     # The session mission (campaign/session.py), built when a flight lead commits: from this
     # template .miz (it needs a player aircraft to copy), written to this folder (where DCS loads it
     # from). "": the test missions' a2a.miz, and Saved Games/DCS/Missions/campaign-dev.
@@ -205,7 +207,7 @@ RETIRED = {"map_refresh_s", "map_live_s", "briefing_room"}
 
 SERVER_TYPES: dict[str, type | tuple[type, ...]] = {
     "host": str, "port": int, "save": str, "autosave_s": (int, float), "status_s": (int, float), "slot_sides": list,
-    "player_start": str, "saved_games": str, "mission_template": str, "missions_dir": str,
+    "player_start": str, "saved_games": str, "dcs_dir": str, "mission_template": str, "missions_dir": str,
     "ride_to_jet": bool, "ride_kmh": (int, float), "darkroom": bool, "darkroom_fov": (int, float), "squadron_statics": int, "ground_crew": bool, "crew_nm": (int, float), "base_works": bool, "field_camps": bool, "depot_yards": bool, "vehicle_wrecks": bool, "supply_convoys": bool, "armed_stand_ins": bool,
     "max_flight_size": int, "parked_nm": (int, float), "max_speed": int, "messages_to_chat": bool,
     "god_view": bool, "god_view_toggle": bool, "see_all": bool, "air_start": str, "srs": str, "srs_voice": str, "awacs_voice": bool, "srs_awacs_password": str,
@@ -217,6 +219,12 @@ def saved_games(cfg: Any) -> Path:
     """DCS's Saved Games folder: the setting's, or the usual place."""
     from tools.build_test_missions import SAVED_GAMES
     return Path(cfg.saved_games).expanduser() if getattr(cfg, "saved_games", "") else SAVED_GAMES
+
+
+def dcs_dir(cfg: Any) -> Path:
+    """DCS's own folder: the setting's, or the usual place."""
+    from tools.extract_theater import DCS_DIR
+    return Path(cfg.dcs_dir).expanduser() if getattr(cfg, "dcs_dir", "") else DCS_DIR
 
 
 def server_config(section: dict[str, Any], base: ServerConfig | None = None) -> ServerConfig:

@@ -39,7 +39,10 @@ only inside that PC, so don't open that port to the internet.
 3. **Make your settings file:** `copy config\campaign.example.toml config\campaign.toml`
     * It's yours to change: updates to this project leave it alone
 4. **Copy the script** into DCS's Hooks folder. If you'll play from this device, you'll need to run through the player setup as well
-    * `copy lua\hooks\campaign_hooks.lua, lua\client\campaign_client.lua $HOME\Saved Games\DCS\Scripts\Hooks`
+    * `copy lua\hooks\campaign_hooks.lua "$HOME\Saved Games\DCS\Scripts\Hooks"`
+    * On a dedicated server, leave `campaign_client.lua` out: it's for PCs that somebody plays on
+    * If DCS or its Saved Games folder isn't in the usual place (a dedicated server's is often `DCS.dcs_serverrelease`), set `dcs_dir` and
+      `saved_games` in `config\campaign.toml`
 5. **Let missions connect to the campaign server.** Open `Scripts\MissionScripting.lua` in DCS's own folder (usually
    `C:\Program Files\Eagle Dynamics\DCS World`) with a text editor run as administrator, and keep a copy of it. Put `--` in front of these two lines, and leave the others:
    ```lua
@@ -91,6 +94,7 @@ without the mod can't join. So far only the hosting player has used it: other pl
 
 - [Talking on the radio](docs/comms.md): what players can say, and when
 - [The server](docs/server.md): settings, options and how it all works
+- [Dedicated servers and more than one player](docs/audit-multiplayer.md): what's known to work, and what isn't yet
 - [Roadmap](docs/roadmap.md) and [backlog](docs/backlog.md): what's planned and what's done
 
 **Working on the code:** `uv run --group dev pytest -n auto` runs all the tests, several at a time. Those that run our DCS scripts

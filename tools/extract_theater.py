@@ -23,6 +23,7 @@ import datetime as dt
 import json
 import logging
 import math
+import os
 import time
 import tomllib
 from pathlib import Path
@@ -43,7 +44,9 @@ from campaign.theater_build import (Edits, Place, Town, airbase_objective, apply
 from tools.build_test_missions import PREFIX, ROOT
 
 NM = 1852.0
-DCS_DIR = PREFIX / "drive_c" / "Program Files" / "Eagle Dynamics" / "DCS World"
+_ED = (Path("C:/") if os.name == "nt" else PREFIX / "drive_c") / "Program Files" / "Eagle Dynamics"
+# The usual place ([server] dcs_dir for another); the dedicated server's, where only that is installed.
+DCS_DIR = next((d for d in (_ED / "DCS World", _ED / "DCS World Server") if d.is_dir()), _ED / "DCS World")
 LONG = 300.0
 TOWN_RADIUS_M = 1_500
 BRIDGE_TILE_M = 15_000

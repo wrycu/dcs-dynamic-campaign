@@ -270,11 +270,11 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Commit failed: patch failed", self.e.hooks("chat_to")[-1]["text"])
         self.assertFalse(self.s.building)
 
-    async def loaded(self):
+    async def loaded(self, wing="High"):
         """Committed, and the session mission loaded with its group."""
         await self.commit()
         self.e.client_groups = [{"name": "Uzi 4 BAI", "units": [{"name": "Uzi 4-1", "id": "41", "skill": "Client"},
-                                                                {"name": "Uzi 4-2", "id": "42", "skill": "High"}]}]
+                                                                {"name": "Uzi 4-2", "id": "42", "skill": wing}]}]
         await self.s.on_mission()
 
     async def test_the_loaded_mission_gives_the_slots_and_the_rules(self):
@@ -375,6 +375,107 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         await self.s.tick()
         self.assertFalse(self.f.committed)
         self.assertEqual(self.e.hooks("slot_rules")[-1]["slots"], {"41": {"reason": "Uzi 4 has flown its mission"}})
+
+    async def two_seats(self):
+        """Uzi 4 with players in both seats, Fly open; "abc" is in the air in 4-1."""
+        self.f.player_seats = {1: "abc", 2: "xyz"}
+        await self.loaded("Client")
+        self.w.state.clock = self.f.takeoff_time - FLY_OPEN_S
+        self.s.on_event({"kind": "birth", "unit": {"name": "Uzi 4-1", "group": "Uzi 4 BAI", "player": "Viper"}})
+        self.event("birth", 1)
+        self.event("takeoff", 1)
+
+    def event(self, kind, seat):
+        self.e.air.on_event({"kind": kind, "unit": {"name": f"Uzi 4-{seat}", "group": "Uzi 4 BAI"}})
+
+    async def test_a_late_wingman_can_still_get_in(self):
+        await self.two_seats()
+        self.assertEqual(self.f.state, FlightState.ENROUTE)
+        self.assertIn("Into Uzi 4-2", await self.s.fly(2, "xyz", "bai2"))
+        self.assertEqual(self.e.hooks("force_slot")[-1], {"player_id": 2, "side": 2, "slot": "42"})
+        self.event("birth", 2)
+        self.event("unit_removed", 2)       # their connection went: back in, too
+        self.assertIn("Into Uzi 4-2", await self.s.fly(2, "xyz", "bai2"))
+
+    async def test_a_lost_jet_isnt_replaced(self):
+        await self.two_seats()
+        self.event("birth", 2)
+        self.event("unit_killed", 2)
+        self.assertEqual(await self.s.fly(2, "xyz", "bai2"), "Uzi 4-2 was lost: join another flight")
+        self.assertEqual(self.s.slot_rules()["42"], {"reason": "Uzi 4-2 was lost: join another flight"})
+        self.assertEqual(self.s.slot_rules()["41"]["owner"], "abc")
+
+    async def test_landed_without_those_who_arent_in_it(self):
+        for name, events in (("never got in", []), ("left in the air", [("birth", 2), ("takeoff", 2), ("unit_removed", 2)])):
+            with self.subTest(name):
+                self.setUp()
+                await self.two_seats()
+                for kind, seat in events:
+                    self.event(kind, seat)
+                self.event("land", 1)
+                self.assertEqual(self.f.state, FlightState.LANDED)
+                self.event("engine_shutdown", 1)
+                await self.e.air.tick()
+                self.assertEqual(self.f.spawn, SpawnState.AGGREGATED)
+
+    async def test_not_landed_while_one_is_still_flying(self):
+        for last in ("unit_removed", "unit_killed", "land"):
+            with self.subTest(last):
+                self.setUp()
+                await self.two_seats()
+                self.event("birth", 2)
+                self.event("land", 1)
+                self.assertEqual(self.f.state, FlightState.ENROUTE)
+                saved = self.e.air.export()
+                self.e.air.restore(saved)
+                self.event(last, 2)
+                self.assertEqual(self.f.state, FlightState.LANDED)
+
+    async def test_empty_seats_are_kept_in_the_save(self):
+        await self.two_seats()
+        self.e.air.restore(json.loads(json.dumps(self.e.air.export())))
+        self.event("land", 1)
+        self.assertEqual(self.f.state, FlightState.LANDED)
+
+    async def test_nothing_else_while_a_mission_is_about_to_load(self):
+        g = self.w.flight("cap9", "blue_sq", FlightState.PLANNED, mission="CAP", takeoff=self.w.state.clock + 1800, player=True)
+        g.callsign, g.player_seats = "Colt 1", {1: "xyz"}
+        await self.commit()
+        first = self.s.paths()[2]
+        self.assertIn("about to load", self.s.commit(2, "xyz", "cap9"))
+        self.assertFalse(g.committed)
+        self.f.slots = {1: "41"}
+        self.w.state.clock = self.f.takeoff_time - FLY_OPEN_S
+        self.assertIn("about to restart", await self.s.fly(1, "abc", "bai2"))
+        self.assertEqual(self.s.slot_rules()["41"], {"reason": "The mission is about to restart"})
+        self.s.on_player({"kind": "mission_load", "stage": "begin", "file": "C:\\x\\campaign-session-a.miz"})
+        self.assertEqual(self.s.rebuild_block(), "")
+        self.assertEqual((first, self.s.paths()[2]), ("campaign-session-b.miz", "campaign-session-b.miz"))
+
+    async def test_no_commit_under_a_humvee(self):
+        from campaign.rides import Ride, Rider
+        rider = Rider(2, "abc", 1, 0)
+        self.s.rides.rides["x"] = Ride("x", "Ride", key="x", label="x", riders={2: rider})
+        self.assertIn("Viper is in a Humvee", self.s.commit(1, "abc", "bai2"))
+        rider.dropped = True
+        self.assertEqual(self.s.rebuild_block(), "")
+
+    async def test_a_ride_goes_on_when_the_first_ones_are_off(self):
+        from campaign.rides import Ride, Rider
+        await self.two_seats()
+        rider = Rider(2, "xyz", 2, 0)
+        self.s.rides.jets = {"bai2": []}
+        self.s.rides.rides["x"] = Ride("bai2", "Ride", key="x", label="x", riders={2: rider})
+        self.s.rides.tick()
+        self.assertIn("bai2", self.s.rides.jets)
+        rider.dropped = True
+        self.s.rides.tick()
+        self.assertNotIn("bai2", self.s.rides.jets)
+
+    async def test_a_dedicated_server_takes_no_pictures(self):
+        for side, want in ((0, False), (2, True)):
+            with mock.patch.object(self.e, "hooks_call", mock.AsyncMock(return_value=[{"id": 1, "side": side, "slot": ""}])):
+                self.assertEqual(await self.s.host_draws(), want)
 
     async def test_players_leaving_in_the_air_are_home(self):
         await self.loaded()

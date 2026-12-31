@@ -14,7 +14,7 @@
    that comes up at another time (the template after a restart) is replaced by one built at the
    campaign's (``catch_up``). The template's own player slots are dropped. For a strike, BAI, SEAD or DEAD flight the darkroom first photographs its target
    (campaign/darkroom.py) for a kneeboard page. The Hooks then load it, so everyone goes back to the
-   slot screen. Refused while a player is in a jet: the reload would take it away.
+   slot screen. Refused while a player is in a jet or a Humvee: the reload would take it away.
 3. **Fly:** from ``FLY_OPEN_S`` before take-off, a seat's Fly button moves its player into their
    slot (``force_player_slot``; they must be blue) and the client script puts them in the
    cockpit. Without the script: take the slot from the slot list. The Hooks keep a held seat for
@@ -34,6 +34,7 @@ import datetime as dt
 import json
 import logging
 import math
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -52,7 +53,7 @@ from .base_works import BaseWorks
 from .camps import Camps
 from .damage import Damage
 from .depots import Depots
-from .darkroom import Darkroom
+from .darkroom import HOST_ID, Darkroom
 from .arrivals import Arrivals
 from .departures import Departures
 from .traffic import Traffic
@@ -63,7 +64,7 @@ from .wrecks import Wrecks
 from .rides import Rides
 from .room import BriefingRoom
 from .settings import saved_games
-from .seats import FLY_OPEN_S, LATE_S, group_label, leave_seat, seat_name, seat_of, shrink
+from .seats import CAN_GET_IN, FLY_OPEN_S, LATE_S, group_label, leave_seat, seat_name, seat_of, shrink
 
 if TYPE_CHECKING:
     from .server import Engine
@@ -71,6 +72,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("campaign")
 
 RELOAD_DELAY_S = 15       # the countdown before the session mission loads
+LOAD_SLACK_S = 60         # it hasn't begun this long after that: DCS isn't going to
 SESSION_FILES = ("campaign-session-a.miz", "campaign-session-b.miz")   # alternating (Run 11)
 HORNET = "FA-18C_hornet"
 HORNET_MAX_WP = 59
@@ -221,6 +223,7 @@ class Session:
         # The mission file DCS has loaded (the Hooks' mission_load): never built over, or DCS
         # restarting on it reads the new file through the old one's layout and fails (2026-12-14).
         self.loaded_file = ""
+        self.loading_until = 0.0     # DCS has been told to load another mission: till it begins, or this (real time)
         self.rides = Rides(engine)
         self.dressing = Dressing(engine, self.rides)   # the squadron parked round the jets (item 49)
         self.arrivals = Arrivals(engine, self.dressing)   # players' jets home again: a stand, the way, their crew (item 70)
@@ -299,11 +302,44 @@ class Session:
         """Why a new session mission can't be loaded now ("" if it can)."""
         if self.building:
             return "A mission is being built already: try again in a moment"
+        if time.monotonic() < self.loading_until:
+            return "A mission is about to load: try again once it has"
         flying = [p for p in self.e.players if p.get("player")]
         if flying:
             who = ", ".join(f"{p['player']} ({p.get('name') or p.get('type') or 'a jet'})" for p in flying[:3])
             return f"Can't restart the mission while {who} {'is' if len(flying) == 1 else 'are'} flying"
+        riders = [x for r in self.rides.rides.values() for x in self.rides.aboard(r)]
+        if riders:
+            who = ", ".join(self.pilot(x.ucid) for x in riders[:3])
+            return f"Can't restart the mission while {who} {'is' if len(riders) == 1 else 'are'} in a Humvee"
         return ""
+
+    def restarting(self) -> bool:
+        """Another mission is on its way: nobody goes into a jet of this one."""
+        return self.building or time.monotonic() < self.loading_until
+
+    async def load(self, name: str) -> None:
+        await self.e.hooks_call("load_mission", {"file": name, "delay": RELOAD_DELAY_S})
+        self.loading_until = time.monotonic() + RELOAD_DELAY_S + LOAD_SLACK_S
+
+    def lost_or_home(self, f: Flight, seat: int) -> str:
+        """Why nobody can get into that seat's jet again, "" if they can: it isn't a new one for free."""
+        live, name = self.e.air.live.get(f.id), seat_name(f, seat)
+        if live is not None and name in live.dead:
+            return f"{name} was lost: join another flight"
+        if live is not None and name in live.landed:
+            return f"{name} has landed: its mission is over"
+        return ""
+
+    async def host_draws(self) -> bool:
+        """The server's own player is somebody at a screen: a dedicated server's never picks a side, even with the client script
+        among its Hooks, and nothing there can take pictures."""
+        try:
+            res = await self.e.hooks_call("players", {})
+        except (BridgeError, asyncio.TimeoutError):
+            return True
+        host = next((p for p in as_list(res) if isinstance(p, dict) and p.get("id") == HOST_ID), None)
+        return host is None or bool(host.get("side"))
 
     async def catch_up(self, when: dt.datetime) -> bool:
         """Build a session mission at the campaign's time (``when``), with the committed flights'
@@ -315,7 +351,7 @@ class Session:
                 Precedence.FLASH, Station.SERVER, f"The mission restarts in {RELOAD_DELAY_S} s as the campaign's "
                 f"(day {int(self.st.clock) // 86400 + 1}" + (f", {when:%H:%M}" if when else "") + "), with its weather",
                 duration=RELOAD_DELAY_S + 5))
-            await self.e.hooks_call("load_mission", {"file": name, "delay": RELOAD_DELAY_S})
+            await self.load(name)
             log.info("SESSION loading %s in %d s: the campaign's time", name, RELOAD_DELAY_S)
             self.e.save_if_due(force=True)
             return True
@@ -332,7 +368,7 @@ class Session:
             # Item 50: a strike's target photographed first in the darkroom (a mission of its own on
             # the host's DCS), the page added to the session mission just built. Said before the
             # darkroom loads: it has no mission bridge for DCS's messages (Run 78).
-            photo = self.darkroom.plan(f)
+            photo = self.darkroom.plan(f) if await self.host_draws() else None
             restart = (f"The mission restarts into the darkroom to photograph its target, then (about "
                        f"{RELOAD_DELAY_S + 30} s) with its jets." if photo is not None else
                        f"The mission restarts in {RELOAD_DELAY_S} s with its jets.")
@@ -341,7 +377,7 @@ class Session:
                 f"it's loaded; Fly opens at {self.tod(f.takeoff_time - FLY_OPEN_S)}.", duration=RELOAD_DELAY_S + 5))
             if photo is not None:   # never raises: without the page, the session goes ahead
                 await self.darkroom.develop(f, photo, name)
-            await self.e.hooks_call("load_mission", {"file": name, "delay": RELOAD_DELAY_S})
+            await self.load(name)
             if photo is None:       # else they're in the darkroom's mission by now
                 await self.room.tell_flight(f, f"The mission will restart in {RELOAD_DELAY_S} seconds with player flights in it")
             log.info("SESSION %s committed by player %s; loading %s in %d s", f.id, player_id, name, RELOAD_DELAY_S)
@@ -632,8 +668,12 @@ class Session:
         slot = f.slots.get(seat)
         if slot is None:
             return f"{me} has no jet in this mission (it's AI, or the mission hasn't loaded yet)"
-        if f.state not in (FlightState.PLANNED, FlightState.TAXI):
-            return f"{f.callsign} has taken off"
+        if f.state not in CAN_GET_IN:
+            return f"{f.callsign} has flown its mission"
+        if why := self.lost_or_home(f, seat):
+            return why
+        if self.restarting():
+            return "The mission is about to restart: press Fly once it has"
         if self.st.clock < f.takeoff_time - FLY_OPEN_S:
             return f"Fly opens at {self.tod(f.takeoff_time - FLY_OPEN_S)}, {FLY_OPEN_S // 60} min before take-off"
         if player_id in self.room.inside and self.rides.comes(player_id, f, seat):
@@ -663,6 +703,7 @@ class Session:
         mission bridge lists its Client groups). The others go to the AI."""
         self.closed = {}
         self._rules_sent = None
+        self.loading_until = 0.0
         await self.wrecks.on_mission()   # first: the spots of those cleared away are free again
         try:
             res = await self.e.mission_call("query", {"what": "client_groups"})
@@ -741,11 +782,16 @@ class Session:
     def slot_rules(self) -> dict[str, dict[str, Any]]:
         """Per slot id: {owner, reason} for the Hooks (see commands.slot_rules there)."""
         out: dict[str, dict[str, Any]] = {sid: {"reason": why} for sid, why in self.closed.items()}
+        restarting = self.restarting()
         for f in self.committed():
             opens = f.takeoff_time - FLY_OPEN_S
             for seat, sid in f.slots.items():
                 owner = f.player_seats.get(seat)
-                if self.st.clock < opens:
+                if restarting:
+                    out[sid] = {"reason": "The mission is about to restart"}
+                elif why := self.lost_or_home(f, seat):
+                    out[sid] = {"reason": why}
+                elif self.st.clock < opens:
                     out[sid] = {"reason": f"{seat_name(f, seat)} opens at {self.tod(opens)}, "
                                           f"{FLY_OPEN_S // 60} min before take-off"}
                 elif owner:
@@ -795,7 +841,10 @@ class Session:
         self.darkroom.on_player(data)   # the darkroom loaded, the host's photos
         if data.get("kind") == "mission_load" and data.get("file") and data.get("stage") in ("begin", "end", "start"):
             self.loaded_file = str(data["file"]).replace("/", "\\").rsplit("\\", 1)[-1]
+            self.loading_until = 0.0
             return
+        if data.get("kind") == "mission_load" and data.get("ok") is False:   # DCS wouldn't
+            self.loading_until = 0.0
         self.rides.on_player(data, self.committed())
         self.homes.on_player(data)
         if data.get("kind") == "client_hello" and isinstance(data.get("player_id"), int):
@@ -833,7 +882,8 @@ class Session:
                 f.committed, f.slots, f.client_group = False, {}, None
         self.rides.tick()
         # Before the extras: they can take long, and it's waited for (2026-12-29: a minute with nothing said).
-        await self.rides.auto_board(self.committed(), lambda f: f.takeoff_time - FLY_OPEN_S, self.tod)
+        if not self.restarting():       # nobody sets off for jets that are about to go
+            await self.rides.auto_board(self.committed(), lambda f: f.takeoff_time - FLY_OPEN_S, self.tod)
         await self.room.tick()
         await self.arrivals.tick()     # before the dressing, which takes over the crew that waited
         await self.departures.tick()

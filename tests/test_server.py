@@ -1,6 +1,7 @@
 import asyncio
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 from pathlib import Path
 
@@ -296,6 +297,25 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         await e.on_hello(Conn(), Hello(run_id="h1"), True)
         self.assertEqual(self.hooks, [("slot_rules", {"allowed_sides": [0, 2]})])
 
+    async def test_an_engine_started_mid_mission_learns_whos_there(self):
+        players = [{"id": 1, "ucid": "srv", "name": "Server", "side": 0, "slot": ""},
+                   {"id": 7, "ucid": "abc", "name": "Viper", "side": 2, "slot": "44", "script": 56, "modules": "FA-18C"}]
+
+        async def hooks_call(op, data):
+            return players if op == "players" else {}
+        e = Engine(settings(), load_scenario("southern_syria"), mission_call=FakeMission().call, hooks_call=hooks_call)
+        up = {"hooks"}
+        e.bridge = SimpleNamespace(connected=lambda src: str(getattr(src, "value", src)) in up)
+        await e.recall_players()                 # the Hooks first: no mission yet, so slots mean nothing
+        self.assertEqual((e.roster.ucids, e.roster.pilots["abc"]), ({1: "srv", 7: "abc"}, "Viper"))
+        self.assertEqual((sorted(e.roster.viewers), e.session.rides.hellos), ([7], {7: 56}))
+        self.assertEqual((e.session.rides.slot_of, e.told_players), ({}, False))
+        up.add("mission")
+        e.session.room.slot = "44"
+        await e.recall_players()
+        self.assertEqual((e.session.rides.slot_of, e.session.room.inside, e.told_players), ({7: "44"}, {7}, True))
+        await asyncio.gather(*e.tasks, return_exceptions=True)
+
     async def test_a_crash_under_players_gets_a_mission_with_their_jets(self):
         e = self.make()
         real = e.mission_call
@@ -311,7 +331,8 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         async def catch_up(when):
             loads.append(when)
             return True
-        e.session = mock.Mock(catch_up=catch_up, building=False, e=e, loaded_file="")
+        e.session = mock.Mock(catch_up=catch_up, building=False, loading_until=0.0, e=e, loaded_file="")
+        e.session.rides.rides = {}
         e.session.rebuild_block = lambda: Session.rebuild_block(e.session)
         e.lost_jets = True
         e.players = [{"player": "Viper", "type": "FA-18C_hornet"}]     # DCS's last report before it stopped

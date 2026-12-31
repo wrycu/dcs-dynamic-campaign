@@ -63,6 +63,7 @@ class _Live:
     missing: int = 0
     busy: bool = False
     number: int = 0                   # callsign/board-number flight number
+    out: set[str] = field(default_factory=set)        # players' jets nobody is in now: not waited for to land
     frames: list[int] = field(default_factory=list)   # the airframe (Airframe.n) in each unit, as ``names``
     jets: list[tuple[int, float, float, float, float]] = field(default_factory=list)   # each in the air: which, x, y, altitude, heading
 
@@ -92,7 +93,7 @@ class AirSpawner:
         return {fid: {"names": live.names, "age": age(live.spawned_at), "started_age": age(live.started_at),
                       "landed_age": age(live.landed_at), "dead": sorted(live.dead),
                       "landed": sorted(live.landed), "shutdown": sorted(live.shutdown),
-                      "took_off": live.took_off, "number": live.number, "client": fid in self.client,
+                      "took_off": live.took_off, "number": live.number, "client": fid in self.client, "out": sorted(live.out),
                       "frames": live.frames}
                 for fid, live in self.live.items()}
 
@@ -110,7 +111,7 @@ class AirSpawner:
                                    started_at=at(d.get("started_age")), dead=set(d.get("dead", ())),
                                    landed=set(d.get("landed", ())), shutdown=set(d.get("shutdown", ())),
                                    landed_at=at(d.get("landed_age")), took_off=bool(d.get("took_off")),
-                                   number=int(d.get("number", 0)),
+                                   number=int(d.get("number", 0)), out=set(d.get("out", ())),
                                    frames=[int(n) for n in d.get("frames", f.airframes)])
             if d.get("client"):
                 self._name_client(f, f.dcs_group or "", list(d["names"]))
@@ -203,7 +204,8 @@ class AirSpawner:
         # started_at None: no taxi watchdog, the players take off when they're ready.
         self.live[flight.id] = _Live(names=list(unit_names), spawned_at=self.clock(), started_at=None,
                                      dead=set(), landed=set(), shutdown=set(), number=flight.number,
-                                     took_off=back is not None, frames=list(flight.airframes))
+                                     took_off=back is not None, frames=list(flight.airframes),
+                                     out={unit_names[s - 1] for s in flight.slots if s <= len(unit_names)})   # till each is born
         self._name_client(flight, group, unit_names)
         self._notify(flight, "in DCS: players in its jets")
 
@@ -452,6 +454,8 @@ class AirSpawner:
         live = self.live.get(who[0])
         if f is None or live is None:
             return
+        if kind in ("birth", "takeoff"):
+            live.out.discard(name)
         if kind == "takeoff":
             if not live.took_off:
                 live.took_off = True
@@ -461,10 +465,7 @@ class AirSpawner:
             live.landed.add(name)
             if isinstance(data.get("health"), (int, float)):   # how hurt it came home
                 self._health(f, live, {name: data["health"]})
-            if self._all(live, live.landed) and f.state is not FlightState.LANDED:
-                f.state = FlightState.LANDED
-                live.landed_at = self.clock()
-                self._notify(f, f"landed at {data.get('place') or 'an airbase'}")
+            self._landed(f, live, f"landed at {data.get('place') or 'an airbase'}")
         elif kind == "engine_shutdown":
             live.shutdown.add(name)
         elif kind == "unit_killed":
@@ -481,6 +482,18 @@ class AirSpawner:
                 f.state = FlightState.LOST
                 self._detach(f)  # DCS removes a group whose last unit dies
                 self._notify(f, "destroyed")
+            else:
+                self._landed(f, live, "landed")     # it may have been the last one still up
+        elif kind == "unit_removed" and f.id in self.client and name not in live.landed and name not in live.dead:
+            live.out.add(name)      # its player left it
+            self._landed(f, live, "landed")
+
+    def _landed(self, f: Flight, live: _Live, what: str) -> None:
+        """Home, once every one of its jets still flying is down."""
+        if f.state is not FlightState.LANDED and self._all(live, live.landed):
+            f.state = FlightState.LANDED
+            live.landed_at = self.clock()
+            self._notify(f, what)
 
     # ---------- loop ----------
 
@@ -526,7 +539,7 @@ class AirSpawner:
         return live
 
     def _all(self, live: _Live, names: set[str]) -> bool:
-        alive = [n for n in live.names if n not in live.dead]
+        alive = [n for n in live.names if n not in live.dead and n not in live.out]
         return bool(alive) and all(n in names for n in alive)
 
     async def _despawn(self, flight: Flight, live: _Live) -> dict | None:

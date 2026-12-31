@@ -29,6 +29,12 @@ class SettingsTests(unittest.TestCase):
         with self.assertRaises(SettingsError):
             bubble_config({"ground_spawn_nm": 30, "ground_despawn_nm": 25})
 
+    def test_dcs_folder(self):
+        from campaign.settings import ServerConfig, dcs_dir
+        from tools.extract_theater import DCS_DIR
+        self.assertEqual(dcs_dir(ServerConfig()), DCS_DIR)
+        self.assertEqual(dcs_dir(ServerConfig(dcs_dir="/games/DCS World Server")), Path("/games/DCS World Server"))
+
     def test_shipped_config_loads(self):
         cfg = load_bubble_config(ROOT / "config" / "campaign.example.toml")
         self.assertEqual(cfg.ground_spawn, 20 * NM)

@@ -7,6 +7,7 @@ from __future__ import annotations
 from .model import CampaignState, Flight, FlightState
 
 FLY_OPEN_S = 20 * 60   # Fly opens this long before take-off (asked 2026-11-27)
+CAN_GET_IN = (FlightState.PLANNED, FlightState.TAXI, FlightState.ENROUTE, FlightState.ON_STATION)   # late too, or back after a lost connection
 LATE_S = 10 * 60       # nobody in the jets this long after take-off: the AI flies it
 MAX_FLIGHT = 4         # the most jets a player flight grows to (a DCS group's flight; [server] max_flight_size)
 

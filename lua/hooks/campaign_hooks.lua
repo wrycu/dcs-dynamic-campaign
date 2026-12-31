@@ -258,6 +258,7 @@ local H = {
   run_id = string.format("%.0f", socket.gettime() * 1000000),  -- per DCS process start
   rules = { sides = set_of(cfg.allowed_sides), deny = {}, airdromes = {}, slots = {} },  -- ucid / airdrome id -> reason
   ucids = {},                                                  -- player id -> ucid
+  hellos = {},                                                 -- player id -> their client script's version and modules
 }
 CampaignHooks = H
 
@@ -319,12 +320,14 @@ function commands.chat_to(d)
   else net.send_chat(tostring(d.text), true) end
 end
 
--- Every connected player: { id, name, ucid, side, slot }.
+-- Every connected player: { id, name, ucid, side, slot }, and { script, modules } from their client script's hello.
 function commands.players()
   local out = {}
   for _, id in ipairs(net.get_player_list() or {}) do
     local i = net.get_player_info(id) or {}
     out[#out + 1] = { id = id, name = i.name, ucid = i.ucid, side = i.side, slot = i.slot }
+    local hello = H.hellos[id]   -- their client script's, for an engine that wasn't there to hear it
+    if hello then out[#out].script, out[#out].modules = hello.version, hello.modules end
   end
   return out
 end
@@ -402,6 +405,7 @@ end
 if has_rpc then
   -- The client script says hello on each mission load.
   function RPC.method.campaignClientHello(sender_id, version, modules)
+    H.hellos[sender_id] = { version = version, modules = modules }
     emit("client_hello", { player_id = sender_id, version = version, modules = modules })
   end
   -- A button in the client script's window or web page. Live only, like chat commands: a click
@@ -508,7 +512,7 @@ end)
 callbacks.onPlayerDisconnect = safe("onPlayerDisconnect", function(id, err_code)
   if not is_tracked_player(id) then return end
   emit("player_disconnect", { player_id = id, ucid = H.ucids[id], reason = err_code })
-  H.ucids[id] = nil
+  H.ucids[id], H.hellos[id] = nil, nil
 end)
 
 local SIDE_NAMES = { [1] = "red", [2] = "blue" }

@@ -41,11 +41,10 @@ SUPPORT_TRACKS = tuple(key for side, key in SUPPORT_COMMS if side is SIDE)
 
 
 @functools.lru_cache(maxsize=None)
-def map_towers(theatre: str) -> tuple[float, ...]:
+def map_towers(theatre: str, dcs_dir: Path) -> tuple[float, ...]:
     """The map's airfield towers' frequencies (MHz), from DCS's radio.lua (campaign/navaids.py)."""
     from . import navaids
-    from tools.extract_theater import DCS_DIR
-    return tuple(m for a in navaids.load(DCS_DIR, theatre).values() for m in (a.uhf_mhz, a.vhf_mhz) if m)
+    return tuple(m for a in navaids.load(dcs_dir, theatre).values() for m in (a.uhf_mhz, a.vhf_mhz) if m)
 
 
 def khz(mhz: float) -> int:
