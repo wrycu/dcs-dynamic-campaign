@@ -16,6 +16,7 @@ from campaign.settings import ServerConfig
 from campaign.messages import Messenger
 from campaign.picture import Picture
 from campaign.roster import Roster
+from tests import over_the_network
 from tests.test_picture import World
 
 TAKEOFF = Takeoff(airdrome_id=12, pos=Pos(0, -60_000), elev_m=400,
@@ -53,6 +54,7 @@ class FakeEngine:
         return {}
 
     async def hooks_call(self, op, data):
+        over_the_network(op, data)
         self.calls.append(("hooks", op, data))
         if op == "force_slot":
             return {"ok": self.force_ok}

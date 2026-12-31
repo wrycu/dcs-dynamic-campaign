@@ -7,6 +7,7 @@ from campaign.model import FlightState, GroundRole, Side, Squadron
 from campaign.picture import Picture
 from campaign.roster import Roster
 from campaign.settings import SettingsError, server_config
+from tests import over_the_network
 from tests.test_picture import World
 
 
@@ -15,6 +16,7 @@ class Hooks:
         self.calls = []
 
     async def __call__(self, op, data):
+        over_the_network(op, data)
         self.calls.append((op, data))
 
     def rpcs(self, method):

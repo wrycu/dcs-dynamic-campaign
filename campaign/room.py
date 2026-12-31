@@ -561,12 +561,12 @@ def live_picture(pic: Picture, spec: dict[str, Any], base: View, answer: str = "
                 here.setdefault(n, []).append(o["select"].removeprefix("f:"))
     text, buttons = briefing(pic, spec, mine, answer, board, pick)
     first = COLS * CELL_ROWS - len(MAP_BUTTONS) + 1
-    clicks = [{"n": first + i, "k": k, "h": h} for i, (k, h) in enumerate(MAP_BUTTONS)]
+    clicks = [{"at": first + i, "k": k, "h": h} for i, (k, h) in enumerate(MAP_BUTTONS)]
     for n, ids in sorted(here.items()):
         if n < first:   # several there: one after the other, then none
             nxt = ids[ids.index(picked) + 1:][:1] if picked in ids else ids[:1]
             name = pic.st.flights[nxt[0] if nxt else picked].callsign
-            clicks.append({"n": n, "k": f"pick:{nxt[0]}" if nxt else f"pick:{PICK_NONE}",
+            clicks.append({"at": n, "k": f"pick:{nxt[0]}" if nxt else f"pick:{PICK_NONE}",
                            "h": f"{name}: {'show' if nxt else 'hide'} its details"})
     return {"view": view.key, "zoom": zoom + 1, "pan": pan, "symbols": {k: v for k, v in symbols.items() if v},
             "labels": labels, "rings": rings, "cells": clicks, "text": text, "buttons": buttons,
@@ -696,7 +696,7 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", bo
         -> tuple[list[str], list[dict[str, Any]]]:
     """The text on the whiteboard: the time (over the tabs), then the tab's: the packages with
     flights they can join, one of them open; the flight they've clicked (``pick``), else their own; the weather; or the war
-    and its news, the latest first. At the bottom the answer to the last click, and Commit or Fly. And its lines that can be clicked: ``n`` (from 1), ``k`` (what the click asks for),
+    and its news, the latest first. At the bottom the answer to the last click, and Commit or Fly. And its lines that can be clicked: ``at`` (from 1; not "n", docs/protocol.md ``client_rpc``), ``k`` (what the click asks for),
     ``h`` (hint), ``c`` 2 if it's grey (a flight they can't fly: the AI's, or one they don't have the module for) and not yellow;
     5 if it's green (the flight they're in); without a ``k`` it's only coloured. 3 and 4: the last line in the middle, yellow and white."""
     board = board or Board()
@@ -705,9 +705,9 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", bo
 
     def add(text: str, indent: str = "", button: dict[str, Any] | None = None, color: int = 0) -> None:
         if button and button["ok"] and button["key"]:
-            buttons.append({"n": len(out) + 1, "k": button["key"], "h": button["label"], "c": color or 1})
+            buttons.append({"at": len(out) + 1, "k": button["key"], "h": button["label"], "c": color or 1})
         elif color:
-            buttons.append({"n": len(out) + 1, "c": color})   # only its colour
+            buttons.append({"at": len(out) + 1, "c": color})   # only its colour
         out.extend(wrap(text, indent))
 
     now = hhmm(pic.st.clock + pic.off)
@@ -772,7 +772,7 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", bo
             add(f"+{len(pkgs) - PACKAGES} more in the next {PANEL_AHEAD_S // 3600} h")
     if len(out) > BODY:
         out = out[:BODY - 1] + ["..."]
-        buttons = [b for b in buttons if b["n"] < BODY]
+        buttons = [b for b in buttons if b["at"] < BODY]
     said = wrap(answer)[:2] if answer else []       # always there, so what's over it doesn't move under the pointer
     act = pic.action_button(mine) if viewed is not None and viewed is mine else None
     if said and mine is not None and mine.committed and not mine.slots:
@@ -785,8 +785,8 @@ def briefing(pic: Picture, spec: dict[str, Any], mine: Any, answer: str = "", bo
             left = "  " + t_minus(mine.takeoff_time - pic.st.clock) if not mine.mid_air else f"  by {hhmm(mine.resume.by + pic.off)}"
             label += left if len(label) + len(left) <= CHARS else ""
         out.append(label)
-        buttons.append({"n": LINES, "k": act["key"], "h": act["label"], "c": 3} if act["ok"] and act["key"]
-                       else {"n": LINES, "c": 4})
+        buttons.append({"at": LINES, "k": act["key"], "h": act["label"], "c": 3} if act["ok"] and act["key"]
+                       else {"at": LINES, "c": 4})
     return out, buttons
 
 
@@ -1117,13 +1117,13 @@ def _loadout(pic: Picture, f: Any, add: Any, menu: tuple[str, str, int] | None =
 
 
 def station_row(pic: Picture, f: Any, menu: tuple[str, str, int] | None = None) -> list[dict[str, Any]]:
-    """The loadout tab's row, as DCS's rearm window: each station's place (``n`` of STATIONS), name and picture, and its click for
+    """The loadout tab's row, as DCS's rearm window: each station's place (``at``, of STATIONS), name and picture, and its click for
     who can change it. The points to click are fixed, so the row is in the middle to the nearest place."""
     row = station_list(pic.type_of(f), f.loadout, f.pylons)[:STATIONS]
     first, mine = (STATIONS - len(row)) // 2 + 1, can_rearm(pic, f)
     out = []
     for n, (number, name, store, many) in enumerate(row, first):
-        s: dict[str, Any] = {"n": n, "t": name, "u": round((n - (STATIONS + 1) / 2) * STATION_STEP, 4)}
+        s: dict[str, Any] = {"at": n, "t": name, "u": round((n - (STATIONS + 1) / 2) * STATION_STEP, 4)}
         if store:
             s["p"] = picture(store)
         if store and many > 1:      # the picture's of one, whatever the rack holds

@@ -20,3 +20,17 @@ _base_mission.AIRBASES_CACHE = _Path("/nonexistent/airbases")
 from campaign import comms as _comms
 
 _comms.map_towers = lambda theatre, dcs_dir=None: (250.1, 122.1)
+
+
+def over_the_network(op, data):
+    """The tests' Hooks call this: a remote player's PC gets a table with a field called "n" empty (docs/protocol.md, ``client_rpc``)."""
+    def look(v, where):
+        if isinstance(v, dict):
+            assert "n" not in v, f"{where} has a field called n: DCS empties it on the way to a player's PC"
+            for k, x in v.items():
+                look(x, f"{where}.{k}")
+        elif isinstance(v, (list, tuple)):
+            for i, x in enumerate(v):
+                look(x, f"{where}[{i}]")
+    if op == "client_rpc":
+        look(data.get("args"), data["method"])

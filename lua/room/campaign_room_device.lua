@@ -142,10 +142,10 @@ local function apply(d)
   for _, i in ipairs(type(d.rings) == "table" and d.rings or {}) do on[i] = true end
   for i, p in ipairs(rings) do p:set(on[i] and z or 0) end   -- drawn for each zoom
   local at = {}
-  for _, b in ipairs(type(d.buttons) == "table" and d.buttons or {}) do at[b.n] = b end
+  for _, b in ipairs(type(d.buttons) == "table" and d.buttons or {}) do if b.at then at[b.at] = b end end
   for i = 1, CAMPAIGN_ROOM_LINES do button(buttons[i], "CAMPAIGN_LINE_" .. i, at[i]) end
   at = {}
-  for _, b in ipairs(type(d.cells) == "table" and d.cells or {}) do at[b.n] = b end
+  for _, b in ipairs(type(d.cells) == "table" and d.cells or {}) do if b.at then at[b.at] = b end end
   for i = 1, CAMPAIGN_ROOM_CELLS do button(cells[i], "CAMPAIGN_MAP_" .. i, at[i]) end
   for i, me in ipairs(tabs) do
     local t = type(d.tabs) == "table" and d.tabs[i] or {}
@@ -163,7 +163,7 @@ local function apply(d)
   jump = true   -- the loadout's change at once
   local used = {}
   at = {}
-  for _, s in ipairs(type(d.stations) == "table" and d.stations or {}) do at[s.n] = s end
+  for _, s in ipairs(type(d.stations) == "table" and d.stations or {}) do if s.at then at[s.at] = s end end
   for i, me in ipairs(stations) do
     local s = at[i] or {}
     me.t:set(station_name(s.t))

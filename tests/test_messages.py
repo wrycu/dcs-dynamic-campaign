@@ -6,6 +6,7 @@ from campaign.bridge import BridgeError
 from campaign.messages import (LOG_KEPT, MESSAGES_VERSION, STRIP, Message, Messenger, Precedence as P,
                                Station as S)
 from campaign.model import Side
+from tests import over_the_network
 
 
 class Calls:
@@ -16,6 +17,7 @@ class Calls:
     async def hook(self, op, data):
         if self.fail:
             raise BridgeError("down")
+        over_the_network(op, data)
         self.hooks.append((op, data))
 
     async def miss(self, op, data):

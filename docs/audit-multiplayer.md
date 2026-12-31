@@ -33,10 +33,11 @@ Status: **open**, **fixed** (in code, with tests; not seen in DCS yet), **accept
 |---|---|---|---|
 | D1 | DCS's own folder was fixed to one PC's. Elsewhere, taxi routes and the kneeboard's navaids went missing without a word, and probably the Humvee ride. | Read | **fixed**: `[server] dcs_dir`, the usual Windows places by default, and a warning at the start if the map isn't there |
 | D2 | The README put the client script on the server. The engine then took the server for a player who can photograph targets: a strike's commit could wait up to 8 minutes. | Check reproduced | **fixed**: the README leaves it out, and no photos if the server's own player has picked no side |
-| D3 | The briefing room has never gone over a real network: 88-99 kB for the screen, the Humvee's position 4 times a second, clicks, debriefs. Whether DCS carries that much in one call isn't known. | – | **open**, needs DCS |
+| D3 | The briefing room had never gone over a real network: 88-99 kB for the screen, the Humvee's position 4 times a second, clicks, debriefs. | Seen | **partly settled** 2026-12-31, one remote player: the screen gets through whole, updates, and clicks reach the server. The Humvee, debriefs and a slower connection are still to see |
 | D4 | An engine started again mid-mission didn't know who was connected: whiteboards stopped until the next mission. | Read | **fixed**: it asks the Hooks, which keep each client script's hello. Needs the new `campaign_hooks.lua` on the server |
 | D5 | The Humvee's camera for a remote player falls back on positions the server sends if it blocks `allow_object_export`. | – | **open**, needs DCS |
 | D6 | SkyEye needs a graphics card with about 750 MB free on the engine's PC. | Read | **open**: a requirement to know about; the setting is off by default |
+| D7 | On a remote player's PC the whiteboard didn't show which tab was open, and little on it could be clicked. DCS's RPC empties any table with a field called `n`, which every clickable item had; the board's script then stopped halfway. | Seen in dcs.log | **fixed** (the field is `at` now), to be confirmed in DCS. Needs `room_install` again on players' PCs |
 
 ## Next
 

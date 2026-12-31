@@ -18,6 +18,7 @@ from campaign.model import Battle, FlightState, GroundRole, Pos, Side, Squadron,
 from campaign.room import BriefingRoom, View, choose_view, clip, dots, live_picture, static_picture
 from campaign.settings import server_config
 from campaign.picture import NM, Picture, territory
+from tests import over_the_network
 from tests.test_session import FakeEngine
 from tests.test_picture import World
 from tools import room_install
@@ -218,7 +219,7 @@ class ScreenTests(unittest.TestCase):
         def shown(open_=""):
             live = live_picture(pic, spec, self.view, board=room.Board(open=open_))
             text = live["text"]
-            return text[1:], {b["k"]: text[b["n"] - 1].strip() for b in live["buttons"]}
+            return text[1:], {b["k"]: text[b["at"] - 1].strip() for b in live["buttons"]}
         rows, buttons = shown()     # the next to go first, on its first player flight's time; not the AI's or the late one
         name = w.theater.objectives["red_ab"].name
         name += "" if "air" in name.lower() else " airbase"
@@ -236,7 +237,7 @@ class ScreenTests(unittest.TestCase):
         self.assertEqual(sum(" 0" in x["t"] and x["t"].split()[0] in ("UZI", "COLT", "DODGE") for x in live["labels"]), 1)   # with a way to go
         live = live_picture(pic, spec, self.view, picked="uzi", board=room.Board("details", open="p_uzi"))
         self.assertIn("route", live["symbols"])
-        row = lambda live, name: next((b for b in live["buttons"] if live["text"][b["n"] - 1].startswith(f"  {name} - ")), None)
+        row = lambda live, name: next((b for b in live["buttons"] if live["text"][b["at"] - 1].startswith(f"  {name} - ")), None)
         self.assertEqual([row(live, x).get("k") for x in ("UZI", "COLT", "DODGE")], ["join:f:uzi", "join:f:colt", None])
         self.assertEqual([row(live, x)["c"] for x in ("UZI", "COLT", "DODGE")], [1, 1, 2])   # the AI's: grey, no click
         self.assertEqual([t.split()[0] for t in live["text"] if t.endswith("  > Join")], ["UZI", "COLT"])   # not the AI's
@@ -362,7 +363,7 @@ class ScreenTests(unittest.TestCase):
         self.assertTrue(any(t.endswith("AGM-154A") for t in text), text)
         self.assertTrue(any(t.startswith("Fuel 100%") for t in text), text)
         self.assertNotIn("stations", live_picture(pic, spec, self.view, board=YOURS))
-        self.assertEqual([(s["n"], s["k"]) for s in live["stations"]][:2], [(4, "stn:9"), (5, "stn:8")])   # the middle 9 of 15 places
+        self.assertEqual([(s["at"], s["k"]) for s in live["stations"]][:2], [(4, "stn:9"), (5, "stn:8")])   # the middle 9 of 15 places
         lines = run_screen({"live": live})
         shown = [ln.split()[-1] for ln in lines if ln.startswith("PIC ")]
         first = room.LINES + room.COLS * room.CELL_ROWS + len(room.TABS) + len(room.SUBS)
@@ -501,7 +502,7 @@ class ScreenTests(unittest.TestCase):
         self.assertTrue(text[3].startswith("  COLT - CAP - F/A-18C"))
         yours = live_picture(pic, spec, self.view, picked="colt", board=YOURS)
         self.assertEqual(yours["text"][2:5], ["UZI - CAP - F/A-18C", "  UZI-1 free", "  UZI-2 Joe"])
-        self.assertIn({"n": 5, "c": room.OWN}, yours["buttons"])
+        self.assertIn({"at": 5, "c": room.OWN}, yours["buttons"])
         w.state.flights["uzi"].player_seats = {}
         self.assertTrue(any("not in a flight" in t for t in live_picture(*picture(w, me="me"), self.view, board=YOURS)["text"]))
         self.assertNotIn("sub", live_picture(pic, spec, self.view))      # only on that tab
@@ -605,7 +606,7 @@ class ScreenTests(unittest.TestCase):
         live = live_picture(pic, spec, self.view)
         self.assertNotIn("route", live["symbols"])
         cell = next(iter(room.cells(*self.view(f.pos.x, f.pos.y))))
-        at = lambda live: next((c["k"] for c in live["cells"] if c["n"] == cell), None)
+        at = lambda live: next((c["k"] for c in live["cells"] if c["at"] == cell), None)
         self.assertEqual(at(live), "pick:tex")
         live = live_picture(pic, spec, self.view, picked="tex", board=FLIGHT)
         self.assertGreater(len(live["symbols"]["route"]), 20)
@@ -656,9 +657,9 @@ class ScreenTests(unittest.TestCase):
         self.assertGreater(len(live["symbols"]["route"]), 2 * 5)
         self.assertLessEqual(len(live["symbols"]["route"]), 2 * room.ROUTE_DOTS)
         self.assertFalse(any("FLIGHT:" in t for t in live["text"]))
-        self.assertEqual([(b["k"], live["text"][b["n"] - 1]) for b in live["buttons"]],
+        self.assertEqual([(b["k"], live["text"][b["at"] - 1]) for b in live["buttons"]],
                          [("leave:f:uzi", "  UZI - CAP - F/A-18C  > Leave"), ("commit:f:uzi", "Commit UZI (restarts the mission)  T-1:00:00")])
-        self.assertEqual((live["buttons"][-1]["n"], live["buttons"][-1]["c"]), (room.LINES, 3))   # the last line, in the middle
+        self.assertEqual((live["buttons"][-1]["at"], live["buttons"][-1]["c"]), (room.LINES, 3))   # the last line, in the middle
         self.assertTrue(all(len(t) <= room.CHARS for t in live["text"][1:]))
         base = w.theater.objectives[w.state.squadrons["blue_sq"].base_id].name
         self.assertTrue(re.fullmatch(r"Day \d+  \d\d:\d\d:\d\d", live["text"][0]), live["text"][0])
@@ -695,7 +696,7 @@ class ScreenTests(unittest.TestCase):
         live = live_picture(pic, spec, self.view, picked="uzi", board=FLIGHT)
         (b,) = live["buttons"]
         self.assertEqual(b["k"], "join:f:uzi")
-        self.assertTrue(live["text"][b["n"] - 1].strip().startswith("UZI - "))
+        self.assertTrue(live["text"][b["at"] - 1].strip().startswith("UZI - "))
         told = live_picture(pic, spec, self.view, "You've left UZI. " * 20, picked="uzi", board=FLIGHT)
         self.assertEqual(told["text"][:len(live["text"])], live["text"])
         self.assertEqual(told["buttons"], live["buttons"])
@@ -1273,6 +1274,7 @@ class InstallTests(unittest.TestCase):
 
 def run_screen(message, client=ROOT / "lua/client/campaign_client.lua"):
     """What the room's screen shows for a campaignRoom message: tests/lua/test_room.lua's lines."""
+    over_the_network("client_rpc", {"method": "campaignRoom", "args": [message]})
     with tempfile.TemporaryDirectory() as tmp:
         scripts = Path(tmp) / room_install.SCRIPTS
         (scripts / "SlideScreen/Indicator").mkdir(parents=True)
@@ -1298,6 +1300,15 @@ class EndToEndTests(unittest.TestCase):
         text = "\n".join(run_screen({"live": live}))
         for want in ("   140", "fine", "TGT"):
             self.assertIn(want, text)
+
+    def test_items_that_came_empty_do_not_stop_the_tabs(self):
+        """2026-12-31, a remote player: the board stopped at the first empty button, before the tabs."""
+        live = {"view": "x", "symbols": {}, "text": ["Day 1"], "buttons": [{}, {"at": 1, "k": "tab:news", "h": "News"}], "cells": [{}],
+                "stations": [{}], "tab": 2, "tabs": [{"t": "NEWS", "k": "tab:news", "h": "Show the news"}, {"t": "PACKAGES"}]}
+        out = "\n".join(run_screen({"live": live}))
+        self.assertNotIn("read failed", out)
+        self.assertIn("PACKAGES", out)
+        self.assertEqual(out.count("CLICK "), 2)
 
     def test_the_screen_shows_what_the_server_sent(self):
         w = World()
