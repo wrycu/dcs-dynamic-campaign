@@ -325,6 +325,43 @@ class EngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(e.roster.ucids, {7: "abc", 1: "host"})
         await asyncio.gather(*e.tasks, return_exceptions=True)
 
+    async def test_stopped_while_dcs_is_paused(self):
+        """2026-12-31: nobody on the server, so DCS paused and didn't answer: 10 s for each static to remove, and no save till then."""
+        from campaign import server as mod
+        from campaign.bridge import BridgeError
+        from tests.test_bridge import FakeClient
+        cfg = settings()
+        cfg.server.port = 0
+        e = Engine(cfg, load_scenario("southern_syria"))
+        e.radio = e.skyeye = SimpleNamespace(start=lambda: None, close=mock.AsyncMock())
+        e.refresh_first, e.on_hello = mock.AsyncMock(), mock.AsyncMock()
+        e.fresh = False
+        failed, saved = [], []
+        e.save_now = lambda: saved.append(len(failed))
+
+        async def tick():
+            async with e.tick_lock:
+                for n in range(50):
+                    try:
+                        await e.mission_call("remove_static", {"name": str(n)})
+                    except BridgeError:
+                        failed.append(n)
+        stop = asyncio.Event()
+        with mock.patch.object(mod, "STOP_WAIT_S", 0.1):
+            running = asyncio.ensure_future(e.run(stop))
+            while e.bridge is None or not e.bridge.port:
+                await asyncio.sleep(0.01)
+            dcs = FakeClient("mission")
+            await dcs.connect(e.bridge.port)
+            while not e.bridge.connected("mission"):
+                await asyncio.sleep(0.01)
+            ticking = asyncio.ensure_future(tick())
+            await asyncio.sleep(0.05)
+            stop.set()
+            await asyncio.wait_for(running, 5)
+        await ticking
+        self.assertEqual(saved, [50])          # once, after the tick was through
+
     async def test_a_big_message_to_a_player_goes_in_pieces(self):
         from campaign.parts import PART, PARTS_VERSION
         from campaign.roster import Viewer

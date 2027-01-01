@@ -141,6 +141,7 @@ class Bridge:
         self._cmd_ids = itertools.count(1)
         self._runs: dict[str, _RunState] = {}
         self.connections: dict[str, Connection] = {}
+        self.given_up = False                       # (``give_up``)
         self._client_tasks: set[asyncio.Task[None]] = set()
 
     @property
@@ -196,9 +197,15 @@ class Bridge:
     async def call(self, src: str, op: str, data: dict[str, Any] | None = None,
                    timeout: float = 10.0) -> Any:
         conn = self.connections.get(src)
-        if conn is None or conn.closed:
+        if conn is None or conn.closed or self.given_up:
             raise NotConnected(src)
         return await conn.call(op, data, timeout)
+
+    def give_up(self) -> None:
+        """Wait for no answer any more, and ask nothing: the server is stopping, and DCS may be paused or gone without a word."""
+        self.given_up = True
+        for conn in self.connections.values():
+            conn._fail_pending()
 
     # ---------- connection handling ----------
 

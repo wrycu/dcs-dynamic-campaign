@@ -80,6 +80,7 @@ DEFAULT_LOG = Path("build/logs/server.log")
 VOICES = Path("build/voices")         # downloaded (campaign/radio.py)
 SKYEYE = Path("build/skyeye")         # downloaded too (campaign/skyeye.py)
 SKYEYE_LOG = Path("build/logs/skyeye.log")
+STOP_WAIT_S = 3.0        # for a running tick, when the server's stopped
 FIRST_WAIT_S = 6         # DCS's scripts reconnect every 5 s: by then it's known whether it has a mission open
 FIRST_TRIES = 20         # how often it's asked again, FIRST_WAIT_S apart, while it has
 AIRBASES_CACHE = Path("build/cache/airbases")   # DCS's airbases, per map, for previews (tools/kneeboard_preview.py)
@@ -1101,8 +1102,17 @@ class Engine:
         finally:
             reporter.cancel()
             log.info("saving and closing")
-            async with self.tick_lock:  # let a running tick finish, so the save is consistent
+            try:       # let a running tick finish, so the save is consistent
+                await asyncio.wait_for(self.tick_lock.acquire(), STOP_WAIT_S)
+            except asyncio.TimeoutError:     # 2026-12-31: DCS didn't answer, 10 s for each of a base's hundreds of things
+                log.info("DCS isn't answering: not waiting for it")
+                self.bridge.give_up()
+                await self.tick_lock.acquire()
+            try:
                 self.save_now()
+                log.info("saved")
+            finally:
+                self.tick_lock.release()
             await self.skyeye.close()
             await self.radio.close()
             await self.bridge.close()
