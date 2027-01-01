@@ -1400,6 +1400,21 @@ class InstallTests(unittest.TestCase):
         room_install.undo(self.sg)
         self.assertEqual(plugins.read_text(), 'pluginsEnabled = \n{\n\t["Other"] = false,\n}\n')
 
+    def test_whose_folders(self):
+        from tools.build_test_missions import SAVED_GAMES
+        from tools.extract_payloads import DEFAULT_DCS as DCS_DIR
+        config, a, b = self.sg / "campaign.toml", Path("/a"), Path("/b")
+        self.assertEqual(room_install.folders(None, None, config), (SAVED_GAMES, DCS_DIR))       # no such file
+        config.write_text('[server]\nsaved_games = "/x/Saved Games/DCS.server1"\n')
+        self.assertEqual(room_install.folders(None, None, config), (Path("/x/Saved Games/DCS.server1"), DCS_DIR))
+        config.write_text('[server]\nsaved_games = "/x/SG"\ndcs_dir = "/x/DCS"\n')
+        self.assertEqual(room_install.folders(None, None, config), (Path("/x/SG"), Path("/x/DCS")))
+        self.assertEqual(room_install.folders(a, None, config), (a, Path("/x/DCS")))
+        config.write_text("[server\n")
+        self.assertEqual(room_install.folders(a, b, config), (a, b))
+        with self.assertRaises(SystemExit):
+            room_install.folders(a, None, config)
+
     def test_after_the_probe(self):
         for rel, own in list(self.own.items())[:2]:   # the probe's changes in, the originals beside them
             shutil.copy(self.sg / rel, room_install.original(self.sg / rel))

@@ -90,7 +90,8 @@ hosting player and for a player on a dedicated server; several players at once h
    ```powershell
    uv run python -m tools.room_install
    ```
-   * For other folders add `--saved-games "D:\Saved Games\DCS"` or `--dcs "D:\DCS World"`
+   * It uses `saved_games` and `dcs_dir` from `config\campaign.toml`, if that's there and has them, or else DCS's usual folders. For others add
+     `--saved-games "D:\Saved Games\DCS"` or `--dcs "D:\DCS World"`
    * Do this again after an update of this project, and **restart DCS**: it only reads the mod as it starts
 
 ### On a dedicated server
@@ -99,9 +100,9 @@ The room only exists while somebody's in its first seat. So that it doesn't vani
 there itself. DCS crashes doing that unless two things are off on the server, which `--server` takes care of:
 
 1. Install the mod into the server's Saved Games folder, as above
-2. Stop DCS, then in the project's folder, with the server's own two folders:
+2. Set `saved_games` and `dcs_dir` in `config\campaign.toml` to the server's folders, if you haven't yet. Stop DCS, then in the project's folder:
    ```powershell
-   uv run python -m tools.room_install --server --saved-games "D:\Saved Games\DCS.dcs_serverrelease" --dcs "D:\DCS World Server"
+   uv run python -m tools.room_install --server
    ```
    * The room has no screens, radio or sounds on the server. Players' PCs aren't affected: each draws its own
    * **DCS's built-in voice chat is switched off** on this server, for everybody, in `Config\pluginsEnabled.lua` in its Saved Games. SRS isn't affected

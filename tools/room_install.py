@@ -1,7 +1,10 @@
 """Set up the briefing room (backlog item 41) in the installed VNAO Ready Room mod, or undo it.
 
-    python3 -m tools.room_install [--saved-games PATH]      (again after an update of ours)
+    python3 -m tools.room_install [--server]      (again after an update of ours)
     python3 -m tools.room_install --undo
+
+DCS's folders are those of config/campaign.toml ([server] saved_games and dcs_dir), if it has them, or else the usual ones;
+--saved-games and --dcs go before both.
 
 The mod isn't ours and isn't distributed with this project (README.md, Credits): install it first, from
 https://www.digitalcombatsimulator.com/en/files/3310351, in Saved Games/DCS/Mods/aircraft. This changes
@@ -18,7 +21,8 @@ from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw
 
 from campaign.payloads import OTHER, PICTURES
-from tools.build_test_missions import ROOT, SAVED_GAMES
+from campaign.settings import SettingsError, dcs_dir, load_settings, saved_games
+from tools.build_test_missions import ROOT
 from tools.extract_payloads import DEFAULT_DCS
 
 MOD = Path("Mods/aircraft/VNAO_Ready_Room")
@@ -287,22 +291,39 @@ def install(sg: Path, dcs: Path = DEFAULT_DCS, server: bool = False) -> list[str
     return missing
 
 
+CONFIG = ROOT / "config/campaign.toml"
+
+
+def folders(sg: Path | None, dcs: Path | None, config: Path = CONFIG) -> tuple[Path, Path]:
+    """DCS's Saved Games folder and its own: as given, else the campaign's settings', else the usual ones."""
+    if sg is not None and dcs is not None:
+        return sg, dcs
+    try:
+        cfg = load_settings(config if config.is_file() else None).server
+    except (SettingsError, OSError) as e:
+        raise SystemExit(f"bad settings in {config}: {e}\n(or give both --saved-games and --dcs)")
+    return sg or saved_games(cfg), dcs or dcs_dir(cfg)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--saved-games", type=Path, default=SAVED_GAMES)
-    ap.add_argument("--dcs", type=Path, default=DEFAULT_DCS, help="DCS's own folder, for the stores' pictures")
+    ap.add_argument("--saved-games", type=Path, help="DCS's Saved Games folder (default: [server] saved_games in config/campaign.toml, or the usual one)")
+    ap.add_argument("--dcs", type=Path, help="DCS's own folder, for the stores' pictures (default: dcs_dir there, or the usual one)")
     ap.add_argument("--undo", action="store_true", help="put the mod back as it came")
     ap.add_argument("--server", action="store_true", help="a dedicated server's DCS, which nobody plays on: it sits in the room itself, "
                     "without its screens, and DCS's own voice chat is off")
     args = ap.parse_args()
+    sg, dcs = folders(args.saved_games, args.dcs)
     if args.undo:
-        undo(args.saved_games)
-        print("the mod is as it came")
+        if not (sg / MOD).is_dir():
+            raise SystemExit(f"the VNAO Ready Room mod isn't in {sg / MOD}")
+        undo(sg)
+        print(f"the mod in {sg / MOD} is as it came")
     else:
-        missing = install(args.saved_games, args.dcs, args.server)
+        missing = install(sg, dcs, args.server)
         if missing:
-            print(f"no picture in {args.dcs} for {', '.join(missing)}: shown without one")
-        print(f"briefing room set up in {args.saved_games / MOD}{', as a dedicated server' if is_server(args.saved_games) else ''}; restart DCS")
+            print(f"no picture in {dcs} for {', '.join(missing)}: shown without one")
+        print(f"briefing room set up in {sg / MOD}{', as a dedicated server' if is_server(sg) else ''}; restart DCS")
 
 
 if __name__ == "__main__":
