@@ -222,9 +222,10 @@ player's PC**; a player without it can't join a mission that has the room. So fa
 1. Install the mod in `Saved Games/DCS/Mods/aircraft`, then `python3 -m tools.room_install` (with DCS closed; `--undo` puts the mod back).
    After an update of ours, run it again and restart DCS. The room is in every mission the server builds.
 2. Join blue. The first time in each mission you go straight into the room (unless your
-   flight's Fly is open: then the ride comes). If that can't be, a notice says why. Back in spectators, `-room` or the "Briefing room"
-   slot takes you in again. You sit in the middle of the front row, facing
-   the screen: it's the room's pilot seat.
+   flight's Fly is open: then the ride comes). If that can't be, a notice says why. Back in spectators, `-room` (`-room 7` for the seat of that number, 1 to 24) or the "Briefing room"
+   slot takes you in again. The first player sits in the middle of the front row, facing
+   the screen: it's the room's pilot seat. Everyone else gets the next free seat. When the one in the pilot seat leaves, DCS may put the others
+   out: the server puts them straight back in.
 3. The whiteboard has the campaign's day and time at the top and five tabs to click, each player's own. **News**, open to start with: the war so far, and your message traffic (the war's
    news, intel, and OPS's messages to you), the latest first; while it's shut its tab counts what's new. **Packages**: those with flights to join, each with what it's for; click one to
    see its flights (the AI's too) and all their routes on the map. **Details**: click a flight, on the board or on the map, and this tab opens

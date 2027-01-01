@@ -1140,6 +1140,112 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         await self.r.enter(7)       # not out of a jet
         self.assertFalse(any(op == "force_slot" for _, op, _ in self.e.calls))
 
+    def crew(self, boss):
+        """Players 7, 8 and 9 on a server whose DCS keeps multislot.lua's rule (not if ``boss``: its exception works)."""
+        from campaign.roster import Viewer
+        slots = {}
+        for p in (7, 8, 9):
+            self.e.roster.viewers[p], self.e.roster.ucids[p] = Viewer(p, version=room.ROOM_VERSION), f"u{p}"
+        plain = FakeEngine.hooks_call
+
+        def put(pid, slot):
+            before, slots[pid] = slots.get(pid, ""), slot
+            if before != slot:
+                if not boss and "44" not in slots.values():
+                    for p in [p for p, s in slots.items() if s.startswith("44_")]:
+                        put(p, "")       # before the one who left is told of, as it may be
+                self.r.on_player({"kind": "player_slot", "player_id": pid, "slot": slots[pid]})     # as it is by then
+
+        async def hooks(op, data):
+            if op == "players":
+                return [{"id": p, "slot": s, "side": 2 if s else 0} for p, s in slots.items()]
+            if op == "force_slot":
+                await asyncio.sleep(0)
+                if data["slot"] and data["slot"] in slots.values():
+                    return {"ok": False}
+                put(data["player_id"], data["slot"])
+            return await plain(self.e, op, data)
+        self.e.hooks_call = hooks
+        p = mock.patch.multiple(room, PUT_OUT_S=0.04, SEATED_S=0.001)
+        p.start()
+        self.addCleanup(p.stop)
+        return slots, put
+
+    async def settled(self):
+        while self.e.tasks:
+            t, self.e.tasks = self.e.tasks, []
+            await asyncio.gather(*t)
+
+    async def test_everyone_gets_a_seat(self):
+        slots, put = self.crew(boss=False)
+        await asyncio.gather(*(self.r.enter(p) for p in (7, 8, 9)))          # all at once, as after a commit
+        self.assertEqual(slots, {7: "44", 8: "44_2", 9: "44_3"})
+        self.assertEqual(self.r.inside, {7, 8, 9})
+        await asyncio.sleep(0.06)
+        await self.r.leave(7)                     # Fly: DCS puts the other two out
+        await self.settled()
+        first = next(p for p in (8, 9) if slots[p] == "44")     # one of them has the first seat now, the other the one they had
+        other = 17 - first
+        self.assertEqual((slots[7], slots[other]), ("", f"44_{other - 6}"))
+        self.assertEqual(self.r.inside, {8, 9})
+        await self.r.enter(7)
+        self.assertEqual(slots[7], f"44_{5 - int(slots[other][3:])}")
+        await asyncio.sleep(0.06)
+        put(other, "")                            # by themselves: they stay out
+        await self.settled()
+        self.assertEqual(slots[other], "")
+        put(first, "")                            # the first seat's, from DCS's own slot list
+        await self.settled()
+        self.assertEqual(slots, {7: "44", first: "", other: ""})
+
+    async def test_dcs_lets_the_others_be(self):
+        slots, put = self.crew(boss=True)
+        for p in (7, 8):
+            await self.r.enter(p)
+        await asyncio.sleep(0.06)
+        await self.r.leave(7)
+        await self.settled()
+        self.assertEqual(slots, {7: "", 8: "44_2"})
+        await self.r.enter(9)                     # the first seat's taken first
+        self.assertEqual(slots[9], "44")
+
+    async def test_the_seat_asked_for(self):
+        slots, put = self.crew(boss=True)
+        self.r.on_player({"kind": "chat_command", "player_id": 7, "text": "room 3"})
+        await self.settled()
+        self.assertEqual(slots[7], "44_3")
+        self.r.on_player({"kind": "chat_command", "player_id": 8, "text": "room 3"})     # taken
+        await self.settled()
+        self.assertEqual(slots[8], "44")
+        slots, put = self.crew(boss=False)
+        self.r.on_mission({"Briefing room": [{"id": "44"}]})
+        self.r.on_player({"kind": "chat_command", "player_id": 7, "text": "room 3"})     # alone: out, and in the first
+        await self.settled()
+        self.assertEqual(slots[7], "44")
+
+    async def test_not_put_back_for_ever(self):
+        slots, put = self.crew(boss=True)
+        slots[8] = "44"
+        sit = self.r.sit
+
+        async def out_at_once(pid, slot):
+            ok = await sit(pid, slot)
+            put(pid, "")
+            return ok
+        self.r.sit = out_at_once
+        with mock.patch.object(room, "SEATED_S", 0.0), self.assertLogs("campaign", "WARNING") as logs:
+            await self.r.enter(7)
+            await self.settled()
+        self.assertIn("left out", "".join(logs.output))
+
+    def test_which_seat(self):
+        pick = BriefingRoom.pick_seat
+        self.assertEqual((pick(set()), pick({1}), pick({1, 2, 4}), pick({1, 2}, before=5), pick({2}, before=5)), (1, 2, 3, 5, 1))
+        self.assertEqual(pick(set(room.SEATS) - {6}), 6)      # the podium last
+        self.assertIsNone(pick(set(room.SEATS)))
+        self.assertNotIn(room_install.BOSS, room.SEATS)
+        self.assertEqual(len(set(room.SEATS)), 24)
+
     async def test_the_ground_under_it_is_logged_once(self):
         async def heights(pts):
             asked.append(pts)

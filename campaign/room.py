@@ -59,6 +59,12 @@ LIVE_S, AWAY_S = 3.0, 30.0   # real seconds between updates for a player in the 
                              # who could walk in from the slot list
 ROOM_TYPE = "VNAO_Ready_Room"
 GROUP = "Briefing room"
+# Its seats, in the order they're given out: the first is the "pilot's" (slot "5"; the others "5_2" ...). The last here is
+# the podium, facing the chairs. The 25th isn't used: it's there for its role (tools/room_install.py, BOSS).
+SEATS = (1, 2, 3, 4, 5, *range(7, 25), 6)
+SEATED_TRIES, SEATED_S = 10, 0.2   # DCS's player list agrees within this that somebody's in their seat
+PUT_BACK_S, PUT_BACKS = 30.0, 3   # put back in at most this often in this long: then DCS means it
+PUT_OUT_S = 4.0              # out of it this soon after the first seat was left, or after sitting down: DCS did that
 # Where the room stands: flat open ground, well behind the front (x, y, elevation in metres). Syria: the grass
 # at King Abdullah II, 43 m from anything paved, 94 m from buildings, 312 m to the side of the runway's line.
 SPOTS = {"syria": (-334540.0, 19935.0, 700.0)}
@@ -1171,6 +1177,11 @@ class BriefingRoom:
     def __init__(self, engine: Engine) -> None:
         self.e = engine
         self.slot: str | None = None        # its slot in the loaded mission
+        self.seats: dict[int, int] = {}     # player -> their seat, and since when (time.monotonic)
+        self.since: dict[int, float] = {}
+        self.backs: dict[int, list[float]] = {}   # player -> when they were put back in
+        self.first_left = -math.inf         # when somebody last left the first seat
+        self.sitting = asyncio.Lock()       # one at a time: the first seat's has to be taken before the others
         self.inside: set[int] = set()       # the players in it
         self.view: View | None = None
         self.geography: Geography | None = None
@@ -1220,6 +1231,9 @@ class BriefingRoom:
         units = groups.get(GROUP) or []
         self.slot = str(units[0].get("id")) if units and units[0].get("id") is not None else None
         self.inside.clear()
+        self.seats.clear()
+        self.since.clear()
+        self.first_left = -math.inf
         self.measured = False
         self.view = None
         self.sent_static.clear()
@@ -1263,14 +1277,22 @@ class BriefingRoom:
             if self.is_slot(data.get("slot")):
                 if pid not in self.inside:
                     log.info("ROOM player %s is in (slot %s)", pid, data.get("slot"))
+                if self.seats.get(pid) != (seat := self.seat_in(data.get("slot"))):
+                    self._left_seat(pid)
+                    self.seats[pid], self.since[pid] = seat, time.monotonic()
                 self.inside.add(pid)
                 self.sent_live.pop(pid, None)
                 self.e.background(self.e.roster._safe(self.e.roster.send_debrief(pid)))
             elif pid in self.inside:
                 self.inside.discard(pid)
                 log.info("ROOM player %s has left", pid)
+                seat, since = self.seats.get(pid, 1), self.since.get(pid, -math.inf)
+                self._left_seat(pid)
+                if seat != 1 and str(data.get("slot") or "") in ("", "0"):
+                    self.e.background(self.put_back(pid, seat, since, time.monotonic()))
         elif kind in ("player_disconnect", "client_hello"):
             self.inside.discard(pid)
+            self._left_seat(pid)
             self.waiting.discard(pid)
             self.sent_static.pop(pid, None)
             self.sent_live.pop(pid, None)
@@ -1311,7 +1333,8 @@ class BriefingRoom:
             elif pid in self.inside and what in ("zoom", "pan", "pick"):
                 self.e.background(self.look(pid, what, gid))
         elif kind == "chat_command" and str(data.get("text") or "").lower().split()[:1] == ["room"]:
-            self.e.background(self.enter(pid))
+            n = (str(data["text"]).split() + [""])[1]
+            self.e.background(self.enter(pid, chosen=int(n) if n.isdigit() else None))
 
     async def click(self, pid: int, data: dict[str, Any], what: str, flight_id: str) -> None:
         """A line of the whiteboard clicked: the answer on the board."""
@@ -1471,8 +1494,8 @@ class BriefingRoom:
                                   "The campaign is played from its briefing room, and your PC has no screen for it: run "
                                   "tools/room_install.py (see the README) and restart DCS", Precedence.FLASH)
 
-    async def enter(self, pid: int) -> None:
-        """``-room``: a blue spectator into the room."""
+    async def enter(self, pid: int, chosen: int | None = None, before: int | None = None) -> None:
+        """``-room``: a blue spectator into the room, on a seat of their own: the one they ask for (``-room 7``), or the one they had."""
         roster = self.e.roster
         if self.slot is None:
             await self.no_room(pid)
@@ -1487,6 +1510,8 @@ class BriefingRoom:
             slot = await self.slot_of(pid)
         except (BridgeError, asyncio.TimeoutError) as e:
             log.warning("ROOM can't list the players: %s", e)
+        if self.is_slot(slot):   # its event is on the way
+            return
         if slot not in ("", "0"):
             if self.homes is not None and self.homes.ask(pid):   # home, on its stand: the ride back
                 return
@@ -1498,7 +1523,7 @@ class BriefingRoom:
         if pid in self.inside:   # meanwhile, from the slot list
             return
         try:
-            if not await self.sit(pid, self.slot):     # the first seat: a chair facing the screen (room_install)
+            if not await self.sit_down(pid, chosen, before):
                 await roster.reply(pid, "DCS didn't let you into the briefing room: pick blue first, or take its slot there")
                 return
         except (BridgeError, asyncio.TimeoutError) as e:
@@ -1521,6 +1546,64 @@ class BriefingRoom:
         res = await self.e.hooks_call("players", {})
         return next((str(p.get("slot") or "") for p in as_list(res) if isinstance(p, dict) and p.get("id") == pid), "")
 
+    def seat_in(self, slot: Any) -> int:
+        """The seat of one of the room's slots."""
+        n = str(slot or "").partition("_")[2]
+        return int(n) if n.isdigit() else 1
+
+    def _left_seat(self, pid: int) -> None:
+        if self.seats.pop(pid, None) == 1:
+            self.first_left = time.monotonic()
+        self.since.pop(pid, None)
+
+    @staticmethod
+    def pick_seat(taken: set[int], chosen: int | None = None, before: int | None = None) -> int | None:
+        """A free seat: the one asked for; else the first, which DCS wants taken; else the one they had, or the next. None: it's full."""
+        free = [s for s in SEATS if s not in taken]
+        if chosen in free:
+            return chosen
+        if before in free and 1 in taken:
+            return before
+        return free[0] if free else None
+
+    async def sit_down(self, pid: int, chosen: int | None = None, before: int | None = None) -> bool:
+        """Into a free seat. False: there's none, or DCS wouldn't."""
+        async with self.sitting:
+            slots = {p.get("id"): p.get("slot") for p in as_list(await self.e.hooks_call("players", {})) if isinstance(p, dict)}
+            if self.is_slot(slots.get(pid)):   # meanwhile
+                return True
+            seat = self.pick_seat({self.seat_in(s) for p, s in slots.items() if self.is_slot(s)}, chosen, before)
+            if seat is None or self.slot is None:
+                return False
+            slot = self.slot if seat == 1 else f"{self.slot}_{seat}"
+            log.info("ROOM player %s to seat %d", pid, seat)
+            if not await self.sit(pid, slot):
+                return False
+            at = time.monotonic()
+            for _ in range(SEATED_TRIES):
+                if self.is_slot(await self.slot_of(pid)):
+                    return True
+                await asyncio.sleep(SEATED_S)
+            if pid not in self.inside and seat != 1:     # out again before the Hooks could tell of it
+                self.e.background(self.put_back(pid, seat, at, at))
+            return True
+
+    async def put_back(self, pid: int, seat: int, since: float, at: float) -> None:
+        """DCS puts everybody in an aircraft without a pilot among the spectators (its Scripts/Hooks/multislot.lua), so those in the room
+        when the one in its first seat goes to their jet: in again, one of them in the first seat. Not those who left by themselves."""
+        await asyncio.sleep(min(1.0, PUT_OUT_S / 4))   # which of the two the Hooks tell first isn't certain
+        if abs(at - self.first_left) > PUT_OUT_S and at - since > PUT_OUT_S:
+            return
+        if self.slot is None or pid in self.inside or self.e.roster is None or pid not in self.e.roster.ucids:
+            return
+        backs = self.backs[pid] = [t for t in self.backs.get(pid, []) if at - t < PUT_BACK_S] + [at]
+        if len(backs) > PUT_BACKS:
+            log.warning("ROOM player %s was put out of seat %d by DCS again: left out", pid, seat)
+            await self.e.roster._safe(self.e.roster.reply(pid, "DCS keeps putting you out of the briefing room: pick blue, then type -room"))
+            return
+        log.info("ROOM player %s was put out of seat %d by DCS: in again", pid, seat)
+        await self.enter(pid, before=seat)
+
     async def leave(self, pid: int) -> bool:
         """Out of the room into spectators, where a ride can take them. False if DCS wouldn't."""
         try:
@@ -1531,6 +1614,7 @@ class BriefingRoom:
         if not (isinstance(res, dict) and res.get("ok")):
             return False
         self.inside.discard(pid)
+        self._left_seat(pid)
         log.info("ROOM player %s leaves for their ride", pid)
         return True
 
