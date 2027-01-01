@@ -59,11 +59,14 @@ LIVE_S, AWAY_S = 3.0, 30.0   # real seconds between updates for a player in the 
                              # who could walk in from the slot list
 ROOM_TYPE = "VNAO_Ready_Room"
 GROUP = "Briefing room"
-# Its seats, in the order they're given out: the first is the "pilot's" (slot "5"; the others "5_2" ...). The last here is
-# the podium, facing the chairs. The 25th isn't used.
-# The room only exists while somebody's in the first. A seat with the role "airboss" keeps DCS from putting the others out without one, but
-# then they're left with the map and no room (2026-12-31): so let it, and put them back.
-SEATS = (1, 2, 3, 4, 5, *range(7, 25), 6)
+# Its seats (the first is slot "5", the others "5_2" ...), in the order they're given out: the front row from the middle, then the rows
+# behind it. The room only exists while somebody's in the first. A dedicated server sits there itself (``front``), and the sixth, which
+# looks out from the same chair (tools/room_install.py), is the players' first; else a player has to have the first, and nobody the sixth.
+# The 25th is the podium, facing the chairs.
+OTHERS = (7, 8, 5, 9, 4, 3, 2, 14, 15, 16, 13, 17, 12, 11, 10, 21, 20, 19, 18, 22, 23, 24, 25)
+SEATS, SERVER_SEATS = (1, *OTHERS), (6, *OTHERS)
+FRONT_S, FRONT_SPAWN_S = 1.5, 4.0     # the server in the first seat: from its slot to spawning, and until others can come in
+FRONT_CRASH_S = 20.0                  # DCS gone this soon after: that crashed it
 SEATED_TRIES, SEATED_S = 10, 0.2   # DCS's player list agrees within this that somebody's in their seat
 PUT_BACK_S, PUT_BACKS = 30.0, 3   # put back in at most this often in this long: then DCS means it
 PUT_OUT_S = 4.0              # out of it this soon after the first seat was left, or after sitting down: DCS did that
@@ -1182,6 +1185,9 @@ class BriefingRoom:
         self.seats: dict[int, int] = {}     # player -> their seat, and since when (time.monotonic)
         self.since: dict[int, float] = {}
         self.backs: dict[int, list[float]] = {}   # player -> when they were put back in
+        self.had_front = False              # the server has been in the first seat in this mission
+        self.front_at = -math.inf           # when it last spawned there
+        self.front_crashes = False          # that crashed DCS: not again
         self.first_left = -math.inf         # when somebody last left the first seat
         self.sitting = asyncio.Lock()       # one at a time: the first seat's has to be taken before the others
         self.inside: set[int] = set()       # the players in it
@@ -1236,6 +1242,7 @@ class BriefingRoom:
         self.seats.clear()
         self.since.clear()
         self.first_left = -math.inf
+        self.had_front = False
         self.measured = False
         self.view = None
         self.sent_static.clear()
@@ -1559,10 +1566,11 @@ class BriefingRoom:
         self.since.pop(pid, None)
 
     @staticmethod
-    def pick_seat(taken: set[int], chosen: int | None = None, before: int | None = None) -> int | None:
-        """A free seat: the first, without which there's no room; else the one asked for, the one they had, or the next. None: it's full."""
-        free = [s for s in SEATS if s not in taken]
-        if 1 in taken:
+    def pick_seat(taken: set[int], chosen: int | None = None, before: int | None = None, front: bool = False) -> int | None:
+        """A free seat: the first, without which there's no room (``front``: the server has it); else the one asked for, the one they
+        had, or the next. None: it's full."""
+        free = [s for s in (SERVER_SEATS if front else SEATS) if s not in taken]
+        if front or 1 in taken:
             for seat in (chosen, before):
                 if seat in free:
                     return seat
@@ -1574,7 +1582,9 @@ class BriefingRoom:
             slots = {p.get("id"): p.get("slot") for p in as_list(await self.e.hooks_call("players", {})) if isinstance(p, dict)}
             if self.is_slot(slots.get(pid)):   # meanwhile
                 return True
-            seat = self.pick_seat({self.seat_in(s) for p, s in slots.items() if self.is_slot(s)}, chosen, before)
+            taken = {self.seat_in(s) for s in slots.values() if self.is_slot(s)}
+            front = 1 not in taken and await self.front()
+            seat = self.pick_seat(taken, chosen, before, front)
             if seat is None or self.slot is None:
                 return False
             slot = self.slot if seat == 1 else f"{self.slot}_{seat}"
@@ -1590,11 +1600,59 @@ class BriefingRoom:
                 self.e.background(self.put_back(pid, seat, at, at))
             return True
 
+    async def front_seat(self, **data: Any) -> dict[str, Any]:
+        """Ask the Hooks about the server's own seat, or to take it. {}: this server can't (not a dedicated one set up for it)."""
+        try:
+            res = await self.e.hooks_call("front_seat", data)
+        except (BridgeError, asyncio.TimeoutError) as e:     # older Hooks, too
+            log.debug("ROOM front seat: %s", e)
+            return {}
+        return res if isinstance(res, dict) and res.get("ready") else {}
+
+    async def front(self) -> bool:
+        """The dedicated server itself in the room's first seat, so that the room stays when a player leaves it. Done when the first
+        player comes: with nobody there DCS may be paused."""
+        slot, now = self.slot, await self.front_seat()
+        if not now or slot is None:
+            return False
+        if now.get("slot") == slot and now.get("spawned"):
+            self.had_front = True
+            return True
+        if self.front_crashes:
+            return False
+        if not (await self.front_seat(step="take", slot=slot)).get("ok"):
+            log.warning("ROOM the server can't have the first seat: a player gets it")
+            return False
+        await asyncio.sleep(FRONT_S)
+        if self.slot != slot or (await self.front_seat()).get("slot") != slot:
+            log.warning("ROOM the server didn't get the first seat: a player gets it")
+            return False
+        self.front_at = time.monotonic()
+        if not (await self.front_seat(step="spawn")).get("ok"):
+            log.warning("ROOM the server can't spawn in the first seat: a player gets it")
+            await self.front_seat(step="leave")
+            return False
+        await asyncio.sleep(FRONT_SPAWN_S)
+        log.info("ROOM the server has the first seat: the room stays, whoever leaves")
+        self.had_front = True
+        return self.slot == slot
+
+    def dcs_gone(self) -> None:
+        """The Hooks' connection is lost: DCS has stopped, or crashed."""
+        if time.monotonic() - self.front_at < FRONT_CRASH_S:
+            self.front_crashes = True
+            log.error("ROOM DCS stopped right after the server took the room's first seat: not again until the campaign server restarts "
+                      "(has DCS been updated, or does tools.room_install --server have to be run again?)")
+
     async def put_back(self, pid: int, seat: int, since: float, at: float) -> None:
         """DCS puts everybody in an aircraft without a pilot among the spectators (its Scripts/Hooks/multislot.lua), so those in the room
         when the one in its first seat goes to their jet: in again, one of them in the first seat. Not those who left by themselves."""
         await asyncio.sleep(min(1.0, PUT_OUT_S / 4))   # which of the two the Hooks tell first isn't certain
-        if abs(at - self.first_left) > PUT_OUT_S and at - since > PUT_OUT_S:
+        if self.had_front:      # the server's in the first seat: DCS puts nobody out, unless it has lost it
+            now = await self.front_seat()
+            if now.get("slot") == self.slot and now.get("spawned"):
+                return
+        elif abs(at - self.first_left) > PUT_OUT_S and at - since > PUT_OUT_S:
             return
         if self.slot is None or pid in self.inside or self.e.roster is None or pid not in self.e.roster.ucids:
             return

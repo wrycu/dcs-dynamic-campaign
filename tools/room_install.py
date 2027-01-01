@@ -27,11 +27,12 @@ MARK = "-- Added by the DCS dynamic campaign (tools/room_install.py)"
 # The mod draws the inside 120 m behind the unit and 6 m below it, for a carrier; here it's on the ground 40 m
 # behind, as near as the outside model (seen within 20 m) allows.
 #
-# The pilot's seat is a chair in the middle of the front row (seat 6 before; the briefer's is 6 now). DCS throws a
+# The pilot's seat is a chair in the middle of the front row (seat 6 before). Seat 6 is the same chair again, the players' first when a
+# dedicated server has the pilot's seat (campaign/room.py, SEATS); the briefer's podium is the last now. DCS throws a
 # crew without a pilot in the first seat out, so it has to be that one. It always faces the same way in the room,
 # whatever its azimuth (that turns the room with it), and the chairs faced the other way. So the room's 3D model is
 # turned round about its middle: (x, z) becomes (TURN_X - x, TURN_Z - z), for the seats and the slide screen too.
-SEAT = 6
+SEAT, PODIUM = 6, 25
 TURN_X, TURN_Z = 10.0, 6.82
 VIEWS = f"""do
   for i, seat in pairs(ViewSettings.Cockpit) do
@@ -39,7 +40,13 @@ VIEWS = f"""do
     seat.CockpitLocalPointAzimuth = (seat.CockpitLocalPointAzimuth + 180) % 360
     for _, view in pairs(SnapViews[i]) do view.x_trans, view.z_trans = {TURN_X} - view.x_trans, {TURN_Z} - view.z_trans end
   end
-  for _, t in ipairs({{ViewSettings.Cockpit, SnapViews}}) do t[1], t[{SEAT}] = t[{SEAT}], t[1] end
+  local function copy(x)
+    if type(x) ~= "table" then return x end
+    local out = {{}}
+    for k, v in pairs(x) do out[k] = copy(v) end
+    return out
+  end
+  for _, t in ipairs({{ViewSettings.Cockpit, SnapViews}}) do t[{PODIUM}], t[1], t[{SEAT}] = t[1], t[{SEAT}], copy(t[{SEAT}]) end
 end"""
 # The whiteboard left of the slide screen, with a picture of the carrier circuit: flat, facing the chairs, its middle at
 # (0.2174, 1.684, 4.402) in the model as it came. A second screen there, 13 mm in front of it.
@@ -119,7 +126,8 @@ REPLACE = {
                         "moment_of_inertia = {1e12, 1e12, 1e12, 100}", 1)],
     MOD / "VNAO_Ready_Room.lua": [(
         r"add_aircraft\(VNAO_Ready_Room\)",
-        f"do local c = VNAO_Ready_Room.crew_members; c[1], c[{SEAT}] = c[{SEAT}], c[1] end\nadd_aircraft(VNAO_Ready_Room)", 1)],
+        f"do local c, s = VNAO_Ready_Room.crew_members, {{}}; for k, v in pairs(c[{SEAT}]) do s[k] = v end; "
+        f"c[{PODIUM}], c[1], c[{SEAT}] = c[1], c[{SEAT}], s end\nadd_aircraft(VNAO_Ready_Room)", 1)],
     # The slide screen, on the projector screen at (0.22, 1.62, 2.65), turned with the room. DCS counts sx_l from 1 m
     # in front of the origin.
     SCRIPTS / "device_init.lua": [(r"sx_l =  -0\.78,", f"sx_l =  {TURN_X - 0.22 - 1:.2f},", 1),
@@ -195,7 +203,36 @@ def original(path: Path) -> Path:
     return path.with_name(path.name + ".orig")
 
 
+# A dedicated server sits in the room's first seat itself (campaign/room.py, ``front``). It has no fonts, so a screen crashes it; and DCS's
+# voice chat crashes it as anybody spawns there, so that plug-in is off (DCS's own switch for it, in Saved Games). The Hooks look for both.
+DEVICES, PLUGINS = SCRIPTS / "device_init.lua", Path("Config/pluginsEnabled.lua")
+SERVER_MARK = "-- CAMPAIGN DEDICATED SERVER: no screens and devices here"
+NO_VOICE = '\t["VoiceChat"] = false,\n'
+VOICE = re.compile(r'[ \t]*\["VoiceChat"\]\s*=\s*(?:true|false)\s*,?[ \t]*\n?')
+
+
+def is_server(sg: Path) -> bool:
+    return (sg / DEVICES).is_file() and SERVER_MARK in (sg / DEVICES).read_bytes().decode("latin-1")
+
+
+def voice_chat(sg: Path, on: bool) -> None:
+    """DCS's voice chat plug-in on or off; the file's other plug-ins stay as they are."""
+    path = sg / PLUGINS
+    text = VOICE.sub("", path.read_text()) if path.is_file() else "pluginsEnabled = \n{\n}\n"
+    if not on:
+        if "{" not in text:
+            raise SystemExit(f"{path} isn't as DCS writes it: look at it, or delete it")
+        text = re.sub(r"\{[ \t]*\n?", lambda m: "{\n" + NO_VOICE, text, count=1)
+    elif re.fullmatch(r"\s*pluginsEnabled\s*=\s*\{\s*\}\s*", text):
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(text)
+
+
 def undo(sg: Path) -> None:
+    if is_server(sg):
+        voice_chat(sg, on=True)
     for rel in (*CHANGES, MODEL, *EARLIER):
         if original(sg / rel).exists():
             original(sg / rel).replace(sg / rel)
@@ -204,8 +241,9 @@ def undo(sg: Path) -> None:
         (sg / rel).unlink(missing_ok=True)
 
 
-def install(sg: Path, dcs: Path = DEFAULT_DCS) -> list[str]:
-    """Returns the stores' pictures DCS doesn't have there."""
+def install(sg: Path, dcs: Path = DEFAULT_DCS, server: bool = False) -> list[str]:
+    """Returns the stores' pictures DCS doesn't have there. ``server``: a dedicated server's (it stays one when run again)."""
+    server = server or is_server(sg)
     if not (sg / MOD).is_dir():
         raise SystemExit(f"the VNAO Ready Room mod isn't in {sg / MOD}: install it first")
     changed = {}
@@ -220,6 +258,8 @@ def install(sg: Path, dcs: Path = DEFAULT_DCS) -> list[str]:
             text, n = re.subn(pattern, new, text)
             if n != times:
                 raise SystemExit(f"{src} isn't the mod's own (v0.181): put the original back first")
+        if server and rel == DEVICES:
+            add = [*add, SERVER_MARK, "indicators = {}", "creators = {}"]
         changed[path] = text + nl + nl.join([MARK, *add]) + nl
     src = original(sg / MODEL) if original(sg / MODEL).exists() else sg / MODEL
     model = src.read_bytes()
@@ -232,6 +272,8 @@ def install(sg: Path, dcs: Path = DEFAULT_DCS) -> list[str]:
     for path, text in changed.items():
         shutil.copy2(path, original(path))
         path.write_bytes(text.encode("latin-1"))
+    if server:
+        voice_chat(sg, on=False)
     for name in OURS:
         shutil.copy(ROOT / "lua/room" / name, sg / SCRIPTS / name)
     (sg / SLIDES).mkdir(exist_ok=True)
@@ -250,15 +292,17 @@ def main() -> None:
     ap.add_argument("--saved-games", type=Path, default=SAVED_GAMES)
     ap.add_argument("--dcs", type=Path, default=DEFAULT_DCS, help="DCS's own folder, for the stores' pictures")
     ap.add_argument("--undo", action="store_true", help="put the mod back as it came")
+    ap.add_argument("--server", action="store_true", help="a dedicated server's DCS, which nobody plays on: it sits in the room itself, "
+                    "without its screens, and DCS's own voice chat is off")
     args = ap.parse_args()
     if args.undo:
         undo(args.saved_games)
         print("the mod is as it came")
     else:
-        missing = install(args.saved_games, args.dcs)
+        missing = install(args.saved_games, args.dcs, args.server)
         if missing:
             print(f"no picture in {args.dcs} for {', '.join(missing)}: shown without one")
-        print(f"briefing room set up in {args.saved_games / MOD}; restart DCS")
+        print(f"briefing room set up in {args.saved_games / MOD}{', as a dedicated server' if is_server(args.saved_games) else ''}; restart DCS")
 
 
 if __name__ == "__main__":

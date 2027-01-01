@@ -5,7 +5,7 @@ local hello = assert(src:match("(function RPC.method.campaignClientHello.-\n  en
 local gone = assert(src:match("(callbacks.onPlayerDisconnect = .-\nend%))\n"))
 local env = setmetatable({
   commands = {}, callbacks = {}, RPC = { method = {} }, H = { ucids = {}, hellos = {} }, emit = function() end,
-  is_tracked_player = function() return true end, safe = function(_, f) return f end,
+  is_server_itself = function() return false end, is_tracked_player = function() return true end, safe = function(_, f) return f end,
   net = { get_player_list = function() return { 1, 7 } end,
           get_player_info = function(id) return { name = "p" .. id, ucid = "u" .. id, side = 2, slot = "4" .. id } end },
 }, { __index = _G })

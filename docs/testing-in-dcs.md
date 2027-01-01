@@ -3228,3 +3228,13 @@ Standalone (`lua/devtools/seat_probe.lua`), on the dedicated server, about 5 min
 3. Only the map: back to blue spectators, `!spawn`, then `!in` again.
 4. In the room: `!out`. **Look:** does the room go?
 5. Send the `SEAT-PROBE` lines of the server's `dcs.log`; delete the script and restart DCS there.
+
+**Result (2027-01-01).** Step 2 gave only the map; `!spawn` crashed DCS on the server each time:
+- as installed: in `CockpitBase.dll`, setting up a screen's text (the server has no fonts);
+- with `indicators = {}` at the end of the server's `device_init.lua`: the room loaded, then a crash in `webrtc_plugin.dll`, called by the voice chat;
+- with `creators = {}` there too (no radio): the same crash, at the same address; also with `voice_chat_server` and the option `voice_chat` off.
+
+**Cause of the second crash** (read in DCS 2.9.34.31370's files): when a player spawns, `CockpitBase.dll` sets up the aircraft's radios
+(`HumanRadiosKeeper::initializeAll`) and tells its listeners, whatever radios the aircraft has. The plug-in `CoreMods/services/VoiceChat` is one. It calls
+`webrtc_plugin.dll`, whose audio was never started there; that wants to log "Audio data observer not initialized !!!" through a logger that isn't there
+either, and crashes. Not in the room, so nothing in the mod avoids it; without that plug-in there'd be no listener.

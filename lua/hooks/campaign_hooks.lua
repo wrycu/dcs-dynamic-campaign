@@ -262,6 +262,23 @@ local H = {
 }
 CampaignHooks = H
 
+-- Can this server sit in the briefing room itself? Only with the room's screens left out and DCS's voice chat plug-in off: with
+-- either it crashes (docs/testing-in-dcs.md). `tools.room_install --server` does both. Looked at once, as DCS starts, as DCS does.
+local function file_has(name, pattern)
+  local f = io.open(lfs.writedir() .. name, "r")
+  if not f then return false end
+  local text = f:read("*a")
+  f:close()
+  return text:find(pattern) ~= nil
+end
+local read, ready = pcall(function()
+  return file_has("Mods/aircraft/VNAO_Ready_Room/Cockpit/Scripts/device_init.lua", "CAMPAIGN DEDICATED SERVER")
+    and file_has("Config/pluginsEnabled.lua", '%["VoiceChat"%]%s*=%s*false')
+end)
+H.front_ready, H.front_spawned = read and ready, false
+if H.front_ready then log_info("set up to sit in the briefing room") end
+local function is_server_itself(id) return H.front_ready and id == net.get_my_player_id() end
+
 local transport = new_transport({
   host = cfg.host, port = cfg.port, src = "hooks", socket = socket,
   encode = net.lua2json, decode = net.json2lua, now = Sim.getRealTime, log = log_info,
@@ -278,6 +295,7 @@ local function emit(kind, data)
 end
 
 local commands = {}
+H.commands = commands   -- for the tests
 
 local function reasons(t)
   local out = {}
@@ -324,12 +342,34 @@ end
 function commands.players()
   local out = {}
   for _, id in ipairs(net.get_player_list() or {}) do
+   if not is_server_itself(id) then
     local i = net.get_player_info(id) or {}
     out[#out + 1] = { id = id, name = i.name, ucid = i.ucid, side = i.side, slot = i.slot }
     local hello = H.hellos[id]   -- their client script's, for an engine that wasn't there to hear it
     if hello then out[#out].script, out[#out].modules = hello.version, hello.modules end
+   end
   end
   return out
+end
+
+-- The dedicated server itself in the first seat of the briefing room (campaign/room.py): the room only exists while
+-- somebody's there. data: { step = nil (only ask), "take" (with slot), "spawn" or "leave" }.
+function commands.front_seat(d)
+  if not H.front_ready then return { ready = false } end
+  local me, ok = net.get_my_player_id(), true
+  if d.step == "take" then
+    H.front_spawned = false
+    ok = net.force_player_slot(me, 2, tostring(d.slot))
+  elseif d.step == "spawn" then
+    log_info("the server spawns in the briefing room")   -- if DCS crashes, this is what did it
+    net.spawn_player()
+    H.front_spawned = true
+  elseif d.step == "leave" then
+    H.front_spawned = false
+    ok = net.force_player_slot(me, 0, "")
+  end
+  return { ready = true, ok = ok and true or false, slot = tostring((net.get_player_info(me) or {}).slot or ""),
+           spawned = H.front_spawned }
 end
 
 -- Move a player to a slot (side 0 and slot "" for spectators). data: { player_id, side, slot }.
@@ -437,9 +477,9 @@ function H.on_message(msg)
 end
 
 -- Includes the host: on a listen server the host is a real player. On a dedicated server the
--- server's own player (id 1) never takes a slot, so it produces no slot traffic.
+-- server's own player (id 1) takes no slot but the briefing room's first seat (front_seat), and isn't reported.
 local function is_tracked_player(id)
-  return Sim.isServer() and Sim.isMultiplayer() and id ~= nil
+  return Sim.isServer() and Sim.isMultiplayer() and id ~= nil and not is_server_itself(id)
 end
 
 local function safe(name, f)
@@ -498,6 +538,7 @@ for cb, stage in pairs({ onMissionLoadBegin = "begin", onMissionLoadEnd = "end",
     if not Sim.isServer() then return end
     -- slot ids belong to one mission: the last one's per-slot rules don't carry over
     if stage == "begin" and H.rules then H.rules.slots = {} end
+    if stage == "begin" then H.front_spawned = false end
     emit("mission_load", { stage = stage, file = mission_file(), real_time = Sim.getRealTime() })
   end)
 end

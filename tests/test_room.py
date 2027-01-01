@@ -1134,14 +1134,14 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         self.e.session.rides.slot_of[7] = "3"   # their jet in the mission before this one: no matter
         await self.r.enter(7)
         ops = [(op, d.get("slot") or d.get("method")) for _, op, d in self.e.calls]
-        self.assertEqual(ops, [("client_rpc", "campaignRoom"), ("force_slot", "44"), ("client_rpc", "campaignEnter")])
+        self.assertEqual(ops, [("client_rpc", "campaignRoom"), ("front_seat", None), ("force_slot", "44"), ("client_rpc", "campaignEnter")])
         self.e.calls.clear()
         self.e.players = [{"id": 7, "side": 2, "slot": "12"}]
         await self.r.enter(7)       # not out of a jet
         self.assertFalse(any(op == "force_slot" for _, op, _ in self.e.calls))
 
-    def crew(self):
-        """Players 7, 8 and 9 on a server whose DCS keeps multislot.lua's rule."""
+    def crew(self, server=None):
+        """Players 7, 8 and 9 on a server whose DCS keeps multislot.lua's rule. ``server``: a dedicated one's own seat."""
         from campaign.roster import Viewer
         slots = {}
         for p in (7, 8, 9):
@@ -1151,7 +1151,7 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         def put(pid, slot):
             before, slots[pid] = slots.get(pid, ""), slot
             if before != slot:
-                if "44" not in slots.values():
+                if "44" not in slots.values() and not (server and server["slot"] == "44"):
                     for p in [p for p, s in slots.items() if s.startswith("44_")]:
                         put(p, "")       # before the one who left is told of, as it may be
                 self.r.on_player({"kind": "player_slot", "player_id": pid, "slot": slots[pid]})     # as it is by then
@@ -1159,14 +1159,23 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         async def hooks(op, data):
             if op == "players":
                 return [{"id": p, "slot": s, "side": 2 if s else 0} for p, s in slots.items()]
+            if op == "front_seat" and server is not None:
+                step = data.get("step")
+                if step:
+                    server["steps"].append(step)
+                if step == "take":
+                    server.update(slot=data["slot"] if server["can"] else "", spawned=False)
+                elif step == "spawn":
+                    server["spawned"] = True
+                return {"ready": True, "ok": server["can"], "slot": server["slot"], "spawned": server["spawned"]}
             if op == "force_slot":
                 await asyncio.sleep(0)
-                if data["slot"] and data["slot"] in slots.values():
+                if data["slot"] and (data["slot"] in slots.values() or server and data["slot"] == server["slot"]):
                     return {"ok": False}
                 put(data["player_id"], data["slot"])
             return await plain(self.e, op, data)
         self.e.hooks_call = hooks
-        p = mock.patch.multiple(room, PUT_OUT_S=0.04, SEATED_S=0.001)
+        p = mock.patch.multiple(room, PUT_OUT_S=0.04, SEATED_S=0.001, FRONT_S=0.0, FRONT_SPAWN_S=0.0)
         p.start()
         self.addCleanup(p.stop)
         return slots, put
@@ -1179,17 +1188,17 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
     async def test_everyone_gets_a_seat(self):
         slots, put = self.crew()
         await asyncio.gather(*(self.r.enter(p) for p in (7, 8, 9)))          # all at once, as after a commit
-        self.assertEqual(slots, {7: "44", 8: "44_2", 9: "44_3"})
+        self.assertEqual(slots, {7: "44", 8: "44_7", 9: "44_8"})
         self.assertEqual(self.r.inside, {7, 8, 9})
         await asyncio.sleep(0.06)
         await self.r.leave(7)                     # Fly: DCS puts the other two out
         await self.settled()
         first = next(p for p in (8, 9) if slots[p] == "44")     # one of them has the first seat now, the other the one they had
         other = 17 - first
-        self.assertEqual((slots[7], slots[other]), ("", f"44_{other - 6}"))
+        self.assertEqual((slots[7], slots[other]), ("", f"44_{other - 1}"))
         self.assertEqual(self.r.inside, {8, 9})
         await self.r.enter(7)
-        self.assertEqual(slots[7], f"44_{5 - int(slots[other][3:])}")
+        self.assertEqual(slots[7], f"44_{15 - int(slots[other][3:])}")
         await asyncio.sleep(0.06)
         put(other, "")                            # by themselves: they stay out
         await self.settled()
@@ -1200,7 +1209,7 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_the_seat_asked_for(self):
         slots, put = self.crew()
-        for p, seat in ((7, "44"), (8, "44_3"), (9, "44_2")):     # the first has to be taken; then it's theirs; taken
+        for p, seat in ((7, "44"), (8, "44_3"), (9, "44_7")):     # the first has to be taken; then it's theirs; taken
             self.r.on_player({"kind": "chat_command", "player_id": p, "text": "room 3"})
             await self.settled()
             self.assertEqual(slots[p], seat)
@@ -1222,11 +1231,54 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
 
     def test_which_seat(self):
         pick = BriefingRoom.pick_seat
-        self.assertEqual((pick(set()), pick({1}), pick({1, 2, 4}), pick({1, 2}, before=5), pick({2}, before=5)), (1, 2, 3, 5, 1))
-        self.assertEqual(pick(set(room.SEATS) - {6}), 6)      # the podium last
+        self.assertEqual((pick(set()), pick({1}), pick({1, 7, 5}), pick({1, 2}, before=5), pick({2}, before=5)), (1, 7, 8, 5, 1))
+        self.assertEqual(pick(set(room.SEATS) - {room_install.PODIUM}), room_install.PODIUM)      # the podium last
+        self.assertEqual((pick(set(), front=True), pick({6}, front=True), pick({6}, chosen=3, front=True), pick(set(), chosen=1, front=True)),
+                         (room_install.SEAT, 7, 3, 6))
         self.assertIsNone(pick(set(room.SEATS)))
-        self.assertEqual((pick(set(), chosen=3), pick({1}, chosen=3), pick({1, 3}, chosen=3)), (1, 3, 2))
-        self.assertEqual(len(set(room.SEATS)), 24)
+        self.assertEqual((pick(set(), chosen=3), pick({1}, chosen=3), pick({1, 3}, chosen=3)), (1, 3, 7))
+        self.assertEqual(pick({1}, chosen=6), 7)      # the first's chair again
+        self.assertEqual((set(room.SEATS), set(room.SERVER_SEATS)), ({*range(1, 26)} - {6}, {*range(2, 26)}))
+
+    async def test_the_server_in_the_first_seat(self):
+        server = {"slot": "", "spawned": False, "steps": [], "can": True}
+        slots, put = self.crew(server)
+        await asyncio.gather(*(self.r.enter(p) for p in (7, 8, 9)))
+        self.assertEqual((slots, server["steps"]), ({7: "44_6", 8: "44_7", 9: "44_8"}, ["take", "spawn"]))      # once
+        await self.r.leave(7)                     # Fly: nobody else is moved
+        await self.settled()
+        self.assertEqual(slots, {7: "", 8: "44_7", 9: "44_8"})
+        put(8, "")                                # out by themselves, right after sitting down too
+        await self.settled()
+        self.assertEqual(slots[8], "")
+        await self.r.enter(8, chosen=3)
+        self.assertEqual(slots[8], "44_3")
+        server.update(slot="", spawned=False)     # it has lost its seat: again, and the others too
+        put(9, "")
+        await self.settled()
+        self.assertEqual((server["slot"], slots[8], slots[9]), ("44", "44_3", "44_8"))
+        self.assertEqual(server["steps"], ["take", "spawn"] * 2)
+
+    async def test_the_server_cant_have_the_first_seat(self):
+        server = {"slot": "", "spawned": False, "steps": [], "can": False}
+        slots, put = self.crew(server)
+        with self.assertLogs("campaign", "WARNING"):
+            await self.r.enter(7)
+        await self.r.enter(8)
+        self.assertEqual((slots, server["steps"]), ({7: "44", 8: "44_7"}, ["take"]))
+
+    async def test_the_server_crashed_in_the_first_seat(self):
+        server = {"slot": "", "spawned": False, "steps": [], "can": True}
+        slots, put = self.crew(server)
+        self.r.dcs_gone()                         # long before: an ordinary stop
+        self.assertFalse(self.r.front_crashes)
+        await self.r.front()
+        with self.assertLogs("campaign", "ERROR"):
+            self.r.dcs_gone()
+        server.update(slot="", spawned=False, steps=[])
+        self.r.on_mission({"Briefing room": [{"id": "44"}]})
+        await self.r.enter(7)                     # a player has it, and DCS stays up
+        self.assertEqual((slots, server["steps"]), ({7: "44"}, []))
 
     async def test_the_ground_under_it_is_logged_once(self):
         async def heights(pts):
@@ -1332,6 +1384,22 @@ class InstallTests(unittest.TestCase):
         room_install.undo(self.sg)
         self.assertEqual({f: (self.sg / f).read_bytes() for f in self.files()}, self.own)
 
+    def test_a_dedicated_server(self):
+        devices, plugins = self.sg / room_install.DEVICES, self.sg / room_install.PLUGINS
+        room_install.install(self.sg, self.sg / "dcs")
+        self.assertFalse(plugins.exists())
+        for server in (True, False):              # once one, it stays one
+            room_install.install(self.sg, self.sg / "dcs", server)
+            self.assertEqual(devices.read_text().split("\n")[-4:], [room_install.SERVER_MARK, "indicators = {}", "creators = {}", ""])
+            self.assertEqual(plugins.read_text(), 'pluginsEnabled = \n{\n\t["VoiceChat"] = false,\n}\n')     # as it was tried in DCS
+        room_install.undo(self.sg)
+        self.assertEqual({f: (self.sg / f).read_bytes() for f in self.files()}, self.own)
+        plugins.write_text('pluginsEnabled = \n{\n\t["VoiceChat"] = true,\n\t["Other"] = false,\n}\n')
+        room_install.install(self.sg, self.sg / "dcs", True)
+        self.assertEqual(plugins.read_text(), 'pluginsEnabled = \n{\n\t["VoiceChat"] = false,\n\t["Other"] = false,\n}\n')
+        room_install.undo(self.sg)
+        self.assertEqual(plugins.read_text(), 'pluginsEnabled = \n{\n\t["Other"] = false,\n}\n')
+
     def test_after_the_probe(self):
         for rel, own in list(self.own.items())[:2]:   # the probe's changes in, the originals beside them
             shutil.copy(self.sg / rel, room_install.original(self.sg / rel))
@@ -1359,11 +1427,12 @@ class InstallTests(unittest.TestCase):
           SnapViews[s] = {[13] = {x_trans = s > 1 and 3.324 or 0.97, z_trans = s == 6 and 2.546 or 4.9}}
         end
         """ + room_install.VIEWS + """
-        for _, s in ipairs({1, 6}) do
+        for _, s in ipairs({1, 25, 6}) do
           print(ViewSettings.Cockpit[s].CockpitLocalPointAzimuth, SnapViews[s][13].x_trans, SnapViews[s][13].z_trans)
         end"""
         out = subprocess.run([LUAJIT, "-e", lua], capture_output=True, text=True, check=True).stdout.split()
-        chair, podium = [float(v) for v in out[:3]], [float(v) for v in out[3:]]
+        chair, podium, again = ([float(v) for v in out[i:i + 3]] for i in (0, 3, 6))
+        self.assertEqual(again, chair)        # the players' first with a server in the first seat
         m = struct.unpack("<5I16dI", room_install.TURNED)[5:21]
         turned = lambda x, z: (round(x * m[0] + m[12], 3), round(z * m[10] + m[14], 3))    # as DCS moves the model's points
         self.assertEqual((chair[0], tuple(chair[1:])), (0, turned(3.324, 2.546)))          # azimuth 0: looks along +x

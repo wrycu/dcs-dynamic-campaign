@@ -58,6 +58,12 @@ class LuaTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     @unittest.skipUnless(LUAJIT, "luajit not installed")
+    def test_lua_front_seat(self):
+        r = subprocess.run([LUAJIT, "tests/lua/test_front_seat.lua"], cwd=ROOT,
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    @unittest.skipUnless(LUAJIT, "luajit not installed")
     def test_lua_ride_view(self):
         r = subprocess.run([LUAJIT, "tests/lua/test_ride_view.lua"], cwd=ROOT,
                            capture_output=True, text=True)

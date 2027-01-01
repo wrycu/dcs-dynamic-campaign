@@ -775,6 +775,8 @@ class Engine:
         if conn.src == Src.MISSION:
             self.save_if_due(force=True)
             self.background(self.refresh_first())   # if that was the end of it: ready for the next time
+        elif conn.src == Src.HOOKS and self.session is not None:
+            self.session.room.dcs_gone()
 
     def on_message(self, conn: Connection, env: Envelope) -> None:
         if env.type == "telemetry":
