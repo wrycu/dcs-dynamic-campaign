@@ -1140,8 +1140,8 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         await self.r.enter(7)       # not out of a jet
         self.assertFalse(any(op == "force_slot" for _, op, _ in self.e.calls))
 
-    def crew(self, boss):
-        """Players 7, 8 and 9 on a server whose DCS keeps multislot.lua's rule (not if ``boss``: its exception works)."""
+    def crew(self):
+        """Players 7, 8 and 9 on a server whose DCS keeps multislot.lua's rule."""
         from campaign.roster import Viewer
         slots = {}
         for p in (7, 8, 9):
@@ -1151,7 +1151,7 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         def put(pid, slot):
             before, slots[pid] = slots.get(pid, ""), slot
             if before != slot:
-                if not boss and "44" not in slots.values():
+                if "44" not in slots.values():
                     for p in [p for p, s in slots.items() if s.startswith("44_")]:
                         put(p, "")       # before the one who left is told of, as it may be
                 self.r.on_player({"kind": "player_slot", "player_id": pid, "slot": slots[pid]})     # as it is by then
@@ -1177,7 +1177,7 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(*t)
 
     async def test_everyone_gets_a_seat(self):
-        slots, put = self.crew(boss=False)
+        slots, put = self.crew()
         await asyncio.gather(*(self.r.enter(p) for p in (7, 8, 9)))          # all at once, as after a commit
         self.assertEqual(slots, {7: "44", 8: "44_2", 9: "44_3"})
         self.assertEqual(self.r.inside, {7, 8, 9})
@@ -1198,33 +1198,15 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         await self.settled()
         self.assertEqual(slots, {7: "44", first: "", other: ""})
 
-    async def test_dcs_lets_the_others_be(self):
-        slots, put = self.crew(boss=True)
-        for p in (7, 8):
-            await self.r.enter(p)
-        await asyncio.sleep(0.06)
-        await self.r.leave(7)
-        await self.settled()
-        self.assertEqual(slots, {7: "", 8: "44_2"})
-        await self.r.enter(9)                     # the first seat's taken first
-        self.assertEqual(slots[9], "44")
-
     async def test_the_seat_asked_for(self):
-        slots, put = self.crew(boss=True)
-        self.r.on_player({"kind": "chat_command", "player_id": 7, "text": "room 3"})
-        await self.settled()
-        self.assertEqual(slots[7], "44_3")
-        self.r.on_player({"kind": "chat_command", "player_id": 8, "text": "room 3"})     # taken
-        await self.settled()
-        self.assertEqual(slots[8], "44")
-        slots, put = self.crew(boss=False)
-        self.r.on_mission({"Briefing room": [{"id": "44"}]})
-        self.r.on_player({"kind": "chat_command", "player_id": 7, "text": "room 3"})     # alone: out, and in the first
-        await self.settled()
-        self.assertEqual(slots[7], "44")
+        slots, put = self.crew()
+        for p, seat in ((7, "44"), (8, "44_3"), (9, "44_2")):     # the first has to be taken; then it's theirs; taken
+            self.r.on_player({"kind": "chat_command", "player_id": p, "text": "room 3"})
+            await self.settled()
+            self.assertEqual(slots[p], seat)
 
     async def test_not_put_back_for_ever(self):
-        slots, put = self.crew(boss=True)
+        slots, put = self.crew()
         slots[8] = "44"
         sit = self.r.sit
 
@@ -1243,7 +1225,7 @@ class RoomTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((pick(set()), pick({1}), pick({1, 2, 4}), pick({1, 2}, before=5), pick({2}, before=5)), (1, 2, 3, 5, 1))
         self.assertEqual(pick(set(room.SEATS) - {6}), 6)      # the podium last
         self.assertIsNone(pick(set(room.SEATS)))
-        self.assertNotIn(room_install.BOSS, room.SEATS)
+        self.assertEqual((pick(set(), chosen=3), pick({1}, chosen=3), pick({1, 3}, chosen=3)), (1, 3, 2))
         self.assertEqual(len(set(room.SEATS)), 24)
 
     async def test_the_ground_under_it_is_logged_once(self):

@@ -3220,3 +3220,11 @@ listen on the package's frequency (channel 2). F10 > Other > Push test, one at a
 
 ## The early warning radar set up
 Any test or the campaign itself: come within 20 nm of Busra and look at the radar with F7. **Expect** its antenna up, not folded for the road.
+
+## The dedicated server in the room's front seat (audit M2)
+Standalone (`lua/devtools/seat_probe.lua`), on the dedicated server, about 5 minutes. It may crash DCS there. The campaign server stopped, the campaign's mission loaded.
+1. Copy it into the server's `Scripts/Hooks/`, restart DCS there, join, pick blue and stay in spectators.
+2. `!sit`, then `!in`. **Look:** are you in the room, in the chair beside the middle one or so, or only on the map?
+3. Only the map: back to blue spectators, `!spawn`, then `!in` again.
+4. In the room: `!out`. **Look:** does the room go?
+5. Send the `SEAT-PROBE` lines of the server's `dcs.log`; delete the script and restart DCS there.

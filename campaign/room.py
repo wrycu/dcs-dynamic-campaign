@@ -60,7 +60,9 @@ LIVE_S, AWAY_S = 3.0, 30.0   # real seconds between updates for a player in the 
 ROOM_TYPE = "VNAO_Ready_Room"
 GROUP = "Briefing room"
 # Its seats, in the order they're given out: the first is the "pilot's" (slot "5"; the others "5_2" ...). The last here is
-# the podium, facing the chairs. The 25th isn't used: it's there for its role (tools/room_install.py, BOSS).
+# the podium, facing the chairs. The 25th isn't used.
+# The room only exists while somebody's in the first. A seat with the role "airboss" keeps DCS from putting the others out without one, but
+# then they're left with the map and no room (2026-12-31): so let it, and put them back.
 SEATS = (1, 2, 3, 4, 5, *range(7, 25), 6)
 SEATED_TRIES, SEATED_S = 10, 0.2   # DCS's player list agrees within this that somebody's in their seat
 PUT_BACK_S, PUT_BACKS = 30.0, 3   # put back in at most this often in this long: then DCS means it
@@ -1558,12 +1560,12 @@ class BriefingRoom:
 
     @staticmethod
     def pick_seat(taken: set[int], chosen: int | None = None, before: int | None = None) -> int | None:
-        """A free seat: the one asked for; else the first, which DCS wants taken; else the one they had, or the next. None: it's full."""
+        """A free seat: the first, without which there's no room; else the one asked for, the one they had, or the next. None: it's full."""
         free = [s for s in SEATS if s not in taken]
-        if chosen in free:
-            return chosen
-        if before in free and 1 in taken:
-            return before
+        if 1 in taken:
+            for seat in (chosen, before):
+                if seat in free:
+                    return seat
         return free[0] if free else None
 
     async def sit_down(self, pid: int, chosen: int | None = None, before: int | None = None) -> bool:

@@ -32,9 +32,6 @@ MARK = "-- Added by the DCS dynamic campaign (tools/room_install.py)"
 # whatever its azimuth (that turns the room with it), and the chairs faced the other way. So the room's 3D model is
 # turned round about its middle: (x, z) becomes (TURN_X - x, TURN_Z - z), for the seats and the slide screen too.
 SEAT = 6
-# DCS's multislot.lua puts a crew out when the first seat's empty, but not where a seat's role is "airboss" (the Supercarrier's). It reads the
-# slot list, which has the seats' display names (setting only ``role`` didn't do it, 2026-12-26). So the last seat, which nobody gets, is one.
-BOSS = 25
 TURN_X, TURN_Z = 10.0, 6.82
 VIEWS = f"""do
   for i, seat in pairs(ViewSettings.Cockpit) do
@@ -122,8 +119,7 @@ REPLACE = {
                         "moment_of_inertia = {1e12, 1e12, 1e12, 100}", 1)],
     MOD / "VNAO_Ready_Room.lua": [(
         r"add_aircraft\(VNAO_Ready_Room\)",
-        f"do local c = VNAO_Ready_Room.crew_members; c[1], c[{SEAT}] = c[{SEAT}], c[1]; "
-        f"c[{BOSS}].role, c[{BOSS}].role_display_name = 'airboss', 'airboss' end\nadd_aircraft(VNAO_Ready_Room)", 1)],
+        f"do local c = VNAO_Ready_Room.crew_members; c[1], c[{SEAT}] = c[{SEAT}], c[1] end\nadd_aircraft(VNAO_Ready_Room)", 1)],
     # The slide screen, on the projector screen at (0.22, 1.62, 2.65), turned with the room. DCS counts sx_l from 1 m
     # in front of the origin.
     SCRIPTS / "device_init.lua": [(r"sx_l =  -0\.78,", f"sx_l =  {TURN_X - 0.22 - 1:.2f},", 1),
