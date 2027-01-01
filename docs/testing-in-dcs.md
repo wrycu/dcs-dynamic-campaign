@@ -3238,3 +3238,11 @@ Standalone (`lua/devtools/seat_probe.lua`), on the dedicated server, about 5 min
 (`HumanRadiosKeeper::initializeAll`) and tells its listeners, whatever radios the aircraft has. The plug-in `CoreMods/services/VoiceChat` is one. It calls
 `webrtc_plugin.dll`, whose audio was never started there; that wants to log "Audio data observer not initialized !!!" through a logger that isn't there
 either, and crashes. Not in the room, so nothing in the mod avoids it; without that plug-in there'd be no listener.
+
+**It works (2027-01-01)** with that plug-in off too (`Config/pluginsEnabled.lua`, DCS's own switch): the server spawned, a player in seat 3 had the room with
+its screens and clicks, and at `!out` the room went. Holding the slot without spawning, or a seat with the role "airboss" (which keeps DCS from putting
+the crew out), leaves the others with only the map. Built in: `tools.room_install --server`, `front_seat` in the Hooks, `front` in `campaign/room.py`.
+In the campaign: in the seat at the first join, and DCS loaded the next mission after a commit.
+Both voice chat settings were off in all of that; whether they have to be hasn't been tried.
+
+**If a DCS update brings the crash back:** look in the server's `dcs.log` for the `.dll` under `ACCESS_VIOLATION`, and try the probe's steps again.

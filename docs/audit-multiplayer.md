@@ -15,8 +15,8 @@ Status: **open**, **fixed** (in code, with tests; not seen in DCS yet), **accept
 
 | # | Finding | How sure | Status |
 |---|---|---|---|
-| M1 | A second player can't enter the briefing room: `BriefingRoom.enter` always asks for its first seat. | Reproduced, if DCS refuses a taken seat | **fixed**, to be seen in DCS: each player gets the next free seat |
-| M2 | When the player in the room's seat 1 leaves (Fly does that), DCS puts everybody else in the room among the spectators. | Read in DCS's `multislot.lua` | **fixed**, the way back in seen in DCS (2026-12-31): the server puts them back in, one of them in seat 1. To be seen with two people. Seat 1 held by the dedicated server itself (`lua/devtools/seat_probe.lua`, 2027-01-01): DCS gives it the slot and puts nobody out, but there's no room until it spawns too, and spawning it (`net.spawn_player`) loads the room's cockpit there and crashes DCS within seconds, each time (docs/testing-in-dcs.md has the cause) |
+| M1 | A second player can't enter the briefing room: `BriefingRoom.enter` always asks for its first seat. | Reproduced, if DCS refuses a taken seat | **fixed**: each player gets the next free seat (seats 3 and 6 seen in DCS, one player at a time) |
+| M2 | When the player in the room's seat 1 leaves (Fly does that), DCS puts everybody else in the room among the spectators. | Read in DCS's `multislot.lua` | **fixed**, seen in DCS with one player (2027-01-01): the dedicated server sits in seat 1 itself (`room_install --server`), so nobody's put out. Where it can't, the others are put back in, one of them in seat 1 |
 | M3 | Nobody can commit while anyone is flying. | Reproduced | **accepted** (the user, 2026-12-30) |
 | M4 | A commit restarted the mission under players in a Humvee. | Reproduced | **fixed**: refused, as for players in jets. Players in the room still go through the restart |
 | M5 | A late or reconnecting wingman couldn't press Fly once their lead was airborne, and a Humvee on its way was called off at the lead's take-off. | Reproduced (Fly), read (Humvee) | **fixed** |
@@ -44,8 +44,8 @@ Status: **open**, **fixed** (in code, with tests; not seen in DCS yet), **accept
 
 1. ~~In DCS, one remote player on a dedicated server~~: done 2026-12-31, all of it works: room, board, commit, ride out, jet, ride back, debrief.
 2. **Everyone in the one briefing room, each in a seat of their own** (M1, M2; not a room each: sharing it is the point, the user, 2026-12-31): built.
-   Alone, 2026-12-31: put into seat 3, out at once, back in seat 1 about 2.5 s later. With the role "airboss" on a seat DCS put nobody out,
-   but without a player in seat 1 there's no room to spawn into, only the map: taken out again. Then with two people: the one in the first seat presses Fly.
+   The server holds seat 1 (2027-01-01; what it took is in [testing](testing-in-dcs.md#the-dedicated-server-in-the-rooms-front-seat-audit-m2)), and keeps going through a commit.
+   Left: back in the room in the second mission, then two people: one presses Fly, and the other stays.
    **Look for:** a click on one's whiteboard turning up on the other's (DCS shares some cockpit commands in a crew).
 3. **In DCS with two players:** the lead takes off while the wingman is still in the Humvee; a wingman disconnects in the air and flies again;
    one is shot down and tries their slot again; the engine is stopped and started mid-mission.

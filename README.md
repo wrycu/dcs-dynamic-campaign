@@ -40,7 +40,8 @@ only inside that PC, so don't open that port to the internet.
     * It's yours to change: updates to this project leave it alone
 4. **Copy the script** into DCS's Hooks folder. If you'll play from this device, you'll need to run through the player setup as well
     * `copy lua\hooks\campaign_hooks.lua "$HOME\Saved Games\DCS\Scripts\Hooks"`
-    * On a dedicated server, leave `campaign_client.lua` out: it's for PCs that somebody plays on
+    * On a dedicated server, leave `campaign_client.lua` out: it's for PCs that somebody plays on. Its briefing room is set up differently too:
+      [On a dedicated server](#on-a-dedicated-server)
     * If DCS or its Saved Games folder isn't in the usual place (a dedicated server's is often `DCS.dcs_serverrelease`), set `dcs_dir` and
       `saved_games` in `config\campaign.toml`
 5. **Let missions connect to the campaign server.** Open `Scripts\MissionScripting.lua` in DCS's own folder (usually
@@ -78,9 +79,10 @@ say: [docs/comms.md](docs/comms.md). More: [docs/server.md](docs/server.md#groun
 
 Everyone plays from a ready room inside DCS, with the war on its projector screen and a whiteboard to pick flights and loadouts on. It needs the
 [VNAO Ready Room](https://www.digitalcombatsimulator.com/en/files/3310351) mod, **with our changes, on the server's PC and on every player's**. A player
-without the mod can't join. So far only the hosting player has used it: other players joining it hasn't been tested.
+without the mod can't join. It works for the
+hosting player and for a player on a dedicated server; several players at once haven't been tested yet.
 
-**On each PC**
+**On each PC that somebody plays on**
 
 1. Install the mod from the link above into `Saved Games\DCS\Mods\aircraft`, so that there's a `VNAO_Ready_Room` folder in it
 2. Players: install uv and get this project, as in the operators' steps 1 and 2. You also need `campaign_client.lua`, as above
@@ -89,6 +91,30 @@ without the mod can't join. So far only the hosting player has used it: other pl
    uv run python -m tools.room_install
    ```
    * For other folders add `--saved-games "D:\Saved Games\DCS"` or `--dcs "D:\DCS World"`
+   * Do this again after an update of this project, and **restart DCS**: it only reads the mod as it starts
+
+### On a dedicated server
+
+The room only exists while somebody's in its first seat. So that it doesn't vanish whenever that player goes to their jet, a dedicated server sits
+there itself. DCS crashes doing that unless two things are off on the server, which `--server` takes care of:
+
+1. Install the mod into the server's Saved Games folder, as above
+2. Stop DCS, then in the project's folder, with the server's own two folders:
+   ```powershell
+   uv run python -m tools.room_install --server --saved-games "D:\Saved Games\DCS.dcs_serverrelease" --dcs "D:\DCS World Server"
+   ```
+   * The room has no screens, radio or sounds on the server. Players' PCs aren't affected: each draws its own
+   * **DCS's built-in voice chat is switched off** on this server, for everybody, in `Config\pluginsEnabled.lua` in its Saved Games. SRS isn't affected
+   * Don't use `--server` on a PC that somebody plays on: they'd see no map and no whiteboard. `--undo` takes it all back
+3. Start DCS, and look in the server's `Logs\dcs.log` for both of these:
+   ```
+   plugin: SKIPPED 'VoiceChat': disabled by user
+   set up to sit in the briefing room
+   ```
+4. Join. The first player waits about 6 seconds longer for the room, and the campaign server's log says `the server has the first seat`
+
+If the second line isn't there, the server leaves the seat to a player. The room works then too, but whenever that player leaves it, the others are put
+out and back in. If DCS crashes as the server sits down (after a DCS update, say), the campaign server doesn't try again until it's restarted.
 
 ## More documentation
 
@@ -116,9 +142,9 @@ What we changed, starting from v0.181:
 |---|---|
 | `Cockpit/Scripts/SlideScreen/device/SlideScreen.lua` | A line at the end that loads our script, which reads what the screen should show |
 | `Cockpit/Scripts/SlideScreen/Indicator/init.lua` | Lines at the end that add our page, a live map drawn over the slides |
-| `Views.lua` | Lines at the end: the first seat is a front-row chair (swapped with the briefer's), all seats turned with the room, and the inside drawn 40 m behind the unit at ground level, instead of 120 m behind and 6 m below |
-| `VNAO_Ready_Room.lua` | The first seat and the sixth swapped, so the pilot's is a chair |
-| `Cockpit/Scripts/device_init.lua` | The slide screen's place, turned with the room; lines at the end that add a second screen over the whiteboard's picture |
+| `Views.lua` | Lines at the end: the first and the sixth seat are the same front-row chair, the briefer's podium is the last, all seats turned with the room, and the inside drawn 40 m behind the unit at ground level, instead of 120 m behind and 6 m below |
+| `VNAO_Ready_Room.lua` | The same change of seats, so the pilot's is a chair |
+| `Cockpit/Scripts/device_init.lua` | The slide screen's place, turned with the room; lines at the end that add a second screen over the whiteboard's picture. On a dedicated server: lines that leave out all screens and devices |
 | `Cockpit/Scripts/clickabledata.lua` | A line at the end that loads our script, which makes the whiteboard and the map clickable |
 | `Shapes/Cockpit_VNAO_Ready_Room.EDM` | The room turned 180 degrees about its middle, so the chairs face the way DCS faces the pilot; 644 invisible points added on the whiteboard and the slide screen, to click on |
 | `entry.lua` | A far larger moment of inertia, so the room doesn't slowly topple over |
